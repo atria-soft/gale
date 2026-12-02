@@ -1,5 +1,6 @@
 package org.atriasoft.gale.backend3d;
 
+import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
 import java.io.FileNotFoundException;
 import java.io.FileReader;
@@ -646,6 +647,35 @@ public class OpenGL {
 		OpenGL.programId = -1;
 	}
 	
+	/**
+	 * Read back a rectangle of the framebuffer being displayed (the back buffer of the window, never the object
+	 * being rendered to): the image is top-down, {@link BufferedImage#TYPE_INT_ARGB}, with the alpha the
+	 * framebuffer holds. Call it on the GL thread, with the context current, at the end of the frame (what a
+	 * {@link FrameCapture} does); it waits for the GPU to finish what it draws.
+	 * @param x left of the rectangle in pixels (0 = left of the window)
+	 * @param y bottom of the rectangle in pixels (0 = bottom of the window, as OpenGL counts)
+	 * @param width width in pixels
+	 * @param height height in pixels
+	 * @return the pixels, flipped so that the first row is the top of the window
+	 */
+	public static BufferedImage readPixels(final int x, final int y, final int width, final int height) {
+		final int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+		final int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
+		final int previousPack = GL11.glGetInteger(GL11.GL_PACK_ALIGNMENT);
+		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+		GL11.glReadBuffer(GL11.GL_BACK);
+		GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+		final ByteBuffer buffer = BufferUtils.createByteBuffer(width * height * 4);
+		GL11.glReadPixels(x, y, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buffer);
+		GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, previousPack);
+		GL11.glReadBuffer(previousReadBuffer);
+		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+		OpenGL.checkGlError("glReadPixels");
+		final byte[] rgba = new byte[width * height * 4];
+		buffer.get(rgba);
+		return FrameCapture.toImage(rgba, width, height);
+	}
+
 	/**
 	 *
 	 */

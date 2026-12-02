@@ -14,6 +14,7 @@ import org.atriasoft.gale.Fps;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.Orientation;
+import org.atriasoft.gale.backend3d.FrameCapture;
 import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
@@ -464,6 +465,8 @@ public abstract class GaleContext {
 					this.fpsFlush.incrementCounter();
 				}
 				OpenGL.flush();
+				// A capture asked for the next frame (reference images): read it before the buffers are swapped.
+				FrameCapture.processPending((int) this.windowsSize.x(), (int) this.windowsSize.y());
 			}
 			if (this.displayFps) {
 				this.fpsFlush.toc();

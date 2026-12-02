@@ -204,6 +204,22 @@ OpenGL.setTexture2DWrapClampToEdge();                         // Clamp
 OpenGL.setTexture2DWrapRepeat();                              // Repeat
 ```
 
+### Frame capture (reference images)
+
+```java
+// On the GL thread, at the end of a frame: read the window back, top-down ARGB.
+BufferedImage image = OpenGL.readPixels(0, 0, width, height);
+
+// From any thread: the next frame drawn is written to a PNG (or handed to a consumer on the GL thread).
+FrameCapture.request(Path.of("/tmp/frame.png"));
+FrameCapture.request(image -> ...);
+```
+
+`GaleContext` calls `FrameCapture.processPending(width, height)` after the flush of a drawn frame and before the
+buffers are swapped; without a request nothing is read. `FrameCapture.toImage(rgba, w, h)` is the pure conversion
+(rows flipped to top-down, RGBA bytes packed as ARGB), tested without a context. Used by the reference images of
+the renderer migration (`doc/RENDER_BACKENDS.md`, lot R0).
+
 ### Thread Safety
 
 ```java
