@@ -12,8 +12,8 @@ import org.atriasoft.etk.math.Vector3f;
 import org.atriasoft.etk.math.Vector4f;
 
 /**
- * CPU copy of one block or of the push constants, written by {@link UniformRef} in std140 (matrices column-major,
- * arrays of scalars and vectors with a stride of 16). A write that changes nothing leaves {@link #version()} alone, so
+ * CPU copy of one block or of the push constants, written by {@link UniformRef} with the strides of its block (std140 for
+ * the blocks of a set, std430 for the push constants of a Vulkan shader; matrices column-major). A write that changes nothing leaves {@link #version()} alone, so
  * a block bound twice without change reuses the same ring slice. Any thread, one writer at a time.
  */
 public final class UniformData {
@@ -129,12 +129,12 @@ public final class UniformData {
 		}
 		final int scalars = ref.type().scalars();
 		final int elements = elementCount(ref, values.length, scalars);
-		final int stride = ref.type().arrayStride();
+		final int stride = ref.arrayStride();
 		boolean changed = false;
 		for (int e = 0; e < elements; e++) {
 			for (int s = 0; s < scalars; s++) {
 				final int rows = ref.type().rows();
-				final long at = (long) ref.offset() + (long) e * stride + (long) (s / rows) * 16 + (long) (s % rows) * 4;
+				final long at = (long) ref.offset() + (long) e * stride + (long) (s / rows) * ref.matrixStride() + (long) (s % rows) * 4;
 				changed |= putBits(at, Float.floatToRawIntBits(values[e * scalars + s]));
 			}
 		}
@@ -156,7 +156,7 @@ public final class UniformData {
 		}
 		final int scalars = ref.type().scalars();
 		final int elements = elementCount(ref, values.length, scalars);
-		final int stride = ref.type().arrayStride();
+		final int stride = ref.arrayStride();
 		boolean changed = false;
 		for (int e = 0; e < elements; e++) {
 			for (int s = 0; s < scalars; s++) {
@@ -279,7 +279,7 @@ public final class UniformData {
 			}
 			elements = valueCount / scalars;
 		}
-		final long end = (long) ref.offset() + (long) (elements - 1) * ref.type().arrayStride() + ref.type().size();
+		final long end = (long) ref.offset() + (long) (elements - 1) * ref.arrayStride() + ref.type().size();
 		if (end > this.layout.size()) {
 			throw new IllegalArgumentException("the write ends at byte " + end + ", past the block (" + this.layout.size() + ")");
 		}

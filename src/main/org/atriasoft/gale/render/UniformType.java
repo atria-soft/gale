@@ -97,6 +97,14 @@ public enum UniformType {
 	}
 
 	/**
+	 * Tell if the type is a matrix.
+	 * @return true for matN
+	 */
+	public boolean isMatrix() {
+		return this.columns > 1;
+	}
+
+	/**
 	 * Tell if the type is made of signed or unsigned integers.
 	 * @return true for int, ivecN, uint
 	 */
@@ -118,6 +126,14 @@ public enum UniformType {
 	 */
 	public boolean isStruct() {
 		return this.kind == Kind.STRUCT;
+	}
+
+	/**
+	 * std430 stride of an array of this type: the size rounded to the alignment (4 for a float, 8 for a vec2, 16 for a vec3).
+	 * @return bytes
+	 */
+	public int arrayStride430() {
+		return (this.size + this.alignment - 1) / this.alignment * this.alignment;
 	}
 
 	/**

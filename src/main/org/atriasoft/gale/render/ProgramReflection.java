@@ -134,7 +134,8 @@ public record ProgramReflection(ShaderDialect dialect, List<VertexInput> inputs,
 				arrayLength = 0;
 			}
 			if (last) {
-				return new UniformRef(set, binding, offset, member.type(), arrayLength);
+				return new UniformRef(set, binding, offset, member.type(), arrayLength, arrayLength > 0 ? member.arrayStride() : 0,
+						member.matrixStride());
 			}
 			if (!member.type().isStruct() || arrayLength > 0) {
 				return UniformRef.ABSENT;

@@ -26,7 +26,7 @@ class ProgramReflectionTest {
 		assertEquals(new UniformRef(0, 0, 128, UniformType.MAT4, 12), this.reflection.uniform("in_lightSpaceMatrix"));
 		assertEquals(new UniformRef(0, 0, 128 + 11 * 64, UniformType.MAT4, 0), this.reflection.uniform("in_lightSpaceMatrix[11]"));
 		assertEquals(new UniformRef(0, 0, 896, UniformType.FLOAT, 4), this.reflection.uniform("in_cascadeSplits"));
-		assertEquals(new UniformRef(2, 0, 0, UniformType.STRUCT, 8), this.reflection.uniform("in_lights"));
+		assertEquals(new UniformRef(2, 0, 0, UniformType.STRUCT, 8, 80, 0), this.reflection.uniform("in_lights"));
 	}
 
 	@Test
