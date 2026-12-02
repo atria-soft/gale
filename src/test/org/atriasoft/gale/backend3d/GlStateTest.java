@@ -36,15 +36,15 @@ class GlStateTest {
 		}
 
 		@Override
-		public void viewport(final PixelRect rect) {
-			this.calls.add("viewport=" + rect);
-			this.state.setViewport(rect);
+		public void viewport(final int x, final int y, final int width, final int height) {
+			this.calls.add("viewport=" + x + "," + y + "," + width + "," + height);
+			this.state.setViewport(x, y, width, height);
 		}
 
 		@Override
-		public void scissor(final PixelRect rect) {
-			this.calls.add("scissor=" + rect);
-			this.state.setScissor(rect);
+		public void scissor(final int x, final int y, final int width, final int height) {
+			this.calls.add("scissor=" + x + "," + y + "," + width + "," + height);
+			this.state.setScissor(x, y, width, height);
 		}
 
 		@Override
@@ -144,7 +144,7 @@ class GlStateTest {
 	@Test
 	void nothingChangedNothingSet() {
 		final GlState state = new GlState();
-		state.setViewport(new PixelRect(0, 0, 640, 480));
+		state.setViewport(0, 0, 640, 480);
 		state.setFlag(Flag.flag_blend, true);
 		final GlState saved = state.copy();
 		final Recorder recorder = new Recorder(state);
@@ -167,9 +167,33 @@ class GlStateTest {
 	}
 
 	@Test
+	void rectanglesAndColoursAreUpdatedInPlaceAndCopiedApart() {
+		final GlState state = new GlState();
+		assertNull(state.getViewport());
+		state.setViewport(1, 2, 30, 40);
+		state.setScissor(5, 6, 7, 8);
+		state.setClearColor(0.1f, 0.2f, 0.3f, 0.4f);
+		final GlState saved = state.copy();
+		state.setViewport(0, 0, 9, 9);
+		state.setScissor(0, 0, 1, 1);
+		state.setClearColor(1, 1, 1, 1);
+		assertEquals(new PixelRect(1, 2, 30, 40), saved.getViewport());
+		assertEquals(new PixelRect(5, 6, 7, 8), saved.getScissor());
+		assertEquals(0.3f, saved.getClearColor().b());
+		assertEquals(new PixelRect(0, 0, 9, 9), state.getViewport());
+		assertEquals(30, saved.getViewportWidth());
+		assertEquals(40, saved.getViewportHeight());
+		assertEquals(0, new GlState().getViewportWidth());
+		// A state that knows no viewport sets none, one that knows it sets it where the other has none.
+		final Recorder recorder = new Recorder(new GlState());
+		saved.applyDifferences(recorder.state, recorder);
+		assertEquals(List.of("viewport=1,2,30,40", "scissor=5,6,7,8", "clearColor=0.1,0.2,0.3,0.4"), recorder.calls);
+	}
+
+	@Test
 	void onlyWhatChangedIsSetAgain() {
 		final GlState state = new GlState();
-		state.setViewport(new PixelRect(10, 20, 640, 480));
+		state.setViewport(10, 20, 640, 480);
 		state.setBlendFunc(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA);
 		state.setFlag(Flag.flag_blend, true);
 		state.setFlag(Flag.flag_depthTest, true);
@@ -177,7 +201,7 @@ class GlStateTest {
 
 		state.setDrawFramebuffer(3);
 		state.setReadFramebuffer(3);
-		state.setViewport(new PixelRect(0, 0, 100, 100));
+		state.setViewport(0, 0, 100, 100);
 		state.setBlendFunc(BlendFactor.SRC_ALPHA, BlendFactor.ONE);
 		state.setBlendColor(0, 0, 0, 0.5f);
 		state.setDepthFunc(CompareFunc.ALWAYS);
@@ -188,13 +212,13 @@ class GlStateTest {
 		state.setClearDepth(0.5f);
 		state.setProgram(9);
 		state.setTexture2D(4);
-		state.setScissor(new PixelRect(1, 2, 3, 4));
+		state.setScissor(1, 2, 3, 4);
 		state.setFlag(Flag.flag_blend, false);
 		state.setFlag(Flag.flag_scissorTest, true);
 
 		final Recorder recorder = new Recorder(state);
 		saved.applyDifferences(state, recorder);
-		assertEquals(List.of("draw=0", "read=0", "viewport=PixelRect[x=10, y=20, width=640, height=480]",
+		assertEquals(List.of("draw=0", "read=0", "viewport=10,20,640,480",
 				"blend=SRC_ALPHA,ONE_MINUS_SRC_ALPHA", "blendColor=0.0,0.0,0.0,0.0", "depthFunc=LESS", "depthMask=true",
 				"offset=0.0,0.0", "mode=FILL", "clearColor=0.0,0.0,0.0,0.0", "clearDepth=1.0", "program=0", "texture=0@0",
 				Flag.flag_blend + "=true", Flag.flag_scissorTest + "=false", "flagsDone"), recorder.calls);
@@ -214,7 +238,7 @@ class GlStateTest {
 		final GlState saved = state.copy();
 		state.setBlendFunc(BlendFactor.ONE, BlendFactor.ONE);
 		state.setDepthFunc(CompareFunc.GREATER);
-		state.setViewport(new PixelRect(0, 0, 1, 1));
+		state.setViewport(0, 0, 1, 1);
 		final Recorder recorder = new Recorder(state);
 		saved.applyDifferences(state, recorder);
 		assertEquals(List.of(), recorder.calls);

@@ -33,9 +33,9 @@ public final class GlState {
 
 		void bindReadFramebuffer(int framebuffer);
 
-		void viewport(PixelRect rect);
+		void viewport(int x, int y, int width, int height);
 
-		void scissor(PixelRect rect);
+		void scissor(int x, int y, int width, int height);
 
 		void blendFunc(BlendFactor source, BlendFactor destination);
 
@@ -69,17 +69,20 @@ public final class GlState {
 
 	private int drawFramebuffer = 0;
 	private int readFramebuffer = 0;
-	private PixelRect viewport = null;
-	private PixelRect scissor = null;
+	/** x, y, width, height; only meaningful once set (a state is updated in place, nothing is allocated per call). */
+	private final int[] viewport = new int[4];
+	private boolean viewportKnown = false;
+	private final int[] scissor = new int[4];
+	private boolean scissorKnown = false;
 	private BlendFactor blendSource = BlendFactor.ONE;
 	private BlendFactor blendDestination = BlendFactor.ZERO;
-	private float[] blendColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+	private final float[] blendColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 	private CompareFunc depthFunc = CompareFunc.LESS;
 	private boolean depthMask = true;
 	private float polygonOffsetFactor = 0.0f;
 	private float polygonOffsetUnits = 0.0f;
 	private PolygonMode polygonMode = PolygonMode.FILL;
-	private float[] clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+	private final float[] clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 	private float clearDepth = 1.0f;
 	private int program = 0;
 	private int activeTexture = 0;
@@ -101,17 +104,19 @@ public final class GlState {
 		final GlState copy = new GlState();
 		copy.drawFramebuffer = this.drawFramebuffer;
 		copy.readFramebuffer = this.readFramebuffer;
-		copy.viewport = this.viewport;
-		copy.scissor = this.scissor;
+		System.arraycopy(this.viewport, 0, copy.viewport, 0, 4);
+		copy.viewportKnown = this.viewportKnown;
+		System.arraycopy(this.scissor, 0, copy.scissor, 0, 4);
+		copy.scissorKnown = this.scissorKnown;
 		copy.blendSource = this.blendSource;
 		copy.blendDestination = this.blendDestination;
-		copy.blendColor = this.blendColor.clone();
+		System.arraycopy(this.blendColor, 0, copy.blendColor, 0, 4);
 		copy.depthFunc = this.depthFunc;
 		copy.depthMask = this.depthMask;
 		copy.polygonOffsetFactor = this.polygonOffsetFactor;
 		copy.polygonOffsetUnits = this.polygonOffsetUnits;
 		copy.polygonMode = this.polygonMode;
-		copy.clearColor = this.clearColor.clone();
+		System.arraycopy(this.clearColor, 0, copy.clearColor, 0, 4);
 		copy.clearDepth = this.clearDepth;
 		copy.program = this.program;
 		copy.activeTexture = this.activeTexture;
@@ -136,11 +141,11 @@ public final class GlState {
 		if (read != current.readFramebuffer) {
 			sink.bindReadFramebuffer(read);
 		}
-		if (this.viewport != null && !this.viewport.equals(current.viewport)) {
-			sink.viewport(this.viewport);
+		if (this.viewportKnown && !(current.viewportKnown && Arrays.equals(this.viewport, current.viewport))) {
+			sink.viewport(this.viewport[0], this.viewport[1], this.viewport[2], this.viewport[3]);
 		}
-		if (this.scissor != null && !this.scissor.equals(current.scissor)) {
-			sink.scissor(this.scissor);
+		if (this.scissorKnown && !(current.scissorKnown && Arrays.equals(this.scissor, current.scissor))) {
+			sink.scissor(this.scissor[0], this.scissor[1], this.scissor[2], this.scissor[3]);
 		}
 		if (this.blendSource != null && this.blendDestination != null
 				&& (this.blendSource != current.blendSource || this.blendDestination != current.blendDestination)) {
@@ -211,12 +216,22 @@ public final class GlState {
 
 	/** @return the viewport, {@code null} if gale never set it */
 	public PixelRect getViewport() {
-		return this.viewport;
+		return this.viewportKnown ? new PixelRect(this.viewport[0], this.viewport[1], this.viewport[2], this.viewport[3]) : null;
+	}
+
+	/** @return the width of the viewport, 0 if gale never set it */
+	int getViewportWidth() {
+		return this.viewportKnown ? this.viewport[2] : 0;
+	}
+
+	/** @return the height of the viewport, 0 if gale never set it */
+	int getViewportHeight() {
+		return this.viewportKnown ? this.viewport[3] : 0;
 	}
 
 	/** @return the scissor box, {@code null} if gale never set it */
 	public PixelRect getScissor() {
-		return this.scissor;
+		return this.scissorKnown ? new PixelRect(this.scissor[0], this.scissor[1], this.scissor[2], this.scissor[3]) : null;
 	}
 
 	/** @return the source blend factor, {@code null} if unknown */
@@ -326,12 +341,20 @@ public final class GlState {
 		}
 	}
 
-	void setViewport(final PixelRect rect) {
-		this.viewport = rect;
+	void setViewport(final int x, final int y, final int width, final int height) {
+		this.viewport[0] = x;
+		this.viewport[1] = y;
+		this.viewport[2] = width;
+		this.viewport[3] = height;
+		this.viewportKnown = true;
 	}
 
-	void setScissor(final PixelRect rect) {
-		this.scissor = rect;
+	void setScissor(final int x, final int y, final int width, final int height) {
+		this.scissor[0] = x;
+		this.scissor[1] = y;
+		this.scissor[2] = width;
+		this.scissor[3] = height;
+		this.scissorKnown = true;
 	}
 
 	/** Blend factors; {@code null}: a constant gale does not know. */
@@ -341,7 +364,10 @@ public final class GlState {
 	}
 
 	void setBlendColor(final float r, final float g, final float b, final float a) {
-		this.blendColor = new float[] { r, g, b, a };
+		this.blendColor[0] = r;
+		this.blendColor[1] = g;
+		this.blendColor[2] = b;
+		this.blendColor[3] = a;
 	}
 
 	/** Depth function; {@code null}: a constant gale does not know. */
@@ -363,7 +389,10 @@ public final class GlState {
 	}
 
 	void setClearColor(final float r, final float g, final float b, final float a) {
-		this.clearColor = new float[] { r, g, b, a };
+		this.clearColor[0] = r;
+		this.clearColor[1] = g;
+		this.clearColor[2] = b;
+		this.clearColor[3] = a;
 	}
 
 	void setClearDepth(final float depth) {

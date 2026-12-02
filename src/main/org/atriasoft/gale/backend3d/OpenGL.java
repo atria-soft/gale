@@ -1345,8 +1345,7 @@ public class OpenGL {
 	 * @return Viewport width and height as a Vector2f
 	 */
 	public static Vector2f getViewportSize() {
-		final PixelRect viewport = OpenGL.STATE.getViewport();
-		return viewport == null ? new Vector2f(0, 0) : new Vector2f(viewport.width(), viewport.height());
+		return new Vector2f(OpenGL.STATE.getViewportWidth(), OpenGL.STATE.getViewportHeight());
 	}
 
 	public static void setViewPort(final Vector2f start, final Vector2f stop) {
@@ -1710,13 +1709,13 @@ public class OpenGL {
 		}
 
 		@Override
-		public void viewport(final PixelRect rect) {
-			OpenGL.viewport(rect.x(), rect.y(), rect.width(), rect.height());
+		public void viewport(final int x, final int y, final int width, final int height) {
+			OpenGL.viewport(x, y, width, height);
 		}
 
 		@Override
-		public void scissor(final PixelRect rect) {
-			OpenGL.setScissor(rect.x(), rect.y(), rect.width(), rect.height());
+		public void scissor(final int x, final int y, final int width, final int height) {
+			OpenGL.setScissor(x, y, width, height);
 		}
 
 		@Override
@@ -1932,7 +1931,7 @@ public class OpenGL {
 
 	private static void viewport(final int x, final int y, final int width, final int height) {
 		GL11.glViewport(x, y, width, height);
-		OpenGL.STATE.setViewport(new PixelRect(x, y, width, height));
+		OpenGL.STATE.setViewport(x, y, width, height);
 		OpenGL.checkGlError("glViewport");
 	}
 
@@ -1945,7 +1944,7 @@ public class OpenGL {
 	 */
 	public static void setScissor(final int x, final int y, final int width, final int height) {
 		GL11.glScissor(x, y, width, height);
-		OpenGL.STATE.setScissor(new PixelRect(x, y, width, height));
+		OpenGL.STATE.setScissor(x, y, width, height);
 		OpenGL.checkGlError("glScissor");
 	}
 
