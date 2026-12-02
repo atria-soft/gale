@@ -703,6 +703,10 @@ module dans R4.
 
 ## 9. Questions
 
+> **Tranché le 2026-12-02 : les cinq recommandations sont retenues** (façade gardée à côté, set 2 par dessin,
+> profondeur [0, 1] dessin par dessin, `spirv-cross` outil de construction sans fichiers générés commités, appelant
+> sur l'encodeur avant ses shaders en GL). R2.1 démarre.
+
 | # | Question | Recommandation |
 |---|---|---|
 | Q1 | La façade : réécrite par-dessus l'API (plan, lot R2) ou gardée à côté, amincie, sur le backend GL ? | **À côté** (§4) : la réécrire revient à émuler GL sur un modèle Vulkan émulé par GL, pour la seule raison de la faire tourner sous Vulkan, ce que la décision écarte. |
