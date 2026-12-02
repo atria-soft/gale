@@ -1,0 +1,342 @@
+package org.atriasoft.gale.backend3d;
+
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.Map;
+
+import org.atriasoft.etk.Color;
+import org.atriasoft.gale.backend3d.OpenGL.Flag;
+
+/**
+ * The OpenGL state gale knows, because it set it: the framebuffers bound, the viewport and the scissor box, the
+ * blend function and colour, the depth function and mask, the polygon offset and mode, the clear values, the
+ * program in use, the texture 2D bound last and the flags asked for. Nothing here talks to OpenGL: the facade
+ * ({@link OpenGL}) updates its own instance each time it sets a state, so that nothing has to be read back with a
+ * {@code glGet}.
+ * <p>
+ * A copy taken by {@link OpenGL#captureState()} is a snapshot: {@link OpenGL#restoreState(GlState)} (or the end of
+ * a {@link StateScope}) sets again what differs from the state of the moment. A state gale never saw set is
+ * unknown ({@code null}: the viewport, the scissor box, the blend factors and depth function set through a raw
+ * constant gale does not know), and is left as it is when restoring.
+ * <p>
+ * Only the thread that owns the OpenGL context touches it.
+ */
+public final class GlState {
+	/** What {@link #applyDifferences} calls for each state that differs: the facade sets it (and tracks it). */
+	interface Sink {
+		void bindDrawFramebuffer(int framebuffer);
+
+		void bindReadFramebuffer(int framebuffer);
+
+		void viewport(PixelRect rect);
+
+		void scissor(PixelRect rect);
+
+		void blendFunc(BlendFactor source, BlendFactor destination);
+
+		void blendColor(float r, float g, float b, float a);
+
+		void depthFunc(CompareFunc func);
+
+		void depthMask(boolean mask);
+
+		void polygonOffset(float factor, float units);
+
+		void polygonMode(PolygonMode mode);
+
+		void clearColor(float r, float g, float b, float a);
+
+		void clearDepth(float depth);
+
+		void useProgram(int program);
+
+		void bindTexture2D(int texture);
+
+		void flag(Flag flag, boolean enabled);
+
+		/** Called once after the last {@link #flag}, if there was one. */
+		void flagsDone();
+	}
+
+	private int drawFramebuffer = 0;
+	private int readFramebuffer = 0;
+	private PixelRect viewport = null;
+	private PixelRect scissor = null;
+	private BlendFactor blendSource = BlendFactor.ONE;
+	private BlendFactor blendDestination = BlendFactor.ZERO;
+	private float[] blendColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+	private CompareFunc depthFunc = CompareFunc.LESS;
+	private boolean depthMask = true;
+	private float polygonOffsetFactor = 0.0f;
+	private float polygonOffsetUnits = 0.0f;
+	private PolygonMode polygonMode = PolygonMode.FILL;
+	private float[] clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
+	private float clearDepth = 1.0f;
+	private int program = 0;
+	private int texture2D = 0;
+	private final Map<Flag, Boolean> flags = new EnumMap<>(Flag.class);
+
+	/** The state OpenGL starts in, as far as gale can say. */
+	GlState() {
+	}
+
+	/** @return an independent copy */
+	GlState copy() {
+		final GlState copy = new GlState();
+		copy.drawFramebuffer = this.drawFramebuffer;
+		copy.readFramebuffer = this.readFramebuffer;
+		copy.viewport = this.viewport;
+		copy.scissor = this.scissor;
+		copy.blendSource = this.blendSource;
+		copy.blendDestination = this.blendDestination;
+		copy.blendColor = this.blendColor.clone();
+		copy.depthFunc = this.depthFunc;
+		copy.depthMask = this.depthMask;
+		copy.polygonOffsetFactor = this.polygonOffsetFactor;
+		copy.polygonOffsetUnits = this.polygonOffsetUnits;
+		copy.polygonMode = this.polygonMode;
+		copy.clearColor = this.clearColor.clone();
+		copy.clearDepth = this.clearDepth;
+		copy.program = this.program;
+		copy.texture2D = this.texture2D;
+		copy.flags.putAll(this.flags);
+		return copy;
+	}
+
+	/**
+	 * Call {@code sink} for each state of this one that differs from {@code current}, the framebuffers first.
+	 * The states this one does not know are left alone.
+	 * @param current the state now
+	 * @param sink where to set the states
+	 */
+	void applyDifferences(final GlState current, final Sink sink) {
+		if (this.drawFramebuffer != current.drawFramebuffer) {
+			sink.bindDrawFramebuffer(this.drawFramebuffer);
+		}
+		if (this.readFramebuffer != current.readFramebuffer) {
+			sink.bindReadFramebuffer(this.readFramebuffer);
+		}
+		if (this.viewport != null && !this.viewport.equals(current.viewport)) {
+			sink.viewport(this.viewport);
+		}
+		if (this.scissor != null && !this.scissor.equals(current.scissor)) {
+			sink.scissor(this.scissor);
+		}
+		if (this.blendSource != null && this.blendDestination != null
+				&& (this.blendSource != current.blendSource || this.blendDestination != current.blendDestination)) {
+			sink.blendFunc(this.blendSource, this.blendDestination);
+		}
+		if (!Arrays.equals(this.blendColor, current.blendColor)) {
+			sink.blendColor(this.blendColor[0], this.blendColor[1], this.blendColor[2], this.blendColor[3]);
+		}
+		if (this.depthFunc != null && this.depthFunc != current.depthFunc) {
+			sink.depthFunc(this.depthFunc);
+		}
+		if (this.depthMask != current.depthMask) {
+			sink.depthMask(this.depthMask);
+		}
+		if (this.polygonOffsetFactor != current.polygonOffsetFactor
+				|| this.polygonOffsetUnits != current.polygonOffsetUnits) {
+			sink.polygonOffset(this.polygonOffsetFactor, this.polygonOffsetUnits);
+		}
+		if (this.polygonMode != current.polygonMode) {
+			sink.polygonMode(this.polygonMode);
+		}
+		if (!Arrays.equals(this.clearColor, current.clearColor)) {
+			sink.clearColor(this.clearColor[0], this.clearColor[1], this.clearColor[2], this.clearColor[3]);
+		}
+		if (this.clearDepth != current.clearDepth) {
+			sink.clearDepth(this.clearDepth);
+		}
+		if (this.program != current.program) {
+			sink.useProgram(this.program);
+		}
+		if (this.texture2D != current.texture2D) {
+			sink.bindTexture2D(this.texture2D);
+		}
+		boolean flagChanged = false;
+		for (final Flag flag : Flag.values()) {
+			final boolean wanted = this.isEnabled(flag);
+			if (wanted != current.isEnabled(flag)) {
+				sink.flag(flag, wanted);
+				flagChanged = true;
+			}
+		}
+		if (flagChanged) {
+			sink.flagsDone();
+		}
+	}
+
+	/** @return the framebuffer drawn to (0: the window) */
+	public int getDrawFramebuffer() {
+		return this.drawFramebuffer;
+	}
+
+	/** @return the framebuffer read from (0: the window) */
+	public int getReadFramebuffer() {
+		return this.readFramebuffer;
+	}
+
+	/** @return the viewport, {@code null} if gale never set it */
+	public PixelRect getViewport() {
+		return this.viewport;
+	}
+
+	/** @return the scissor box, {@code null} if gale never set it */
+	public PixelRect getScissor() {
+		return this.scissor;
+	}
+
+	/** @return the source blend factor, {@code null} if unknown */
+	public BlendFactor getBlendSource() {
+		return this.blendSource;
+	}
+
+	/** @return the destination blend factor, {@code null} if unknown */
+	public BlendFactor getBlendDestination() {
+		return this.blendDestination;
+	}
+
+	/** @return the constant blend colour */
+	public Color getBlendColor() {
+		return new Color(this.blendColor[0], this.blendColor[1], this.blendColor[2], this.blendColor[3]);
+	}
+
+	/** @return the depth function, {@code null} if unknown */
+	public CompareFunc getDepthFunc() {
+		return this.depthFunc;
+	}
+
+	/** @return whether the depth buffer is written */
+	public boolean isDepthMask() {
+		return this.depthMask;
+	}
+
+	/** @return the polygon offset factor */
+	public float getPolygonOffsetFactor() {
+		return this.polygonOffsetFactor;
+	}
+
+	/** @return the polygon offset units */
+	public float getPolygonOffsetUnits() {
+		return this.polygonOffsetUnits;
+	}
+
+	/** @return how the polygons are rasterized */
+	public PolygonMode getPolygonMode() {
+		return this.polygonMode;
+	}
+
+	/** @return the colour the colour buffer is cleared with */
+	public Color getClearColor() {
+		return new Color(this.clearColor[0], this.clearColor[1], this.clearColor[2], this.clearColor[3]);
+	}
+
+	/** @return the value the depth buffer is cleared with */
+	public float getClearDepth() {
+		return this.clearDepth;
+	}
+
+	/** @return the program in use (0: none, -1: given up since the last {@link OpenGL#finish()}) */
+	public int getProgram() {
+		return this.program;
+	}
+
+	/** @return the texture 2D bound last, whatever the unit (0: none) */
+	public int getTexture2D() {
+		return this.texture2D;
+	}
+
+	/**
+	 * @param flag a flag
+	 * @return whether the flag is asked for (gale applies it at the next {@link OpenGL#updateAllFlags()})
+	 */
+	public boolean isEnabled(final Flag flag) {
+		return this.flags.getOrDefault(flag, Boolean.FALSE);
+	}
+
+	void setDrawFramebuffer(final int framebuffer) {
+		this.drawFramebuffer = framebuffer;
+	}
+
+	void setReadFramebuffer(final int framebuffer) {
+		this.readFramebuffer = framebuffer;
+	}
+
+	/** A framebuffer is deleted: OpenGL binds the window again where it was bound. */
+	void framebufferDeleted(final int framebuffer) {
+		if (this.drawFramebuffer == framebuffer) {
+			this.drawFramebuffer = 0;
+		}
+		if (this.readFramebuffer == framebuffer) {
+			this.readFramebuffer = 0;
+		}
+	}
+
+	void setViewport(final PixelRect rect) {
+		this.viewport = rect;
+	}
+
+	void setScissor(final PixelRect rect) {
+		this.scissor = rect;
+	}
+
+	/** Blend factors; {@code null}: a constant gale does not know. */
+	void setBlendFunc(final BlendFactor source, final BlendFactor destination) {
+		this.blendSource = source;
+		this.blendDestination = destination;
+	}
+
+	void setBlendColor(final float r, final float g, final float b, final float a) {
+		this.blendColor = new float[] { r, g, b, a };
+	}
+
+	/** Depth function; {@code null}: a constant gale does not know. */
+	void setDepthFunc(final CompareFunc func) {
+		this.depthFunc = func;
+	}
+
+	void setDepthMask(final boolean mask) {
+		this.depthMask = mask;
+	}
+
+	void setPolygonOffset(final float factor, final float units) {
+		this.polygonOffsetFactor = factor;
+		this.polygonOffsetUnits = units;
+	}
+
+	void setPolygonMode(final PolygonMode mode) {
+		this.polygonMode = mode;
+	}
+
+	void setClearColor(final float r, final float g, final float b, final float a) {
+		this.clearColor = new float[] { r, g, b, a };
+	}
+
+	void setClearDepth(final float depth) {
+		this.clearDepth = depth;
+	}
+
+	void setProgram(final int program) {
+		this.program = program;
+	}
+
+	void setTexture2D(final int texture) {
+		this.texture2D = texture;
+	}
+
+	/** A texture is deleted: OpenGL binds nothing where it was bound. */
+	void textureDeleted(final int texture) {
+		if (this.texture2D == texture) {
+			this.texture2D = 0;
+		}
+	}
+
+	void setFlag(final Flag flag, final boolean enabled) {
+		this.flags.put(flag, enabled);
+	}
+
+	void clearFlags() {
+		this.flags.clear();
+	}
+}

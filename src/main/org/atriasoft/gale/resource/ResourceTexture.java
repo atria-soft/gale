@@ -134,7 +134,7 @@ public class ResourceTexture extends Resource {
 			return;
 		}
 		GL13.glActiveTexture(textureIdBinding[idTexture]);
-		GL11.glBindTexture(GL11.GL_TEXTURE_2D, this.texId);
+		OpenGL.bindTexture2D(this.texId);
 		if (this.dataColorSpace == TextureColorMode.rgb) {
 			OpenGL.enable(OpenGL.Flag.flag_cullFace);
 			OpenGL.enable(OpenGL.Flag.flag_back);
@@ -222,7 +222,7 @@ public class ResourceTexture extends Resource {
 		// Request a new texture at openGl :
 		this.texId = GL11.glGenTextures();
 		GL13.glActiveTexture(this.textureUnit);
-		GL11.glBindTexture(GL11.GL_TEXTURE_2D, this.texId);
+		OpenGL.bindTexture2D(this.texId);
 
 		// All RGB bytes are aligned to each other and each component is 1 byte
 		GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);

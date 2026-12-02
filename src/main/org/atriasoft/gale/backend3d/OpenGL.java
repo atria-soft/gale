@@ -10,6 +10,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
@@ -180,8 +181,8 @@ public class OpenGL {
 	private static Matrix4f matrixCamera = Matrix4f.IDENTITY;
 	
 	private static int programId = 0;
-	private static int viewportWidth = 0;
-	private static int viewportHeight = 0;
+	/** What gale knows of the OpenGL state, updated each time the facade sets one (see {@link GlState}). */
+	private static final GlState STATE = new GlState();
 	private static final Map<RenderMode, Integer> CONVERT_RENDER_MODE = Map.of(RenderMode.POINT, GL11.GL_POINTS,
 			RenderMode.LINE, GL11.GL_LINES, RenderMode.LINE_STRIP, GL11.GL_LINE_STRIP, RenderMode.LINE_LOOP,
 			GL11.GL_LINE_LOOP, RenderMode.TRIANGLE, GL11.GL_TRIANGLES, RenderMode.TRIANGLE_STRIP,
@@ -238,7 +239,7 @@ public class OpenGL {
 		// basicFlag.put(Flag.flag_lineSmooth, GLLINESMOOTH);
 		// basicFlag.put(Flag.flag_multisample, GLMULTISAMPLE);
 		OpenGL.BASIC_FLAG.put(Flag.flag_polygonOffsetFill, GL11.GL_POLYGON_OFFSET_FILL);
-		// basicFlag.put(Flag.flag_polygonOffsetLine, GLPOLYGONOFFSETLINE);
+		OpenGL.BASIC_FLAG.put(Flag.flag_polygonOffsetLine, GL11.GL_POLYGON_OFFSET_LINE);
 		// basicFlag.put(Flag.flag_polygonOffsetPoint, GLPOLYGONOFFSETPOINT);
 		// basicFlag.put(Flag.flag_polygonSmooth, GLPOLYGONSMOOTH);
 		// basicFlag.put(Flag.flag_primitiveRestart, GLPRIMITIVERESTART);
@@ -286,6 +287,7 @@ public class OpenGL {
 	
 	public static void bindTexture2D(final int texId) {
 		GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
+		OpenGL.STATE.setTexture2D(texId);
 	}
 
 	/**
@@ -355,10 +357,12 @@ public class OpenGL {
 	
 	public static void blendFuncAuto() {
 		GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+		OpenGL.STATE.setBlendFunc(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA);
 	}
 
 	public static void blendFunc(final int sfactor, final int dfactor) {
 		GL11.glBlendFunc(sfactor, dfactor);
+		OpenGL.STATE.setBlendFunc(BlendFactor.fromGl(sfactor), BlendFactor.fromGl(dfactor));
 		OpenGL.checkGlError("glBlendFunc");
 	}
 
@@ -433,6 +437,7 @@ public class OpenGL {
 	 */
 	public static void clearColor(final Color color) {
 		GL11.glClearColor(color.r(), color.g(), color.b(), color.a());
+		OpenGL.STATE.setClearColor(color.r(), color.g(), color.b(), color.a());
 		OpenGL.checkGlError("glClearColor");
 	}
 	
@@ -443,6 +448,7 @@ public class OpenGL {
 	 */
 	public static void clearDepth(final float value) {
 		GL11.glClearDepth(value);
+		OpenGL.STATE.setClearDepth(value);
 		OpenGL.checkGlError("glClearDepth");
 	}
 	
@@ -451,6 +457,7 @@ public class OpenGL {
 			elem.getValue().current = false;
 			elem.getValue().mustBeSet = false;
 		}
+		OpenGL.STATE.clearFlags();
 	}
 	
 	/**
@@ -514,6 +521,8 @@ public class OpenGL {
 
 	public static void bindFramebuffer(final int framebuffer) {
 		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+		OpenGL.STATE.setDrawFramebuffer(framebuffer);
+		OpenGL.STATE.setReadFramebuffer(framebuffer);
 		OpenGL.checkGlError("glBindFramebuffer");
 	}
 
@@ -549,6 +558,7 @@ public class OpenGL {
 
 	public static void glDeleteFramebuffers(final int framebuffer) {
 		GL30.glDeleteFramebuffers(framebuffer);
+		OpenGL.STATE.framebufferDeleted(framebuffer);
 		OpenGL.checkGlError("glDeleteFramebuffers");
 	}
 
@@ -593,6 +603,7 @@ public class OpenGL {
 	 */
 	public static void disable(final Flag flagID) {
 		// LOGGER.info("Disable : " + flagID);
+		OpenGL.STATE.setFlag(flagID, false);
 		if (OpenGL.DIRECT_MODE) {
 			GL11.glDisable(OpenGL.BASIC_FLAG.get(flagID));
 			OpenGL.checkGlError("glDisable");
@@ -629,6 +640,7 @@ public class OpenGL {
 	 */
 	public static void enable(final Flag flagID) {
 		// LOGGER.info("Enable : " + flagID);
+		OpenGL.STATE.setFlag(flagID, true);
 		if (OpenGL.DIRECT_MODE) {
 			GL11.glEnable(OpenGL.BASIC_FLAG.get(flagID));
 			OpenGL.checkGlError("glEnable");
@@ -735,6 +747,7 @@ public class OpenGL {
 	
 	public static void glDeleteTextures(final int textureId) {
 		GL11.glDeleteTextures(textureId);
+		OpenGL.STATE.textureDeleted(textureId);
 	}
 	
 	public static int glGenTextures() {
@@ -1217,6 +1230,7 @@ public class OpenGL {
 		for (final Map.Entry<Flag, StateFlag> elem : OpenGL.FLAGS_STATES.entrySet()) {
 			elem.getValue().mustBeSet = false;
 		}
+		OpenGL.STATE.clearFlags();
 		OpenGL.flagsStatesChange = true;
 	}
 	
@@ -1244,7 +1258,7 @@ public class OpenGL {
 	}
 	
 	public static void setDeathMask(final boolean state) {
-		GL11.glDepthMask(state);
+		OpenGL.depthMask(state);
 	}
 	
 	/**
@@ -1288,35 +1302,24 @@ public class OpenGL {
 	 * @return Viewport width and height as a Vector2f
 	 */
 	public static Vector2f getViewportSize() {
-		return new Vector2f(viewportWidth, viewportHeight);
+		final PixelRect viewport = OpenGL.STATE.getViewport();
+		return viewport == null ? new Vector2f(0, 0) : new Vector2f(viewport.width(), viewport.height());
 	}
 
 	public static void setViewPort(final Vector2f start, final Vector2f stop) {
-		viewportWidth = (int) stop.x();
-		viewportHeight = (int) stop.y();
-		GL11.glViewport((int) start.x(), (int) start.y(), viewportWidth, viewportHeight);
-		OpenGL.checkGlError("glViewport");
+		OpenGL.viewport((int) start.x(), (int) start.y(), (int) stop.x(), (int) stop.y());
 	}
 
 	public static void setViewPort(final Vector2i start, final Vector2i stop) {
-		viewportWidth = stop.x();
-		viewportHeight = stop.y();
-		GL11.glViewport(start.x(), start.y(), viewportWidth, viewportHeight);
-		OpenGL.checkGlError("glViewport");
+		OpenGL.viewport(start.x(), start.y(), stop.x(), stop.y());
 	}
 
 	public static void setViewPort(final Vector3f start, final Vector3f stop) {
-		viewportWidth = (int) stop.x();
-		viewportHeight = (int) stop.y();
-		GL11.glViewport((int) start.x(), (int) start.y(), viewportWidth, viewportHeight);
-		OpenGL.checkGlError("glViewport");
+		OpenGL.viewport((int) start.x(), (int) start.y(), (int) stop.x(), (int) stop.y());
 	}
 
 	public static void setViewPort(final Vector3i start, final Vector3i stop) {
-		viewportWidth = stop.x();
-		viewportHeight = stop.y();
-		GL11.glViewport(start.x(), start.y(), viewportWidth, viewportHeight);
-		OpenGL.checkGlError("glViewport");
+		OpenGL.viewport(start.x(), start.y(), stop.x(), stop.y());
 	}
 	
 	private static int shaderCreate(final ShaderType type) {
@@ -1586,6 +1589,7 @@ public class OpenGL {
 	 */
 	public static void glDepthFunc(final int func) {
 		GL11.glDepthFunc(func);
+		OpenGL.STATE.setDepthFunc(CompareFunc.fromGl(func));
 		OpenGL.checkGlError("glDepthFunc");
 	}
 
@@ -1618,6 +1622,578 @@ public class OpenGL {
 	public static void setTexture2DShadowCompare() {
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL30.GL_COMPARE_REF_TO_TEXTURE);
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_FUNC, GL11.GL_LEQUAL);
+	}
+
+	// --- Tracked state (nothing is read back from OpenGL, see GlState) ---
+
+	/**
+	 * Gives the OpenGL state back when it is closed, see {@link OpenGL#saveState()}. Closing it twice does nothing
+	 * more.
+	 */
+	public static final class StateScope implements AutoCloseable {
+		private final GlState saved;
+		private final Runnable restore;
+		private boolean closed = false;
+
+		/**
+		 * @param saved the state seen at the start
+		 * @param restore what sets the state again
+		 */
+		StateScope(final GlState saved, final Runnable restore) {
+			this.saved = saved;
+			this.restore = restore;
+		}
+
+		/** @return the state saved at the start */
+		public GlState saved() {
+			return this.saved;
+		}
+
+		/** Set the state again where it changed since the scope was opened. */
+		@Override
+		public void close() {
+			if (this.closed) {
+				return;
+			}
+			this.closed = true;
+			this.restore.run();
+		}
+	}
+
+	/** Sets the states through the facade, which tracks them: what {@link #restoreState(GlState)} calls. */
+	private static final GlState.Sink RESTORER = new GlState.Sink() {
+		@Override
+		public void bindDrawFramebuffer(final int framebuffer) {
+			OpenGL.bindDrawFramebuffer(framebuffer);
+		}
+
+		@Override
+		public void bindReadFramebuffer(final int framebuffer) {
+			OpenGL.bindReadFramebuffer(framebuffer);
+		}
+
+		@Override
+		public void viewport(final PixelRect rect) {
+			OpenGL.viewport(rect.x(), rect.y(), rect.width(), rect.height());
+		}
+
+		@Override
+		public void scissor(final PixelRect rect) {
+			OpenGL.setScissor(rect.x(), rect.y(), rect.width(), rect.height());
+		}
+
+		@Override
+		public void blendFunc(final BlendFactor source, final BlendFactor destination) {
+			OpenGL.blendFunc(source, destination);
+		}
+
+		@Override
+		public void blendColor(final float r, final float g, final float b, final float a) {
+			OpenGL.blendColor(r, g, b, a);
+		}
+
+		@Override
+		public void depthFunc(final CompareFunc func) {
+			OpenGL.depthFunc(func);
+		}
+
+		@Override
+		public void depthMask(final boolean mask) {
+			OpenGL.depthMask(mask);
+		}
+
+		@Override
+		public void polygonOffset(final float factor, final float units) {
+			OpenGL.polygonOffset(factor, units);
+		}
+
+		@Override
+		public void polygonMode(final PolygonMode mode) {
+			OpenGL.polygonMode(mode);
+		}
+
+		@Override
+		public void clearColor(final float r, final float g, final float b, final float a) {
+			OpenGL.clearColor(new Color(r, g, b, a));
+		}
+
+		@Override
+		public void clearDepth(final float depth) {
+			OpenGL.clearDepth(depth);
+		}
+
+		@Override
+		public void useProgram(final int program) {
+			OpenGL.programUse(program);
+		}
+
+		@Override
+		public void bindTexture2D(final int texture) {
+			OpenGL.bindTexture2D(texture);
+		}
+
+		@Override
+		public void flag(final Flag flag, final boolean enabled) {
+			if (enabled) {
+				OpenGL.enable(flag);
+			} else {
+				OpenGL.disable(flag);
+			}
+		}
+
+		@Override
+		public void flagsDone() {
+			OpenGL.updateAllFlags();
+		}
+	};
+
+	/**
+	 * The state gale tracks now: what it set (through this facade) and nothing OpenGL could say otherwise, so
+	 * nothing must call OpenGL directly to change one of these states. The flags are those asked for, which
+	 * {@link #updateAllFlags()} applies. Give it back with {@link #restoreState(GlState)}.
+	 * @return a copy, that later changes leave alone
+	 */
+	public static GlState captureState() {
+		OpenGL.STATE.setProgram(OpenGL.programId);
+		return OpenGL.STATE.copy();
+	}
+
+	/**
+	 * Set again, through the facade, each state of {@code state} that differs from the state now (the flags are
+	 * applied at once). A state gale did not know when it was captured is left as it is.
+	 * @param state a state taken by {@link #captureState()}
+	 */
+	public static void restoreState(final GlState state) {
+		OpenGL.STATE.setProgram(OpenGL.programId);
+		state.applyDifferences(OpenGL.STATE, OpenGL.RESTORER);
+	}
+
+	/**
+	 * Remember the state now, to give it back at the end of the {@code try}:
+	 * <pre>
+	 * try (OpenGL.StateScope scope = OpenGL.saveState()) {
+	 *     OpenGL.bindFramebuffer(target);
+	 *     ...
+	 * }
+	 * </pre>
+	 * @return the scope, to close
+	 */
+	public static StateScope saveState() {
+		final GlState saved = OpenGL.captureState();
+		return new StateScope(saved, () -> OpenGL.restoreState(saved));
+	}
+
+	/**
+	 * @param flag a flag
+	 * @return whether the flag is asked for (applied at the next {@link #updateAllFlags()})
+	 */
+	public static boolean isEnabled(final Flag flag) {
+		return OpenGL.STATE.isEnabled(flag);
+	}
+
+	/** @return the framebuffer drawn to, 0 for the window */
+	public static int currentFramebuffer() {
+		return OpenGL.STATE.getDrawFramebuffer();
+	}
+
+	/** @return the framebuffer read from, 0 for the window */
+	public static int currentReadFramebuffer() {
+		return OpenGL.STATE.getReadFramebuffer();
+	}
+
+	/** @return the viewport last set, {@code null} if none was */
+	public static PixelRect getViewport() {
+		return OpenGL.STATE.getViewport();
+	}
+
+	/** @return the scissor box last set, {@code null} if none was */
+	public static PixelRect getScissor() {
+		return OpenGL.STATE.getScissor();
+	}
+
+	/** @return the program in use, 0 if none, -1 after {@link #finish()} */
+	public static int currentProgram() {
+		return OpenGL.programId;
+	}
+
+	/** @return the source blend factor, {@code null} if gale does not know it */
+	public static BlendFactor getBlendSource() {
+		return OpenGL.STATE.getBlendSource();
+	}
+
+	/** @return the destination blend factor, {@code null} if gale does not know it */
+	public static BlendFactor getBlendDestination() {
+		return OpenGL.STATE.getBlendDestination();
+	}
+
+	/** @return the constant blend colour */
+	public static Color getBlendColor() {
+		return OpenGL.STATE.getBlendColor();
+	}
+
+	/** @return the depth function, {@code null} if gale does not know it */
+	public static CompareFunc getDepthFunc() {
+		return OpenGL.STATE.getDepthFunc();
+	}
+
+	/** @return whether the depth buffer is written */
+	public static boolean isDepthMask() {
+		return OpenGL.STATE.isDepthMask();
+	}
+
+	/** @return the colour the colour buffer is cleared with */
+	public static Color getClearColor() {
+		return OpenGL.STATE.getClearColor();
+	}
+
+	/** @return the value the depth buffer is cleared with */
+	public static float getClearDepth() {
+		return OpenGL.STATE.getClearDepth();
+	}
+
+	/** @return the polygon offset factor */
+	public static float getPolygonOffsetFactor() {
+		return OpenGL.STATE.getPolygonOffsetFactor();
+	}
+
+	/** @return the polygon offset units */
+	public static float getPolygonOffsetUnits() {
+		return OpenGL.STATE.getPolygonOffsetUnits();
+	}
+
+	/** @return how the polygons are rasterized */
+	public static PolygonMode getPolygonMode() {
+		return OpenGL.STATE.getPolygonMode();
+	}
+
+	// --- States set through gale (tracked) ---
+
+	private static void viewport(final int x, final int y, final int width, final int height) {
+		GL11.glViewport(x, y, width, height);
+		OpenGL.STATE.setViewport(new PixelRect(x, y, width, height));
+		OpenGL.checkGlError("glViewport");
+	}
+
+	/**
+	 * Set the scissor box (applied when {@link Flag#flag_scissorTest} is on).
+	 * @param x left in pixels
+	 * @param y bottom in pixels
+	 * @param width width in pixels
+	 * @param height height in pixels
+	 */
+	public static void setScissor(final int x, final int y, final int width, final int height) {
+		GL11.glScissor(x, y, width, height);
+		OpenGL.STATE.setScissor(new PixelRect(x, y, width, height));
+		OpenGL.checkGlError("glScissor");
+	}
+
+	/**
+	 * Set the blend function, colour and alpha alike.
+	 * @param source factor of the colour drawn
+	 * @param destination factor of the colour already there
+	 */
+	public static void blendFunc(final BlendFactor source, final BlendFactor destination) {
+		GL11.glBlendFunc(source.glValue(), destination.glValue());
+		OpenGL.STATE.setBlendFunc(source, destination);
+		OpenGL.checkGlError("glBlendFunc");
+	}
+
+	/**
+	 * Set the constant colour of the {@code CONSTANT_*} blend factors.
+	 * @param r red [0..1]
+	 * @param g green [0..1]
+	 * @param b blue [0..1]
+	 * @param a alpha [0..1]
+	 */
+	public static void blendColor(final float r, final float g, final float b, final float a) {
+		GL14.glBlendColor(r, g, b, a);
+		OpenGL.STATE.setBlendColor(r, g, b, a);
+		OpenGL.checkGlError("glBlendColor");
+	}
+
+	/**
+	 * Set the depth comparison function.
+	 * @param func the function ({@link CompareFunc#LESS} by default)
+	 */
+	public static void depthFunc(final CompareFunc func) {
+		GL11.glDepthFunc(func.glValue());
+		OpenGL.STATE.setDepthFunc(func);
+		OpenGL.checkGlError("glDepthFunc");
+	}
+
+	/**
+	 * Allow or forbid the writes in the depth buffer.
+	 * @param mask whether the depth buffer is written
+	 */
+	public static void depthMask(final boolean mask) {
+		GL11.glDepthMask(mask);
+		OpenGL.STATE.setDepthMask(mask);
+		OpenGL.checkGlError("glDepthMask");
+	}
+
+	/**
+	 * Set the depth offset of the polygons whose offset flag is on ({@link Flag#flag_polygonOffsetFill},
+	 * {@link Flag#flag_polygonOffsetLine}, {@link Flag#flag_polygonOffsetPoint}).
+	 * @param factor slope scale
+	 * @param units constant offset
+	 */
+	public static void polygonOffset(final float factor, final float units) {
+		GL11.glPolygonOffset(factor, units);
+		OpenGL.STATE.setPolygonOffset(factor, units);
+		OpenGL.checkGlError("glPolygonOffset");
+	}
+
+	/**
+	 * Set how the polygons are rasterized, front and back faces alike (wireframe).
+	 * @param mode the mode ({@link PolygonMode#FILL} by default)
+	 */
+	public static void polygonMode(final PolygonMode mode) {
+		GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, mode.glValue());
+		OpenGL.STATE.setPolygonMode(mode);
+		OpenGL.checkGlError("glPolygonMode");
+	}
+
+	// --- Framebuffers (enums instead of GL constants) ---
+
+	/**
+	 * Bind a framebuffer to draw to only (the one read from is not changed).
+	 * @param framebuffer the framebuffer, 0 for the window
+	 */
+	public static void bindDrawFramebuffer(final int framebuffer) {
+		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
+		OpenGL.STATE.setDrawFramebuffer(framebuffer);
+		OpenGL.checkGlError("glBindFramebuffer(draw)");
+	}
+
+	/**
+	 * Bind a framebuffer to read from only (the one drawn to is not changed).
+	 * @param framebuffer the framebuffer, 0 for the window
+	 */
+	public static void bindReadFramebuffer(final int framebuffer) {
+		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
+		OpenGL.STATE.setReadFramebuffer(framebuffer);
+		OpenGL.checkGlError("glBindFramebuffer(read)");
+	}
+
+	/**
+	 * Attach a 2D texture (level 0) to the framebuffer bound.
+	 * @param attachment where to attach it
+	 * @param textureId the texture
+	 */
+	public static void glFramebufferTexture2D(final FramebufferAttachment attachment, final int textureId) {
+		OpenGL.glFramebufferTexture2D(attachment.glValue(), textureId);
+	}
+
+	/**
+	 * Attach a renderbuffer to the framebuffer bound.
+	 * @param attachment where to attach it
+	 * @param renderbuffer the renderbuffer
+	 */
+	public static void glFramebufferRenderbuffer(final FramebufferAttachment attachment, final int renderbuffer) {
+		OpenGL.glFramebufferRenderbuffer(attachment.glValue(), renderbuffer);
+	}
+
+	/**
+	 * Allocate the storage of the renderbuffer bound.
+	 * @param format the format
+	 * @param width width in pixels
+	 * @param height height in pixels
+	 */
+	public static void glRenderbufferStorage(final TextureFormat format, final int width, final int height) {
+		OpenGL.glRenderbufferStorage(format.internalFormat(), width, height);
+	}
+
+	/**
+	 * Allocate the multisample storage of the renderbuffer bound.
+	 * @param samples number of samples per pixel
+	 * @param format the format
+	 * @param width width in pixels
+	 * @param height height in pixels
+	 */
+	public static void glRenderbufferStorageMultisample(
+			final int samples,
+			final TextureFormat format,
+			final int width,
+			final int height) {
+		GL30.glRenderbufferStorageMultisample(GL30.GL_RENDERBUFFER, samples, format.internalFormat(), width, height);
+		OpenGL.checkGlError("glRenderbufferStorageMultisample");
+	}
+
+	/**
+	 * Copy a rectangle of the framebuffer read from ({@link #bindReadFramebuffer}) into the one drawn to
+	 * ({@link #bindDrawFramebuffer}); resolves a multisample framebuffer into a texture one.
+	 * @param srcX0 left of the source
+	 * @param srcY0 bottom of the source
+	 * @param srcX1 right of the source
+	 * @param srcY1 top of the source
+	 * @param dstX0 left of the destination
+	 * @param dstY0 bottom of the destination
+	 * @param dstX1 right of the destination
+	 * @param dstY1 top of the destination
+	 * @param linearFilter whether the copy is filtered (it is not for depth, nor for a multisample source)
+	 * @param buffers what to copy: {@link ClearFlag#clearFlag_colorBuffer}, {@link ClearFlag#clearFlag_depthBuffer}
+	 *        and {@link ClearFlag#clearFlag_stencilBuffer}
+	 */
+	public static void blitFramebuffer(
+			final int srcX0,
+			final int srcY0,
+			final int srcX1,
+			final int srcY1,
+			final int dstX0,
+			final int dstY0,
+			final int dstX1,
+			final int dstY1,
+			final boolean linearFilter,
+			final ClearFlag... buffers) {
+		int mask = 0;
+		for (final ClearFlag buffer : buffers) {
+			mask |= OpenGL.BASIC_FLAG_CLEAR.get(buffer);
+		}
+		GL30.glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask,
+				linearFilter ? GL11.GL_LINEAR : GL11.GL_NEAREST);
+		OpenGL.checkGlError("glBlitFramebuffer");
+	}
+
+	/**
+	 * Select the colour buffer drawn to (of the framebuffer bound).
+	 * @param buffer the buffer, {@link ColorBuffer#NONE} for a depth-only framebuffer
+	 */
+	public static void drawBuffer(final ColorBuffer buffer) {
+		OpenGL.glDrawBuffer(buffer.glValue());
+	}
+
+	/**
+	 * Select the colour buffer read from (of the framebuffer bound).
+	 * @param buffer the buffer, {@link ColorBuffer#NONE} for a depth-only framebuffer
+	 */
+	public static void readBuffer(final ColorBuffer buffer) {
+		OpenGL.glReadBuffer(buffer.glValue());
+	}
+
+	/**
+	 * @return the number of samples per pixel of the framebuffer bound (0 or 1: not multisample); the window
+	 *         when it is the one bound
+	 */
+	public static int framebufferSamples() {
+		return GL11.glGetInteger(GL13.GL_SAMPLES);
+	}
+
+	/** @return the largest number of samples a multisample renderbuffer can have */
+	public static int maxSamples() {
+		return GL11.glGetInteger(GL30.GL_MAX_SAMPLES);
+	}
+
+	// --- Textures (enums instead of GL constants) ---
+
+	/**
+	 * Allocate the level 0 of the texture 2D bound, without data.
+	 * @param format the storage format
+	 * @param width width in pixels
+	 * @param height height in pixels
+	 */
+	public static void texImage2D(final TextureFormat format, final int width, final int height) {
+		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format.internalFormat(), width, height, 0, format.pixelFormat(),
+				format.pixelType(), (ByteBuffer) null);
+		OpenGL.checkGlError("glTexImage2D");
+	}
+
+	/**
+	 * Upload the level 0 of the texture 2D bound from bytes (the layout is the one of the format).
+	 * @param format the storage format
+	 * @param width width in pixels
+	 * @param height height in pixels
+	 * @param data the pixels, a direct buffer
+	 */
+	public static void texImage2D(
+			final TextureFormat format,
+			final int width,
+			final int height,
+			final ByteBuffer data) {
+		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format.internalFormat(), width, height, 0, format.pixelFormat(),
+				format.pixelType(), data);
+		OpenGL.checkGlError("glTexImage2D");
+	}
+
+	/**
+	 * Upload the level 0 of the texture 2D bound from floats ({@link TextureFormat#R32F}...).
+	 * @param format the storage format
+	 * @param width width in pixels
+	 * @param height height in pixels
+	 * @param data the pixels, a direct buffer
+	 */
+	public static void texImage2D(
+			final TextureFormat format,
+			final int width,
+			final int height,
+			final FloatBuffer data) {
+		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format.internalFormat(), width, height, 0, format.pixelFormat(),
+				format.pixelType(), data);
+		OpenGL.checkGlError("glTexImage2D");
+	}
+
+	/**
+	 * Set the row alignment of the pixels uploaded to a texture.
+	 * @param alignment 1, 2, 4 or 8 bytes
+	 */
+	public static void pixelStoreUnpackAlignment(final int alignment) {
+		GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment);
+		OpenGL.checkGlError("glPixelStorei");
+	}
+
+	/** Turn the shadow comparison of the texture 2D bound off: the shader reads the raw depth. */
+	public static void setTexture2DCompareNone() {
+		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL11.GL_NONE);
+	}
+
+	// --- Draw calls and buffers ---
+
+	/**
+	 * Draw the indexed vertices of the vertex array bound, from a given index.
+	 * @param mode what to draw
+	 * @param vertexCount number of indices
+	 * @param firstIndex index (not byte) of the first one
+	 */
+	public static void drawElements(final RenderMode mode, final int vertexCount, final int firstIndex) {
+		if (OpenGL.programId >= 0) {
+			OpenGL.updateAllFlags();
+			GL11.glDrawElements(OpenGL.CONVERT_RENDER_MODE.get(mode), vertexCount, GL11.GL_UNSIGNED_INT,
+					(long) firstIndex * Integer.BYTES);
+			OpenGL.checkGlError("glDrawElements");
+		}
+	}
+
+	/**
+	 * Allocate a direct float buffer in the native order, which the upload methods take.
+	 * @param count number of floats
+	 * @return the buffer
+	 */
+	public static FloatBuffer createFloatBuffer(final int count) {
+		return ByteBuffer.allocateDirect(count * Float.BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer();
+	}
+
+	/**
+	 * Allocate a direct byte buffer in the native order, which the upload methods take.
+	 * @param count number of bytes
+	 * @return the buffer
+	 */
+	public static ByteBuffer createByteBuffer(final int count) {
+		return ByteBuffer.allocateDirect(count).order(ByteOrder.nativeOrder());
+	}
+
+	// --- Programs ---
+
+	/**
+	 * What the driver says of a program: linked or not, number of shaders attached, info log.
+	 * @param prog the program id
+	 * @return its status
+	 */
+	public static ProgramStatus programStatus(final int prog) {
+		if (prog <= 0) {
+			return new ProgramStatus(false, 0, "no program");
+		}
+		final boolean linked = GL20.glGetProgrami(prog, GL20.GL_LINK_STATUS) == GL11.GL_TRUE;
+		final int attached = GL20.glGetProgrami(prog, GL20.GL_ATTACHED_SHADERS);
+		return new ProgramStatus(linked, attached, GL20.glGetProgramInfoLog(prog, 500));
 	}
 
 	private OpenGL() {}

@@ -34,11 +34,13 @@ import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
 
+import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.DisplayManagerDraw;
 import org.atriasoft.gale.Fps;
 import org.atriasoft.gale.GaleApplication;
+import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.key.KeyKeyboard;
@@ -46,7 +48,6 @@ import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
 import org.atriasoft.gale.key.KeyType;
 import org.lwjgl.opengl.GL;
-import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.awt.AWTGLCanvas;
 //import org.lwjgl.Version;
 //import org.lwjgl.glfw.GLFWErrorCallback;
@@ -196,8 +197,8 @@ public class ContextLWJGLAWT extends GaleContext
 				System.out.println("OpenGL version: " + this.effective.majorVersion + "." + this.effective.minorVersion
 						+ " (Profile: " + this.effective.profile + ")");
 				GL.createCapabilities();
-				GL11.glClearColor(0.3f, 0.4f, 0.5f, 1);
-				GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+				OpenGL.clearColor(new Color(0.3f, 0.4f, 0.5f, 1.0f));
+				OpenGL.blendFuncAuto();
 			}
 
 			@Override

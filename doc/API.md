@@ -204,6 +204,66 @@ OpenGL.setTexture2DWrapClampToEdge();                         // Clamp
 OpenGL.setTexture2DWrapRepeat();                              // Repeat
 ```
 
+### Tracked state, state scope (no `glGet`)
+
+Every state set through the facade is recorded in a `GlState` (framebuffers, viewport, scissor box, blend
+function and colour, depth function and mask, polygon offset and mode, clear colour and depth, program, texture 2D
+bound last, flags asked for). Nothing is read back from OpenGL, so **nothing may change these states with a raw
+LWJGL call**. A state gale never saw set is `null` (viewport, scissor box, a blend factor or depth function set
+from a raw constant) and is left alone when restoring.
+
+```java
+try (OpenGL.StateScope scope = OpenGL.saveState()) {   // restores what differs, flags applied, at the end
+    OpenGL.bindFramebuffer(fbo);
+    OpenGL.setViewPort(Vector2i.ZERO, size);
+    ...
+}
+final GlState state = OpenGL.captureState();            // the same, in two steps (several frames apart, a finally)
+OpenGL.restoreState(state);
+OpenGL.currentFramebuffer();  OpenGL.currentReadFramebuffer();  OpenGL.getViewport();  OpenGL.getScissor();
+OpenGL.isEnabled(Flag.flag_blend);  OpenGL.getDepthFunc();  OpenGL.isDepthMask();  OpenGL.getBlendColor();
+OpenGL.currentProgram();  OpenGL.getPolygonMode();  OpenGL.getClearColor();  ...
+```
+
+Setters that track (enums instead of GL constants; the `int` overloads that exist stay and track too):
+`setScissor(x, y, w, h)`, `blendFunc(BlendFactor, BlendFactor)`, `blendColor(r, g, b, a)`, `depthFunc(CompareFunc)`,
+`depthMask(boolean)`, `polygonOffset(factor, units)` (switched by `Flag.flag_polygonOffsetFill/Line/Point`),
+`polygonMode(PolygonMode)`, `bindDrawFramebuffer(id)`, `bindReadFramebuffer(id)`.
+Not tracked: the texture unit, the framebuffer attachments, the draw/read buffers (per framebuffer in OpenGL).
+
+### Framebuffers, textures, programs (enums)
+
+```java
+OpenGL.glFramebufferTexture2D(FramebufferAttachment.DEPTH, texture);  OpenGL.glFramebufferRenderbuffer(FramebufferAttachment.COLOR0, rbo);
+OpenGL.glRenderbufferStorage(TextureFormat.DEPTH24, w, h);
+OpenGL.glRenderbufferStorageMultisample(samples, TextureFormat.RGBA8, w, h);   // OpenGL.maxSamples(), OpenGL.framebufferSamples()
+OpenGL.bindReadFramebuffer(msaa); OpenGL.bindDrawFramebuffer(resolve);
+OpenGL.blitFramebuffer(0, 0, w, h, 0, 0, w, h, false, ClearFlag.clearFlag_colorBuffer, ClearFlag.clearFlag_depthBuffer);
+OpenGL.drawBuffer(ColorBuffer.NONE);  OpenGL.readBuffer(ColorBuffer.NONE);   // depth-only framebuffer
+OpenGL.texImage2D(TextureFormat.R32F, w, h, floatBuffer);  // also (format, w, h) empty and (format, w, h, ByteBuffer)
+OpenGL.pixelStoreUnpackAlignment(1);  OpenGL.setTexture2DCompareNone();
+OpenGL.createFloatBuffer(n);  OpenGL.createByteBuffer(n);  // direct, native order
+OpenGL.programStatus(OpenGL.currentProgram());              // ProgramStatus(linked, attachedShaders, infoLog)
+OpenGL.drawElements(RenderMode.TRIANGLE, count, firstIndex);
+```
+
+`TextureFormat`: `RGBA8, RGB8, R8, R32F, DEPTH24, DEPTH32F`.
+
+### Custom vertex layouts: `VertexArray`
+
+`VertexArray` (`backend3d`) is a vertex array with one interleaved vertex buffer (plus an optional index buffer)
+whose layout the caller gives: `Attribute(location, components, type, normalized, offsetBytes)` and the stride.
+`ResourceVirtualArrayObject` stays for the four fixed separate streams. Not a managed resource: `destroy()` on the
+GL thread.
+
+```java
+final VertexArray array = VertexArray.create(7 * Float.BYTES,
+        VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(3, 4, 3 * Float.BYTES));
+array.upload(floatBuffer, OpenGL.Usage.streamDraw);      // setIndices(intBuffer, usage) for an index buffer
+array.drawArrays(OpenGL.RenderMode.TRIANGLE, 0, count);  // drawElements(mode, firstIndex, count)
+array.destroy();
+```
+
 ### Frame capture (reference images)
 
 ```java
