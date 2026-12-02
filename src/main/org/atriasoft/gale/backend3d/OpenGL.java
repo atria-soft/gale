@@ -1761,6 +1761,12 @@ public class OpenGL {
 
 		@Override
 		public void useProgram(final int program) {
+			if (program == -1) {
+				// Given up when the state was taken: OpenGL is not told (programUse(-1) would do nothing and
+				// leave the program the scope used), the draws wait for the next programUse as they did.
+				OpenGL.finish();
+				return;
+			}
 			OpenGL.programUse(program);
 		}
 
