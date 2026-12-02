@@ -67,6 +67,7 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | `doc/RESOURCES.md` | Resource system and lifecycle (`create()`/`keep()`/`release()`), ResourceShader, Program, Texture2, TextureFile, VAO, VBO, Colored3DObject |
 | `doc/RUNTIME.md` | Thread safety, render loop, frame rate control, URI system, GLSL shader conventions (attributes, uniforms) |
 | `doc/EXAMPLES.md` | Complete rendering example |
+| `doc/RENDER_BACKENDS.md` | Plan (2026-12-02) for a modular renderer: GL inventory of every module, target API, lots R0-R7 towards OpenGL + Vulkan + null backends |
 
 ## Dependencies
 
