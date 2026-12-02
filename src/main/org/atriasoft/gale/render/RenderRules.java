@@ -275,6 +275,28 @@ public final class RenderRules {
 	}
 
 	/**
+	 * Refuse a resource set whose textures or buffers are destroyed (a set is not destroyed with them: the owner of a
+	 * resized target remakes its sets, see {@link RenderTarget#generation()}).
+	 * @param resources the set
+	 * @param what what it is used for, for the message
+	 * @throws IllegalStateException when a texture or buffer the set holds was sent to destroyLater
+	 */
+	public static void requireMembersAlive(final ResourceSet resources, final String what) {
+		for (final ResourceBinding binding : resources.bindings()) {
+			switch (binding) {
+			case final ResourceBinding.Textures textures -> {
+				for (final GpuTexture texture : textures.textures()) {
+					requireAlive(texture, what + " binding " + binding.binding());
+				}
+			}
+			case final ResourceBinding.Block block -> requireAlive(block.buffer(), what + " binding " + binding.binding());
+			case final ResourceBinding.Ring ring -> {
+			}
+			}
+		}
+	}
+
+	/**
 	 * Check an upload to a texture.
 	 * @param target the texture
 	 * @param region the region

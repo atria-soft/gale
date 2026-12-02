@@ -332,6 +332,7 @@ public final class PassRules {
 			throw new IllegalArgumentException("bindSet: set " + set + " is not in [0, " + (SetLayout.SET_COUNT - 1) + "]");
 		}
 		RenderRules.requireAlive(resources, "bindSet");
+		RenderRules.requireMembersAlive(resources, "bindSet");
 		final SetLayout layout = resources.layout();
 		if (layout.set() != set) {
 			throw new IllegalArgumentException("bindSet: the resources were made for set " + layout.set() + ", not set " + set);
@@ -603,6 +604,7 @@ public final class PassRules {
 				throw new IllegalStateException("draw: set " + set + " is not bound (program '" + this.pipeline.state().program().label() + "')");
 			}
 			RenderRules.requireAlive(bound, "draw set " + set);
+			RenderRules.requireMembersAlive(bound, "draw set " + set);
 			checkCompatible(set, bound.layout());
 			checkNotAttached(bound);
 			if (layout.hasRingBlock() && this.ringData[set] == null) {
