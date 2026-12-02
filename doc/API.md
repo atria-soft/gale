@@ -239,7 +239,12 @@ Setters that track (enums instead of GL constants; the `int` overloads that exis
 The texture unit is tracked: `OpenGL.activeTexture(unit)` / `forceActiveTexture(unit)` select it, `bindTexture2D`
 binds on it, and a restore rebinds each unit that differs on its own unit and ends on the saved active unit
 (`OpenGL.getActiveTexture()`, `OpenGL.getBoundTexture2D(unit)`, `GlState.getTexture2D(unit)`). Cube map bindings are not
-tracked. Not tracked: the framebuffer attachments, the draw/read buffers (per framebuffer in OpenGL).
+tracked. A framebuffer or a texture deleted through the facade (`glDeleteFramebuffers`, `glDeleteTextures`) after a state was
+saved is not bound again by the restore: the window (or no texture) is, until OpenGL gives the name again
+(`glGenFramebuffers`, `glGenTextures`). A saved program `-1` (given up since `finish()`/`lock()`) is restored by
+forgetting the program in use, OpenGL is not told. The setters always call OpenGL (no redundant call is skipped: the
+context can be recreated and a few `glGet`-free paths still change states inside gale).
+Not tracked: the framebuffer attachments, the draw/read buffers (per framebuffer in OpenGL).
 
 ### Framebuffers, textures, programs (enums)
 
