@@ -165,6 +165,15 @@ qu'une fois le précédent fusionné, sauf mention.
 
 ### R1 : sceller OpenGL dans gale (moyen)
 
+> **Fait le 2026-12-02.** Plus aucun `org.lwjgl` hors de gale : les listes de `LwjglImportRatchetTest` sont vides
+> dans les 7 modules. gale suit l'état GL (framebuffers, viewport, scissor, blend, profondeur, polygon offset/mode,
+> drapeaux demandés et appliqués, unité de texture active et texture par unité) au lieu de le relire par `glGet`,
+> offre `StateScope`, `VertexArray` (disposition de sommets libre), blit, multisample et `TextureFormat`
+> (gale `4959e6e`, puis correctifs de relecture `0b4da32`…`3d4e01f`) ; ege `db367d0`, dementia `36dbf447`,
+> eMapFactory `2142032`, eMapFactoryZeroK `71ed879`. Images de référence : 5 scènes à 0 pixel d'écart, dont la
+> nouvelle `range_impacts` (effets translucides au blend constant) ; `menu` réenregistrée après un décalage d'un
+> pixel du titre venu d'ewol. Non couvert par les images : décalques au polygon offset, lab d'ege, fil de fer.
+
 Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
 
 - Ajouter à la façade ce qui manque : blit de framebuffer, renderbuffer multisample, `polygonOffset`,
