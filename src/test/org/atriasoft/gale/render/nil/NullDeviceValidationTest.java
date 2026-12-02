@@ -175,7 +175,7 @@ class NullDeviceValidationTest {
 				MemorySegment.ofArray(new byte[8])));
 		assertThrows(IllegalArgumentException.class, () -> this.device.createBuffer(new BufferDesc("d", 16, vertex, BufferUpdate.DYNAMIC),
 				MemorySegment.ofArray(new byte[32])));
-		assertThrows(IllegalArgumentException.class, () -> this.fx.buffer("u", 16385, BufferUpdate.DYNAMIC, BufferUsage.UNIFORM));
+		assertDoesNotThrow(() -> this.fx.buffer("u", 1 << 20, BufferUpdate.DYNAMIC, BufferUsage.UNIFORM), "the limit is on the bound block, not on the buffer");
 		assertThrows(IllegalArgumentException.class, () -> new BufferDesc("e", 16, EnumSet.noneOf(BufferUsage.class), BufferUpdate.STATIC));
 		assertThrows(IllegalArgumentException.class, () -> new BufferDesc("z", 0, vertex, BufferUpdate.STATIC));
 		final GpuBuffer fixed = this.fx.vertexBuffers[0];

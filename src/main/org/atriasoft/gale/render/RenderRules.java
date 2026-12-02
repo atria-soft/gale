@@ -36,10 +36,6 @@ public final class RenderRules {
 	 * @param initialData the content, null for none
 	 */
 	public static void checkBuffer(final DeviceCapabilities caps, final BufferDesc desc, final MemorySegment initialData) {
-		if (desc.usage().contains(BufferUsage.UNIFORM) && desc.size() > caps.maxUniformBlockBytes()) {
-			throw new IllegalArgumentException("buffer " + desc.label() + ": a uniform buffer holds at most "
-					+ caps.maxUniformBlockBytes() + " bytes, asked " + desc.size());
-		}
 		if (desc.update() == BufferUpdate.STATIC && initialData == null) {
 			throw new IllegalArgumentException("buffer " + desc.label() + ": a STATIC buffer takes its whole content at creation");
 		}
@@ -237,6 +233,10 @@ public final class RenderRules {
 			throw new IllegalArgumentException(describe(layout, slot) + " is a BUFFER_BLOCK: give ResourceBinding.Block");
 		}
 		requireAlive(block.buffer(), describe(layout, slot));
+		if (slot.block().size() > caps.maxUniformBlockBytes()) {
+			throw new RenderException(slot.name(), "a uniform block of " + slot.block().size() + " bytes, the device binds at most "
+					+ caps.maxUniformBlockBytes(), "");
+		}
 		final BufferDesc desc = block.buffer().desc();
 		if (!desc.usage().contains(BufferUsage.UNIFORM)) {
 			throw new IllegalArgumentException(describe(layout, slot) + ": buffer '" + desc.label() + "' is not UNIFORM");
