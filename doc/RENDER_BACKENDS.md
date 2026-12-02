@@ -176,6 +176,11 @@ Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
   `GuiRenderer`, `LabRenderer` sur `ResourceVirtualArrayObject`.
 - Ordre : ege, puis dementia, puis eMapFactory* (un commit par module).
 
+> **Partie a faite le 2026-12-02** (gale `4959e6e`, ege, eMapFactory, eMapFactoryZeroK : plus aucun `org.lwjgl`).
+> gale suit l'état qu'il pose (`GlState`, `OpenGL.saveState()` / `captureState()` / `restoreState()`), expose des
+> énumérations (`BlendFactor`, `CompareFunc`, `PolygonMode`, `TextureFormat`, `FramebufferAttachment`, `ColorBuffer`)
+> et `VertexArray` (disposition entrelacée libre) : voir `doc/API.md`. Reste dementia (13 fichiers).
+
 ### R2 : l'API et le backend GL (gros, le cœur)
 
 - Créer `org.atriasoft.gale.render` (§2.1) et son implémentation GL `org.atriasoft.gale.render.gl`.
