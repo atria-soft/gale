@@ -124,6 +124,13 @@ OpenGL.enable(OpenGL.Flag.flag_cullFace);                    // Enable face cull
 
 Note: Flags use **deferred state management** - changes are batched and applied efficiently.
 
+Two sets are kept: the flags **asked for** (`enable`/`disable`; what `OpenGL.isEnabled` and a `GlState` say) and the flags
+**applied** (what OpenGL has, as far as gale told it; `updateAllFlags()` and each draw write the difference).
+`OpenGL.lock()` (each frame) and `OpenGL.resetFlagState()` forget only the flags asked for: the next draw disables what
+the previous frame left enabled and the new frame did not ask for again, and a flag asked for again is not written
+twice. (Before, the applied set was reset too, which left such flags enabled in OpenGL without gale knowing.) The OpenGL
+defaults that are on at the start (dither, multisample) are not modelled: gale never touches them unless asked.
+
 ### Drawing
 
 ```java

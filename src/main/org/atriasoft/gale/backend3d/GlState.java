@@ -283,6 +283,8 @@ public final class GlState {
 	/**
 	 * @param flag a flag
 	 * @return whether the flag is asked for (gale applies it at the next {@link OpenGL#updateAllFlags()})
+	 *         This is what is asked for, not what OpenGL has: {@link OpenGL#lock()} forgets the requests of the
+	 *         previous frame and keeps what was applied, so the next draw disables what the frame does not ask for
 	 */
 	public boolean isEnabled(final Flag flag) {
 		return this.flags.getOrDefault(flag, Boolean.FALSE);

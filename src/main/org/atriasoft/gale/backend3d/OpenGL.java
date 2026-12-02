@@ -458,13 +458,6 @@ public class OpenGL {
 		OpenGL.checkGlError("glClearDepth");
 	}
 	
-	private static void clearFlagState() {
-		for (final Map.Entry<Flag, StateFlag> elem : OpenGL.FLAGS_STATES.entrySet()) {
-			elem.getValue().current = false;
-			elem.getValue().mustBeSet = false;
-		}
-		OpenGL.STATE.clearFlags();
-	}
 	
 	/**
 	 *  Specifies the index used by clear to clear the stencil buffer. s is
@@ -857,7 +850,7 @@ public class OpenGL {
 		final Matrix4f tmpMat = Matrix4f.IDENTITY;
 		OpenGL.MATRIX_LIST.add(tmpMat);
 		OpenGL.matrixCamera = Matrix4f.IDENTITY;
-		OpenGL.clearFlagState();
+		OpenGL.resetFlagState();
 		OpenGL.programId = -1;
 	}
 	
@@ -1226,18 +1219,59 @@ public class OpenGL {
 		if (OpenGL.DIRECT_MODE) {
 			LOGGER.error("TODO ...");
 		} else {
-			OpenGL.clearFlagState();
+			OpenGL.resetFlagState();
 			OpenGL.programId = -1;
 			OpenGL.updateAllFlags();
 		}
 	}
 	
+	/**
+	 * Forget the flags asked for: none is asked for any more, and the next draw (or {@link #updateAllFlags()})
+	 * disables the ones OpenGL still has enabled. What OpenGL has (the applied flags) is kept, so that it stays
+	 * true: this is what {@link #lock()} does at the start of each frame, a frame asks for its flags again.
+	 */
 	public static void resetFlagState() {
-		for (final Map.Entry<Flag, StateFlag> elem : OpenGL.FLAGS_STATES.entrySet()) {
-			elem.getValue().mustBeSet = false;
-		}
+		OpenGL.resetRequestedFlags(OpenGL.FLAGS_STATES);
 		OpenGL.STATE.clearFlags();
 		OpenGL.flagsStatesChange = true;
+	}
+
+	/** @param states the flags: none is asked for any more, the applied ones are left as they are */
+	static void resetRequestedFlags(final Map<Flag, StateFlag> states) {
+		for (final StateFlag state : states.values()) {
+			state.mustBeSet = false;
+		}
+	}
+
+	/** Where {@link #applyFlags} enables or disables a flag in OpenGL. */
+	interface FlagWriter {
+		void write(Flag flag, boolean enabled);
+	}
+
+	/**
+	 * Enable or disable (through {@code writer}) each flag whose applied value differs from the one asked for, and
+	 * record it as applied.
+	 * @param states the flags
+	 * @param writer where OpenGL is told
+	 */
+	static void applyFlags(final Map<Flag, StateFlag> states, final FlagWriter writer) {
+		for (final Map.Entry<Flag, StateFlag> elem : states.entrySet()) {
+			final StateFlag value = elem.getValue();
+			if (value.current != value.mustBeSet) {
+				value.current = value.mustBeSet;
+				writer.write(elem.getKey(), value.current);
+			}
+		}
+	}
+
+	/** @return the flags asked for and applied, for the tests */
+	static Map<Flag, StateFlag> flagStates() {
+		return OpenGL.FLAGS_STATES;
+	}
+
+	/** @return whether OpenGL has the flag enabled, as far as gale told it: what was applied, not what is asked for */
+	static boolean isFlagApplied(final Flag flag) {
+		return OpenGL.FLAGS_STATES.get(flag).current;
 	}
 	
 	/**
@@ -1525,21 +1559,15 @@ public class OpenGL {
 			return;
 		}
 		OpenGL.flagsStatesChange = false;
-		for (final Map.Entry<Flag, StateFlag> elem : OpenGL.FLAGS_STATES.entrySet()) {
-			final StateFlag value = elem.getValue();
-			if (value.current != value.mustBeSet) {
-				value.current = value.mustBeSet;
-				if (value.current) {
-					GL11.glEnable(OpenGL.BASIC_FLAG.get(elem.getKey()));
-					OpenGL.checkGlError("glEnable");
-					// LOGGER.info(" enable : " + elem.getKey() + " " + basicFlag.get(elem.getKey()));
-				} else {
-					GL11.glDisable(OpenGL.BASIC_FLAG.get(elem.getKey()));
-					OpenGL.checkGlError("glDisable");
-					// LOGGER.info(" disable : " + elem.getKey());
-				}
+		OpenGL.applyFlags(OpenGL.FLAGS_STATES, (flag, enabled) -> {
+			if (enabled) {
+				GL11.glEnable(OpenGL.BASIC_FLAG.get(flag));
+				OpenGL.checkGlError("glEnable");
+			} else {
+				GL11.glDisable(OpenGL.BASIC_FLAG.get(flag));
+				OpenGL.checkGlError("glDisable");
 			}
-		}
+		});
 	}
 	
 	public static void vertexAttribPointerFloat(final int id, final int size) {
