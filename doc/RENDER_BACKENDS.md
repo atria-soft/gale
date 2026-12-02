@@ -18,7 +18,8 @@ ewolmaterialdesign, ege, loader3d, ephysics, eMapRender, eMapFactory, eMapFactor
 - Recommandation : **ne pas écrire Vulkan tout de suite**. D'abord sceller OpenGL derrière gale, puis introduire
   une couche d'abstraction (RHI, *render hardware interface*) dont OpenGL est la première implémentation,
   migrer les appelants module par module, et seulement ensuite écrire le backend Vulkan. Chaque étape garde
-  le jeu jouable en OpenGL, sans big bang.
+  le jeu jouable en OpenGL, sans big bang. **Cible finale : Vulkan par défaut, OpenGL en repli de
+  compatibilité** (R6bis) ; l'API est taillée sur le modèle de Vulkan, que GL émule.
 - La modularité se joue sur **deux axes indépendants** : la fenêtre (AWT, GLFW) et le rendu (OpenGL, Vulkan,
   null). Le backend `null` (rendu muet, comme `-Dorchestra.backend=null` pour le son) sert tout de suite aux
   tests sans écran.
@@ -227,6 +228,29 @@ le backend qui s'en sert. Mettre à jour l'ordre du `pom.xml` racine et le manif
   `CommandEncoder.beginPass`.
 - Validation : les scènes de référence de R0 en GL et en Vulkan, comparées avec tolérance ; partie complète
   sous Vulkan avec `smoke.sh`.
+
+### R6bis : Vulkan par défaut, OpenGL en compatibilité (demande du 2026-12-02)
+
+L'objectif final est un rendu **« full Vulkan »** qui reste compatible avec tout le reste. C'est possible parce
+que l'API de §2.1 est **le modèle de Vulkan** (pipelines figés, descripteurs, enregistrement de commandes, frames
+en vol, passes explicites) et non un plus petit dénominateur commun : Vulkan s'y branche presque un pour un, et
+c'est OpenGL qui l'**émule** (cache d'état, FBO, exécution immédiate). On ne perd donc rien à viser Vulkan.
+
+- **Défaut** : `gale.backend=vulkan` dès que R6 passe les images de référence et une partie complète. OpenGL
+  reste le **repli automatique** (pas de Vulkan 1.3, pilote absent, machine virtuelle), annoncé une fois dans le
+  journal ; `-Dgale.backend=gl` le force.
+- **Paliers de capacités** : `RenderDevice.capabilities()` décrit ce que le backend sait faire (compute,
+  *descriptor indexing* / bindless, timestamps, fil de fer…). Une fonctionnalité réservée à Vulkan s'écrit avec
+  son chemin de repli GL ou se désactive proprement ; jamais de `if (vulkan)` dans les appelants.
+- **SPIR-V format canonique** : les shaders vivent en GLSL 450 compilé en SPIR-V ; le GLSL d'OpenGL n'est plus
+  qu'un produit dérivé (SPIRV-Cross).
+- **Sans écran** : `smoke.sh` et les images de référence tournent sous Xvfb avec **lavapipe** (Vulkan logiciel de
+  Mesa), donc Vulkan se teste aussi sur une machine sans GPU, à côté de llvmpipe pour GL.
+- **Fenêtre** : le jeu passe sur GLFW (D1). Les éditeurs (eMapFactory*) peuvent rester en AWT + GL tant que
+  `AWTVKCanvas` n'est pas validé ; ils basculent ensuite comme le jeu.
+- **Fin de vie d'OpenGL** : le backend GL passe en maintenance (corrections seulement) ; on ne le supprime que si
+  plus aucune cible n'en a besoin. Sur Mesa, Zink fait déjà tourner OpenGL au-dessus de Vulkan, ce qui ne demande
+  rien de notre côté.
 
 ### R7 : d'autres backends (optionnel)
 
