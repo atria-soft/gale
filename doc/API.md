@@ -266,6 +266,12 @@ whose layout the caller gives: `Attribute(location, components, type, normalized
 `ResourceVirtualArrayObject` stays for the four fixed separate streams. Not a managed resource: `destroy()` on the
 GL thread.
 
+An `INT` / `UNSIGNED_INT` attribute that is not normalized (`Attribute.integers(...)`) is an integer attribute
+(`glVertexAttribIPointer`: the shader declares `int`, `uint`, `ivec`...); normalized, or any other type, it goes through
+the float conversion. gale does not track the vertex array bound: the creation, `setIndices`, `drawArrays` and
+`drawElements` leave **vertex array 0** bound (as `ResourceVirtualArrayObject` does), `bind()` leaves it bound until
+`unbind()`. `bind()`, `upload()` and `setIndices()` throw `IllegalStateException` once destroyed; the draws do nothing.
+
 ```java
 final VertexArray array = VertexArray.create(7 * Float.BYTES,
         VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(3, 4, 3 * Float.BYTES));

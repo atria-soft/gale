@@ -18,6 +18,11 @@ import org.lwjgl.opengl.GL30;
  * <p>
  * It is not a managed resource: the owner deletes it with {@link #destroy()} on the thread of the OpenGL context.
  * Every method but {@link #validate} must be called on that thread.
+ * <p>
+ * The vertex array bound is not tracked by gale (nor by {@code ResourceVirtualArrayObject}, which binds it
+ * itself): {@link #drawArrays}, {@link #drawElements}, {@link #setIndices} and the creation leave the vertex
+ * array 0 bound, whatever was bound before, and {@link #bind()} leaves this one bound until {@link #unbind()}.
+ * A caller that binds a vertex array itself must bind it again after using this class.
  *
  * <pre>
  * final VertexArray array = VertexArray.create(7 * Float.BYTES,
@@ -57,7 +62,10 @@ public final class VertexArray {
 	 * @param location the location in the shader ({@code layout(location = n)}, or the index bound by name)
 	 * @param components number of components, 1 to 4
 	 * @param type type of a component
-	 * @param normalized whether integer components are mapped to [0..1] ([-1..1] when signed)
+	 * @param normalized whether integer components are mapped to [0..1] ([-1..1] when signed): the shader reads
+	 *        them as floats. A {@link AttributeType#INT} or {@link AttributeType#UNSIGNED_INT} attribute that is not
+	 *        normalized is an integer attribute (the shader declares {@code int}, {@code uint}, {@code ivec}...),
+	 *        see {@link #isInteger()}
 	 * @param offsetBytes offset of the attribute in the vertex, in bytes
 	 */
 	public record Attribute(int location, int components, AttributeType type, boolean normalized, int offsetBytes) {
@@ -70,6 +78,29 @@ public final class VertexArray {
 		 */
 		public static Attribute floats(final int location, final int components, final int offsetBytes) {
 			return new Attribute(location, components, AttributeType.FLOAT, false, offsetBytes);
+		}
+
+		/**
+		 * An attribute of integers that the shader reads as integers.
+		 * @param location the location in the shader
+		 * @param components number of integers, 1 to 4
+		 * @param type {@link AttributeType#INT} or {@link AttributeType#UNSIGNED_INT}
+		 * @param offsetBytes offset of the attribute in the vertex, in bytes
+		 * @return the attribute
+		 */
+		public static Attribute integers(final int location, final int components, final AttributeType type, final int offsetBytes) {
+			if (type != AttributeType.INT && type != AttributeType.UNSIGNED_INT) {
+				throw new IllegalArgumentException("an integer attribute is an INT or an UNSIGNED_INT: " + type);
+			}
+			return new Attribute(location, components, type, false, offsetBytes);
+		}
+
+		/**
+		 * @return whether the shader reads the attribute as integers ({@code glVertexAttribIPointer}): an INT or
+		 *         UNSIGNED_INT that is not normalized. The other types go through the float conversion.
+		 */
+		public boolean isInteger() {
+			return !this.normalized && (this.type == AttributeType.INT || this.type == AttributeType.UNSIGNED_INT);
 		}
 
 		/** @return size of the attribute in bytes */
@@ -134,13 +165,35 @@ public final class VertexArray {
 		GL30.glBindVertexArray(this.vertexArray);
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, this.vertexBuffer);
 		for (final Attribute attribute : attributes) {
-			GL20.glVertexAttribPointer(attribute.location(), attribute.components(), attribute.type().glValue,
-					attribute.normalized(), strideBytes, attribute.offsetBytes());
+			if (attribute.isInteger()) {
+				GL30.glVertexAttribIPointer(attribute.location(), attribute.components(), attribute.type().glValue,
+						strideBytes, attribute.offsetBytes());
+			} else {
+				GL20.glVertexAttribPointer(attribute.location(), attribute.components(), attribute.type().glValue,
+						attribute.normalized(), strideBytes, attribute.offsetBytes());
+			}
 			GL20.glEnableVertexAttribArray(attribute.location());
 		}
 		GL30.glBindVertexArray(0);
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
 		OpenGL.checkGlError("VertexArray.create");
+	}
+
+	/** A vertex array without any OpenGL object, as one after {@link #destroy()}: for the tests, which have no context. */
+	static VertexArray destroyedInstance(final int strideBytes) {
+		return new VertexArray(strideBytes);
+	}
+
+	private VertexArray(final int strideBytes) {
+		this.strideBytes = strideBytes;
+		this.vertexBuffer = -1;
+		this.vertexArray = -1;
+	}
+
+	private void checkNotDestroyed() {
+		if (this.vertexArray == -1) {
+			throw new IllegalStateException("the vertex array was destroyed");
+		}
 	}
 
 	/** @return size of a vertex in bytes */
@@ -167,8 +220,10 @@ public final class VertexArray {
 	 * Replace the content of the vertex buffer.
 	 * @param data the vertices (from its position to its limit), a direct buffer in the native order
 	 * @param usage how often the content changes
+	 * @throws IllegalStateException if the vertex array was destroyed
 	 */
 	public void upload(final FloatBuffer data, final Usage usage) {
+		this.checkNotDestroyed();
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, this.vertexBuffer);
 		GL15.glBufferData(GL15.GL_ARRAY_BUFFER, data, OpenGL.convertUsage.get(usage));
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
@@ -179,8 +234,10 @@ public final class VertexArray {
 	 * Replace the content of the index buffer (created at the first call).
 	 * @param data the indices, a direct buffer
 	 * @param usage how often the content changes
+	 * @throws IllegalStateException if the vertex array was destroyed
 	 */
 	public void setIndices(final IntBuffer data, final Usage usage) {
+		this.checkNotDestroyed();
 		GL30.glBindVertexArray(this.vertexArray);
 		if (this.indexBuffer == -1) {
 			this.indexBuffer = GL15.glGenBuffers();
@@ -191,8 +248,12 @@ public final class VertexArray {
 		OpenGL.checkGlError("VertexArray.setIndices");
 	}
 
-	/** Bind the vertex array. */
+	/**
+	 * Bind the vertex array (it stays bound until {@link #unbind()} or another bind).
+	 * @throws IllegalStateException if the vertex array was destroyed
+	 */
 	public void bind() {
+		this.checkNotDestroyed();
 		GL30.glBindVertexArray(this.vertexArray);
 	}
 
@@ -202,24 +263,32 @@ public final class VertexArray {
 	}
 
 	/**
-	 * Draw the vertices in order (the program in use is the one of {@link OpenGL#programUse}).
+	 * Draw the vertices in order (the program in use is the one of {@link OpenGL#programUse}); nothing once
+	 * destroyed. Leaves the vertex array 0 bound.
 	 * @param mode what to draw
 	 * @param first first vertex
 	 * @param count number of vertices
 	 */
 	public void drawArrays(final RenderMode mode, final int first, final int count) {
+		if (this.vertexArray == -1) {
+			return;
+		}
 		GL30.glBindVertexArray(this.vertexArray);
 		OpenGL.drawArrays(mode, first, count);
 		GL30.glBindVertexArray(0);
 	}
 
 	/**
-	 * Draw the vertices the indices give (see {@link #setIndices}).
+	 * Draw the vertices the indices give (see {@link #setIndices}); nothing once destroyed. Leaves the vertex array
+	 * 0 bound.
 	 * @param mode what to draw
 	 * @param firstIndex index (not byte) of the first one
 	 * @param count number of indices
 	 */
 	public void drawElements(final RenderMode mode, final int firstIndex, final int count) {
+		if (this.vertexArray == -1) {
+			return;
+		}
 		GL30.glBindVertexArray(this.vertexArray);
 		OpenGL.drawElements(mode, count, firstIndex);
 		GL30.glBindVertexArray(0);

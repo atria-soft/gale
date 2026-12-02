@@ -2,8 +2,12 @@ package org.atriasoft.gale.backend3d;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.atriasoft.gale.backend3d.OpenGL.RenderMode;
+import org.atriasoft.gale.backend3d.OpenGL.Usage;
 import org.atriasoft.gale.backend3d.VertexArray.Attribute;
 import org.atriasoft.gale.backend3d.VertexArray.AttributeType;
 import org.junit.jupiter.api.Test;
@@ -40,5 +44,29 @@ class VertexArrayLayoutTest {
 		assertThrows(IllegalArgumentException.class, () -> VertexArray.validate(12, Attribute.floats(0, 3, -4)));
 		assertThrows(IllegalArgumentException.class,
 				() -> VertexArray.validate(24, Attribute.floats(0, 3, 0), Attribute.floats(0, 3, 12)));
+	}
+
+	@Test
+	void unnormalizedIntegersAreIntegerAttributes() {
+		assertTrue(Attribute.integers(2, 1, AttributeType.INT, 0).isInteger());
+		assertTrue(Attribute.integers(2, 4, AttributeType.UNSIGNED_INT, 4).isInteger());
+		assertFalse(new Attribute(2, 1, AttributeType.INT, true, 0).isInteger());
+		assertFalse(Attribute.floats(0, 3, 0).isInteger());
+		assertFalse(new Attribute(1, 4, AttributeType.UNSIGNED_BYTE, false, 0).isInteger());
+		assertThrows(IllegalArgumentException.class, () -> Attribute.integers(0, 1, AttributeType.FLOAT, 0));
+		assertDoesNotThrow(() -> VertexArray.validate(8, Attribute.floats(0, 1, 0), Attribute.integers(1, 1, AttributeType.INT, 4)));
+	}
+
+	@Test
+	void aDestroyedVertexArrayCannotBeBound() {
+		final VertexArray array = VertexArray.destroyedInstance(12);
+		assertTrue(array.isDestroyed());
+		assertThrows(IllegalStateException.class, array::bind);
+		assertThrows(IllegalStateException.class, () -> array.upload(null, Usage.staticDraw));
+		assertThrows(IllegalStateException.class, () -> array.setIndices(null, Usage.staticDraw));
+		// Nothing is drawn, and OpenGL is not called (there is no context here).
+		assertDoesNotThrow(() -> array.drawArrays(RenderMode.TRIANGLE, 0, 3));
+		assertDoesNotThrow(() -> array.drawElements(RenderMode.TRIANGLE, 0, 3));
+		assertDoesNotThrow(array::destroy);
 	}
 }
