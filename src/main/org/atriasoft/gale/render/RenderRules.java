@@ -297,12 +297,14 @@ public final class RenderRules {
 	}
 
 	/**
-	 * Check an upload to a texture.
+	 * Check an upload to a texture, and record it for the once-per-frame rule.
+	 * @param tracker the upload rule of the device
 	 * @param target the texture
 	 * @param region the region
 	 * @param pixels the pixels, tightly packed
 	 */
-	public static void checkTextureUpload(final GpuTexture target, final TextureRegion region, final MemorySegment pixels) {
+	public static void checkTextureUpload(final UploadTracker tracker, final GpuTexture target, final TextureRegion region,
+			final MemorySegment pixels) {
 		requireAlive(target, "upload");
 		if (pixels == null) {
 			throw new IllegalArgumentException("upload: no pixels");
@@ -320,6 +322,7 @@ public final class RenderRules {
 			throw new IllegalArgumentException("upload: " + pixels.byteSize() + " bytes for " + region.width() + "x" + region.height()
 					+ " " + desc.format() + " (" + expected + " expected, rows tightly packed)");
 		}
+		tracker.onUpload(target, region);
 	}
 
 	/**

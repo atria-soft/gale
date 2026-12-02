@@ -104,6 +104,10 @@ public final class FrameRules {
 		this.uploads.onDraw(buffer);
 	}
 
+	void sampled(final GpuTexture texture) {
+		this.uploads.onSample(texture);
+	}
+
 	/**
 	 * Check a slice of the ring: made in this frame, with the right usage.
 	 * @param slice the slice

@@ -632,5 +632,20 @@ public final class PassRules {
 		if (indexed) {
 			this.frame.drawn(this.index.buffer());
 		}
+		for (final SetLayout layout : this.pipeline.state().program().reflection().sets()) {
+			final ResourceSet bound = this.sets[layout.set()];
+			if (bound == null) {
+				continue;
+			}
+			for (final ResourceBinding binding : bound.bindings()) {
+				if (binding instanceof final ResourceBinding.Block block && block.buffer().desc().update() == BufferUpdate.DYNAMIC) {
+					this.frame.drawn(block.buffer());
+				} else if (binding instanceof final ResourceBinding.Textures textures) {
+					for (final GpuTexture texture : textures.textures()) {
+						this.frame.sampled(texture);
+					}
+				}
+			}
+		}
 	}
 }

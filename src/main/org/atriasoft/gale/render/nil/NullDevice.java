@@ -250,7 +250,7 @@ public final class NullDevice implements RenderDevice {
 	public void upload(final GpuTexture target, final TextureRegion region, final MemorySegment pixels) {
 		requireUsable("upload");
 		owned(target, "upload");
-		RenderRules.checkTextureUpload(target, region, pixels);
+		RenderRules.checkTextureUpload(this.uploads, target, region, pixels);
 		this.uploadedBytes.addAndGet(pixels.byteSize());
 	}
 
