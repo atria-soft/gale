@@ -1,0 +1,574 @@
+package org.atriasoft.gale.render;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+import org.atriasoft.etk.Color;
+
+/**
+ * The validation of one pass, common to every backend: made by {@link FrameRules#beginPass}, a backend calls the
+ * method of each encoder command before doing it. It keeps what is bound, and checks the whole state at each draw
+ * (pipeline, sets, push constants, vertex and index buffers, sampled attachments).
+ */
+public final class PassRules {
+	private record BoundVertex(GpuBuffer buffer, long offset) {
+	}
+
+	private record BoundIndex(GpuBuffer buffer, long offset, IndexType type) {
+	}
+
+	private final FrameRules frame;
+	private final RenderPassDesc desc;
+	private final int width;
+	private final int height;
+	private final Set<GpuTexture> attachments = Collections.newSetFromMap(new IdentityHashMap<>());
+	private final ResourceSet[] sets = new ResourceSet[SetLayout.SET_COUNT];
+	private final boolean[] ringProvided = new boolean[SetLayout.SET_COUNT];
+	private final Map<Integer, BoundVertex> vertexBuffers = new HashMap<>();
+	private BoundIndex index;
+	private UniformData drawBlock;
+	private BlockLayout pushedLayout;
+	private Pipeline pipeline;
+	private boolean closed;
+
+	PassRules(final FrameRules frame, final RenderPassDesc desc) {
+		this.frame = frame;
+		this.desc = desc;
+		final int[] size = checkAttachments(frame.caps(), desc, this.attachments);
+		this.width = size[0];
+		this.height = size[1];
+	}
+
+	/**
+	 * Name of the pass.
+	 * @return the label
+	 */
+	public String label() {
+		return this.desc.label();
+	}
+
+	/**
+	 * Width of the attachments.
+	 * @return pixels
+	 */
+	public int width() {
+		return this.width;
+	}
+
+	/**
+	 * Height of the attachments.
+	 * @return pixels
+	 */
+	public int height() {
+		return this.height;
+	}
+
+	private static int[] checkAttachments(final DeviceCapabilities caps, final RenderPassDesc desc, final Set<GpuTexture> textures) {
+		final String pass = "beginPass '" + desc.label() + "'";
+		if (desc.colors().isEmpty() && desc.depth() == null) {
+			throw new IllegalArgumentException(pass + ": no attachment");
+		}
+		if (desc.colors().size() > FrameRules.MAX_COLOR_ATTACHMENTS) {
+			throw new IllegalArgumentException(pass + ": " + desc.colors().size() + " colour attachments, at most "
+					+ FrameRules.MAX_COLOR_ATTACHMENTS);
+		}
+		final List<TextureView> seen = new ArrayList<>();
+		int width = -1;
+		int height = -1;
+		int samples = -1;
+		for (final ColorAttachment color : desc.colors()) {
+			final TextureDesc texture = checkView(color.view(), TextureUsage.COLOR_TARGET, false, pass + " colour", seen, textures);
+			if (color.load() == LoadOp.CLEAR && color.clearColor() == null) {
+				throw new IllegalArgumentException(pass + ": LoadOp.CLEAR without clearColor");
+			}
+			if (width < 0) {
+				width = color.view().width();
+				height = color.view().height();
+				samples = texture.samples();
+			}
+			checkSameShape(pass, color.view(), texture, width, height, samples);
+			checkResolve(pass, color.view(), texture, color.resolveTo(), TextureUsage.COLOR_TARGET, seen, textures);
+		}
+		final DepthAttachment depth = desc.depth();
+		if (depth != null) {
+			final TextureDesc texture = checkView(depth.view(), TextureUsage.DEPTH_TARGET, true, pass + " depth", seen, textures);
+			if (depth.load() == LoadOp.CLEAR && !(depth.clearDepth() >= 0f && depth.clearDepth() <= 1f)) {
+				throw new IllegalArgumentException(pass + ": clearDepth " + depth.clearDepth() + " is not in [0, 1]");
+			}
+			if (width < 0) {
+				width = depth.view().width();
+				height = depth.view().height();
+				samples = texture.samples();
+			}
+			checkSameShape(pass, depth.view(), texture, width, height, samples);
+			checkResolve(pass, depth.view(), texture, depth.resolveTo(), TextureUsage.DEPTH_TARGET, seen, textures);
+			if (depth.resolveTo() != null) {
+				if (depth.resolveMode() == null) {
+					throw new IllegalArgumentException(pass + ": a depth resolve needs a resolveMode");
+				}
+				if (!caps.depthResolves().contains(depth.resolveMode())) {
+					throw new RenderException(desc.label(), "depth resolve mode " + depth.resolveMode() + " is not supported by this device", "");
+				}
+			}
+		}
+		final PixelRect area = desc.area();
+		if (area != null && !area.fitsIn(width, height)) {
+			throw new IllegalArgumentException(pass + ": area " + area + " is outside the attachments (" + width + "x" + height + ")");
+		}
+		return new int[] { width, height };
+	}
+
+	private static TextureDesc checkView(final TextureView view, final TextureUsage usage, final boolean depth, final String what,
+			final List<TextureView> seen, final Set<GpuTexture> textures) {
+		RenderRules.requireAlive(view.texture(), what);
+		final TextureDesc texture = view.texture().desc();
+		if (!texture.usage().contains(usage)) {
+			throw new IllegalArgumentException(what + ": texture '" + texture.label() + "' is not " + usage);
+		}
+		if (texture.format().isDepth() != depth) {
+			throw new IllegalArgumentException(what + ": texture '" + texture.label() + "' has the " + (depth ? "colour" : "depth")
+					+ " format " + texture.format());
+		}
+		if (view.mipLevel() < 0 || view.mipLevel() >= texture.levelCount() || view.layer() < 0 || view.layer() >= texture.layers()) {
+			throw new IllegalArgumentException(what + ": level " + view.mipLevel() + " layer " + view.layer() + " is not in '"
+					+ texture.label() + "'");
+		}
+		if (seen.contains(view)) {
+			throw new IllegalArgumentException(what + ": the view of '" + texture.label() + "' is attached twice");
+		}
+		seen.add(view);
+		textures.add(view.texture());
+		return texture;
+	}
+
+	private static void checkSameShape(final String pass, final TextureView view, final TextureDesc texture, final int width,
+			final int height, final int samples) {
+		if (view.width() != width || view.height() != height || texture.samples() != samples) {
+			throw new IllegalArgumentException(pass + ": attachment '" + texture.label() + "' is " + view.width() + "x" + view.height()
+					+ " with " + texture.samples() + " samples, the others are " + width + "x" + height + " with " + samples);
+		}
+	}
+
+	private static void checkResolve(final String pass, final TextureView view, final TextureDesc texture, final TextureView resolve,
+			final TextureUsage usage, final List<TextureView> seen, final Set<GpuTexture> textures) {
+		if (resolve == null) {
+			return;
+		}
+		if (texture.samples() == 1) {
+			throw new IllegalArgumentException(pass + ": '" + texture.label() + "' is single sample, there is nothing to resolve");
+		}
+		final TextureDesc target = checkView(resolve, usage, usage == TextureUsage.DEPTH_TARGET, pass + " resolve", seen, textures);
+		if (target.samples() != 1 || target.format() != texture.format() || resolve.width() != view.width()
+				|| resolve.height() != view.height()) {
+			throw new IllegalArgumentException(pass + ": resolve target '" + target.label() + "' must be single sample, " + texture.format()
+					+ " " + view.width() + "x" + view.height());
+		}
+	}
+
+	private void requireOpen(final String operation) {
+		this.frame.requireOpen(operation);
+		if (this.closed) {
+			throw new IllegalStateException(operation + ": pass '" + this.desc.label() + "' is closed");
+		}
+	}
+
+	void abandon() {
+		this.closed = true;
+	}
+
+	/**
+	 * End the pass. Closing twice does nothing.
+	 * @return true when the pass was open (the backend stores and resolves), false when it was already closed
+	 */
+	public boolean end() {
+		this.frame.requireOpen("RenderPassEncoder.close");
+		if (this.closed) {
+			return false;
+		}
+		this.closed = true;
+		this.frame.passEnded(this);
+		return true;
+	}
+
+	/**
+	 * Check a pipeline change.
+	 * @param newPipeline the pipeline
+	 */
+	public void setPipeline(final Pipeline newPipeline) {
+		requireOpen("setPipeline");
+		RenderRules.requireAlive(newPipeline, "setPipeline");
+		RenderRules.requireAlive(newPipeline.state().program(), "setPipeline program");
+		this.pipeline = newPipeline;
+		for (int set = 0; set < this.sets.length; set++) {
+			if (this.sets[set] != null) {
+				checkCompatible(set, this.sets[set].layout());
+			}
+		}
+		if (this.drawBlock != null) {
+			checkDrawBlock(this.drawBlock);
+		}
+		if (this.pushedLayout != null) {
+			checkPush(this.pushedLayout);
+		}
+	}
+
+	/**
+	 * Check a vertex buffer binding.
+	 * @param binding slot of the vertex layout
+	 * @param buffer the buffer
+	 * @param offset byte offset
+	 */
+	public void setVertexBuffer(final int binding, final GpuBuffer buffer, final long offset) {
+		requireOpen("setVertexBuffer");
+		RenderRules.requireAlive(buffer, "setVertexBuffer");
+		if (!buffer.desc().usage().contains(BufferUsage.VERTEX)) {
+			throw new IllegalArgumentException("setVertexBuffer: '" + buffer.label() + "' is not VERTEX");
+		}
+		bindVertex(binding, buffer, offset);
+	}
+
+	/**
+	 * Check a vertex buffer binding from the ring.
+	 * @param binding slot of the vertex layout
+	 * @param slice the slice
+	 */
+	public void setVertexBuffer(final int binding, final TransientSlice slice) {
+		requireOpen("setVertexBuffer");
+		this.frame.checkSlice(slice, BufferUsage.VERTEX);
+		bindVertex(binding, slice.buffer(), slice.offset());
+	}
+
+	private void bindVertex(final int binding, final GpuBuffer buffer, final long offset) {
+		if (binding < 0 || binding >= 16) {
+			throw new IllegalArgumentException("vertex binding " + binding + " is not in [0, 15]");
+		}
+		if (offset < 0 || offset > buffer.desc().size()) {
+			throw new IllegalArgumentException("vertex buffer offset " + offset + " is outside '" + buffer.label() + "'");
+		}
+		this.vertexBuffers.put(binding, new BoundVertex(buffer, offset));
+	}
+
+	/**
+	 * Check an index buffer binding.
+	 * @param buffer the buffer
+	 * @param offset byte offset
+	 * @param type index width
+	 */
+	public void setIndexBuffer(final GpuBuffer buffer, final long offset, final IndexType type) {
+		requireOpen("setIndexBuffer");
+		RenderRules.requireAlive(buffer, "setIndexBuffer");
+		if (!buffer.desc().usage().contains(BufferUsage.INDEX)) {
+			throw new IllegalArgumentException("setIndexBuffer: '" + buffer.label() + "' is not INDEX");
+		}
+		bindIndex(buffer, offset, type);
+	}
+
+	/**
+	 * Check an index buffer binding from the ring.
+	 * @param slice the slice
+	 * @param type index width
+	 */
+	public void setIndexBuffer(final TransientSlice slice, final IndexType type) {
+		requireOpen("setIndexBuffer");
+		this.frame.checkSlice(slice, BufferUsage.INDEX);
+		bindIndex(slice.buffer(), slice.offset(), type);
+	}
+
+	private void bindIndex(final GpuBuffer buffer, final long offset, final IndexType type) {
+		Objects.requireNonNull(type, "type");
+		if (offset < 0 || offset > buffer.desc().size() || offset % type.size() != 0) {
+			throw new IllegalArgumentException("index buffer offset " + offset + " must be inside '" + buffer.label()
+					+ "' and a multiple of " + type.size());
+		}
+		this.index = new BoundIndex(buffer, offset, type);
+	}
+
+	/**
+	 * Check a set binding.
+	 * @param set set index
+	 * @param resources the set
+	 * @param ringBlock the values of the ring block (binding 0), null for a set without one
+	 */
+	public void bindSet(final int set, final ResourceSet resources, final UniformData ringBlock) {
+		requireOpen("bindSet");
+		if (set < 0 || set >= SetLayout.SET_COUNT) {
+			throw new IllegalArgumentException("bindSet: set " + set + " is not in [0, " + (SetLayout.SET_COUNT - 1) + "]");
+		}
+		RenderRules.requireAlive(resources, "bindSet");
+		final SetLayout layout = resources.layout();
+		if (layout.set() != set) {
+			throw new IllegalArgumentException("bindSet: the resources were made for set " + layout.set() + ", not set " + set);
+		}
+		if (layout.hasRingBlock()) {
+			if (ringBlock == null) {
+				throw new IllegalArgumentException("bindSet: set " + set + " has a RING_BLOCK, use bindSet(set, resources, data)");
+			}
+			final BlockLayout block = layout.binding(0).block();
+			if (ringBlock.setIndex() != set || ringBlock.bindingIndex() != 0 || !ringBlock.layout().equals(block)) {
+				throw new IllegalArgumentException("bindSet: the data is the block '" + ringBlock.layout().name() + "' of set "
+						+ ringBlock.setIndex() + ", set " + set + " wants '" + block.name() + "'");
+			}
+		} else if (ringBlock != null) {
+			throw new IllegalArgumentException("bindSet: set " + set + " has no RING_BLOCK to give data to");
+		}
+		checkNotAttached(resources);
+		checkCompatible(set, layout);
+		this.sets[set] = resources;
+		this.ringProvided[set] = ringBlock != null;
+		if (set == 2) {
+			this.drawBlock = null;
+		}
+	}
+
+	/**
+	 * Check the Draw block shortcut.
+	 * @param block the values of the Draw block (set 2, binding 0)
+	 */
+	public void setDrawUniforms(final UniformData block) {
+		requireOpen("setDrawUniforms");
+		Objects.requireNonNull(block, "block");
+		if (block.setIndex() != 2 || block.bindingIndex() != 0) {
+			throw new IllegalArgumentException("setDrawUniforms: the data is for set " + block.setIndex() + " binding "
+					+ block.bindingIndex() + ", the Draw block is set 2 binding 0");
+		}
+		checkDrawBlock(block);
+		this.drawBlock = block;
+		this.sets[2] = null;
+		this.ringProvided[2] = true;
+	}
+
+	private void checkDrawBlock(final UniformData block) {
+		if (this.pipeline == null) {
+			return;
+		}
+		final SetLayout layout = this.pipeline.state().program().reflection().set(2);
+		if (layout == null) {
+			return;
+		}
+		if (!layout.hasRingBlock() || !layout.binding(0).block().equals(block.layout())) {
+			throw new IllegalArgumentException("setDrawUniforms: '" + block.layout().name() + "' is not the Draw block of program '"
+					+ this.pipeline.state().program().label() + "'");
+		}
+	}
+
+	private void checkCompatible(final int set, final SetLayout bound) {
+		if (this.pipeline == null) {
+			return;
+		}
+		final SetLayout expected = this.pipeline.state().program().reflection().set(set);
+		if (expected != null && !expected.equals(bound)) {
+			throw new IllegalArgumentException("set " + set + " has a layout that does not match program '"
+					+ this.pipeline.state().program().label() + "'");
+		}
+	}
+
+	private void checkNotAttached(final ResourceSet resources) {
+		for (final ResourceBinding binding : resources.bindings()) {
+			if (binding instanceof final ResourceBinding.Textures textures) {
+				for (final GpuTexture texture : textures.textures()) {
+					if (this.attachments.contains(texture)) {
+						throw new IllegalStateException("texture '" + texture.label() + "' is sampled and attached to pass '"
+								+ this.desc.label() + "'");
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Check the push constants.
+	 * @param values the values
+	 */
+	public void pushConstants(final UniformData values) {
+		requireOpen("pushConstants");
+		Objects.requireNonNull(values, "values");
+		if (values.setIndex() != UniformRef.PUSH_CONSTANTS) {
+			throw new IllegalArgumentException("pushConstants: the data is a block of set " + values.setIndex()
+					+ ", not push constants (UniformData.forPushConstants)");
+		}
+		final int size = values.layout().size();
+		if (size > this.frame.caps().maxPushConstantBytes()) {
+			throw new IllegalArgumentException("pushConstants: " + size + " bytes, the limit is " + this.frame.caps().maxPushConstantBytes());
+		}
+		checkPush(values.layout());
+		this.pushedLayout = values.layout();
+	}
+
+	private void checkPush(final BlockLayout layout) {
+		if (this.pipeline == null) {
+			return;
+		}
+		final BlockLayout expected = this.pipeline.state().program().reflection().pushConstants();
+		if (!layout.equals(expected)) {
+			throw new IllegalArgumentException("the push constants '" + layout.name() + "' do not match program '"
+					+ this.pipeline.state().program().label() + "' ("
+					+ (expected == null ? "it has none" : "it wants '" + expected.name() + "' of " + expected.size() + " bytes") + ")");
+		}
+	}
+
+	/**
+	 * Check a viewport.
+	 * @param rect the rectangle
+	 */
+	public void setViewport(final PixelRect rect) {
+		requireOpen("setViewport");
+		checkRect(rect, "setViewport");
+	}
+
+	/**
+	 * Check a scissor.
+	 * @param rect the rectangle
+	 */
+	public void setScissor(final PixelRect rect) {
+		requireOpen("setScissor");
+		checkRect(rect, "setScissor");
+	}
+
+	private static void checkRect(final PixelRect rect, final String operation) {
+		Objects.requireNonNull(rect, "rect");
+		if (rect.width() < 0 || rect.height() < 0) {
+			throw new IllegalArgumentException(operation + ": negative size " + rect);
+		}
+	}
+
+	/**
+	 * Check a blend constant change.
+	 */
+	public void setBlendConstant() {
+		requireOpen("setBlendConstant");
+	}
+
+	/**
+	 * Check a rectangle clear of a colour attachment.
+	 * @param rect the rectangle
+	 * @param attachment index of the attachment
+	 * @param color the colour
+	 */
+	public void clearColor(final PixelRect rect, final int attachment, final Color color) {
+		requireOpen("clearColor");
+		FrameRules.requireColor(color);
+		if (attachment < 0 || attachment >= this.desc.colors().size()) {
+			throw new IllegalArgumentException("clearColor: attachment " + attachment + ", the pass has " + this.desc.colors().size());
+		}
+		checkClearRect(rect, "clearColor");
+	}
+
+	/**
+	 * Check a rectangle clear of the depth attachment.
+	 * @param rect the rectangle
+	 * @param depth the value
+	 */
+	public void clearDepth(final PixelRect rect, final float depth) {
+		requireOpen("clearDepth");
+		if (this.desc.depth() == null) {
+			throw new IllegalArgumentException("clearDepth: pass '" + this.desc.label() + "' has no depth attachment");
+		}
+		if (!(depth >= 0f && depth <= 1f)) {
+			throw new IllegalArgumentException("clearDepth: " + depth + " is not in [0, 1]");
+		}
+		checkClearRect(rect, "clearDepth");
+	}
+
+	private void checkClearRect(final PixelRect rect, final String operation) {
+		Objects.requireNonNull(rect, "rect");
+		if (!rect.fitsIn(this.width, this.height)) {
+			throw new IllegalArgumentException(operation + ": " + rect + " is outside the attachments (" + this.width + "x" + this.height + ")");
+		}
+	}
+
+	/**
+	 * Check a draw.
+	 * @param vertexCount number of vertices
+	 * @param firstVertex first vertex
+	 */
+	public void draw(final int vertexCount, final int firstVertex) {
+		requireOpen("draw");
+		if (vertexCount <= 0 || firstVertex < 0) {
+			throw new IllegalArgumentException("draw: vertexCount " + vertexCount + ", firstVertex " + firstVertex);
+		}
+		checkDrawState();
+		for (final VertexBinding slot : this.pipeline.state().vertexLayout().bindings()) {
+			final BoundVertex bound = this.vertexBuffers.get(slot.binding());
+			if (!slot.perInstance() && bound.offset() + ((long) firstVertex + vertexCount) * slot.stride() > bound.buffer().desc().size()) {
+				throw new IllegalArgumentException("draw: vertices " + firstVertex + ".." + (firstVertex + vertexCount)
+						+ " go past the buffer '" + bound.buffer().label() + "' bound at slot " + slot.binding());
+			}
+		}
+		markDrawn(false);
+	}
+
+	/**
+	 * Check an indexed draw.
+	 * @param indexCount number of indices
+	 * @param firstIndex first index
+	 * @param baseVertex added to each index
+	 */
+	public void drawIndexed(final int indexCount, final int firstIndex, final int baseVertex) {
+		requireOpen("drawIndexed");
+		if (indexCount <= 0 || firstIndex < 0) {
+			throw new IllegalArgumentException("drawIndexed: indexCount " + indexCount + ", firstIndex " + firstIndex);
+		}
+		checkDrawState();
+		if (this.index == null) {
+			throw new IllegalStateException("drawIndexed: no index buffer bound");
+		}
+		final long end = this.index.offset() + ((long) firstIndex + indexCount) * this.index.type().size();
+		if (end > this.index.buffer().desc().size()) {
+			throw new IllegalArgumentException("drawIndexed: indices " + firstIndex + ".." + (firstIndex + indexCount)
+					+ " go past the index buffer '" + this.index.buffer().label() + "'");
+		}
+		markDrawn(true);
+	}
+
+	private void checkDrawState() {
+		if (this.pipeline == null) {
+			throw new IllegalStateException("draw: no pipeline set");
+		}
+		RenderRules.requireAlive(this.pipeline, "draw pipeline");
+		RenderRules.requireAlive(this.pipeline.state().program(), "draw program");
+		final ProgramReflection reflection = this.pipeline.state().program().reflection();
+		for (final SetLayout layout : reflection.sets()) {
+			final int set = layout.set();
+			if (set == 2 && this.drawBlock != null) {
+				continue;
+			}
+			final ResourceSet bound = this.sets[set];
+			if (bound == null) {
+				throw new IllegalStateException("draw: set " + set + " is not bound (program '" + this.pipeline.state().program().label() + "')");
+			}
+			RenderRules.requireAlive(bound, "draw set " + set);
+			checkCompatible(set, bound.layout());
+			checkNotAttached(bound);
+			if (layout.hasRingBlock() && !this.ringProvided[set]) {
+				throw new IllegalStateException("draw: set " + set + " needs its ring block data");
+			}
+		}
+		final BlockLayout push = reflection.pushConstants();
+		if (push != null && this.pushedLayout == null) {
+			throw new IllegalStateException("draw: the push constants of program '" + this.pipeline.state().program().label()
+					+ "' were never set");
+		}
+		for (final VertexBinding slot : this.pipeline.state().vertexLayout().bindings()) {
+			final BoundVertex bound = this.vertexBuffers.get(slot.binding());
+			if (bound == null) {
+				throw new IllegalStateException("draw: vertex slot " + slot.binding() + " has no buffer");
+			}
+			RenderRules.requireAlive(bound.buffer(), "draw vertex slot " + slot.binding());
+		}
+	}
+
+	private void markDrawn(final boolean indexed) {
+		for (final VertexBinding slot : this.pipeline.state().vertexLayout().bindings()) {
+			this.frame.drawn(this.vertexBuffers.get(slot.binding()).buffer());
+		}
+		if (indexed) {
+			this.frame.drawn(this.index.buffer());
+		}
+	}
+}

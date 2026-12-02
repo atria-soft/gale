@@ -1,0 +1,93 @@
+package org.atriasoft.gale.render;
+
+import java.lang.foreign.MemorySegment;
+import java.util.List;
+
+import org.atriasoft.etk.Uri;
+
+/** Entry point of a backend: makes the objects and runs the frames. Render thread only, unless said otherwise. */
+public interface RenderDevice extends AutoCloseable {
+	/**
+	 * Limits, optional features and formats of the backend. Any thread.
+	 * @return the capabilities
+	 */
+	DeviceCapabilities capabilities();
+
+	/**
+	 * A buffer; STATIC takes its whole content here, DYNAMIC may start empty (initialData null).
+	 * @param desc what to make
+	 * @param initialData the content, null for an empty DYNAMIC buffer
+	 * @return the buffer
+	 */
+	GpuBuffer createBuffer(final BufferDesc desc, final MemorySegment initialData);
+
+	/**
+	 * A texture, empty (render target) or filled later by upload().
+	 * @param desc what to make
+	 * @return the texture
+	 */
+	GpuTexture createTexture(final TextureDesc desc);
+
+	/**
+	 * A sampler, cached by its description: shared, never destroyed by the caller.
+	 * @param desc what to make
+	 * @return the sampler
+	 */
+	Sampler sampler(final SamplerDesc desc);
+
+	/**
+	 * A program from its two stages: build outputs (native), or GLSL source on GL (legacy, §5.4).
+	 * @param vertex the vertex stage
+	 * @param fragment the fragment stage
+	 * @return the program
+	 */
+	ShaderProgram loadProgram(final Uri vertex, final Uri fragment);
+
+	/**
+	 * An immutable pipeline, cached by its description (record equality; the label is not part of it).
+	 * @param state what to make
+	 * @param label name shown by the debug tools, the first one given wins
+	 * @return the pipeline
+	 */
+	Pipeline pipeline(final PipelineState state, final String label);
+
+	/**
+	 * The resources of one set of a program layout (textures + samplers, static blocks, ring blocks).
+	 * @param layout the layout of the set
+	 * @param bindings one binding per binding of the layout
+	 * @return the set
+	 */
+	ResourceSet createResourceSet(final SetLayout layout, final List<ResourceBinding> bindings);
+
+	/**
+	 * Replace part of a DYNAMIC buffer, at most once per frame (rule of §2.2: Vulkan applies it to the whole frame).
+	 * @param target the buffer
+	 * @param offset byte offset
+	 * @param data the new content
+	 */
+	void upload(final GpuBuffer target, final long offset, final MemorySegment data);
+
+	/**
+	 * Replace a region of a texture: rows tightly packed, row 0 first, in the texture's format.
+	 * @param target the texture
+	 * @param region the region
+	 * @param pixels the pixels
+	 */
+	void upload(final GpuTexture target, final TextureRegion region, final MemorySegment pixels);
+
+	/**
+	 * Start a frame: waits for its slot, recycles its ring, destroys what is retired.
+	 * @return the frame, to close at the end
+	 */
+	Frame beginFrame();
+
+	/**
+	 * Destroy an object once no frame in flight can use it. Any thread.
+	 * @param object the object, unusable from now on
+	 */
+	void destroyLater(final GpuObject object);
+
+	/** Destroy everything at once (the context is going away). */
+	@Override
+	void close();
+}

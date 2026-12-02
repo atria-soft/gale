@@ -687,6 +687,29 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 | **R2.9** premier appelant réel (dementia) | `SkyRenderer` (143 lignes) : `sky.vert/frag` natifs, set 0 de 12 uniforms, `GlInterop.currentTarget()` | `village_day` et `night_fog` à 0 px, plus les 3 autres |
 | **R2.10** doc | `API.md`, `RESOURCES.md`, `RUNTIME.md`, note « fait » dans `RENDER_BACKENDS.md` | relecture |
 
+**R2.1, faits (2026-12-02).** Les paquets `render` et `render.nil` existent ; ce que la conception laissait ouvert, tranché au plus simple :
+
+- types ajoutés pour que les signatures compilent : `Filter`, `MipFilter`, `Wrap`, `BorderColor`, `CullMode`, `FrontFace`, `PolygonMode`,
+  `BlendFactor`, `BlendOp`, `CompareFunc` (copies sans LWJGL de celles de `backend3d`), `ColorMask` (record), `RenderTargetDesc` ;
+- `render.PixelRect` est un **nouveau** record : celui de `backend3d` reste, le déplacer touche dementia (R2.8) ;
+- écarts d'interface : `Pipeline extends GpuObject` (détruit avec son programme), `ResourceSet.bindings()` (la validation lit les
+  textures liées), `RenderDevice.close()` sans exception contrôlée, `ShaderProgram.uniform` a une implémentation par défaut ;
+  `isDestroyed()` est vrai **dès** `destroyLater` (l'objet est inutilisable ; la mémoire part `framesInFlight` frames plus tard) ;
+- réflexion : `arrayLength` 0 = pas un tableau ; `UniformRef.ABSENT` a `set = -2` ; la foulée d'un tableau n'est pas dans
+  `UniformRef`, elle se déduit du type (`UniformType.arrayStride()`, 16 pour un scalaire ou un vec, 64 pour un `mat4`) ; une
+  structure ne s'écrit que membre par membre (`in_lights[3].color`), un tableau de `mat4` entier par `setMatrices` ;
+- `BlockLayout.builder` calcule le std140 (tests, programmes hérités) : une structure est arrondie à 16 o, un bloc non ;
+- validation commune : `RenderRules` (descriptions, uploads), `FrameRules` + `PassRules` (une instance par frame / par passe, que
+  chaque backend appelle avant d'exécuter), `UploadTracker` (une écriture par frame, jamais après un dessin), `RingBlockCache`
+  (réutilisation par `version()`), `RenderThreadGuard` ; 8 attachements couleur au plus ; les frames sont numérotées à partir de 1 ;
+- règles d'usage choisies : `upload` de texture et `copy*`/`blit` exigent `TRANSFER_DST`/`TRANSFER_SRC`, `upload` de buffer exige
+  `DYNAMIC` ; une texture multi-échantillon est un attachement seul (ni `SAMPLED` ni `TRANSFER_DST`) ; un cube a 6 couches ;
+  `CompareFunc`-sampler sur un binding non `shadow` est refusé (et inversement) ; un jeu de push constants doit égaler la
+  disposition du programme du pipeline courant ;
+- `NullDevice` : fenêtre 800×600 mono-échantillon (`setWindowSize`), anneaux de 1 Mo par frame et par type, `registerProgram` /
+  `createProgram` pour donner une réflexion à un programme, compteurs (`drawCalls`, `passCount`, `liveObjectCount`,
+  `destroyedObjectCount`, `pendingDestroyCount`, `isReleased`) ; le thread de rendu est celui qui l'a construit (`bindRenderThread`).
+
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.
 

@@ -1,0 +1,314 @@
+package org.atriasoft.gale.render;
+
+import java.util.Objects;
+
+import org.atriasoft.etk.Color;
+
+/**
+ * The validation of one frame and of its encoder, common to every backend: a backend makes one per frame and calls
+ * the matching method before doing each command. Wrong use of the encoder: IllegalStateException (frame closed, pass
+ * open, wrong thread, destroyed object) or IllegalArgumentException (bad value).
+ */
+public final class FrameRules {
+	/** Colour attachments of a pass (the minimum of GL and Vulkan). */
+	public static final int MAX_COLOR_ATTACHMENTS = 8;
+
+	private final DeviceCapabilities caps;
+	private final long index;
+	private final UploadTracker uploads;
+	private final RenderThreadGuard guard;
+	private PassRules pass;
+	private int debugDepth;
+	private boolean closed;
+
+	/**
+	 * Rules of one frame.
+	 * @param caps limits of the device
+	 * @param index number of the frame
+	 * @param uploads the upload rule of the device
+	 * @param guard the render thread
+	 */
+	public FrameRules(final DeviceCapabilities caps, final long index, final UploadTracker uploads, final RenderThreadGuard guard) {
+		this.caps = Objects.requireNonNull(caps, "caps");
+		this.index = index;
+		this.uploads = Objects.requireNonNull(uploads, "uploads");
+		this.guard = Objects.requireNonNull(guard, "guard");
+	}
+
+	/**
+	 * Number of the frame.
+	 * @return the index
+	 */
+	public long index() {
+		return this.index;
+	}
+
+	/**
+	 * Limits of the device.
+	 * @return the capabilities
+	 */
+	DeviceCapabilities caps() {
+		return this.caps;
+	}
+
+	/**
+	 * Tell if the frame is closed.
+	 * @return true after close()
+	 */
+	public boolean isClosed() {
+		return this.closed;
+	}
+
+	/**
+	 * Refuse a call from another thread or on a closed frame.
+	 * @param operation name of the call, for the message
+	 */
+	public void requireOpen(final String operation) {
+		this.guard.require(operation);
+		if (this.closed) {
+			throw new IllegalStateException(operation + ": frame " + this.index + " is closed");
+		}
+	}
+
+	/**
+	 * Refuse a call while a pass is open (copies, readbacks, debug groups and new passes are outside passes).
+	 * @param operation name of the call, for the message
+	 */
+	public void requireNoPass(final String operation) {
+		requireOpen(operation);
+		if (this.pass != null) {
+			throw new IllegalStateException(operation + ": pass '" + this.pass.label() + "' is open (no nesting, no copy inside a pass)");
+		}
+	}
+
+	/**
+	 * Start a pass.
+	 * @param desc the pass
+	 * @return the rules of the pass, to call before each draw command
+	 */
+	public PassRules beginPass(final RenderPassDesc desc) {
+		requireNoPass("beginPass");
+		Objects.requireNonNull(desc, "desc");
+		final PassRules rules = new PassRules(this, desc);
+		this.pass = rules;
+		return rules;
+	}
+
+	void passEnded(final PassRules ended) {
+		if (this.pass == ended) {
+			this.pass = null;
+		}
+	}
+
+	void drawn(final GpuBuffer buffer) {
+		this.uploads.onDraw(buffer);
+	}
+
+	/**
+	 * Check a slice of the ring: made in this frame, with the right usage.
+	 * @param slice the slice
+	 * @param usage VERTEX, INDEX or UNIFORM
+	 */
+	public void checkSlice(final TransientSlice slice, final BufferUsage usage) {
+		Objects.requireNonNull(slice, "slice");
+		if (slice.frame() != this.index) {
+			throw new IllegalStateException("a transient slice of frame " + slice.frame() + " is used in frame " + this.index
+					+ ": the ring is recycled, take a new slice each frame");
+		}
+		RenderRules.requireAlive(slice.buffer(), "transient slice");
+		if (!slice.buffer().desc().usage().contains(usage)) {
+			throw new IllegalArgumentException("a transient slice of '" + slice.buffer().label() + "' is not " + usage);
+		}
+	}
+
+	/**
+	 * Check a ring allocation.
+	 * @param bytes size asked
+	 * @param what vertices, indices or uniforms
+	 */
+	public void checkTransient(final long bytes, final String what) {
+		requireOpen("transient" + what);
+		if (bytes <= 0) {
+			throw new IllegalArgumentException("transient" + what + ": " + bytes + " bytes");
+		}
+	}
+
+	/**
+	 * Check a copy between buffers.
+	 * @param source the source
+	 * @param sourceOffset offset in the source
+	 * @param target the target
+	 * @param targetOffset offset in the target
+	 * @param size bytes to copy
+	 */
+	public void copyBuffer(final GpuBuffer source, final long sourceOffset, final GpuBuffer target, final long targetOffset, final long size) {
+		requireNoPass("copyBuffer");
+		RenderRules.requireAlive(source, "copyBuffer source");
+		RenderRules.requireAlive(target, "copyBuffer target");
+		if (!source.desc().usage().contains(BufferUsage.TRANSFER_SRC)) {
+			throw new IllegalArgumentException("copyBuffer: '" + source.label() + "' is not TRANSFER_SRC");
+		}
+		if (!target.desc().usage().contains(BufferUsage.TRANSFER_DST)) {
+			throw new IllegalArgumentException("copyBuffer: '" + target.label() + "' is not TRANSFER_DST");
+		}
+		if (size <= 0 || sourceOffset < 0 || targetOffset < 0 || sourceOffset + size > source.desc().size()
+				|| targetOffset + size > target.desc().size()) {
+			throw new IllegalArgumentException("copyBuffer: " + size + " bytes from " + sourceOffset + " to " + targetOffset
+					+ " do not fit the buffers");
+		}
+		if (source == target && sourceOffset < targetOffset + size && targetOffset < sourceOffset + size) {
+			throw new IllegalArgumentException("copyBuffer: the two ranges of '" + source.label() + "' overlap");
+		}
+	}
+
+	/**
+	 * Check a copy between textures.
+	 * @param source the source view
+	 * @param rect rectangle of the source
+	 * @param target the target view
+	 * @param x left edge in the target
+	 * @param y bottom edge in the target
+	 */
+	public void copyTexture(final TextureView source, final PixelRect rect, final TextureView target, final int x, final int y) {
+		requireNoPass("copyTexture");
+		checkTransferViews(source, target, "copyTexture");
+		if (source.texture().desc().format() != target.texture().desc().format()) {
+			throw new IllegalArgumentException("copyTexture: formats differ (" + source.texture().desc().format() + ", "
+					+ target.texture().desc().format() + "); use blit or a pass");
+		}
+		checkViewRect(source, rect, "copyTexture source");
+		checkViewRect(target, new PixelRect(x, y, rect.width(), rect.height()), "copyTexture target");
+	}
+
+	/**
+	 * Check a scaled copy between textures.
+	 * @param source the source view
+	 * @param sourceRect rectangle of the source
+	 * @param target the target view
+	 * @param targetRect rectangle of the target
+	 * @param filter filter of the scaling
+	 */
+	public void blit(final TextureView source, final PixelRect sourceRect, final TextureView target, final PixelRect targetRect,
+			final Filter filter) {
+		requireNoPass("blit");
+		Objects.requireNonNull(filter, "filter");
+		checkTransferViews(source, target, "blit");
+		final TextureFormat from = source.texture().desc().format();
+		final TextureFormat to = target.texture().desc().format();
+		if (from.isDepth() != to.isDepth()) {
+			throw new IllegalArgumentException("blit: " + from + " to " + to + " mixes colour and depth");
+		}
+		if (from.isDepth() && (from != to || filter != Filter.NEAREST)) {
+			throw new IllegalArgumentException("blit: depth is copied between equal formats with NEAREST");
+		}
+		checkViewRect(source, sourceRect, "blit source");
+		checkViewRect(target, targetRect, "blit target");
+	}
+
+	/**
+	 * Check a mip chain generation.
+	 * @param texture the texture
+	 */
+	public void generateMipmaps(final GpuTexture texture) {
+		requireNoPass("generateMipmaps");
+		RenderRules.requireAlive(texture, "generateMipmaps");
+		final TextureDesc desc = texture.desc();
+		if (desc.levelCount() == 1) {
+			throw new IllegalArgumentException("generateMipmaps: '" + desc.label() + "' has one level (mipLevels 0 asks for the chain)");
+		}
+		if (desc.samples() > 1 || desc.format().isDepth()) {
+			throw new IllegalArgumentException("generateMipmaps: '" + desc.label() + "' is a depth or multisample texture");
+		}
+	}
+
+	/**
+	 * Check a readback.
+	 * @param source the view
+	 * @param rect the rectangle
+	 */
+	public void readback(final TextureView source, final PixelRect rect) {
+		requireNoPass("readback");
+		RenderRules.requireAlive(source.texture(), "readback");
+		final TextureDesc desc = source.texture().desc();
+		if (!desc.usage().contains(TextureUsage.TRANSFER_SRC)) {
+			throw new IllegalArgumentException("readback: '" + desc.label() + "' is not TRANSFER_SRC");
+		}
+		if (desc.samples() > 1 || desc.format().isDepth()) {
+			throw new IllegalArgumentException("readback: '" + desc.label() + "' is a depth or multisample texture (resolve it first)");
+		}
+		checkViewRect(source, rect, "readback");
+	}
+
+	private static void checkTransferViews(final TextureView source, final TextureView target, final String operation) {
+		RenderRules.requireAlive(source.texture(), operation + " source");
+		RenderRules.requireAlive(target.texture(), operation + " target");
+		final TextureDesc from = source.texture().desc();
+		final TextureDesc to = target.texture().desc();
+		if (!from.usage().contains(TextureUsage.TRANSFER_SRC)) {
+			throw new IllegalArgumentException(operation + ": '" + from.label() + "' is not TRANSFER_SRC");
+		}
+		if (!to.usage().contains(TextureUsage.TRANSFER_DST)) {
+			throw new IllegalArgumentException(operation + ": '" + to.label() + "' is not TRANSFER_DST");
+		}
+		if (from.samples() > 1 || to.samples() > 1) {
+			throw new IllegalArgumentException(operation + ": a multisample texture goes through a pass resolve");
+		}
+	}
+
+	private static void checkViewRect(final TextureView view, final PixelRect rect, final String operation) {
+		Objects.requireNonNull(rect, "rect");
+		RenderRules.checkRegion(view.texture().desc(), view.mipLevel(), view.layer(), rect.x(), rect.y(), rect.width(), rect.height(),
+				operation);
+	}
+
+	/**
+	 * Check the opening of a debug group.
+	 * @param label name of the group
+	 */
+	public void pushDebugGroup(final String label) {
+		requireNoPass("pushDebugGroup");
+		Objects.requireNonNull(label, "label");
+		this.debugDepth++;
+	}
+
+	/** Check the closing of a debug group. */
+	public void popDebugGroup() {
+		requireNoPass("popDebugGroup");
+		if (this.debugDepth == 0) {
+			throw new IllegalStateException("popDebugGroup without pushDebugGroup");
+		}
+		this.debugDepth--;
+	}
+
+	/**
+	 * Check a colour in a clear (not null).
+	 * @param color the colour
+	 */
+	static void requireColor(final Color color) {
+		if (color == null) {
+			throw new IllegalArgumentException("a clear needs a colour");
+		}
+	}
+
+	/**
+	 * End the frame. The frame is closed even when this throws: a pass or a debug group left open is a bug of the caller.
+	 * Closing twice does nothing.
+	 */
+	public void close() {
+		this.guard.require("Frame.close");
+		if (this.closed) {
+			return;
+		}
+		this.closed = true;
+		this.uploads.frameEnded();
+		final PassRules open = this.pass;
+		this.pass = null;
+		if (open != null) {
+			open.abandon();
+			throw new IllegalStateException("frame " + this.index + " closed with pass '" + open.label() + "' still open");
+		}
+		if (this.debugDepth != 0) {
+			throw new IllegalStateException("frame " + this.index + " closed with " + this.debugDepth + " debug group(s) still open");
+		}
+	}
+}
