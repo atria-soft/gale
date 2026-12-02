@@ -164,6 +164,21 @@ class NullDeviceLifecycleTest {
 	}
 
 	@Test
+	void aRenderTargetKeepsItsSizeWhenTheWindowIsMinimized() {
+		final RenderTarget target = RenderTarget.create(this.device, new RenderTargetDesc("scene", 64, 32,
+				List.of(TextureFormat.RGBA8), TextureFormat.DEPTH24, 1));
+		final GpuTexture color = target.color(0);
+		assertFalse(target.ensureSize(0, 0));
+		assertFalse(target.ensureSize(0, 32));
+		assertFalse(target.ensureSize(64, -1));
+		assertEquals(1, target.generation());
+		assertEquals(64, target.width());
+		assertFalse(color.isDestroyed(), "the target stays valid");
+		assertSame(color, target.color(0));
+		assertTrue(target.ensureSize(32, 16), "and resizes normally afterwards");
+	}
+
+	@Test
 	void aDestroyedPipelineLeavesTheCacheAndTheNextRequestBuildsANewOne() {
 		final RenderFixture fx = new RenderFixture(this.device);
 		assertEquals(1, this.device.pipelineCount());

@@ -64,9 +64,13 @@ public final class RenderTarget {
 	 * Make the textures again when the size changed; the old ones go through destroyLater.
 	 * @param newWidth wanted width
 	 * @param newHeight wanted height
-	 * @return true when the textures were remade (generation() changed)
+	 * @return true when the textures were remade (generation() changed); false when nothing changed, or when a side is
+	 *         0 or less (a minimized window): the target keeps its size and stays usable
 	 */
 	public boolean ensureSize(final int newWidth, final int newHeight) {
+		if (newWidth <= 0 || newHeight <= 0) {
+			return false;
+		}
 		if (newWidth == this.width && newHeight == this.height) {
 			return false;
 		}
