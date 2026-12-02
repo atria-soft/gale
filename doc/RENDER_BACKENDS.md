@@ -266,6 +266,8 @@ MoltenVK (macOS, presque gratuit avec Vulkan : extension *portability*), WebGPU.
 | D3 | Shaders compilés à la construction ou à l'exécution ? | Exécution + cache d'abord, construction quand c'est stable. |
 | D4 | Paquets dans gale ou modules Maven tout de suite ? | Paquets d'abord (R2), modules en R5 quand l'API est figée. |
 | D5 | Garder l'ancien moteur d'ege (`renderEngine/` …) ? | Le supprimer (R0). |
+| D6 | LWJGL gardé ou remplacé par FFM (§6) ? | `gale-vk` en FFM dès le départ, `gale-gl` reste en LWJGL tant qu'il sert. |
+| D7 | Fenêtre : SDL3 ou GLFW ? | **SDL3** (manettes, Steam Input, Steam Deck). |
 
 ## 5. Risques
 
@@ -278,3 +280,67 @@ MoltenVK (macOS, presque gratuit avec Vulkan : extension *portability*), WebGPU.
   dans des `PipelineState` nommés et réutilisés, surtout dans ewol.
 - **Chantiers en cours** : la refonte d'ewol touche le compositing et les shaders de thème ; R4.2 passe
   après elle.
+
+## 6. Se passer de LWJGL (question du 2026-12-02)
+
+Deux niveaux, à ne pas confondre :
+
+1. **Aucun `org.lwjgl` dans le code du jeu et des moteurs** : c'est déjà le but de R1 à R5. À la fin, seuls
+   `gale-gl` et `gale-vk` (et la fenêtre) le voient ; ewol, ege, eMapRender, dementia ne connaissent que l'API
+   gale.
+2. **Aucun LWJGL du tout** : possible, puisque le projet compile en Java 25 et que l'API *Foreign Function &
+   Memory* (`java.lang.foreign`, finale depuis Java 22) appelle une bibliothèque C sans JNI. C'est la même
+   démarche que pour le son (pile Java maison à la place d'OpenAL).
+
+| Ce que LWJGL fournit | Remplacement sans LWJGL | Natif à livrer ? |
+|---|---|---|
+| Vulkan | liaisons FFM générées par `jextract` sur `vulkan.h` | **non** : `libvulkan` / `vulkan-1.dll` vient du pilote |
+| OpenGL | FFM + pointeurs de fonctions obtenus par `GetProcAddress` | non : `libGL` / `opengl32.dll` vient du système |
+| Fenêtre, entrées, surface Vulkan, contexte GL (GLFW, lwjgl3-awt) | **SDL3** par FFM (ou GLFW par FFM) | **oui**, une bibliothèque par plateforme |
+| VMA (allocation mémoire Vulkan) | petit allocateur Java par blocs | non |
+| shaderc (GLSL → SPIR-V) | `glslc` **à la construction** : le jeu ne charge que du SPIR-V | non |
+| SPIRV-Cross (SPIR-V → GLSL pour GL, réflexion) | à la construction aussi ; la réflexion est écrite dans un fichier à côté du SPIR-V | non |
+| `BufferUtils`, `MemoryUtil`, `MemoryStack` | `Arena`, `MemorySegment` | non |
+| Natives empaquetés pour chaque OS/CPU | à faire nous-mêmes, pour SDL3 seulement | — |
+
+Recommandation :
+
+- écrire **`gale-vk` directement en FFM** dès le départ (c'est du code neuf, et Vulkan ne demande aucun natif à
+  livrer) ; garder `gale-gl` en LWJGL tant qu'il sert, puis le passer en FFM s'il reste ;
+- la fenêtre est le seul vrai coût : **SDL3** plutôt que GLFW, parce qu'elle gère aussi manettes, haptique,
+  multi-écran et qu'elle est la base de Steam Input et du Steam Deck (§7) ;
+- compiler les shaders à la construction (D3 tranché dans ce sens si LWJGL disparaît).
+
+À terme, `gale` ne dépend plus que de Java, et chaque backend charge seulement la bibliothèque système dont il
+a besoin.
+
+## 7. Steam
+
+Rien dans l'architecture n'empêche Steam ; quelques points sont à prévoir dès maintenant.
+
+**Intégration Steamworks.** Le SDK expose une API C « à plat » (`steam_api_flat.h`) : appelable par FFM comme
+le reste, ou via `steamworks4j` (JNI, éprouvé par des jeux libGDX). On l'enferme dans un module
+`dementia-steam` derrière une interface de services de plateforme (succès, statistiques, sauvegardes dans le
+nuage, overlay, présence) avec une implémentation **nulle** par défaut : le jeu tourne sans Steam (développement,
+tests, itch.io, GOG), comme le son avec `NullSoundSink`. `SteamAPI_RunCallbacks()` est appelé à chaque tour de
+la boucle de gale.
+
+**Overlay Steam.** Steam l'injecte dans l'API graphique : une couche Vulkan implicite
+(`VK_LAYER_VALVE_steam_overlay`) ou une interception de l'échange de tampons en OpenGL. Conséquences :
+
+- une **vraie fenêtre native** (SDL3 ou GLFW) ; l'overlay est capricieux dans un canvas AWT : encore un argument
+  pour sortir le jeu de Swing ;
+- gale ne redessine que si `needRedraw` est posé : quand l'overlay est ouvert (rappel `GameOverlayActivated`),
+  il faut **forcer le rendu continu** sinon l'overlay reste figé sur les menus d'ewol ; le jeu se met aussi en
+  pause ;
+- le lanceur Steam ajoute la couche ou le `LD_PRELOAD` par l'environnement : le script de lancement doit les
+  transmettre à la JVM sans les écraser.
+
+**Steam Deck et Linux.** Vulkan est le chemin natif (RADV, gamescope), à 1280 × 800. Les manettes passent par
+Steam Input, que SDL3 sert directement. Les jeux Linux tournent dans le conteneur *Steam Linux Runtime* : on
+livre **une JRE à nous** (`jlink`), jamais celle du système, et les natifs (SDL3, `steam_api`) doivent être
+compatibles avec la glibc du runtime.
+
+**Lot proposé** (après R6bis) : **S1** fenêtre SDL3 + rendu continu à la demande ; **S2** module de services de
+plateforme + implémentation nulle ; **S3** implémentation Steamworks (overlay, succès, nuage) ; **S4** paquet :
+JRE `jlink`, natifs par plateforme, script de lancement, essai sur Steam Deck.
