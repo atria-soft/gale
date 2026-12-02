@@ -144,6 +144,14 @@ qu'une fois le précédent fusionné, sauf mention.
 
 ### R0 : nettoyer et poser les filets (petit)
 
+> **Fait le 2026-12-02.** Ancien moteur d'ege supprimé (ege `cd25493`, reste `toolbox/Maths.java`, utilisé par
+> deux samples `mapFactory` : à brancher sur etk puis supprimer). Capture : `OpenGL.readPixels` + `FrameCapture`
+> (gale `7fe78d9`, `b04e6e8`), `--capture` et `tools/reference-images.sh` dans dementia (`738c50ae`, `4c967a48`,
+> `283a2f7d`) : 4 scènes (`village_day`, `night_fog`, `menu`, `range`), identiques au pixel près d'un tirage à
+> l'autre sous Xvfb/llvmpipe. Test cliquet `LwjglImportRatchetTest` dans ege (7), dementia (13), eMapFactory (1),
+> eMapFactoryZeroK (1), ewol, eMapRender et loader3d (0). Limites : pas de décalque de combat visible, brouillard
+> discret dans `night_fog` (caméra haute).
+
 1. Supprimer l'ancien moteur d'ege (`renderEngine/`, `guis/`, `entities/`, `terrains/`, `samples/.../oldTest`),
    après vérification qu'il ne sert plus. Une fenêtre GLFW et 7 fichiers GL bruts de moins.
 2. ewol : les `glFinish` et les shaders de thème morts sont **déjà traités** par le chantier en cours de
