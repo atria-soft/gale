@@ -197,7 +197,9 @@ public final class PassRules {
 	}
 
 	/**
-	 * Check a pipeline change.
+	 * Check a pipeline change. What the new pipeline's layout cannot use as it is (a set of another layout, the Draw
+	 * block, push constants of another layout) is unbound, as a GL or Vulkan binding is disturbed by a pipeline of
+	 * another layout: the caller binds it again before drawing, and the draw reports what is missing.
 	 * @param newPipeline the pipeline
 	 */
 	public void setPipeline(final Pipeline newPipeline) {
@@ -205,16 +207,23 @@ public final class PassRules {
 		RenderRules.requireAlive(newPipeline, "setPipeline");
 		RenderRules.requireAlive(newPipeline.state().program(), "setPipeline program");
 		this.pipeline = newPipeline;
+		final ProgramReflection reflection = newPipeline.state().program().reflection();
 		for (int set = 0; set < this.sets.length; set++) {
-			if (this.sets[set] != null) {
-				checkCompatible(set, this.sets[set].layout());
+			final SetLayout expected = reflection.set(set);
+			if (this.sets[set] != null && expected != null && !expected.equals(this.sets[set].layout())) {
+				this.sets[set] = null;
+				this.ringProvided[set] = false;
 			}
 		}
 		if (this.drawBlock != null) {
-			checkDrawBlock(this.drawBlock);
+			final SetLayout expected = reflection.set(2);
+			if (expected != null && (!expected.hasRingBlock() || !expected.binding(0).block().equals(this.drawBlock.layout()))) {
+				this.drawBlock = null;
+				this.ringProvided[2] = false;
+			}
 		}
-		if (this.pushedLayout != null) {
-			checkPush(this.pushedLayout);
+		if (this.pushedLayout != null && !this.pushedLayout.equals(reflection.pushConstants())) {
+			this.pushedLayout = null;
 		}
 	}
 
