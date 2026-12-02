@@ -257,7 +257,12 @@ c'est OpenGL qui l'**émule** (cache d'état, FBO, exécution immédiate). On ne
 L'API étant à plat, on peut ajouter plus tard un backend : OpenGL ES 3 (Android, Raspberry Pi), Metal via
 MoltenVK (macOS, presque gratuit avec Vulkan : extension *portability*), WebGPU. Rien à décider maintenant.
 
-## 4. Décisions à prendre
+## 4. Décisions
+
+> **Décidé le 2026-12-02 : toutes les recommandations ci-dessous sont retenues.** Jeu en SDL3 (par FFM),
+> éditeurs en AWT + GL jusqu'à validation de Vulkan dans AWT ; GL 4.5 minimum ; shaders compilés à la
+> construction ; paquets dans gale d'abord, modules Maven en R5 ; ancien moteur d'ege supprimé ; `gale-vk` en
+> FFM, `gale-gl` en LWJGL tant qu'il sert. R0 démarre.
 
 | # | Question | Recommandation |
 |---|---|---|
