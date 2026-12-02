@@ -93,11 +93,12 @@ public final class UniformData {
 	}
 
 	/**
-	 * The bytes of the block, as the GPU will read them.
-	 * @return a segment of the size of the block
+	 * The bytes of the block, as the GPU will read them. Read only: writes go through set(), which counts them in
+	 * {@link #version()}.
+	 * @return a read-only segment of the size of the block
 	 */
 	public MemorySegment data() {
-		return this.memory.asSlice(0, this.layout.size());
+		return this.memory.asSlice(0, this.layout.size()).asReadOnly();
 	}
 
 	/**

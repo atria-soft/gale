@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.atriasoft.etk.Color;
 
@@ -29,11 +30,12 @@ public final class PassRules {
 	private final int height;
 	private final Set<GpuTexture> attachments = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final ResourceSet[] sets = new ResourceSet[SetLayout.SET_COUNT];
-	private final boolean[] ringProvided = new boolean[SetLayout.SET_COUNT];
+	private final UniformData[] ringData = new UniformData[SetLayout.SET_COUNT];
 	private final Map<Integer, BoundVertex> vertexBuffers = new HashMap<>();
 	private BoundIndex index;
 	private UniformData drawBlock;
-	private BlockLayout pushedLayout;
+	private UniformData pushData;
+	private long pushSentVersion;
 	private Pipeline pipeline;
 	private boolean closed;
 
@@ -206,24 +208,27 @@ public final class PassRules {
 		requireOpen("setPipeline");
 		RenderRules.requireAlive(newPipeline, "setPipeline");
 		RenderRules.requireAlive(newPipeline.state().program(), "setPipeline program");
+		if (this.pipeline != newPipeline) {
+			this.pushSentVersion = -1;
+		}
 		this.pipeline = newPipeline;
 		final ProgramReflection reflection = newPipeline.state().program().reflection();
 		for (int set = 0; set < this.sets.length; set++) {
 			final SetLayout expected = reflection.set(set);
 			if (this.sets[set] != null && expected != null && !expected.equals(this.sets[set].layout())) {
 				this.sets[set] = null;
-				this.ringProvided[set] = false;
+				this.ringData[set] = null;
 			}
 		}
 		if (this.drawBlock != null) {
 			final SetLayout expected = reflection.set(2);
 			if (expected != null && (!expected.hasRingBlock() || !expected.binding(0).block().equals(this.drawBlock.layout()))) {
 				this.drawBlock = null;
-				this.ringProvided[2] = false;
+				this.ringData[2] = null;
 			}
 		}
-		if (this.pushedLayout != null && !this.pushedLayout.equals(reflection.pushConstants())) {
-			this.pushedLayout = null;
+		if (this.pushData != null && !this.pushData.layout().equals(reflection.pushConstants())) {
+			this.pushData = null;
 		}
 	}
 
@@ -299,12 +304,29 @@ public final class PassRules {
 	}
 
 	/**
-	 * Check a set binding.
+	 * Check the binding of a set that has no ring block (material, textures).
 	 * @param set set index
 	 * @param resources the set
-	 * @param ringBlock the values of the ring block (binding 0), null for a set without one
+	 */
+	public void bindSet(final int set, final ResourceSet resources) {
+		bind(set, resources, null);
+	}
+
+	/**
+	 * Check the binding of a set with a ring block (View, Draw). The values are read when a draw needs them
+	 * ({@link #forEachRingBlock}), not now: a change made after the bind and before the draw is drawn.
+	 * @param set set index
+	 * @param resources the set
+	 * @param ringBlock the values of the ring block (binding 0), not null
 	 */
 	public void bindSet(final int set, final ResourceSet resources, final UniformData ringBlock) {
+		if (ringBlock == null) {
+			throw new IllegalArgumentException("bindSet: no data given for set " + set + ", bindSet(set, resources) is for a set without a RING_BLOCK");
+		}
+		bind(set, resources, ringBlock);
+	}
+
+	private void bind(final int set, final ResourceSet resources, final UniformData ringBlock) {
 		requireOpen("bindSet");
 		if (set < 0 || set >= SetLayout.SET_COUNT) {
 			throw new IllegalArgumentException("bindSet: set " + set + " is not in [0, " + (SetLayout.SET_COUNT - 1) + "]");
@@ -329,7 +351,7 @@ public final class PassRules {
 		checkNotAttached(resources);
 		checkCompatible(set, layout);
 		this.sets[set] = resources;
-		this.ringProvided[set] = ringBlock != null;
+		this.ringData[set] = ringBlock;
 		if (set == 2) {
 			this.drawBlock = null;
 		}
@@ -349,7 +371,7 @@ public final class PassRules {
 		checkDrawBlock(block);
 		this.drawBlock = block;
 		this.sets[2] = null;
-		this.ringProvided[2] = true;
+		this.ringData[2] = block;
 	}
 
 	private void checkDrawBlock(final UniformData block) {
@@ -406,7 +428,36 @@ public final class PassRules {
 			throw new IllegalArgumentException("pushConstants: " + size + " bytes, the limit is " + this.frame.caps().maxPushConstantBytes());
 		}
 		checkPush(values.layout());
-		this.pushedLayout = values.layout();
+		this.pushData = values;
+		this.pushSentVersion = -1;
+	}
+
+	/**
+	 * The push constants a backend sends before the draw it is about to make: the values bound by pushConstants as they
+	 * are now, once per change (a draw after a draw with no change gets null, the constants are still in place).
+	 * @return the values to send, null when the draw already has them
+	 */
+	public UniformData takePendingPushConstants() {
+		if (this.pushData == null || this.pushSentVersion == this.pushData.version()) {
+			return null;
+		}
+		this.pushSentVersion = this.pushData.version();
+		return this.pushData;
+	}
+
+	/**
+	 * Give the values of every block of the sets the current pipeline uses (bindSet data, Draw block), as they are now:
+	 * the backend copies each to the ring (see {@link RingBlockCache}) before a draw, so a block changed after its bind
+	 * is drawn with its new values. Call it after {@link #draw} or {@link #drawIndexed} accepted the draw.
+	 * @param consumer takes the values of one block
+	 */
+	public void forEachRingBlock(final Consumer<UniformData> consumer) {
+		final ProgramReflection reflection = this.pipeline.state().program().reflection();
+		for (int set = 0; set < this.ringData.length; set++) {
+			if (this.ringData[set] != null && reflection.set(set) != null) {
+				consumer.accept(this.ringData[set]);
+			}
+		}
 	}
 
 	private void checkPush(final BlockLayout layout) {
@@ -554,12 +605,12 @@ public final class PassRules {
 			RenderRules.requireAlive(bound, "draw set " + set);
 			checkCompatible(set, bound.layout());
 			checkNotAttached(bound);
-			if (layout.hasRingBlock() && !this.ringProvided[set]) {
+			if (layout.hasRingBlock() && this.ringData[set] == null) {
 				throw new IllegalStateException("draw: set " + set + " needs its ring block data");
 			}
 		}
 		final BlockLayout push = reflection.pushConstants();
-		if (push != null && this.pushedLayout == null) {
+		if (push != null && this.pushData == null) {
 			throw new IllegalStateException("draw: the push constants of program '" + this.pipeline.state().program().label()
 					+ "' were never set");
 		}

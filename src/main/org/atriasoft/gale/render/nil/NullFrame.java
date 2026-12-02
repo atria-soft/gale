@@ -1,7 +1,10 @@
 package org.atriasoft.gale.render.nil;
 
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -38,6 +41,9 @@ final class NullFrame implements Frame {
 	private final List<Consumer<PixelData>> captures = new ArrayList<>();
 	private final List<NullTicket> tickets = new ArrayList<>();
 	private final Encoder encoder = new Encoder();
+	private final Map<Integer, TransientSlice> lastSlices = new HashMap<>();
+	private int pushSends;
+	private byte[] lastPush;
 
 	NullFrame(final NullDevice device, final long index) {
 		this.device = device;
@@ -212,20 +218,18 @@ final class NullFrame implements Frame {
 		@Override
 		public void bindSet(final int set, final ResourceSet resources) {
 			NullFrame.this.device.owned(resources, "bindSet");
-			this.pass.bindSet(set, resources, null);
+			this.pass.bindSet(set, resources);
 		}
 
 		@Override
 		public void bindSet(final int set, final ResourceSet resources, final UniformData ringBlock) {
 			NullFrame.this.device.owned(resources, "bindSet");
 			this.pass.bindSet(set, resources, ringBlock);
-			NullFrame.this.ringBlocks.slice(ringBlock, NullFrame.this::transientUniforms);
 		}
 
 		@Override
 		public void setDrawUniforms(final UniformData block) {
 			this.pass.setDrawUniforms(block);
-			NullFrame.this.ringBlocks.slice(block, NullFrame.this::transientUniforms);
 		}
 
 		@Override
@@ -261,13 +265,26 @@ final class NullFrame implements Frame {
 		@Override
 		public void draw(final int vertexCount, final int firstVertex) {
 			this.pass.draw(vertexCount, firstVertex);
+			recordDraw();
 			NullFrame.this.device.drawn(vertexCount);
 		}
 
 		@Override
 		public void drawIndexed(final int indexCount, final int firstIndex, final int baseVertex) {
 			this.pass.drawIndexed(indexCount, firstIndex, baseVertex);
+			recordDraw();
 			NullFrame.this.device.drawn(indexCount);
+		}
+
+		/** What a real backend does before a draw: the blocks go to the ring with their values of now, the push constants are sent. */
+		private void recordDraw() {
+			this.pass.forEachRingBlock(data -> NullFrame.this.lastSlices.put(data.setIndex(),
+					NullFrame.this.ringBlocks.slice(data, NullFrame.this::transientUniforms)));
+			final UniformData push = this.pass.takePendingPushConstants();
+			if (push != null) {
+				NullFrame.this.pushSends++;
+				NullFrame.this.lastPush = push.data().toArray(ValueLayout.JAVA_BYTE);
+			}
 		}
 
 		@Override
@@ -290,5 +307,30 @@ final class NullFrame implements Frame {
 	 */
 	int ringCopies() {
 		return this.ringBlocks.copies();
+	}
+
+	/**
+	 * The ring slice a set's block was read from at the last draw (for the tests).
+	 * @param set set index
+	 * @return the slice, null when no draw used a block of that set
+	 */
+	TransientSlice lastSlice(final int set) {
+		return this.lastSlices.get(set);
+	}
+
+	/**
+	 * How many times push constants were sent to draws (for the tests).
+	 * @return the number of sends
+	 */
+	int pushSends() {
+		return this.pushSends;
+	}
+
+	/**
+	 * The push constants as the last draw saw them (for the tests).
+	 * @return the bytes, null when none were sent
+	 */
+	byte[] lastPush() {
+		return this.lastPush;
 	}
 }

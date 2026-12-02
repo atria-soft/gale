@@ -427,18 +427,24 @@ class NullDeviceValidationTest {
 		try (Frame frame = this.device.beginFrame()) {
 			final NullFrame nullFrame = (NullFrame) frame;
 			try (RenderPassEncoder pass = this.fx.mainPass(frame)) {
-				pass.setPipeline(this.fx.pipeline);
+				this.fx.bindAll(pass);
 				pass.bindSet(0, this.fx.set0, this.fx.view);
-				pass.bindSet(0, this.fx.set0, this.fx.view);
-				assertEquals(1, nullFrame.ringCopies());
-				assertEquals(1, nullFrame.ringReuses());
+				assertEquals(0, nullFrame.ringCopies(), "nothing is copied before a draw needs it");
+				pass.draw(3, 0);
+				assertEquals(2, nullFrame.ringCopies(), "the View and the Draw blocks");
+				pass.draw(3, 0);
+				assertEquals(2, nullFrame.ringCopies());
+				assertEquals(2, nullFrame.ringReuses());
 				this.fx.view.set(TestLayouts.program().uniform("in_cascadeCount"), 3);
 				pass.bindSet(0, this.fx.set0, this.fx.view);
-				assertEquals(2, nullFrame.ringCopies());
+				pass.bindSet(0, this.fx.set0, this.fx.view);
+				pass.draw(3, 0);
+				assertEquals(3, nullFrame.ringCopies(), "only the View changed, once for the two binds");
 				pass.setDrawUniforms(this.fx.drawBlock);
 				pass.setDrawUniforms(this.fx.drawBlock);
+				pass.draw(3, 0);
 				assertEquals(3, nullFrame.ringCopies());
-				assertEquals(2, nullFrame.ringReuses());
+				assertEquals(5, nullFrame.ringReuses());
 			}
 		}
 	}
