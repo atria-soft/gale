@@ -274,6 +274,7 @@ public class OpenGL {
 	public static void activeTexture(final int textureID) {
 		if (OpenGL.programId >= 0) {
 			GL13.glActiveTexture(OpenGL.TEXTURE_ID_BINDING[textureID]);
+			OpenGL.STATE.setActiveTexture(textureID);
 			OpenGL.checkGlError("glActiveTexture");
 		} else {
 			LOGGER.warn("activeTexture({}): programId={} < 0, skipping glActiveTexture call!", textureID, OpenGL.programId);
@@ -285,6 +286,10 @@ public class OpenGL {
 		OpenGL.checkGlError("glBindBuffer");
 	}
 	
+	/**
+	 * Bind a texture 2D on the active texture unit (see {@link #activeTexture(int)}).
+	 * @param texId OpenGL texture name, 0 for none
+	 */
 	public static void bindTexture2D(final int texId) {
 		GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
 		OpenGL.STATE.setTexture2D(texId);
@@ -352,6 +357,7 @@ public class OpenGL {
 	 */
 	public static void forceActiveTexture(final int textureID) {
 		GL13.glActiveTexture(OpenGL.TEXTURE_ID_BINDING[textureID]);
+		OpenGL.STATE.setActiveTexture(textureID);
 		OpenGL.checkGlError("glActiveTexture (forced)");
 	}
 	
@@ -1728,6 +1734,12 @@ public class OpenGL {
 		}
 
 		@Override
+		public void activeTexture(final int unit) {
+			// Not the guarded activeTexture: a restore has to select the unit whatever the program is.
+			OpenGL.forceActiveTexture(unit);
+		}
+
+		@Override
 		public void bindTexture2D(final int texture) {
 			OpenGL.bindTexture2D(texture);
 		}
@@ -1809,6 +1821,19 @@ public class OpenGL {
 	/** @return the scissor box last set, {@code null} if none was */
 	public static PixelRect getScissor() {
 		return OpenGL.STATE.getScissor();
+	}
+
+	/** @return the active texture unit (0 to 31) */
+	public static int getActiveTexture() {
+		return OpenGL.STATE.getActiveTexture();
+	}
+
+	/**
+	 * @param unit a texture unit, 0 to 31
+	 * @return the texture 2D bound on that unit, 0 if none
+	 */
+	public static int getBoundTexture2D(final int unit) {
+		return OpenGL.STATE.getTexture2D(unit);
 	}
 
 	/** @return the program in use, 0 if none, -1 after {@link #finish()} */

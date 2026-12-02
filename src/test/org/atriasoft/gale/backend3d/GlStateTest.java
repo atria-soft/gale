@@ -3,6 +3,7 @@ package org.atriasoft.gale.backend3d;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -101,8 +102,14 @@ class GlStateTest {
 		}
 
 		@Override
+		public void activeTexture(final int unit) {
+			this.calls.add("unit=" + unit);
+			this.state.setActiveTexture(unit);
+		}
+
+		@Override
 		public void bindTexture2D(final int texture) {
-			this.calls.add("texture=" + texture);
+			this.calls.add("texture=" + texture + "@" + this.state.getActiveTexture());
 			this.state.setTexture2D(texture);
 		}
 
@@ -189,7 +196,7 @@ class GlStateTest {
 		saved.applyDifferences(state, recorder);
 		assertEquals(List.of("draw=0", "read=0", "viewport=PixelRect[x=10, y=20, width=640, height=480]",
 				"blend=SRC_ALPHA,ONE_MINUS_SRC_ALPHA", "blendColor=0.0,0.0,0.0,0.0", "depthFunc=LESS", "depthMask=true",
-				"offset=0.0,0.0", "mode=FILL", "clearColor=0.0,0.0,0.0,0.0", "clearDepth=1.0", "program=0", "texture=0",
+				"offset=0.0,0.0", "mode=FILL", "clearColor=0.0,0.0,0.0,0.0", "clearDepth=1.0", "program=0", "texture=0@0",
 				Flag.flag_blend + "=true", Flag.flag_scissorTest + "=false", "flagsDone"), recorder.calls);
 		// What the state was not told about stays: the scissor box was unknown at the start.
 		assertEquals(new PixelRect(1, 2, 3, 4), state.getScissor());
@@ -226,6 +233,72 @@ class GlStateTest {
 		assertEquals(8, state.getTexture2D());
 		state.textureDeleted(8);
 		assertEquals(0, state.getTexture2D());
+	}
+
+	@Test
+	void textureBindingsAreKeptPerUnit() {
+		final GlState state = new GlState();
+		state.setTexture2D(3);
+		state.setActiveTexture(4);
+		state.setTexture2D(9);
+		assertEquals(4, state.getActiveTexture());
+		assertEquals(9, state.getTexture2D());
+		assertEquals(3, state.getTexture2D(0));
+		state.setActiveTexture(0);
+		assertEquals(3, state.getTexture2D());
+		state.textureDeleted(9);
+		assertEquals(0, state.getTexture2D(4));
+		assertEquals(3, state.getTexture2D(0));
+		assertThrows(IllegalArgumentException.class, () -> state.setActiveTexture(GlState.MAX_TEXTURE_UNITS));
+	}
+
+	@Test
+	void aTextureBoundOnAnotherUnitIsRestoredOnItsOwnUnit() {
+		// ShadowMapResources.ensureFbo after a forceActiveTexture(0): the scope binds a texture while another unit is
+		// the active one, and must not leave it bound on the unit of the caller.
+		final GlState state = new GlState();
+		state.setTexture2D(11);
+		final GlState saved = state.copy();
+		state.setActiveTexture(5);
+		state.setTexture2D(42);
+		state.setActiveTexture(0);
+		state.setTexture2D(7);
+		final Recorder recorder = new Recorder(state);
+		saved.applyDifferences(state, recorder);
+		assertEquals(List.of("texture=11@0", "unit=5", "texture=0@5", "unit=0"), recorder.calls);
+		assertEquals(11, state.getTexture2D(0));
+		assertEquals(0, state.getTexture2D(5));
+		assertEquals(0, state.getActiveTexture());
+	}
+
+	@Test
+	void theSavedActiveUnitIsSelectedAgain() {
+		final GlState state = new GlState();
+		state.setActiveTexture(2);
+		state.setTexture2D(6);
+		final GlState saved = state.copy();
+		state.setActiveTexture(7);
+		final Recorder recorder = new Recorder(state);
+		saved.applyDifferences(state, recorder);
+		assertEquals(List.of("unit=2"), recorder.calls);
+		// A binding on the unit 7 is undone on the unit 7, and the unit 2 is selected last.
+		state.setActiveTexture(7);
+		state.setTexture2D(1);
+		state.setActiveTexture(2);
+		recorder.calls.clear();
+		saved.applyDifferences(state, recorder);
+		assertEquals(List.of("unit=7", "texture=0@7", "unit=2"), recorder.calls);
+	}
+
+	@Test
+	void aDeletedTextureIsUnboundOnEveryUnit() {
+		final GlState state = new GlState();
+		state.setTexture2D(8);
+		state.setActiveTexture(3);
+		state.setTexture2D(8);
+		state.textureDeleted(8);
+		assertEquals(0, state.getTexture2D(0));
+		assertEquals(0, state.getTexture2D(3));
 	}
 
 	@Test

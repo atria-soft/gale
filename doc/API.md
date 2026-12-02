@@ -208,7 +208,7 @@ OpenGL.setTexture2DWrapRepeat();                              // Repeat
 
 Every state set through the facade is recorded in a `GlState` (framebuffers, viewport, scissor box, blend
 function and colour, depth function and mask, polygon offset and mode, clear colour and depth, program, texture 2D
-bound last, flags asked for). Nothing is read back from OpenGL, so **nothing may change these states with a raw
+bound on each unit, active unit, flags asked for). Nothing is read back from OpenGL, so **nothing may change these states with a raw
 LWJGL call**. A state gale never saw set is `null` (viewport, scissor box, a blend factor or depth function set
 from a raw constant) and is left alone when restoring.
 
@@ -229,7 +229,10 @@ Setters that track (enums instead of GL constants; the `int` overloads that exis
 `setScissor(x, y, w, h)`, `blendFunc(BlendFactor, BlendFactor)`, `blendColor(r, g, b, a)`, `depthFunc(CompareFunc)`,
 `depthMask(boolean)`, `polygonOffset(factor, units)` (switched by `Flag.flag_polygonOffsetFill/Line/Point`),
 `polygonMode(PolygonMode)`, `bindDrawFramebuffer(id)`, `bindReadFramebuffer(id)`.
-Not tracked: the texture unit, the framebuffer attachments, the draw/read buffers (per framebuffer in OpenGL).
+The texture unit is tracked: `OpenGL.activeTexture(unit)` / `forceActiveTexture(unit)` select it, `bindTexture2D`
+binds on it, and a restore rebinds each unit that differs on its own unit and ends on the saved active unit
+(`OpenGL.getActiveTexture()`, `OpenGL.getBoundTexture2D(unit)`, `GlState.getTexture2D(unit)`). Cube map bindings are not
+tracked. Not tracked: the framebuffer attachments, the draw/read buffers (per framebuffer in OpenGL).
 
 ### Framebuffers, textures, programs (enums)
 

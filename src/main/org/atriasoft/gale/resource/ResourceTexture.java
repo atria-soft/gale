@@ -9,7 +9,6 @@ import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.tools.ImageLoader;
 import org.atriasoft.gale.tools.ImageRawData;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,14 +21,6 @@ public class ResourceTexture extends Resource {
 		rgb, //!< red/green/blue data
 		rgba //!< red/green/blue/alpha data
 	}
-
-	private static int[] textureIdBinding = { GL13.GL_TEXTURE0, GL13.GL_TEXTURE1, GL13.GL_TEXTURE2, GL13.GL_TEXTURE3,
-			GL13.GL_TEXTURE4, GL13.GL_TEXTURE5, GL13.GL_TEXTURE6, GL13.GL_TEXTURE7, GL13.GL_TEXTURE8, GL13.GL_TEXTURE9,
-			GL13.GL_TEXTURE10, GL13.GL_TEXTURE11, GL13.GL_TEXTURE12, GL13.GL_TEXTURE13, GL13.GL_TEXTURE14,
-			GL13.GL_TEXTURE15, GL13.GL_TEXTURE16, GL13.GL_TEXTURE17, GL13.GL_TEXTURE18, GL13.GL_TEXTURE19,
-			GL13.GL_TEXTURE20, GL13.GL_TEXTURE21, GL13.GL_TEXTURE22, GL13.GL_TEXTURE23, GL13.GL_TEXTURE24,
-			GL13.GL_TEXTURE25, GL13.GL_TEXTURE26, GL13.GL_TEXTURE27, GL13.GL_TEXTURE28, GL13.GL_TEXTURE29,
-			GL13.GL_TEXTURE30, GL13.GL_TEXTURE31 };;
 
 	public static ResourceTexture createFromPng(final Uri uriTexture) {
 		return createFromPng(uriTexture, 1);
@@ -133,7 +124,7 @@ public class ResourceTexture extends Resource {
 		if (!this.loaded) {
 			return;
 		}
-		GL13.glActiveTexture(textureIdBinding[idTexture]);
+		OpenGL.forceActiveTexture(idTexture);
 		OpenGL.bindTexture2D(this.texId);
 		if (this.dataColorSpace == TextureColorMode.rgb) {
 			OpenGL.enable(OpenGL.Flag.flag_cullFace);
@@ -221,7 +212,8 @@ public class ResourceTexture extends Resource {
 		}
 		// Request a new texture at openGl :
 		this.texId = GL11.glGenTextures();
-		GL13.glActiveTexture(this.textureUnit);
+		// (the unit was handed to OpenGL as if it were a GL_TEXTUREn constant: it never selected anything)
+		OpenGL.forceActiveTexture(0);
 		OpenGL.bindTexture2D(this.texId);
 
 		// All RGB bytes are aligned to each other and each component is 1 byte

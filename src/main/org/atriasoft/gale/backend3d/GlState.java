@@ -10,7 +10,7 @@ import org.atriasoft.gale.backend3d.OpenGL.Flag;
 /**
  * The OpenGL state gale knows, because it set it: the framebuffers bound, the viewport and the scissor box, the
  * blend function and colour, the depth function and mask, the polygon offset and mode, the clear values, the
- * program in use, the texture 2D bound last and the flags asked for. Nothing here talks to OpenGL: the facade
+ * program in use, the active texture unit, the texture 2D bound on each unit and the flags asked for. Nothing here talks to OpenGL: the facade
  * ({@link OpenGL}) updates its own instance each time it sets a state, so that nothing has to be read back with a
  * {@code glGet}.
  * <p>
@@ -50,6 +50,10 @@ public final class GlState {
 
 		void useProgram(int program);
 
+		/** Select the texture unit the next {@link #bindTexture2D} binds on (no matter what the program is). */
+		void activeTexture(int unit);
+
+		/** Bind a texture 2D on the active unit. */
 		void bindTexture2D(int texture);
 
 		void flag(Flag flag, boolean enabled);
@@ -73,8 +77,12 @@ public final class GlState {
 	private float[] clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 	private float clearDepth = 1.0f;
 	private int program = 0;
-	private int texture2D = 0;
+	private int activeTexture = 0;
+	private final int[] texture2D = new int[GlState.MAX_TEXTURE_UNITS];
 	private final Map<Flag, Boolean> flags = new EnumMap<>(Flag.class);
+
+	/** Number of texture units gale tracks (the 32 it can select, see {@link OpenGL#activeTexture(int)}). */
+	static final int MAX_TEXTURE_UNITS = 32;
 
 	/** The state OpenGL starts in, as far as gale can say. */
 	GlState() {
@@ -98,7 +106,8 @@ public final class GlState {
 		copy.clearColor = this.clearColor.clone();
 		copy.clearDepth = this.clearDepth;
 		copy.program = this.program;
-		copy.texture2D = this.texture2D;
+		copy.activeTexture = this.activeTexture;
+		System.arraycopy(this.texture2D, 0, copy.texture2D, 0, this.texture2D.length);
 		copy.flags.putAll(this.flags);
 		return copy;
 	}
@@ -151,8 +160,19 @@ public final class GlState {
 		if (this.program != current.program) {
 			sink.useProgram(this.program);
 		}
-		if (this.texture2D != current.texture2D) {
-			sink.bindTexture2D(this.texture2D);
+		// One binding per unit: select each unit that differs, bind on it, and end on the unit of this state.
+		int active = current.activeTexture;
+		for (int unit = 0; unit < this.texture2D.length; unit++) {
+			if (this.texture2D[unit] != current.texture2D[unit]) {
+				if (active != unit) {
+					sink.activeTexture(unit);
+					active = unit;
+				}
+				sink.bindTexture2D(this.texture2D[unit]);
+			}
+		}
+		if (active != this.activeTexture) {
+			sink.activeTexture(this.activeTexture);
 		}
 		boolean flagChanged = false;
 		for (final Flag flag : Flag.values()) {
@@ -242,9 +262,22 @@ public final class GlState {
 		return this.program;
 	}
 
-	/** @return the texture 2D bound last, whatever the unit (0: none) */
+	/** @return the texture unit that binds and texture parameters apply to (0 is the first one) */
+	public int getActiveTexture() {
+		return this.activeTexture;
+	}
+
+	/** @return the texture 2D bound on the active unit (0: none) */
 	public int getTexture2D() {
-		return this.texture2D;
+		return this.texture2D[this.activeTexture];
+	}
+
+	/**
+	 * @param unit a texture unit, 0 to 31
+	 * @return the texture 2D bound on that unit (0: none)
+	 */
+	public int getTexture2D(final int unit) {
+		return this.texture2D[unit];
 	}
 
 	/**
@@ -321,14 +354,24 @@ public final class GlState {
 		this.program = program;
 	}
 
-	void setTexture2D(final int texture) {
-		this.texture2D = texture;
+	void setActiveTexture(final int unit) {
+		if (unit < 0 || unit >= this.texture2D.length) {
+			throw new IllegalArgumentException("texture unit out of 0.." + (this.texture2D.length - 1) + ": " + unit);
+		}
+		this.activeTexture = unit;
 	}
 
-	/** A texture is deleted: OpenGL binds nothing where it was bound. */
+	/** The texture 2D bound on the active unit. */
+	void setTexture2D(final int texture) {
+		this.texture2D[this.activeTexture] = texture;
+	}
+
+	/** A texture is deleted: OpenGL binds nothing where it was bound, on every unit. */
 	void textureDeleted(final int texture) {
-		if (this.texture2D == texture) {
-			this.texture2D = 0;
+		for (int unit = 0; unit < this.texture2D.length; unit++) {
+			if (this.texture2D[unit] == texture) {
+				this.texture2D[unit] = 0;
+			}
 		}
 	}
 
