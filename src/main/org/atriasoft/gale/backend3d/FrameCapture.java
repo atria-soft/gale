@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import javax.imageio.ImageIO;
 
@@ -74,10 +75,22 @@ public final class FrameCapture {
 	 * @param height height of the window in pixels
 	 */
 	public static void processPending(final int width, final int height) {
-		if (PENDING.isEmpty() || width <= 0 || height <= 0) {
+		if (width <= 0 || height <= 0) {
 			return;
 		}
-		final BufferedImage image = OpenGL.readPixels(0, 0, width, height);
+		processPending(() -> OpenGL.readPixels(0, 0, width, height));
+	}
+
+	/**
+	 * Serve the pending requests with the image {@code reader} gives: one reading for all of them, none (the reader
+	 * is not called) when nothing waits. A consumer that fails is logged and does not stop the others.
+	 * @param reader reads the frame being displayed
+	 */
+	static void processPending(final Supplier<BufferedImage> reader) {
+		if (PENDING.isEmpty()) {
+			return;
+		}
+		final BufferedImage image = reader.get();
 		Consumer<BufferedImage> consumer = PENDING.poll();
 		while (consumer != null) {
 			try {

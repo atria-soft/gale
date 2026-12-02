@@ -659,17 +659,19 @@ public class OpenGL {
 	 * @return the pixels, flipped so that the first row is the top of the window
 	 */
 	public static BufferedImage readPixels(final int x, final int y, final int width, final int height) {
-		final int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-		final int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
+		// The read buffer belongs to each framebuffer: it is queried, set and restored with the framebuffer 0 bound,
+		// and only then is the read framebuffer of the caller bound again.
+		final int previousReadFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
 		final int previousPack = GL11.glGetInteger(GL11.GL_PACK_ALIGNMENT);
 		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+		final int previousReadBuffer = GL11.glGetInteger(GL11.GL_READ_BUFFER);
 		GL11.glReadBuffer(GL11.GL_BACK);
 		GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
 		final ByteBuffer buffer = BufferUtils.createByteBuffer(width * height * 4);
 		GL11.glReadPixels(x, y, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buffer);
-		GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, previousPack);
 		GL11.glReadBuffer(previousReadBuffer);
-		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
+		GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, previousPack);
 		OpenGL.checkGlError("glReadPixels");
 		final byte[] rgba = new byte[width * height * 4];
 		buffer.get(rgba);
