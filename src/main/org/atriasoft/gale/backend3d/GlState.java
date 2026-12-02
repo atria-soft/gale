@@ -2,7 +2,9 @@ package org.atriasoft.gale.backend3d;
 
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.gale.backend3d.OpenGL.Flag;
@@ -18,6 +20,9 @@ import org.atriasoft.gale.backend3d.OpenGL.Flag;
  * a {@link StateScope}) sets again what differs from the state of the moment. A state gale never saw set is
  * unknown ({@code null}: the viewport, the scissor box, the blend factors and depth function set through a raw
  * constant gale does not know), and is left as it is when restoring.
+ * <p>
+ * A framebuffer or a texture deleted through the facade after a state was taken is not bound again when that state is
+ * restored (the window, or no texture, is): the live state remembers the names deleted and not generated again.
  * <p>
  * Only the thread that owns the OpenGL context touches it.
  */
@@ -80,6 +85,9 @@ public final class GlState {
 	private int activeTexture = 0;
 	private final int[] texture2D = new int[GlState.MAX_TEXTURE_UNITS];
 	private final Map<Flag, Boolean> flags = new EnumMap<>(Flag.class);
+	/** The names deleted and not generated again: a state saved before cannot bind them (only the live state keeps them). */
+	private final Set<Integer> deletedFramebuffers = new HashSet<>();
+	private final Set<Integer> deletedTextures = new HashSet<>();
 
 	/** Number of texture units gale tracks (the 32 it can select, see {@link OpenGL#activeTexture(int)}). */
 	static final int MAX_TEXTURE_UNITS = 32;
@@ -119,11 +127,14 @@ public final class GlState {
 	 * @param sink where to set the states
 	 */
 	void applyDifferences(final GlState current, final Sink sink) {
-		if (this.drawFramebuffer != current.drawFramebuffer) {
-			sink.bindDrawFramebuffer(this.drawFramebuffer);
+		// An object deleted since this state was taken is not bound again: the window is (name 0).
+		final int draw = current.deletedFramebuffers.contains(this.drawFramebuffer) ? 0 : this.drawFramebuffer;
+		if (draw != current.drawFramebuffer) {
+			sink.bindDrawFramebuffer(draw);
 		}
-		if (this.readFramebuffer != current.readFramebuffer) {
-			sink.bindReadFramebuffer(this.readFramebuffer);
+		final int read = current.deletedFramebuffers.contains(this.readFramebuffer) ? 0 : this.readFramebuffer;
+		if (read != current.readFramebuffer) {
+			sink.bindReadFramebuffer(read);
 		}
 		if (this.viewport != null && !this.viewport.equals(current.viewport)) {
 			sink.viewport(this.viewport);
@@ -163,12 +174,13 @@ public final class GlState {
 		// One binding per unit: select each unit that differs, bind on it, and end on the unit of this state.
 		int active = current.activeTexture;
 		for (int unit = 0; unit < this.texture2D.length; unit++) {
-			if (this.texture2D[unit] != current.texture2D[unit]) {
+			final int texture = current.deletedTextures.contains(this.texture2D[unit]) ? 0 : this.texture2D[unit];
+			if (texture != current.texture2D[unit]) {
 				if (active != unit) {
 					sink.activeTexture(unit);
 					active = unit;
 				}
-				sink.bindTexture2D(this.texture2D[unit]);
+				sink.bindTexture2D(texture);
 			}
 		}
 		if (active != this.activeTexture) {
@@ -298,8 +310,14 @@ public final class GlState {
 		this.readFramebuffer = framebuffer;
 	}
 
+	/** A framebuffer name is generated: it is not a deleted one any more. */
+	void framebufferGenerated(final int framebuffer) {
+		this.deletedFramebuffers.remove(framebuffer);
+	}
+
 	/** A framebuffer is deleted: OpenGL binds the window again where it was bound. */
 	void framebufferDeleted(final int framebuffer) {
+		this.deletedFramebuffers.add(framebuffer);
 		if (this.drawFramebuffer == framebuffer) {
 			this.drawFramebuffer = 0;
 		}
@@ -368,8 +386,14 @@ public final class GlState {
 		this.texture2D[this.activeTexture] = texture;
 	}
 
+	/** A texture name is generated: it is not a deleted one any more. */
+	void textureGenerated(final int texture) {
+		this.deletedTextures.remove(texture);
+	}
+
 	/** A texture is deleted: OpenGL binds nothing where it was bound, on every unit. */
 	void textureDeleted(final int texture) {
+		this.deletedTextures.add(texture);
 		for (int unit = 0; unit < this.texture2D.length; unit++) {
 			if (this.texture2D[unit] == texture) {
 				this.texture2D[unit] = 0;

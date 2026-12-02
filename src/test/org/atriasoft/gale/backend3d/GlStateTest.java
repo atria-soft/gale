@@ -302,6 +302,74 @@ class GlStateTest {
 	}
 
 	@Test
+	void aFramebufferDeletedInTheScopeIsNotBoundAgain() {
+		final GlState state = new GlState();
+		state.setDrawFramebuffer(5);
+		state.setReadFramebuffer(5);
+		final GlState saved = state.copy();
+		// Another framebuffer is bound, then the saved one is deleted.
+		state.setDrawFramebuffer(7);
+		state.setReadFramebuffer(7);
+		state.framebufferDeleted(5);
+		final Recorder recorder = new Recorder(state);
+		saved.applyDifferences(state, recorder);
+		assertEquals(List.of("draw=0", "read=0"), recorder.calls);
+		assertEquals(0, state.getDrawFramebuffer());
+		// Nothing to set where the window is already bound.
+		recorder.calls.clear();
+		saved.applyDifferences(state, recorder);
+		assertEquals(List.of(), recorder.calls);
+	}
+
+	@Test
+	void aTextureDeletedInTheScopeIsNotBoundAgain() {
+		final GlState state = new GlState();
+		state.setActiveTexture(2);
+		state.setTexture2D(9);
+		final GlState saved = state.copy();
+		state.setTexture2D(10);
+		state.textureDeleted(9);
+		final Recorder recorder = new Recorder(state);
+		saved.applyDifferences(state, recorder);
+		assertEquals(List.of("texture=0@2"), recorder.calls);
+	}
+
+	@Test
+	void aNameGeneratedAgainCanBeBoundAgain() {
+		final GlState state = new GlState();
+		state.setDrawFramebuffer(5);
+		state.setTexture2D(9);
+		final GlState saved = state.copy();
+		state.framebufferDeleted(5);
+		state.textureDeleted(9);
+		// OpenGL gave the names again: they name new objects, which the state may use.
+		state.framebufferGenerated(5);
+		state.textureGenerated(9);
+		final Recorder recorder = new Recorder(state);
+		saved.applyDifferences(state, recorder);
+		assertEquals(List.of("draw=5", "texture=9@0"), recorder.calls);
+	}
+
+	@Test
+	void restoringTheProgramGivenUp() {
+		// -1: given up since the last finish(); the facade only forgets the program, OpenGL is not told.
+		final GlState state = new GlState();
+		state.setProgram(-1);
+		final GlState saved = state.copy();
+		state.setProgram(4);
+		final Recorder recorder = new Recorder(state);
+		saved.applyDifferences(state, recorder);
+		assertEquals(List.of("program=-1"), recorder.calls);
+		assertEquals(-1, state.getProgram());
+		// And from the other side: the program is used again.
+		final GlState used = new GlState();
+		used.setProgram(6);
+		recorder.calls.clear();
+		used.applyDifferences(state, recorder);
+		assertEquals(List.of("program=6"), recorder.calls);
+	}
+
+	@Test
 	void rawConstantsMapToTheEnums() {
 		assertEquals(BlendFactor.CONSTANT_ALPHA, BlendFactor.fromGl(BlendFactor.CONSTANT_ALPHA.glValue()));
 		assertNull(BlendFactor.fromGl(-1));

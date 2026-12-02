@@ -514,6 +514,7 @@ public class OpenGL {
 
 	public static int glGenFramebuffers() {
 		final int fbo = GL30.glGenFramebuffers();
+		OpenGL.STATE.framebufferGenerated(fbo);
 		OpenGL.checkGlError("glGenFramebuffers");
 		return fbo;
 	}
@@ -750,7 +751,9 @@ public class OpenGL {
 	}
 	
 	public static int glGenTextures() {
-		return GL11.glGenTextures();
+		final int texture = GL11.glGenTextures();
+		OpenGL.STATE.textureGenerated(texture);
+		return texture;
 	}
 	
 	public static void glTexImage2D(

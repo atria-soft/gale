@@ -211,7 +211,7 @@ public class ResourceTexture extends Resource {
 			return true;
 		}
 		// Request a new texture at openGl :
-		this.texId = GL11.glGenTextures();
+		this.texId = OpenGL.glGenTextures();
 		// (the unit was handed to OpenGL as if it were a GL_TEXTUREn constant: it never selected anything)
 		OpenGL.forceActiveTexture(0);
 		OpenGL.bindTexture2D(this.texId);
