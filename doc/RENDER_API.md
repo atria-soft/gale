@@ -118,6 +118,16 @@ un buffer `DYNAMIC` change **au plus une fois par frame**, et jamais entre deux 
 ce qui change entre deux dessins passe par l'anneau. Le backend GL vérifie la règle en mode debug (un `upload` sur un
 buffer déjà dessiné dans la frame lève une erreur), pour que GL échoue là où Vulkan dessinerait faux.
 
+La règle vaut pour **tout buffer `DYNAMIC` lu par un dessin** : un buffer de sommets ou d'index, mais aussi un
+`UNIFORM` lié par `ResourceBinding.Block` à un set que le dessin utilise (le dessin « lit » ce qu'il y a dans les
+sets du pipeline). Elle vaut aussi pour les **textures**, texel par texel : une région (niveau, couche, rectangle) ne
+reçoit **qu'un upload par frame** (deux régions disjointes, comme les six faces d'un cube ou deux glyphes d'un atlas, sont
+permises ; un recouvrement est refusé), et **plus aucun upload dès qu'un dessin de la frame a échantillonné la
+texture** (Vulkan enregistre les uploads de texture avant les passes de la frame, comme ceux des buffers). Conséquence
+pour l'atlas de glyphes d'ewol : ses ajouts et son agrandissement se font **avant** les dessins de la frame (mise en
+page, puis uploads, puis passe) ; un glyphe nouveau découvert pendant le dessin attend la frame suivante ou force la mise
+en page à passer avant. Les uploads faits entre deux frames comptent pour la suivante.
+
 **Types d'entrée.** Un seul : `MemorySegment`. `MemorySegment.ofArray(float[])`, `MemorySegment.ofBuffer(floatBuffer)`
 (tas ou direct) et les segments d'une `Arena` s'y ramènent sans copie. Le backend GL (LWJGL) passe l'adresse d'un
 segment natif (`nglNamedBufferSubData`) ou le tableau d'un segment de tas ; le backend Vulkan (FFM) copie dans son
@@ -193,9 +203,11 @@ public enum BindingKind { RING_BLOCK, BUFFER_BLOCK, TEXTURE }
 public record BlockLayout(String name, int size, List<BlockMember> members) {}
 public record BlockMember(String name, UniformType type, int offset, int arrayLength, int arrayStride,
 		BlockLayout struct) {}
-/** set -1 = push constants. ABSENT: every write to it is ignored, as getUniform() == -1 is today. */
-public record UniformRef(int set, int binding, int offset, UniformType type, int arrayLength) {}
-/** CPU copy of one block or of the push constants, written by UniformRef in std140 (matrices column-major). */
+/** set -1 = push constants. ABSENT: every write to it is ignored, as getUniform() == -1 is today. The strides come from the
+ *  layout of the block (reflection, or BlockLayout.builder in STD140 or STD430), not from the type. */
+public record UniformRef(int set, int binding, int offset, UniformType type, int arrayLength, int arrayStride,
+		int matrixStride) {}
+/** CPU copy of one block or of the push constants, written by UniformRef with its strides (matrices column-major). */
 public final class UniformData { /* set(ref, float...), set(ref, int...), set(ref, Vector3f), set(ref, Color),
 	set(ref, Matrix4f), MemorySegment data(), long version() */ }
 ```
@@ -210,6 +222,17 @@ lève `IllegalArgumentException`. `Matrix4f` d'etk est en lignes : `set(ref, Mat
 **« Un programme garde ses uniforms ».** `ComponentRenderTerrain.java:165-181` envoie les uniforms partagés une seule
 fois par balayage et compte sur leur persistance. Avec l'API, c'est `UniformData.version()` : un bloc lié deux fois
 sans changement dans la frame réutilise la même tranche de l'anneau. Le même code marche en GL et en Vulkan.
+
+**Les valeurs sont lues au dessin, pas à la liaison.** `bindSet(set, resources, data)`, `setDrawUniforms(data)` et
+`pushConstants(data)` retiennent le `UniformData` lui-même ; à chaque dessin, le backend copie vers l'anneau (via
+`RingBlockCache`, clé (donnée, `version()`)) les blocs des sets que le pipeline courant utilise, et envoie les push
+constants si leur version a changé depuis le dernier envoi (ou si le pipeline a changé). Lier une fois, changer les
+lumières par chunk, dessiner : chaque dessin voit les valeurs du moment (motif de `ComponentRenderTerrain`). Un bloc
+inchangé coûte une comparaison de version, pas une copie. `UniformData.data()` est en lecture seule : toute écriture passe
+par `set(...)`, qui tient `version()` à jour. Les foulées d'un tableau et d'une colonne de matrice viennent de la
+disposition du bloc : std140 pour les blocs des sets, **std430 pour des push constants** écrites comme un bloc
+`push_constant` de GLSL Vulkan (`float w[4]` : foulée 4 en std430, 16 en std140) ; la réflexion les donne, et
+`BlockLayout.builder(nom, Packing.STD430)` les calcule pour une disposition faite à la main.
 
 Fichier de réflexion (`terrain.frag.refl.json`, produit au build, lu par jackson) :
 
@@ -289,6 +312,17 @@ Règles :
   MVP pré-multipliée en push constants (la projection change par widget, `Widget.java:1302-1311`).
 - Limites vérifiées au build : 16 textures par étage (pire cas `lampPalette` : 12 cartes + 1 = 13), bloc ≤ 16 Ko
   (pire cas mesuré : le bloc hérité de `lampPalette`, 1,8 Ko ; le `View` du terrain fait environ 1,1 Ko), push ≤ 128 o.
+  `maxUniformBlockBytes` borne le **bloc lié** (sa taille dans la disposition), pas le buffer qui le contient : un buffer
+  `UNIFORM` d'1 Mo portant des blocs de 256 o à des offsets alignés est valide.
+- **Changer de pipeline change de disposition, et perturbe ce qui ne va plus** (comme GL et Vulkan) : `setPipeline` délie
+  le set dont la disposition n'est pas celle du nouveau programme, le bloc `Draw` qui n'est pas le sien, les push constants
+  d'une autre disposition. Rien n'est refusé à ce moment : l'appelant lie de nouveau ce qui a changé, et le **dessin**
+  dit ce qui manque (`set 1 is not bound`, `the push constants ... were never set`). Une passe peut donc dessiner avec
+  ewol puis une forme, ou deux matériaux, en ne re-liant que ce que la disposition a perturbé. Un set que le nouveau
+  programme n'utilise pas (le set 2 d'un programme d'ewol) reste lié.
+- **Un set ne survit pas à ses textures et buffers** : pas de cascade de destruction (contrairement aux pipelines, que le
+  périphérique possède) ; `bindSet` et chaque dessin exigent vivants tous les membres du set (textures, buffers de
+  blocs). Le propriétaire d'une cible redimensionnée refait ses sets (`RenderTarget.generation()`).
 - Emplacements GL, calculés au build et écrits dans la réflexion : **unité de texture = 16 × set + rang** (un tableau
   prend `count` unités), **point de bloc = 8 × set + rang**. Stables d'un programme à l'autre : lier un set en GL ne
   dépend pas du programme courant.
@@ -333,7 +367,7 @@ public final class RenderTarget { /* create(device, desc), boolean ensureSize(w,
 | Cascades d'ombres (`ShadowMapResources.java:184-212`) | une passe par carte, profondeur seule, `CLEAR 1.0`, `STORE`, aucune couleur |
 | Insets : effacement d'un rectangle au milieu de la fenêtre (`InsetRenderer.java:419-433`) | `pass.clearColor(rect, …)` et `pass.clearDepth(rect, 1)` dans la passe fenêtre |
 | Arme en vue : profondeur effacée en cours de frame (`CombatRenderer.java:2311`) | `pass.clearDepth(area, 1)` |
-| Redimensionnement (`PostProcessResources.ensureFbo`) | `RenderTarget.ensureSize` ; les anciennes textures partent par `destroyLater` |
+| Redimensionnement (`PostProcessResources.ensureFbo`) | `RenderTarget.ensureSize` ; les anciennes textures partent par `destroyLater` ; une taille de 0 (fenêtre réduite) est ignorée, la cible garde sa taille |
 
 Une passe hors écran ne peut pas s'ouvrir dans une autre. Un moteur qui en a besoin au milieu de la passe fenêtre
 (ege dans un widget d'ewol) la ferme et la rouvre en `LOAD` : correct partout, presque gratuit sur un GPU de bureau.
@@ -363,7 +397,7 @@ public interface RenderPassEncoder extends AutoCloseable {
 	void setIndexBuffer(final GpuBuffer buffer, final long offset, final IndexType type);
 	void setIndexBuffer(final TransientSlice slice, final IndexType type);
 	void bindSet(final int set, final ResourceSet resources);
-	/** Bind a set whose binding 0 is a RING_BLOCK: the data goes to the ring (reused if version() is unchanged). */
+	/** Bind a set whose binding 0 is a RING_BLOCK: the data goes to the ring at each draw (reused if version() is unchanged). */
 	void bindSet(final int set, final ResourceSet resources, final UniformData ringBlock);
 	/** Shortcut for set 2: the Draw block of the next draws. */
 	void setDrawUniforms(final UniformData block);
@@ -416,7 +450,7 @@ frame partent avec la suivante, ou à la fermeture.
 
 **Destruction.** Un objet n'est détruit que par `destroyLater`, exécuté quand la frame `index + framesInFlight`
 commence. `Resource.release()` reste valable **depuis n'importe quel thread** : à 0, `cleanUp()` appelle
-`destroyLater` pour ses objets, qui s'empile dans une file concurrente. Cela remplace, pour les objets GPU, la liste
+`destroyLater` pour ses objets, qui s'empile dans une file concurrente ; un `destroyLater` après `close()` du périphérique est sans effet (tout est déjà détruit), et celui d'un pipeline le retire du cache (la demande suivante du même état en construit un neuf). Cela remplace, pour les objets GPU, la liste
 `resourceListToDestroy` et la branche « contexte présent ou non » de `ResourceManager.java:209-229` ;
 `runOnGlThread` reste pour le reste. La perte de contexte (rechargement de toutes les ressources) ne change pas.
 
@@ -695,10 +729,12 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 - écarts d'interface : `Pipeline extends GpuObject` (détruit avec son programme), `ResourceSet.bindings()` (la validation lit les
   textures liées), `RenderDevice.close()` sans exception contrôlée, `ShaderProgram.uniform` a une implémentation par défaut ;
   `isDestroyed()` est vrai **dès** `destroyLater` (l'objet est inutilisable ; la mémoire part `framesInFlight` frames plus tard) ;
-- réflexion : `arrayLength` 0 = pas un tableau ; `UniformRef.ABSENT` a `set = -2` ; la foulée d'un tableau n'est pas dans
-  `UniformRef`, elle se déduit du type (`UniformType.arrayStride()`, 16 pour un scalaire ou un vec, 64 pour un `mat4`) ; une
-  structure ne s'écrit que membre par membre (`in_lights[3].color`), un tableau de `mat4` entier par `setMatrices` ;
-- `BlockLayout.builder` calcule le std140 (tests, programmes hérités) : une structure est arrondie à 16 o, un bloc non ;
+- réflexion : `arrayLength` 0 = pas un tableau ; `UniformRef.ABSENT` a `set = -2` ; `UniformRef` porte `arrayStride` et
+  `matrixStride` (révisé après relecture : la foulée std140 déduite du type est fausse pour des push constants std430) ; le
+  constructeur à cinq arguments donne les foulées std140 du type ; une structure ne s'écrit que membre par membre
+  (`in_lights[3].color`), un tableau de `mat4` entier par `setMatrices` ;
+- `BlockLayout.builder` calcule le std140 (tests, programmes hérités) ou, avec `Packing.STD430`, le std430 : une structure std140
+  est arrondie à 16 o, une structure std430 à son alignement le plus grand, un bloc non ;
 - validation commune : `RenderRules` (descriptions, uploads), `FrameRules` + `PassRules` (une instance par frame / par passe, que
   chaque backend appelle avant d'exécuter), `UploadTracker` (une écriture par frame, jamais après un dessin), `RingBlockCache`
   (réutilisation par `version()`), `RenderThreadGuard` ; 8 attachements couleur au plus ; les frames sont numérotées à partir de 1 ;
@@ -709,6 +745,24 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 - `NullDevice` : fenêtre 800×600 mono-échantillon (`setWindowSize`), anneaux de 1 Mo par frame et par type, `registerProgram` /
   `createProgram` pour donner une réflexion à un programme, compteurs (`drawCalls`, `passCount`, `liveObjectCount`,
   `destroyedObjectCount`, `pendingDestroyCount`, `isReleased`) ; le thread de rendu est celui qui l'a construit (`bindRenderThread`).
+
+**Décisions pour R2.2, R2.4 et R6** (relecture de R2.1, 2026-12-02 ; rien n'est codé dans R2.1, ce sont des contraintes
+pour les lots suivants) :
+
+- **R6 (Vulkan)** : tous les bindings déclarent `ALL_GRAPHICS` comme étages et toute disposition de pipeline déclare **une
+  plage de push constants de `maxPushConstantBytes`**, pour que les dispositions restent compatibles d'un programme à
+  l'autre (un set ou des push constants lus par un seul étage rendraient deux dispositions incompatibles et perturberaient
+  leurs sets). Un programme **sans set 0** (ewol) reçoit un set 0 vide dans sa disposition ; passer d'ewol à un programme 3D
+  perturbe le set 1 (les sets 0 et 2 survivent), et le backend le re-lie au prochain dessin.
+- **R2.2 (chaîne de shaders)** : le lecteur de réflexion **normalise la taille d'une structure** (spirv-cross rapporte la
+  taille déclarée, sans arrondi : `Light` fait 72 et non 80) pour que les `BlockLayout` réfléchis et ceux faits à la main
+  (`BlockLayout.builder`) soient `equals`, car la validation les compare ; `SetLayout` refuse un `RING_BLOCK` à un binding
+  autre que 0 (un seul offset dynamique par set).
+- **R2.4 (backend GL, frames et commandes)** : refuser une passe qui mêle des vues de la fenêtre et des textures hors écran ;
+  refuser un viewport de largeur ou de hauteur 0 ; `generateMipmaps` exige `TRANSFER_SRC | TRANSFER_DST` ; capacités pour
+  `depthBiasClamp` et l'anisotropie ; un anneau épuisé grandit (ou politique claire : erreur nommée, pas de coupe
+  silencieuse) ; internaliser les dispositions, ou mettre en cache par pipeline la compatibilité vérifiée au dessin, pour
+  ne pas comparer des `record` profonds (`equals` de `SetLayout`) à chaque dessin.
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.
