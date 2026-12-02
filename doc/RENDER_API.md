@@ -1,0 +1,712 @@
+# Lot R2 : l'API de rendu neutre et son backend OpenGL
+
+Date : 2026-12-02. Document de conception, à relire **avant tout code**. Il prolonge `RENDER_BACKENDS.md` (le plan,
+décisions en §4) : ce qui y est décidé n'est pas rediscuté. Les chemins `module/…:ligne` renvoient au code qui fonde
+un choix.
+
+## 0. En bref
+
+- L'API (`org.atriasoft.gale.render`) est **le modèle de Vulkan en Java** : pipelines immuables, sets de ressources
+  + push constants, commandes enregistrées, passes explicites (rendu dynamique), frames en vol. GL l'émule. Aucun type
+  LWJGL n'y figure ; toute donnée entre en `MemorySegment` (un tableau ou un `Buffer` NIO s'y enveloppe sans copie).
+- Quatre fréquences de données : **set 0 vue** (par passe), **set 1 matériau**, **set 2 bloc par dessin** (anneau de
+  la frame, offset dynamique) et **push constants** (≤ 128 o). Le set 2 précise la décision « set 0 / set 1 / push » :
+  les 8 lumières choisies par entité ou par chunk font 640 o, cinq fois trop pour des push constants.
+- La façade `OpenGL` **n'est pas réécrite par-dessus l'API** : elle reste à côté, amincie, `@Deprecated`, et partage
+  avec le backend GL **un seul suivi d'état**. Les deux s'entrelacent dans la même frame ; Vulkan refuse la façade.
+- Les shaders actuels restent valides. Sur GL, un programme « hérité » est compilé depuis son source GLSL 400 comme
+  aujourd'hui. Prototype : **37 des 52 programmes** compilent tels quels en SPIR-V Vulkan valide
+  (`glslangValidator -V -R`, uniforms libres rangés dans un bloc) ; les 15 échecs sont tous dans ewol.
+- La profondeur [0, 1] se bascule **par dessin** (`glClipControl` fait partie de l'état appliqué : [0, 1] pour un
+  dessin de l'API, [-1, 1] pour un dessin de la façade) et non par un commit global : la profondeur fenêtre est la
+  même dans les deux conventions (§7).
+- R2 est fini quand les 5 scènes de référence sont à 0 px avec toutes les ressources gale bâties sur l'API, le ciel
+  de dementia dessiné par l'encodeur, et une grille de fonctionnalités identique au pixel par la façade et par l'API.
+
+## 1. Objectifs, non-objectifs, définition de « fini »
+
+**Objectifs.**
+
+- L'API complète pour ce que les appelants font aujourd'hui (inventaire du plan §1), avec trois implémentations :
+  GL (`render.gl`), null (`render.nil`), et le contrat que Vulkan (`gale-vk`, R6) remplira presque un pour un.
+- Les ressources de gale (`ResourceTexture2`, `ResourceVirtualArrayObject`, `ResourceProgram`, `VertexArray`…)
+  deviennent des enveloppes sur les objets de l'API.
+- La frame devient explicite (`Frame`), avec frames en vol et destruction différée branchée sur `ResourceManager`.
+- La fenêtre se sépare du rendu (`WindowBackend`, `RenderBackendProvider`, `ServiceLoader`).
+- La chaîne de shaders natifs (début de R3, avancé ici) et **un premier appelant réel** : le ciel de dementia.
+
+**Non-objectifs.** Vulkan (R6), SDL3 (S1), modules Maven (R5), migration d'ewol, ege, eMapRender, loader3d (R4),
+portage des ~100 fichiers de shaders (avec leurs appelants, R3/R4), instancing, compute, SSBO, requêtes GPU, Z inversé.
+La performance doit rester celle d'aujourd'hui (on gagne seulement le `glGetError` retiré du chemin chaud).
+
+**Fini quand :**
+
+1. `dementia/tools/reference-images.sh compare` passe les 5 scènes **à 0 px** : tous les objets GPU des ressources
+   gale sont créés par `RenderDevice`, la frame est pilotée par `Frame`, `SkyRenderer` dessine par l'encodeur ;
+2. `gale/tools/render-api-check.sh` (nouveau, Xvfb comme les images de référence) dessine une grille de cas par la
+   façade puis par l'API, **0 px d'écart** : MSAA + résolution couleur et profondeur, passe profondeur seule +
+   échantillonnage comparé, blend constant, polygon offset, fil de fer, scissor, effacement d'un rectangle en cours de
+   passe, cube map, anneau transitoire, relecture ;
+3. un test sans écran (backend null + fenêtre headless) fait tourner une application gale dans `mvn test` ;
+4. la façade marche encore partout, les cliquets passent (imports LWJGL hors gale = 0, appels de façade ≤ aujourd'hui).
+
+## 2. L'API
+
+Conventions du dépôt : interfaces, records, énumérations ; paramètres `final` ; un commentaire d'une ligne par
+élément. Les extraits montrent les signatures, pas le code.
+
+### 2.1 Le périphérique et ses capacités
+
+```java
+/** Entry point of a backend: makes the objects and runs the frames. Render thread only, unless said otherwise. */
+public interface RenderDevice extends AutoCloseable {
+	/** Limits, optional features and formats of the backend. Any thread. */
+	DeviceCapabilities capabilities();
+	/** A buffer; STATIC takes its whole content here, DYNAMIC may start empty (initialData null). */
+	GpuBuffer createBuffer(final BufferDesc desc, final MemorySegment initialData);
+	/** A texture, empty (render target) or filled later by upload(). */
+	GpuTexture createTexture(final TextureDesc desc);
+	/** A sampler, cached by its description: shared, never destroyed by the caller. */
+	Sampler sampler(final SamplerDesc desc);
+	/** A program from its two stages: build outputs (native), or GLSL source on GL (legacy, §5.4). */
+	ShaderProgram loadProgram(final Uri vertex, final Uri fragment);
+	/** An immutable pipeline, cached by its description (record equality; the label is not part of it). */
+	Pipeline pipeline(final PipelineState state, final String label);
+	/** The resources of one set of a program layout (textures + samplers, static blocks, ring blocks). */
+	ResourceSet createResourceSet(final SetLayout layout, final List<ResourceBinding> bindings);
+	/** Replace part of a DYNAMIC buffer, at most once per frame (rule of §2.2: Vulkan applies it to the whole frame). */
+	void upload(final GpuBuffer target, final long offset, final MemorySegment data);
+	/** Replace a region of a texture: rows tightly packed, row 0 first, in the texture's format. */
+	void upload(final GpuTexture target, final TextureRegion region, final MemorySegment pixels);
+	/** Start a frame: waits for its slot, recycles its ring, destroys what is retired. */
+	Frame beginFrame();
+	/** Destroy an object once no frame in flight can use it. Any thread. */
+	void destroyLater(final GpuObject object);
+}
+
+/** What a backend can do; a caller branches on these, never on the backend's name. */
+public record DeviceCapabilities(String backend, String apiVersion, String deviceName, int framesInFlight,
+		int maxTextureSize, int maxSamples, int maxPushConstantBytes, int maxUniformBlockBytes,
+		int uniformOffsetAlignment, int maxSamplersPerStage, boolean wireframe, boolean wideLines,
+		Set<TextureFormat> colorTargetFormats, Set<TextureFormat> depthFormats, Set<DepthResolve> depthResolves) {}
+```
+
+### 2.2 Buffers et modèle d'upload
+
+```java
+/** Every object of a device: a label for the debug tools, destroyed through destroyLater only. */
+public interface GpuObject { String label(); boolean isDestroyed(); }
+/** Opaque buffer; no GL name, no VkBuffer in sight. */
+public interface GpuBuffer extends GpuObject { BufferDesc desc(); }
+public record BufferDesc(String label, long size, Set<BufferUsage> usage, BufferUpdate update) {}
+public enum BufferUsage { VERTEX, INDEX, UNIFORM, TRANSFER_SRC, TRANSFER_DST }
+/** STATIC: content given at creation, never changed. DYNAMIC: replaced by upload(), at most once per frame. */
+public enum BufferUpdate { STATIC, DYNAMIC }
+/** A piece of the frame's ring: write it through memory, use it in this frame only. */
+public record TransientSlice(GpuBuffer buffer, long offset, long size, MemorySegment memory, long frame) {}
+```
+
+| Données | Exemples | Chemin | GL | Vulkan |
+|---|---|---|---|---|
+| immuables | maillages loader3d, chunks de terrain, impostors (`TreeRenderer.java:455-457`) | `STATIC` à la création | `glNamedBufferStorage(data, 0)` | staging + copie dans le flux d'upload |
+| changées parfois | maillage dynamique, édition de terrain | `DYNAMIC` + `upload` | `glNamedBufferSubData` | staging + copie + barrière, avant les passes de la frame |
+| refaites à chaque frame ou dessin | couches d'ewol (`CompositingDrawing.java:370-376`), `LitMeshRenderer.java:343-348`, effets de combat, `ResourceColored3DObject`, blocs du set 0 et du set 2 | anneau : `frame.transientVertices/Indices/Uniforms` | un buffer persistant mappé, une région par frame en vol, `glFenceSync` | buffer host-visible cohérent, une région par frame en vol |
+
+**Règle d'upload, la même partout.** Vulkan copie avant les passes de la frame : un `upload` est vu par toute la
+frame, y compris par les dessins enregistrés avant lui. GL, lui, le voit à partir du dessin suivant. D'où la règle :
+un buffer `DYNAMIC` change **au plus une fois par frame**, et jamais entre deux dessins qui doivent voir deux contenus ;
+ce qui change entre deux dessins passe par l'anneau. Le backend GL vérifie la règle en mode debug (un `upload` sur un
+buffer déjà dessiné dans la frame lève une erreur), pour que GL échoue là où Vulkan dessinerait faux.
+
+**Types d'entrée.** Un seul : `MemorySegment`. `MemorySegment.ofArray(float[])`, `MemorySegment.ofBuffer(floatBuffer)`
+(tas ou direct) et les segments d'une `Arena` s'y ramènent sans copie. Le backend GL (LWJGL) passe l'adresse d'un
+segment natif (`nglNamedBufferSubData`) ou le tableau d'un segment de tas ; le backend Vulkan (FFM) copie dans son
+staging. `OpenGL.createFloatBuffer` disparaît avec la façade.
+
+### 2.3 Textures et samplers
+
+```java
+public interface GpuTexture extends GpuObject { TextureDesc desc(); }
+/** mipLevels 0 = the whole chain, made by CommandEncoder.generateMipmaps. samples > 1 = multisample target. */
+public record TextureDesc(String label, TextureKind kind, TextureFormat format, int width, int height, int layers,
+		int mipLevels, int samples, Set<TextureUsage> usage) {}
+public enum TextureKind { TEXTURE_2D, TEXTURE_2D_ARRAY, CUBE }
+public enum TextureUsage { SAMPLED, COLOR_TARGET, DEPTH_TARGET, TRANSFER_SRC, TRANSFER_DST }
+/** No RGB8: an RGB image is widened to RGBA8 on upload (Vulkan rarely samples RGB8). */
+public enum TextureFormat { RGBA8, RGBA8_SRGB, BGRA8, R8, RG8, RGBA16F, R32F, DEPTH24, DEPTH32F, DEPTH24_STENCIL8 }
+/** Same simple name as backend3d.TextureFormat: the facade keeps the old one, converted, until it is removed. */
+public record TextureRegion(int x, int y, int width, int height, int mipLevel, int layer) {}
+public interface Sampler { SamplerDesc desc(); }
+/** compare null = plain sampling; set = hardware comparison (sampler2DShadow). */
+public record SamplerDesc(Filter minFilter, Filter magFilter, MipFilter mipFilter, Wrap wrapU, Wrap wrapV, Wrap wrapW,
+		BorderColor border, CompareFunc compare, float maxAnisotropy) {
+	// LINEAR_CLAMP, NEAREST_CLAMP, LINEAR_REPEAT, LINEAR_MIPMAP_REPEAT, SHADOW (linear, border white, LESS_OR_EQUAL)
+}
+```
+
+Le sampler est séparé de la texture. C'est ce qui manque aujourd'hui à `EngineShadow.java:255-269`, qui coupe la
+comparaison de la carte d'ombre pour l'afficher puis la remet : on aura deux samplers (`SHADOW` et `NEAREST_CLAMP`)
+sur la même texture. `SHADOW` reprend `ShadowMapResources.java:86-99` (bord blanc, comparaison matérielle).
+
+### 2.4 Disposition des sommets
+
+```java
+/** Vertex input of a pipeline: buffers (bindings) and attributes (locations). */
+public record VertexLayout(List<VertexBinding> bindings, List<VertexAttribute> attributes) {
+	/** The four separate streams of ResourceVirtualArrayObject: 0 position, 1 uv, 2 normal, 3 colour. */
+	public static final VertexLayout SEPARATE_STREAMS = ...;
+}
+public record VertexBinding(int binding, int stride, boolean perInstance) {}
+/** INT and UINT formats are read as integers (ivec/uint in the shader), as VertexArray does since 3c96bf0. */
+public record VertexAttribute(int location, int binding, VertexFormat format, int offset) {}
+public enum VertexFormat { FLOAT, FLOAT2, FLOAT3, FLOAT4, UNORM8X4, INT, INT2, INT3, INT4, UINT }
+public enum IndexType { UINT16, UINT32 }
+```
+
+Les emplacements 0-3 gardent leur sens actuel (`ResourceProgram.java:944-948`). La liaison par nom avant l'édition de
+liens disparaît : un shader natif déclare ses `layout(location)`. `drawElements8` (index 8 bits) est converti en 16 bits
+au chargement. QUAD, QUAD_STRIP et LINE_LOOP n'existent pas en Vulkan : l'API les refuse. loader3d les déclare sans
+les dessiner (`ResourceMesh.java:524-525` journalise un TODO, `ResourceStaticMesh.java:9` part de QUAD_STRIP) ; sa
+migration (R4.1) les convertit en triangles et en lignes au chargement.
+
+### 2.5 Programmes, réflexion, uniforms par nom
+
+```java
+/** Two stages linked, with what the build-time reflection says about them. */
+public interface ShaderProgram extends GpuObject {
+	ProgramReflection reflection();
+	/** Where a uniform lives, by its GLSL name ("in_lights[3].color"); ABSENT if the program has none. */
+	UniformRef uniform(final String name);
+}
+public record ProgramReflection(ShaderDialect dialect, List<VertexInput> inputs, List<SetLayout> sets,
+		BlockLayout pushConstants) {}
+/** NATIVE: GLSL 450 with sets (build outputs). LEGACY: GLSL 400 loose uniforms, GL only (§5.4). */
+public enum ShaderDialect { NATIVE, LEGACY }
+public record VertexInput(String name, int location, UniformType type) {}
+public record SetLayout(int set, List<BindingLayout> bindings) {}
+/** One binding of a set; glSlot is the texture unit or uniform-buffer point the GL backend uses (§2.7). */
+public record BindingLayout(int binding, BindingKind kind, String name, int count, BlockLayout block,
+		TextureKind dimension, boolean shadow, int glSlot) {}
+/** RING_BLOCK: filled per bind from the frame ring (dynamic offset); BUFFER_BLOCK: a UNIFORM GpuBuffer. */
+public enum BindingKind { RING_BLOCK, BUFFER_BLOCK, TEXTURE }
+/** std140 layout of a block, nested for structs and arrays of structs. */
+public record BlockLayout(String name, int size, List<BlockMember> members) {}
+public record BlockMember(String name, UniformType type, int offset, int arrayLength, int arrayStride,
+		BlockLayout struct) {}
+/** set -1 = push constants. ABSENT: every write to it is ignored, as getUniform() == -1 is today. */
+public record UniformRef(int set, int binding, int offset, UniformType type, int arrayLength) {}
+/** CPU copy of one block or of the push constants, written by UniformRef in std140 (matrices column-major). */
+public final class UniformData { /* set(ref, float...), set(ref, int...), set(ref, Vector3f), set(ref, Color),
+	set(ref, Matrix4f), MemorySegment data(), long version() */ }
+```
+
+**Uniforms par nom.** `program.uniform("in_lights[3].color")` se résout une fois (comme `getUniform` aujourd'hui,
+`ResourceProgram.java:282`) en `(set, binding, offset, type)`. Un shader natif garde les noms actuels comme membres de
+ses blocs (`in_matrixProjection` devient un membre du bloc `View`) : le code Java des appelants change peu. Le build
+vérifie qu'un nom n'existe qu'une fois par programme. Une `UniformRef` écrite dans le `UniformData` d'un autre bloc
+lève `IllegalArgumentException`. `Matrix4f` d'etk est en lignes : `set(ref, Matrix4f)` l'écrit en colonnes, comme le
+`transpose = true` d'aujourd'hui.
+
+**« Un programme garde ses uniforms ».** `ComponentRenderTerrain.java:165-181` envoie les uniforms partagés une seule
+fois par balayage et compte sur leur persistance. Avec l'API, c'est `UniformData.version()` : un bloc lié deux fois
+sans changement dans la frame réutilise la même tranche de l'anneau. Le même code marche en GL et en Vulkan.
+
+Fichier de réflexion (`terrain.frag.refl.json`, produit au build, lu par jackson) :
+
+```json
+{ "stage": "fragment", "dialect": "native", "source": "emaprender/data/terrain.frag", "sourceHash": "sha256:…",
+  "inputs":  [ { "name": "io_color", "location": 0, "type": "vec4" } ],
+  "sets": [ { "set": 0, "bindings": [
+      { "binding": 0, "kind": "ring", "name": "View", "glSlot": 0, "block": { "size": 1104, "members": [
+          { "name": "in_lightSpaceMatrix", "type": "mat4", "offset": 256, "arrayLength": 12, "arrayStride": 64 } ] } },
+      { "binding": 1, "kind": "texture", "name": "in_shadowMap", "count": 12, "dim": "2D", "shadow": true, "glSlot": 0 } ] },
+    { "set": 2, "bindings": [ { "binding": 0, "kind": "ring", "name": "Draw", "glSlot": 16, "block": { "…": "…" } } ] } ],
+  "pushConstants": { "size": 64, "members": [ { "name": "in_matrixTransformation", "type": "mat4", "offset": 0 } ] } }
+```
+
+### 2.6 L'état de pipeline et sa clé
+
+```java
+/** Everything fixed at pipeline creation. A record: equals/hashCode are the cache key. */
+public record PipelineState(ShaderProgram program, VertexLayout vertexLayout, Topology topology, RasterState raster,
+		DepthState depth, BlendState blend) {}
+public record RasterState(CullMode cull, FrontFace frontFace, PolygonMode polygonMode, DepthBias depthBias,
+		float lineWidth) {}
+public record DepthBias(float constant, float slope, float clamp) { /* NONE */ }
+public record DepthState(boolean test, boolean write, CompareFunc func) { /* OFF, LESS_WRITE, LEQUAL_READ */ }
+/** One attachment's blend; the constant colour is dynamic (setBlendConstant). */
+public record BlendState(boolean enabled, BlendFactor srcColor, BlendFactor dstColor, BlendOp colorOp,
+		BlendFactor srcAlpha, BlendFactor dstAlpha, BlendOp alphaOp, ColorMask writeMask) {
+	// OPAQUE, ALPHA (= blendFuncAuto, alpha channel included), ADDITIVE, CONSTANT_ALPHA
+}
+public enum Topology { POINTS, LINES, LINE_STRIP, TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN }
+/** Handle of a cached pipeline (device.pipeline(state, label): the first label given wins); compared by identity. */
+public interface Pipeline { PipelineState state(); String label(); int id(); }
+```
+
+- **Clé** : l'égalité du record (programme par identité, le reste par valeur ; le label n'en fait pas partie).
+  `device.pipeline(state, label)` passe par une `ConcurrentHashMap` ; l'appelant crée ses pipelines une fois (ewol :
+  texte, image, SVG, formes) et ne hache plus rien par dessin. `destroyLater(program)` retire du cache les pipelines
+  du programme (détruits avec lui) : un rechargement de shader ne laisse rien derrière.
+- **Formats hors de la clé** : Vulkan a besoin des formats des attachements à la création. Le backend spécialise un
+  `Pipeline` par « disposition de passe » (formats couleur, format profondeur, échantillons ; la face avant, qui suit
+  le retournement Y, est un état dynamique) au premier
+  dessin, dans un cache persisté sur disque. GL ignore les formats.
+- **Correspondance avec l'existant** : `ALPHA` = `blendFuncAuto` ; `CONSTANT_ALPHA` = `CombatRenderer.java:2249-2256` ;
+  `DepthState(true, true, ALWAYS)` = `FogRenderer.java:228-231` ; `DepthBias(1, 1, 0)` = `ShadowMapResources.java:191-192`
+  et les décalques (`CombatRenderer.java:2231-2232`) ; `PolygonMode.LINE` = eMapFactory.
+- **Ce qui n'est pas dans l'état** : viewport, scissor, couleur de blend constant (dynamiques des deux côtés).
+
+### 2.7 Sets de ressources : la convention, fondée sur l'inventaire
+
+Inventaire des 102 fichiers de shaders (ewol 35, ege 18 + 16 dans les samples, dementia 13, eMapRender 10,
+eMapFactory* 4, gale 2 + 4, plus l'include `ege/…/shadow/csm.glsl`) : aucun bloc uniforme aujourd'hui, 122 `mat4`,
+30 `sampler2D`, un `samplerCube`, deux déclarations de `sampler2DShadow in_shadowMap[12]` (`csm.glsl:13`, inclus
+par 4 shaders, et `dementia/…/terrain.frag`).
+
+| Donnée (déclarations) | Change | Va dans | Taille |
+|---|---|---|---|
+| `in_matrixProjection`, `in_matrixView` (33 + 33) | par passe de vue (caméra, inset, cascade) | **set 0** bloc `View` | 128 o |
+| ombres : `in_lightSpaceMatrix[12]`, `in_cascadeSplits[4]`, comptes, PCF (8 + 5) ; `in_shadowMap[12]` | par passe de vue (refait à chaque passe d'ombres) | **set 0** (`View` + binding 1, 12 textures, sampler `SHADOW`) | 1,0 Ko |
+| soleils, ambiances, ciel, brouillard, temps (dementia : `in_toLight`, `in_skyAmbient`…, `in_dynamic[8]`, `sky.frag` 12, `fogComposite.frag` 19) | par frame ou passe | **set 0** | < 1 Ko |
+| `in_textureBase` (15), `in_texID` (6), atlas, `Material` (ambiant, diffus, spéculaire, brillance : `loader3d/…/Material.java:29-32`) | par matériau | **set 1** (textures + bloc statique `BUFFER_BLOCK`) | < 64 o |
+| `in_lights[8]` (struct `Light`, 80 o en std140) choisies **par entité** (`LightRender.java:36`) ou **par chunk** (`ComponentRenderTerrain.java:242-247`) (20) | par dessin | **set 2** bloc `Draw` (anneau) | 648 o |
+| `in_matrixTransformation` et variantes (29 + 13), `in_colors`, `in_surfaceSet`, `EW_*` | par dessin | **push constants** | ≤ 96 o |
+
+Pourquoi un set 2 : les push constants garantissent 128 o en Vulkan, et les 8 lumières d'un chunk ou d'une entité en
+font 640. Les ranger dans une table de lumières de la frame (set 0) avec des index en push constants changerait la
+logique de 20 shaders ; un bloc par dessin, pris dans l'anneau et lié par offset dynamique, les garde tels quels. C'est
+aussi **exactement** là que `glslangValidator -R --sdub DrawUniforms 2 0` range les uniforms libres d'un shader
+hérité (bloc `DrawUniforms`, set 2, binding 0 : mesuré, `lampPalette` = 22 uniforms, 1,8 Ko) : un même mécanisme sert la
+transition et la cible. Coût : une copie ≤ 2 Ko par dessin et un offset dynamique.
+
+Règles :
+
+- set 0 binding 0 = bloc `View` (`RING_BLOCK`), set 2 binding 0 = bloc `Draw` (`RING_BLOCK`) ; le set 1 n'a que des
+  textures et des blocs statiques. Aucun autre set. Le build refuse un shader qui s'en écarte.
+- Le set 0 de la 3D (ege, eMapRender, dementia) est déclaré **une fois**, dans `gale:view_scene.glsl` inclus par tous :
+  des dispositions identiques gardent le set 0 lié d'un pipeline à l'autre en Vulkan. ewol n'a pas de set 0 : une
+  MVP pré-multipliée en push constants (la projection change par widget, `Widget.java:1302-1311`).
+- Limites vérifiées au build : 16 textures par étage (pire cas `lampPalette` : 12 cartes + 1 = 13), bloc ≤ 16 Ko
+  (pire cas mesuré : le bloc hérité de `lampPalette`, 1,8 Ko ; le `View` du terrain fait environ 1,1 Ko), push ≤ 128 o.
+- Emplacements GL, calculés au build et écrits dans la réflexion : **unité de texture = 16 × set + rang** (un tableau
+  prend `count` unités), **point de bloc = 8 × set + rang**. Stables d'un programme à l'autre : lier un set en GL ne
+  dépend pas du programme courant.
+
+```java
+/** The resources bound to one set; made once (material) or when a target is resized. */
+public interface ResourceSet extends GpuObject { SetLayout layout(); }
+public sealed interface ResourceBinding permits ResourceBinding.Textures, ResourceBinding.Block, ResourceBinding.Ring {
+	/** count textures (one for a plain sampler, 12 for in_shadowMap[12]) sampled through one sampler. */
+	record Textures(int binding, List<GpuTexture> textures, Sampler sampler) implements ResourceBinding {}
+	/** A static uniform block held in a UNIFORM buffer (material). */
+	record Block(int binding, GpuBuffer buffer, long offset) implements ResourceBinding {}
+	/** A block taken from the frame ring at each bindSet (View, Draw). */
+	record Ring(int binding) implements ResourceBinding {}
+}
+```
+
+### 2.8 Passes et cibles de rendu
+
+```java
+/** One pass: what is drawn into, how it starts and ends. No nesting, no copy inside. */
+public record RenderPassDesc(String label, List<ColorAttachment> colors, DepthAttachment depth, PixelRect area) {}
+public record ColorAttachment(TextureView view, LoadOp load, StoreOp store, Color clearColor, TextureView resolveTo) {}
+public record DepthAttachment(TextureView view, LoadOp load, StoreOp store, float clearDepth, TextureView resolveTo,
+		DepthResolve resolveMode) {}
+/** One mip level and one layer (a cube face, a cascade of an array). */
+public record TextureView(GpuTexture texture, int mipLevel, int layer) {}
+public enum LoadOp { LOAD, CLEAR, DONT_CARE }
+public enum StoreOp { STORE, DONT_CARE }
+/** ANY: one value between the min and the max of the samples (all a GL blit promises); the others are exact. */
+public enum DepthResolve { ANY, SAMPLE_ZERO, MIN, MAX }
+/** The window of the frame: colour and depth views, size, samples (4 today, ContextLWJGLAWT.java:192). */
+public interface WindowTarget { TextureView color(); TextureView depth(); int width(); int height(); int samples(); }
+/** Textures of a pass, made again at a new size; generation() tells the sets that sample them to be remade. */
+public final class RenderTarget { /* create(device, desc), boolean ensureSize(w, h), color(i), depth(), generation() */ }
+```
+
+| Cas actuel | Avec l'API |
+|---|---|
+| Brouillard : couleur et profondeur MSAA puis blit (`SceneTarget.java:89-131`, `:152-163`) | une passe, couleur MSAA `COLOR_TARGET` seul (renderbuffer en GL) `resolveTo` la texture couleur, profondeur `resolveTo` la texture profondeur en `ANY` (ce que fait le blit d'aujourd'hui) |
+| Silhouettes : R8 + profondeur (`PostProcessResources.java:140-175`) | `RenderTarget` R8 + DEPTH24, profondeur `StoreOp.DONT_CARE` |
+| Cascades d'ombres (`ShadowMapResources.java:184-212`) | une passe par carte, profondeur seule, `CLEAR 1.0`, `STORE`, aucune couleur |
+| Insets : effacement d'un rectangle au milieu de la fenêtre (`InsetRenderer.java:419-433`) | `pass.clearColor(rect, …)` et `pass.clearDepth(rect, 1)` dans la passe fenêtre |
+| Arme en vue : profondeur effacée en cours de frame (`CombatRenderer.java:2311`) | `pass.clearDepth(area, 1)` |
+| Redimensionnement (`PostProcessResources.ensureFbo`) | `RenderTarget.ensureSize` ; les anciennes textures partent par `destroyLater` |
+
+Une passe hors écran ne peut pas s'ouvrir dans une autre. Un moteur qui en a besoin au milieu de la passe fenêtre
+(ege dans un widget d'ewol) la ferme et la rouvre en `LOAD` : correct partout, presque gratuit sur un GPU de bureau.
+R4 rangera ces passes dans une phase « hors écran » avant la passe fenêtre.
+
+### 2.9 Les encodeurs
+
+```java
+/** Records the work of a frame: passes, copies, readbacks. GL runs each call at once. */
+public interface CommandEncoder {
+	RenderPassEncoder beginPass(final RenderPassDesc desc);
+	void copyBuffer(final GpuBuffer source, final long sourceOffset, final GpuBuffer target, final long targetOffset, final long size);
+	void copyTexture(final TextureView source, final PixelRect rect, final TextureView target, final int x, final int y);
+	/** Scaled copy between two single-sample textures (a multisample source goes through a pass resolve). */
+	void blit(final TextureView source, final PixelRect sourceRect, final TextureView target, final PixelRect targetRect, final Filter filter);
+	void generateMipmaps(final GpuTexture texture);
+	/** Read pixels back, rows top-down; ready at the end of the frame (at once in GL). */
+	ReadbackTicket readback(final TextureView source, final PixelRect rect);
+	void pushDebugGroup(final String label);
+	void popDebugGroup();
+}
+/** Draws inside one pass; close() ends the pass (store, resolve). */
+public interface RenderPassEncoder extends AutoCloseable {
+	void setPipeline(final Pipeline pipeline);
+	void setVertexBuffer(final int binding, final GpuBuffer buffer, final long offset);
+	void setVertexBuffer(final int binding, final TransientSlice slice);
+	void setIndexBuffer(final GpuBuffer buffer, final long offset, final IndexType type);
+	void setIndexBuffer(final TransientSlice slice, final IndexType type);
+	void bindSet(final int set, final ResourceSet resources);
+	/** Bind a set whose binding 0 is a RING_BLOCK: the data goes to the ring (reused if version() is unchanged). */
+	void bindSet(final int set, final ResourceSet resources, final UniformData ringBlock);
+	/** Shortcut for set 2: the Draw block of the next draws. */
+	void setDrawUniforms(final UniformData block);
+	void pushConstants(final UniformData values);
+	void setViewport(final PixelRect rect);
+	void setScissor(final PixelRect rect);
+	void setBlendConstant(final float r, final float g, final float b, final float a);
+	void clearColor(final PixelRect rect, final int attachment, final Color color);
+	void clearDepth(final PixelRect rect, final float depth);
+	void draw(final int vertexCount, final int firstVertex);
+	void drawIndexed(final int indexCount, final int firstIndex, final int baseVertex);
+	@Override
+	void close();
+}
+public interface ReadbackTicket { boolean isReady(); PixelData await(); }
+/** Pixels read back: rows top-down, whatever the backend. */
+public record PixelData(int width, int height, TextureFormat format, byte[] data) {}
+```
+
+`PixelRect` (déplacé de `backend3d` vers `render`) est en pixels, **origine en bas à gauche**, comme GL et ewol ;
+le backend Vulkan convertit. Une validation commune aux backends (dans `render`, utilisée par GL, null et Vulkan)
+refuse : dessin sans pipeline, `bindSet` d'une disposition incompatible, copie dans une passe, passe imbriquée, objet
+détruit, texture échantillonnée qui est aussi attachée à la passe.
+
+### 2.10 Frame, destruction différée, threads, erreurs
+
+```java
+/** One frame: its window, its encoder, its ring. close() submits (and presents in Vulkan). */
+public interface Frame extends AutoCloseable {
+	long index();
+	WindowTarget window();
+	CommandEncoder encoder();
+	TransientSlice transientVertices(final long bytes);
+	TransientSlice transientIndices(final long bytes);
+	TransientSlice transientUniforms(final long bytes);
+	/** FrameCapture: the window is read before it is presented, the consumer runs on the render thread. */
+	void captureWindow(final Consumer<PixelData> consumer);
+	@Override
+	void close();
+}
+```
+
+**Cycle.** `GaleContext` remplace le corps de `GaleContext.java:424-475` par : `beginFrame()` (attend la fence du
+créneau, détruit ce qui est retiré, recycle sa région d'anneau) ; `resourceManager.updateContext()` (les uploads) ;
+`application.onDraw(context)`, où `context.frame()` donne la frame aux appelants migrés ; `FrameCapture` par
+`captureWindow` ; `close()` (GL : `glFenceSync` du créneau ; Vulkan : soumission et présentation). L'échange des
+tampons reste à la surface (§6). **Deux frames en vol**, y compris en GL : c'est l'anneau persistant qui l'exige, et
+GL rejoue ainsi le comportement de Vulkan. Une frame n'existe que si gale dessine (`needRedraw`) ; des uploads hors
+frame partent avec la suivante, ou à la fermeture.
+
+**Destruction.** Un objet n'est détruit que par `destroyLater`, exécuté quand la frame `index + framesInFlight`
+commence. `Resource.release()` reste valable **depuis n'importe quel thread** : à 0, `cleanUp()` appelle
+`destroyLater` pour ses objets, qui s'empile dans une file concurrente. Cela remplace, pour les objets GPU, la liste
+`resourceListToDestroy` et la branche « contexte présent ou non » de `ResourceManager.java:209-229` ;
+`runOnGlThread` reste pour le reste. La perte de contexte (rechargement de toutes les ressources) ne change pas.
+
+| Appel | Thread |
+|---|---|
+| `capabilities()`, `destroyLater`, `Resource.release()`, `FrameCapture.request`, construire des descriptions et des `UniformData`, remplir des tableaux | tous |
+| tout le reste de `RenderDevice`, `Frame`, les encodeurs, l'écriture d'une `TransientSlice` | le thread de rendu (aujourd'hui l'EDT, `ContextLWJGLAWT.java:677-689` ; plus tard un thread dédié avec SDL3), vérifié : `IllegalStateException` |
+
+| Erreur | Traitement |
+|---|---|
+| mauvais usage de l'API (thread, état de l'encodeur, objet détruit, règle d'upload) | `IllegalStateException` / `IllegalArgumentException`, la même validation pour tous les backends |
+| création impossible (édition de liens, framebuffer incomplet, mémoire, format absent des capacités) | `RenderException` (non vérifiée) avec le label et le journal du pilote |
+| périphérique perdu | `DeviceLostException extends RenderException` : `GaleContext` la traite comme une perte de contexte |
+| erreurs du pilote | `-Dgale.debug=true` : `KHR_debug` synchrone en GL, couches de validation en Vulkan, journalisées avec la pile ; plus de `glGetError` après chaque appel |
+
+## 3. Correspondance GL / Vulkan, et les pièges
+
+| Notion | Backend GL (4.5, DSA) | Backend Vulkan (1.3, FFM) | Pièges |
+|---|---|---|---|
+| périphérique | contexte AWT compatibilité (llvmpipe : 4.6 compat) ; refuse < 4.5 | instance, device, allocateur Java par blocs | rester en profil **compatibilité** tant que des shaders sans `#version` vivent |
+| buffers | `glCreateBuffers` + `glNamedBufferStorage` ; anneau persistant cohérent + fences | `VkBuffer` local + staging ; anneau host-visible | alignement des offsets de blocs (`uniformOffsetAlignment`, ≤ 256) ; règle d'upload §2.2 |
+| textures | `glCreateTextures` + `glTextureStorage2D` + `glTextureSubImage2D` (UNPACK_ALIGNMENT 1) ; renderbuffer si pas `SAMPLED` | `VkImage` + vue ; staging | **RGB8 → RGBA8** ; **DEPTH24 souvent absent (AMD) → D32F** ; mips : `glGenerateMipmap` contre une chaîne de `vkCmdBlitImage` (images légèrement différentes) |
+| transitions | aucune | layout de repos `SHADER_READ_ONLY` pour une texture `SAMPLED`, `ATTACHMENT` pour une cible seule (MSAA, profondeur non lue) ; transitions seulement à `beginPass`, `close()` de la passe et upload | jamais de barrière dans une passe ; une cible échantillonnée doit être fermée avant |
+| cube map | `GL_TEXTURE_CUBE_MAP` | image 6 couches, `CUBE_COMPATIBLE` | même ordre des faces |
+| samplers | `glCreateSamplers` + `glBindSampler` | `VkSampler` | un sampler lié **masque** les paramètres de la texture : délier à la fin de la passe (§4) ; `sampler2DShadow` exige un sampler qui compare (GL : résultat indéfini, Vulkan : erreur de validation) |
+| sommets | un VAO par `VertexLayout` (`glVertexArrayAttribFormat` / `AttribIFormat`), buffers liés au dessin | *vertex input state* + `vkCmdBindVertexBuffers` | attributs entiers ; index 8 bits convertis |
+| programmes | natif : GLSL 4.50 de SPIRV-Cross ; hérité : source GLSL 400 | `VkShaderModule`, *pipeline layout* depuis la réflexion | push constants en GL = `uniform struct` mis à jour membre par membre (`glProgramUniform*`) |
+| pipeline | bloc d'état comparé au suivi d'état au dessin | `VkPipeline` par état × disposition de passe ; profondeur, cull et face avant en **état dynamique** (1.3) | création paresseuse = à-coup : cache disque (`VkPipelineCache`) ; `PolygonMode.LINE` demande `fillModeNonSolid` ; largeur ≠ 1 demande `wideLines` ; pas de QUAD ni LINE_LOOP |
+| depth bias | `glPolygonOffset(slope, constant)` | `depthBiasEnable` + `vkCmdSetDepthBias` | l'unité dépend du format : D32F au lieu de D24 change le biais des ombres |
+| blend | `glBlendFuncSeparate`, `glBlendColor` | *blend attachment state*, `vkCmdSetBlendConstants` | `ALPHA` garde les facteurs sur l'alpha comme `blendFuncAuto` (sinon les cibles RGBA relues divergent) |
+| sets | unités et points fixes (§2.7) ; `glBindTextureUnit`, `glBindBufferRange` diffés | dispositions en cache ; sets de matériau dans des pools durables ; `View` et `Draw` en `UNIFORM_BUFFER_DYNAMIC` | pool épuisé → nouveau pool ; un tableau de samplers s'indexe par constante (déjà le cas : `terrain.frag` `shadowSample`) |
+| passes | FBO en cache par attachements ; `CLEAR` = `glClearNamedFramebuffer` ; `DONT_CARE` = `glInvalidateNamedFramebufferData` ; résolution = `glBlitNamedFramebuffer` à la fermeture ; pour l'effacement et la résolution, scissor coupé et masques forcés, puis remis | `vkCmdBeginRendering`, `resolveImageView` + `resolveMode` | résolution de profondeur : GL ne promet qu'une valeur entre min et max (`ANY`) ; Vulkan fait `ANY` en `SAMPLE_ZERO`, `MIN`/`MAX` selon les capacités |
+| fenêtre | framebuffer 0, MSAA 4, sans sRGB | swapchain **B8G8R8A8_UNORM** (pas sRGB, comme GL) + couleur et profondeur MSAA implicites résolues à la fin ; `IMMEDIATE`/`MAILBOX` (vsync coupée aujourd'hui) | recréation au redimensionnement ; usage `TRANSFER_SRC` pour la capture |
+| Y | rien | fenêtre : viewport de **hauteur négative** ; hors écran : pas de retournement, face avant inversée par état dynamique (§7) | `gl_FragCoord.y` diffère dans la passe fenêtre |
+| profondeur | `glClipControl` dans l'état appliqué au dessin : `ZERO_TO_ONE` pour l'API, `NEGATIVE_ONE_TO_ONE` pour la façade | natif | projections « ZO » pour les appelants migrés |
+| viewport, scissor | `glViewport`, `glScissor` | `vkCmdSetViewport/Scissor`, Y converti pour la fenêtre | le scissor Vulkan doit rester dans le framebuffer : borné |
+| effacement d'un rectangle | `glScissor` + `glClear`, masques forcés puis remis | `vkCmdClearAttachments` | GL ignore l'effacement de profondeur si `depthMask` est faux |
+| relecture | `glReadPixels` synchrone, retourné | copie vers un buffer hôte, attente de la fence | réservée aux tests et à la capture |
+| destruction | différée aussi (GL pourrait détruire tout de suite) | après la fence | — |
+| varyings | — | `maxVertexOutputComponents` ≥ 64 seulement | `lampPalette` utilise 26 emplacements (12 positions en espace lumière) : OK sur les GPU de bureau (128), à vérifier sur lavapipe |
+
+## 4. Coexistence pendant la migration (R2 → R4)
+
+**Un contexte, un suivi d'état.** Le `GlState` vivant (`GlState.java:29`) passe sous la propriété du backend GL
+(`GlStateCache`), complété de ce que l'API touche : sampler par unité, plages de blocs, VAO, `glClipControl`, masque
+couleur, alignement de lecture des pixels. La façade et le backend écrivent tous deux à travers lui ; rien n'est relu
+par `glGet`. Les objets sont créés en DSA : créer ou remplir un buffer ou une texture ne touche aucun point de liaison
+de la façade. Seul l'état de stockage des pixels est global : la façade le pose sans le suivre
+(`OpenGL.java:2200`, `ResourceTexture.java:220`), le backend pose donc `UNPACK_ALIGNMENT` à chaque upload.
+
+**Les dessins de l'API** appliquent leur état (pipeline, sets, dynamique, `glClipControl` en [0, 1], samplers)
+**au moment du dessin, par différence avec le suivi**. Ce que du code hérité a changé entre deux dessins de l'API est
+donc corrigé. **Les dessins de la façade** font de même pour les deux états qu'elle ne connaissait pas : ils
+demandent `glClipControl` en [-1, 1] et aucun sampler sur les unités où l'API en a posé (le suivi sait lesquelles).
+Sans cela, un dessin hérité dans une passe de l'API perdrait sa moitié proche au clipping, écrirait une profondeur
+fausse dans le tampon partagé, et lirait ses textures à travers un sampler de l'API (un sampler qui compare sur un
+`sampler2D` : résultat indéfini). Les drapeaux de la façade
+gardent leurs deux ensembles (demandés, appliqués : `doc/API.md`) : un dessin de l'API change les « appliqués », le
+prochain dessin de la façade réapplique ce qu'elle demande, comme aujourd'hui (`OpenGL.java:1555`).
+
+**Fermer une passe restaure.** Le code hérité suppose que son état persiste (programme, blend, viewport, textures sur
+les unités 2 et plus : `ComponentRenderTerrain.java:171-176`). `beginPass` prend donc un instantané du suivi et
+`close()` remet ce qui diffère (la mécanique de `StateScope`) et le VAO 0 ; `glClipControl` et les samplers n'ont
+pas besoin d'être remis, le prochain dessin de la façade les demande.
+
+**Entrelacement.** Les deux sens sont permis, ce qui autorise une migration par le bas et par le haut :
+
+- *du code hérité dans une passe de l'API* (le propriétaire de la passe est migré, son contenu pas encore : la passe
+  d'ombres migrée et les lanceurs d'ombre encore en façade) : permis, sauf lier un autre framebuffer, que la façade
+  refuse tant qu'une passe est ouverte (`IllegalStateException`) ;
+- *un appelant migré appelé par du code hérité* (le ciel, dessiné dans le framebuffer qu'a lié la scène) :
+  `GlInterop.currentTarget()` rend la cible liée par la façade (framebuffer, taille, format, échantillons, viewport)
+  pour ouvrir une passe en `LOAD`/`STORE` ;
+- *textures partagées* : `GlInterop.glName(GpuTexture)` (un récepteur hérité échantillonne une carte d'ombre créée
+  par l'API : la texture reçoit aussi les paramètres de son sampler par défaut, car la façade n'a pas de samplers) et
+  `GlInterop.wrap(int, TextureDesc)` (l'inverse).
+
+`GlInterop` (`render.gl`) est le seul pont. Il est `@Deprecated` dès sa création et compté par un cliquet.
+
+**Ce que devient la façade.** Elle n'est **pas** réécrite par-dessus l'API abstraite : ce serait écrire un émulateur
+de GL (état global, uniforms persistants, identifiants `int`, passes implicites) au-dessus d'un modèle Vulkan émulé
+par GL, pour un seul bénéfice, la faire tourner sous Vulkan, que la décision écarte. Elle devient une couche mince du
+backend GL : son suivi d'état est celui du backend, son application des drapeaux est le code qu'utilisent les
+pipelines, ses ressources (`getRendererId()` et consorts) passent par `GlInterop`. Elle est `@Deprecated` et
+disparaît à la fin de R4 avec `GlInterop`. Cela change la puce « Réécrire la façade OpenGL par-dessus l'API » du lot
+R2 du plan (question Q1).
+
+**Vulkan.** Le backend Vulkan ne peut pas faire tourner la façade ni `GlInterop`. Garde-fous :
+
+1. son fournisseur n'est enregistré (`ServiceLoader`) qu'à partir de R6 ;
+2. sous Vulkan, toute entrée de la façade et de `GlInterop` lève
+   `IllegalStateException("OpenGL facade used under backend vulkan")` (un booléen statique testé dans `lock()` et
+   dans chaque point d'entrée) : pas de dessin faux en silence. Sous le backend null, la façade ne fait rien (ses
+   accesseurs rendent l'état suivi) : les tests sans écran d'ewol ou de dementia tournent dès R2 ;
+3. trois cliquets par module : imports LWJGL (déjà 0), sites d'appel `OpenGL.` et `GlInterop.` (décroissants) ;
+   Vulkan devient le défaut (R6bis) quand ils sont tous à 0 ;
+4. `render-api-check` n'utilise que l'API : c'est le banc de mise au point de Vulkan dès le premier jour de R6, bien
+   avant que le jeu soit migré.
+
+## 5. La chaîne de shaders
+
+### 5.1 Sources et dialectes
+
+- Les sources restent où elles sont : `src/resources/resources/<lib>/data/**.vert|.frag`, includes en `.glsl`. Les
+  URI ne changent pas : `new Uri("DATA", "sky/sky.vert", "dementia")`, `"THEME:shape/aaRenderShape.vert?lib=ewol"`
+  dans les JSON de thème d'ewol.
+- **Natif** : le fichier commence par `#version 450`. Il déclare ses sets, ses push constants et les emplacements de
+  ses varyings. **Hérité** : tout autre en-tête (aujourd'hui 76 fichiers en `#version 400 core` et 26 sans
+  `#version`, ces derniers tous dans ewol).
+- Include : `#include "lib:chemin"` (`#include "gale:view_scene.glsl"`, `#include "ege:shadow/csm.glsl"`), résolu
+  comme un `Uri("DATA", chemin, lib)` sur le classpath du module. L'expansion d'`ege/shader/ShaderAssembler.java`
+  (avec ses `#line`) passe dans gale ; ege garde une délégation. La forme sans `lib:` reste lue comme aujourd'hui.
+
+```glsl
+#version 450
+#include "gale:view_scene.glsl"          // set 0 : bloc View (binding 0) + in_shadowMap[12] (binding 1)
+struct Light { vec3 color; vec3 position; vec3 attenuation; vec3 direction; float cutoffCos; float cutoffCosInner; float range; };
+layout(set = 2, binding = 0) uniform Draw { Light in_lights[8]; int in_sunCount; int in_lightCount; };
+layout(push_constant) uniform Push { mat4 in_matrixTransformation; };
+layout(location = 0) in vec4 io_color;
+layout(location = 0) out vec4 out_Color;
+```
+
+### 5.2 L'étape de build
+
+`org.atriasoft.gale.render.shader.ShaderBuild` (Java, dans gale), lancé par `exec-maven-plugin` (`exec`, phase
+`process-classes`, `java -Xmx256m`, classpath du module : les includes d'ege sont trouvés depuis eMapRender et
+dementia). Pour chaque étage natif `X.vert` :
+
+1. expansion des includes (avec `#line "fichier"`), puis `glslc -fshader-stage=vert --target-env=vulkan1.3 -O0`
+   → `X.vert.spv` (`-O0` : même arithmétique que le source, pour les images au pixel) ;
+2. `spirv-cross --reflect` → réflexion normalisée `X.vert.refl.json` (§2.5), avec les `glSlot` ;
+3. copie du SPIR-V dont les `Binding` sont remplacés par les `glSlot`, puis `spirv-cross --version 450 --no-es`
+   → `X.vert.gl` (le GLSL du backend GL, sets effacés, bindings uniques) ;
+4. vérifications : sets 0 à 2, blocs `View`/`Draw` à leur place, set 0 égal à une disposition déclarée, push ≤ 128 o,
+   bloc ≤ 16 Ko, ≤ 16 textures par étage, noms uniques par programme, varyings avec emplacement.
+
+Les sorties vont dans `target/classes`, **à côté du source et sous le même chemin** : `loadProgram(uriVert, uriFrag)`
+cherche `uri + ".spv"` ; trouvé, le programme est natif ; absent, il est hérité (GL seulement). Rien n'est commis :
+seuls les sources le sont. Une empreinte du source dans la réflexion rend l'étape incrémentale. Il faut `glslc`
+(installé) et **`spirv-cross`** (paquet `extra/spirv-cross`, absent aujourd'hui) : le build échoue sinon, avec la
+commande d'installation dans le message (question Q4).
+
+Le programme est l'union des deux étages : sets fusionnés (même binding dans les deux étages = même type exigé),
+push constants communes, sorties du vertex et entrées du fragment comparées par emplacement au chargement.
+
+### 5.3 Les shaders hérités dans le build
+
+Ils ne produisent rien en R2 : ils sont **vérifiés** par
+`glslangValidator -V -R --amb --aml --sdub DrawUniforms 2 0 --rsb 1 -l` par paire (une paire
+= même nom de base ; une courte liste `shaders.pairs` par module pour les autres : `fullscreenQuad.vert` + `outline`,
+`maskOverlay`, `debugDepth` ; `fogComposite.vert` + `fogCopy.frag` ; `aaRenderShapeScale.vert` + `aaRenderShape.frag`).
+C'est ce que fait déjà `TerrainShaderAssemblyTest`, étendu à tout. Mesuré sur l'existant (prototype du 2026-12-02,
+glslang 16.6, glslc 2026.4) :
+
+| Module | Paires | Compilent telles quelles | Échecs |
+|---|---|---|---|
+| ege (+ samples), eMapRender, dementia, eMapFactory*, gale | 35 | 35 (SPIR-V Vulkan 1.3 valide, `spirv-val`) | — |
+| ewol | 17 | 2 (`color3`, `aaRenderShape`) | 15 : 13 sans `#version` (`attribute`, `varying`), 2 en 400 avec `texture2D`/`gl_FragColor` (`text`, `textured3D`) |
+
+La même commande produit, au besoin, un SPIR-V Vulkan pour un shader hérité (uniforms libres dans le bloc
+`DrawUniforms` du set 2 par `--sdub`, samplers en set 1 par `--rsb 1` ; sans ces options, `-R` met tout en set 0
+dans `gl_DefaultUniformBlock`) : c'est la roue de secours si un shader hérité devait tourner sous Vulkan avant d'être
+porté. Pas en R2.
+
+### 5.4 Le dialecte hérité sur GL
+
+`loadProgram` sur un shader hérité compile le source comme `ResourceProgram` aujourd'hui (même texte : 0 px garanti)
+et construit la réflexion par introspection GL (`glGetActiveUniform`) : uniforms libres = bloc `Draw` (set 2),
+samplers = set 1 dans l'ordre de déclaration. Un appelant peut donc **passer à l'encodeur sans porter ses shaders**,
+puis les porter ensuite (question Q5). Les uniforms libres sont posés par `glProgramUniform*`, seulement ceux qui ont
+changé.
+
+### 5.5 Portage des shaders existants
+
+| Groupe | Fichiers | Travail |
+|---|---|---|
+| mécanique : uniforms libres → `View`/`Draw`/push, emplacements des varyings, `#version 450` | ege 15 (+ samples), eMapRender 9, dementia 6, eMapFactory* 4, gale 2 | scriptable ; les noms restent |
+| récepteurs d'ombres : `projCoords = projCoords * 0.5 + 0.5` devient `xy` seulement en [0, 1] | `eMapRender/…/terrain.frag:92`, dementia `terrain.frag:182`, `lampPalette.frag:181`, `surface.frag:166`, ege `lab/labLit.frag:62` | avec la passe d'ombres en [0, 1] |
+| brouillard : profondeur → position (`fogComposite.frag:160`, `depth * 2.0 - 1.0`), `gl_FragDepth` (`:158`), bruit sur `gl_FragCoord` (`:193`) | 2 | avec `SceneTarget` |
+| ciel et skybox : `z = 1` (`sky.frag:59`) et `xyww` (`skybox.vert:20`) valent le plan lointain dans les deux conventions | 4 | rien de spécial |
+| ewol : dialecte (`attribute`/`varying`/`gl_FragColor`/`texture2D`, `#ifdef GL_ES`) | 35, dont une dizaine vivants | réécrits avec la refonte d'ewol ; les morts (`theme/shape/round/*`) supprimés, pas portés |
+
+## 6. Fenêtre et backend de rendu
+
+```java
+/** A window system: AWT now, SDL3 later, headless for the tests. Found by ServiceLoader, -Dgale.window. */
+public interface WindowBackend extends AutoCloseable {
+	String name();
+	/** Open the window for one render API; events go to the listener (GaleContext). */
+	void open(final WindowConfig config, final RenderApi api, final WindowListener listener);
+	/** What the render backend draws into. */
+	RenderSurface surface();
+	/** Pump the events and call the driver when a frame is due, until close. */
+	void run(final FrameDriver driver);
+	void setTitle(final String title);
+	void setSize(final Vector2i size);
+	void setCursor(final Cursor cursor);
+	Vector2i framebufferSize();
+}
+public enum RenderApi { OPENGL, VULKAN, NONE }
+/** GL: run a frame with the context current, then swap (AWTGLCanvas, SDL_GL_*). */
+public interface GlSurface extends RenderSurface { void runFrame(final Runnable frame); long getProcAddress(final String name); int samples(); }
+/** Vulkan: extensions to enable, surface made from the instance (SDL_Vulkan_CreateSurface, AWTVKCanvas). */
+public interface VulkanSurface extends RenderSurface { List<String> instanceExtensions(); long createSurface(final MemorySegment instance); }
+/** A render backend: -Dgale.backend=gl|vulkan|null; a failed creation falls back to the next one (never to null). */
+public interface RenderBackendProvider { String name(); int priority(); RenderApi api(); RenderDevice create(final WindowBackend window); }
+```
+
+- **Choix** : `Gale.run` (aujourd'hui `ContextLWJGLAWT.create` en dur, `Gale.java:50`) lit `gale.backend`, choisit le
+  fournisseur, ouvre la fenêtre `gale.window` pour son `RenderApi`, puis crée le périphérique sur la surface. Défauts
+  en R2 : `gl` et `awt`. `-Dgale.backend=null` implique la fenêtre `headless`.
+- **AWT** : `ContextLWJGLAWT` (826 lignes) se coupe en `window.awt.AwtWindow` (JFrame, écouteurs, `TypedCharacters`,
+  boucle `invokeLater`) et `render.gl.GlAwtSurface` (l'`AWTGLCanvas`, `GLData` MSAA 4 et vsync coupée,
+  `ContextLWJGLAWT.java:191-193`, `paintGL` → `runFrame`). Le canvas dépend de l'API (`AWTGLCanvas`, `AWTVKCanvas`) :
+  la fenêtre AWT le demande au backend de rendu (`AwtSurfaceFactory`, service du backend), sans dépendre de lui.
+- **SDL3** (S1) : la fenêtre est créée avec `SDL_WINDOW_OPENGL` ou `SDL_WINDOW_VULKAN` ; GL reçoit ses pointeurs de
+  fonction par `getProcAddress` (LWJGL accepte un `FunctionProvider`), Vulkan sa surface par `createSurface`.
+- **`GaleContext`** garde le cycle de vie de l'application, les files d'événements, le thread périodique, le
+  `ResourceManager` et la frame ; il possède une `WindowBackend` et un `RenderDevice` au lieu d'en hériter.
+- **Null** (`render.nil.NullDevice`) : accepte tout ce que la validation accepte, ne dessine rien, relit du noir,
+  compte les appels et les destructions (pour les tests). Avec `window.headless.HeadlessWindow` (aucune fenêtre, frames
+  à la demande du test), une application gale tourne dans `mvn test` ; `GaleContextTest` en devient un cas particulier.
+
+## 7. Conventions
+
+| Sujet | Aujourd'hui | Avec l'API | Qui change |
+|---|---|---|---|
+| profondeur NDC | [-1, 1] (`Matrix4f.java:105-131`, `:142`) | **[0, 1] pour les dessins de l'API**, [-1, 1] pour ceux de la façade, même dans une passe de l'API (`glClipControl` dans l'état appliqué au dessin, §4) | etk : `createMatrixPerspectiveZO`, `createMatrixOrthoZO` ; chaque appelant à sa migration |
+| picking d'ege | rayon de `z = -1` à `z = 1` (`ProjectionPerspective.java:45-46`) | `z = 0` à `1` pour une projection ZO | ege, avec sa caméra |
+| frustum CPU | plan proche `w + z` (`dementia/…/Frustum.java:30-37`) | `z` seul en ZO ; l'ancien reste juste (plus large) | dementia, optionnel |
+| cascades | `ShadowCascade.java:203-204` suppose [-1, 1] | ortho ZO | ege, avec la passe d'ombres |
+| Y des rectangles | bas-gauche | bas-gauche dans l'API | rien ; Vulkan convertit |
+| Y en Vulkan | — | fenêtre retournée (hauteur négative) ; cibles hors écran **non retournées** : même disposition mémoire qu'en GL, donc les coordonnées de texture des passes plein écran (`v_texCoord * 2.0 - 1.0`) restent justes | backend ; face avant inversée hors écran (état dynamique) |
+| origine des textures | ligne 0 = première ligne envoyée | idem en GL et en Vulkan | rien |
+| relecture | `glReadPixels` bas → haut, retourné par `FrameCapture` | `PixelData` toujours haut → bas | `FrameCapture` |
+| `gl_FragCoord` | origine bas-gauche | GL inchangé ; Vulkan : haut-gauche dans la passe fenêtre | bruit de `fogComposite` (différence tolérée en GL contre Vulkan) |
+
+**Pourquoi la profondeur peut basculer par dessin.** Avec `glDepthRange(0, 1)`, la profondeur fenêtre est
+`(z_ndc + 1) / 2` en [-1, 1] ; une projection ZO vaut la projection GL prémultipliée par `z' = (z + w) / 2`, donc
+`z_ndc' = (z_ndc + 1) / 2` : **la même profondeur fenêtre**, `f/(f-n) + fn/((f-n) z)` dans les deux cas, au dernier
+bit de flottant près. Un tampon de profondeur, une carte d'ombre ou un polygon offset se partagent donc entre une
+passe [-1, 1] et une passe [0, 1] ; chaque shader reste cohérent avec les matrices qu'on lui donne. Plus de commit
+« big bang » (gale + etk + ege + eMapRender + dementia d'un coup) : chaque appelant bascule en migrant (question Q3).
+
+**Les images de référence.** GL par l'API contre GL par la façade : **0 px exigé**. Un shader hérité garde son texte ;
+un shader natif passe par `glslc -O0` et SPIRV-Cross, qui gardent l'arithmétique ; une projection ZO ne change que
+les derniers bits de la profondeur, ce qui peut retourner un pixel en égalité de profondeur (les décalques ont leur
+polygon offset). Attendu : 0 px ; un écart est regardé, expliqué, et les images réenregistrées dans le commit qui le
+cause, comme pour `menu` en R1. GL contre Vulkan (R6) : une tolérance par scène, fixée sur mesure (MSAA de llvmpipe
+contre lavapipe, mips, D32F au lieu de D24, `gl_FragCoord`).
+
+## 8. Découpage
+
+Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de référence ; « scènes » = la commande
+`compare` complète ; « vérif API » = `gale/tools/render-api-check.sh` à 0 px.
+
+| Lot | Contenu | Testé par |
+|---|---|---|
+| **R2.1** types et backend null (gale) | paquet `render` : énumérations, records, interfaces, `UniformData` (std140), modèle de réflexion, validation commune ; `render.nil.NullDevice` | tests unitaires : clés de pipeline, offsets std140 (vec3, struct `Light[8]`, `mat4` en colonnes), erreurs de validation sur `NullDevice` ; scènes inchangées |
+| **R2.2** chaîne de shaders (début de R3) | `ShaderBuild` (glslc, spirv-cross, réflexion, `glSlot`, GLSL GL), includes déplacés d'ege, lint des shaders hérités, `gale:view_scene.glsl` ; ege délègue `ShaderAssembler` | tests du lecteur de réflexion sur des JSON de référence (sans outil dans `mvn test`) ; build de gale avec l'outil ; `ShaderAssemblerTest` d'ege |
+| **R2.3** backend GL : objets | `GlDevice` : buffers DSA, textures (cube, mips), samplers, programmes natifs et hérités, VAO par disposition, pipelines ; `GlState` devient `GlStateCache` du périphérique, la façade passe par lui | `GlStateTest` étendu ; scènes à 0 px (le suivi a déménagé) |
+| **R2.4** backend GL : frames et commandes | `Frame` et `beginFrame` (2 frames en vol, anneau persistant + fences), encodeurs, cache de FBO, load/store/résolution, effacement de rectangle, états dynamiques, `glClipControl` et samplers dans l'état appliqué, restauration à la fermeture, relecture, `GlInterop` ; appli `test/apicheck` (qui pilote ses frames elle-même) + `tools/render-api-check.sh` | allocateur d'anneau (pur) ; vérif API : la grille par la façade = par l'API, dont un dessin de façade dans une passe de l'API ; scènes |
+| **R2.5** la frame dans gale, destruction différée | `GaleContext` passe par `beginFrame`/`close`, `destroyLater`, `ResourceManager.cleanUp` par lui, `FrameCapture` par `captureWindow` | `ResourceLifecycleTest` sur `NullDevice` (détruit après 2 frames, `release()` d'un autre thread) ; scènes |
+| **R2.6** ressources sur l'API (3 commits : textures, buffers/VAO, programmes) | `ResourceTexture2`/`File`/`CubeMap` → `GpuTexture` (RGB → RGBA8) ; `ResourceVirtualArrayObject`/`BufferObject`, `VertexArray` → `GpuBuffer` + `VertexLayout` ; `ResourceProgram` → `ShaderProgram` hérité ; `getRendererId()` & co `@Deprecated` par `GlInterop` | scènes à 0 px après chaque commit ; tests de cycle de vie |
+| **R2.7** fenêtre séparée | `WindowBackend`, `RenderBackendProvider`, `ServiceLoader`, `AwtWindow` + `GlAwtSurface`, `HeadlessWindow`, `Gale.run` par la fabrique, `-Dgale.backend`, `-Dgale.window` | test sans écran (null + headless, 3 frames de l'appli `apicheck` en mode API) ; scènes ; eMapFactory démarré à la main |
+| **R2.8** façade amincie | `OpenGL` `@Deprecated`, branchée sur `GlDevice`, lève sous Vulkan, ne fait rien sous null, refuse un changement de framebuffer dans une passe ; cliquets `OpenGL.` et `GlInterop.` dans les 7 modules | cliquets ; scènes |
+| **R2.9** premier appelant réel (dementia) | `SkyRenderer` (143 lignes) : `sky.vert/frag` natifs, set 0 de 12 uniforms, `GlInterop.currentTarget()` | `village_day` et `night_fog` à 0 px, plus les 3 autres |
+| **R2.10** doc | `API.md`, `RESOURCES.md`, `RUNTIME.md`, note « fait » dans `RENDER_BACKENDS.md` | relecture |
+
+R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
+module dans R4.
+
+**Pilotes de R4**, les plus petits qui couvrent un cas chacun, dans cet ordre :
+
+1. **ege, cartes d'ombre** (`ShadowMapResources`, passe de profondeur seule, depth bias, sampler `SHADOW`, cascades en
+   ZO) : le propriétaire de passe migre, les lanceurs restent hérités dedans, les récepteurs lisent par `glName` ;
+   visible dans `village_day` ;
+2. **ewol, `CompositingDrawing`** (`color3` : trois matrices, couleur par sommet ; anneau, push constants, `ALPHA`) :
+   la couche UI type, après la refonte d'ewol ; visible dans `menu` ;
+3. **dementia, `SceneTarget` + `FogRenderer`** (MSAA, résolution couleur et profondeur, `gl_FragDepth`, plein écran) ;
+   visible dans `night_fog` ;
+4. **eMapFactory, fil de fer** (`PolygonMode.LINE` et la capacité `wireframe`) ; hors images, vérifié à la main.
+
+## 9. Questions
+
+| # | Question | Recommandation |
+|---|---|---|
+| Q1 | La façade : réécrite par-dessus l'API (plan, lot R2) ou gardée à côté, amincie, sur le backend GL ? | **À côté** (§4) : la réécrire revient à émuler GL sur un modèle Vulkan émulé par GL, pour la seule raison de la faire tourner sous Vulkan, ce que la décision écarte. |
+| Q2 | Ajouter le set 2 (bloc par dessin dans l'anneau) à la convention « set 0 / set 1 / push » ? | **Oui** : 8 lumières par entité ou par chunk = 640 o > 128 o de push ; c'est aussi le bloc où `-R` range les uniforms hérités. |
+| Q3 | La profondeur [0, 1] : un commit global (plan, R3) ou par dessin ? | **Par dessin** (§4, §7) : même profondeur fenêtre, chaque appelant bascule en migrant, aucun commit multi-dépôts. |
+| Q4 | `spirv-cross` : outil système exigé au build (sorties non commises) ou sorties générées commises ? | **Outil système** (`pacman -S spirv-cross`, comme `glslc`), sorties dans `target/`, tant qu'un seul poste construit le jeu. |
+| Q5 | Laisser un appelant passer à l'encodeur avant de porter ses shaders (dialecte hérité, GL seulement) ? | **Oui** : les lots de R4 rapetissent (le dessin d'abord, les shaders ensuite) ; Vulkan attend de toute façon la fin de R4, et `-R` sert de secours. |

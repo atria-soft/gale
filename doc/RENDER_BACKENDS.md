@@ -192,6 +192,8 @@ Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
 
 ### R2 : l'API et le backend GL (gros, le cœur)
 
+> **Conception détaillée : `doc/RENDER_API.md`** (2026-12-02, à relire avant tout code ; questions Q1-Q5 en §9).
+
 - Créer `org.atriasoft.gale.render` (§2.1) et son implémentation GL `org.atriasoft.gale.render.gl`.
 - Introduire `TextureFormat`, `VertexLayout`, `PipelineState`, `RenderPassDesc`, `CommandEncoder`, les handles
   objets. Les `Resource*` existants deviennent des enveloppes sur ces handles (leurs `getRendererId()` sont

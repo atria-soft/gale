@@ -68,6 +68,7 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | `doc/RUNTIME.md` | Thread safety, render loop, frame rate control, URI system, GLSL shader conventions (attributes, uniforms) |
 | `doc/EXAMPLES.md` | Complete rendering example |
 | `doc/RENDER_BACKENDS.md` | Plan (2026-12-02) for a modular renderer: GL inventory of every module, target API, lots R0-R7 towards OpenGL + Vulkan + null backends |
+| `doc/RENDER_API.md` | Design of lot R2 (to review before coding): the backend-neutral API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames), GL/Vulkan mapping, coexistence with the facade, shader build chain, window split, R2 lots |
 
 ## Dependencies
 
