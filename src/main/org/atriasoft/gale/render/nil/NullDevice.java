@@ -65,6 +65,7 @@ public final class NullDevice implements RenderDevice {
 	private final Map<SamplerDesc, Sampler> samplers = new ConcurrentHashMap<>();
 	private final Map<PipelineState, NullPipeline> pipelines = new ConcurrentHashMap<>();
 	private final Map<String, ProgramReflection> knownPrograms = new ConcurrentHashMap<>();
+	private final Object lifecycleLock = new Object();
 	private final AtomicInteger pipelineIds = new AtomicInteger();
 	private final AtomicLong destroyed = new AtomicLong();
 	private final AtomicLong frames = new AtomicLong();
@@ -220,7 +221,11 @@ public final class NullDevice implements RenderDevice {
 		Objects.requireNonNull(label, "label");
 		owned(state.program(), "pipeline program");
 		RenderRules.checkPipeline(this.caps, state);
-		return this.pipelines.computeIfAbsent(state, key -> track(new NullPipeline(this, key, label, this.pipelineIds.incrementAndGet())));
+		synchronized (this.lifecycleLock) {
+			// the program may have been sent to destroyLater from another thread since checkPipeline: look again under the lock
+			RenderRules.requireAlive(state.program(), "pipeline program");
+			return this.pipelines.computeIfAbsent(state, key -> track(new NullPipeline(this, key, label, this.pipelineIds.incrementAndGet())));
+		}
 	}
 
 	@Override
@@ -284,39 +289,45 @@ public final class NullDevice implements RenderDevice {
 
 	@Override
 	public void destroyLater(final GpuObject object) {
-		if (this.closed) {
-			throw new IllegalStateException("destroyLater: the device is closed");
-		}
-		owned(object, "destroyLater");
-		final NullObject own = (NullObject) object;
-		if (!own.markDestroyed()) {
-			throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
-		}
-		this.retired.add(new Retired(own, this.lastBegun));
-		if (own instanceof ShaderProgram) {
-			this.pipelines.values().removeIf(pipeline -> {
-				if (pipeline.state().program() == own && pipeline.markDestroyed()) {
-					this.retired.add(new Retired(pipeline, this.lastBegun));
-					return true;
-				}
-				return false;
-			});
+		synchronized (this.lifecycleLock) {
+			if (this.closed) {
+				return; // release() at shutdown from another thread: everything is gone already
+			}
+			owned(object, "destroyLater");
+			final NullObject own = (NullObject) object;
+			if (!own.markDestroyed()) {
+				throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
+			}
+			this.retired.add(new Retired(own, this.lastBegun));
+			if (own instanceof final NullPipeline pipeline) {
+				this.pipelines.remove(pipeline.state(), pipeline);
+			} else if (own instanceof ShaderProgram) {
+				this.pipelines.values().removeIf(pipeline -> {
+					if (pipeline.state().program() == own && pipeline.markDestroyed()) {
+						this.retired.add(new Retired(pipeline, this.lastBegun));
+						return true;
+					}
+					return false;
+				});
+			}
 		}
 	}
 
 	@Override
 	public void close() {
-		if (this.closed) {
-			return;
+		synchronized (this.lifecycleLock) {
+			if (this.closed) {
+				return;
+			}
+			this.closed = true;
+			for (final NullObject object : this.live) {
+				object.markDestroyed();
+				this.destroyed.incrementAndGet();
+			}
+			this.live.clear();
+			this.retired.clear();
+			this.pipelines.clear();
 		}
-		this.closed = true;
-		for (final NullObject object : this.live) {
-			object.markDestroyed();
-			this.destroyed.incrementAndGet();
-		}
-		this.live.clear();
-		this.retired.clear();
-		this.pipelines.clear();
 	}
 
 	/**
