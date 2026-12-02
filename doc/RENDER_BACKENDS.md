@@ -1,0 +1,256 @@
+# Plan : un rendu modulaire, OpenGL et Vulkan (et d'autres)
+
+Date : 2026-12-02. Étude en lecture seule de tous les modules qui touchent au GPU : gale, ewol, esvg,
+ewolmaterialdesign, ege, loader3d, ephysics, eMapRender, eMapFactory, eMapFactoryZeroK, eFlora, eArchi, dementia.
+
+## 0. Verdict en bref
+
+- Aujourd'hui, **tout le rendu parle OpenGL directement** : `gale.backend3d.OpenGL` est une façade statique
+  globale (drapeaux différés, pile de matrices, « programme courant » implicite, identifiants `int`, enums GL
+  en paramètres) et **environ 40 fichiers hors de gale importent `org.lwjgl`** (ege 16, dementia 14, ewol 2,
+  eMapFactory* 2). Environ 110 fichiers appellent `OpenGL.*`.
+- La bonne nouvelle : le rendu est **simple côté fonctionnalités**. Aucun compute, geometry ou tessellation
+  shader, aucun UBO/SSBO, aucun instancing, aucun `glReadPixels`, aucune requête GPU. Les seules choses
+  « avancées » : FBO (post-process, ombres, brouillard avec MSAA + blit), `sampler2DShadow`, cubemap du ciel,
+  polygon offset, blend constant, wireframe. Tout cela a un équivalent direct en Vulkan.
+- esvg, etk, eArchi, eFlora, ephysics : **rien à porter** (CPU seul). loader3d passe déjà par les ressources
+  gale.
+- Recommandation : **ne pas écrire Vulkan tout de suite**. D'abord sceller OpenGL derrière gale, puis introduire
+  une couche d'abstraction (RHI, *render hardware interface*) dont OpenGL est la première implémentation,
+  migrer les appelants module par module, et seulement ensuite écrire le backend Vulkan. Chaque étape garde
+  le jeu jouable en OpenGL, sans big bang.
+- La modularité se joue sur **deux axes indépendants** : la fenêtre (AWT, GLFW) et le rendu (OpenGL, Vulkan,
+  null). Le backend `null` (rendu muet, comme `-Dorchestra.backend=null` pour le son) sert tout de suite aux
+  tests sans écran.
+
+## 1. État des lieux
+
+### 1.1 gale (la couche à transformer)
+
+| Sujet | Aujourd'hui | Problème pour Vulkan |
+|---|---|---|
+| Façade `OpenGL` | statique, globale ; `enable/disable` posent des drapeaux appliqués par `updateAllFlags()` dans `drawArrays/drawElements` (`OpenGL.java:593-619`) | l'état doit être figé dans un *pipeline* créé à l'avance |
+| Programme courant | `programUse` mémorise `programId` ; `activeTexture` ne fait rien sans programme (`OpenGL.java:272-279`) | couplage caché ; Vulkan lie tout explicitement dans une commande |
+| Uniforms | recherche par nom (`glGetUniformLocation`, `ResourceProgram.java:257`), une trentaine de `programLoadUniform*` | Vulkan veut des *descriptor sets* et des *push constants*, à disposition fixe |
+| Attributs | liés par nom avant l'édition de liens : `in_position`, `in_extureCoords` (sic), `in_normal`, `in_colors` (`ResourceProgram.java:919-923`) ; VAO à 4 emplacements fixes (`ResourceVirtualArrayObject.java:25-28`) | il faut une description de sommets explicite |
+| Textures | RGB/RGBA 8 bits codés en dur, paramètres en dur (`ResourceTexture.java:218-242`) | RGB8 est mal pris en charge en Vulkan ; pas de formats profondeur, flottants ni sRGB |
+| Cibles de rendu | FBO bruts via la façade (`OpenGL.java:508-555`), pas de classe ressource | *render pass* / *dynamic rendering*, transitions de layout |
+| Identifiants | tous des `int` publics (`getRendererId`, `getOpenGlId`, `getGLID`) | un handle doit être un objet opaque |
+| Contexte | `Gale.run` crée **en dur** `ContextLWJGLAWT` (`Gale.java:50`) : JFrame + `AWTGLCanvas`, MSAA 4, vsync coupée ; le GL tourne sur l'EDT Swing | aucune fabrique, aucun choix de backend |
+| Cycle de vie | `ResourceManager.updateContext()` sur le thread GL, rechargement après perte de contexte | réutilisable ; il faut ajouter la destruction différée (une ressource en vol ne peut pas être détruite) |
+| Synchro | `glGetError` après presque chaque appel, `finish()`/`glFlush` | à remplacer par les couches de validation |
+
+### 1.2 Appelants
+
+- **ewol** : un VBO dynamique par couche de *compositing*, réuploadé à chaque `flush()` ; uniforms par nom
+  (`TextBase.java:378-383`) ; clipping **par viewport** (jamais `glScissor`) ; blend et profondeur basculés à
+  chaque dessin dans une dizaine de fichiers ; deux `glFinish()` (`Widget.java:1007`, `Popover.java:442`).
+  35 shaders, dont une partie en `#version 400 core` et une partie **sans `#version`** (dialecte
+  `#ifdef GL_ES`) ; les shaders `theme/shape/round/*` semblent morts.
+- **ege** : passes dans l'ordre de la liste d'engines (`Environement.java:78-93`) : ombres (un FBO profondeur
+  par cascade, `ShadowMapResources.java`), skybox (`glDepthFunc`), rendu, post-process (chaîne d'effets,
+  `PostProcessResources.java:148-244`), GUI. Pas de frame graph, état restauré à la main. Un **ancien moteur**
+  (`renderEngine/`, `guis/`, `entities/`, `terrains/`, fenêtre GLFW) est encore compilé et n'est plus utilisé
+  que par `samples/.../oldTest`. 24 shaders (+16 dans les samples).
+- **loader3d** : positions/UV/normales en tableaux séparés, indices `int`, matériaux via `ResourceProgram` et
+  `ResourceTexture2`. Squelette et poids d'os présents mais aucun shader de skinning.
+- **eMapRender** : chunks de terrain en VAO, jusqu'à 8 lumières par chunk, ombres d'ege. 10 shaders.
+- **dementia** : 19 shaders, 14 fichiers en GL brut. Pires cas, par ordre :
+  1. `render/fog/SceneTarget.java` + `FogRenderer.java` : FBO, renderbuffer multisample, blit, `glDepthFunc`.
+  2. `render/inset/InsetRenderer.java` : 41 appels gale, plus sauvegarde/restauration d'état brute
+     (`:206-222`) et blend constant.
+  3. `render/TreeRenderer.java`, `LitMeshRenderer.java` : VBO/VAO et upload de texture bruts.
+  4. `scene/GameSceneWidget.java` : **lit** `GL_FRAMEBUFFER_BINDING` et le viewport pour savoir dans quelle
+     passe il est (`:474, :619, :630`).
+  5. `render/CombatRenderer.java` : polygon offset (décalques) et blend constant.
+  6. `SkyRenderer`, `TreeShadowCaster`, `ObstacleRenderer`, `GlPrograms`, `HeightFieldTexture`, `lab/LabPainter`.
+- **eMapFactory, eMapFactoryZeroK** : un `glPolygonMode` pour le fil de fer, trivial.
+
+### 1.3 Conventions à surveiller
+
+- `etk.Matrix4f.createMatrixOrtho/Perspective` produisent une profondeur NDC en **[-1, 1]** (convention GL) ;
+  Vulkan attend **[0, 1]** et un Y d'écran vers le bas. Le picking d'`ege/camera/ProjectionPerspective.java:45-51`
+  suppose [-1, 1].
+- Plan proche 0,1, plan lointain 100 000 : une précision de profondeur médiocre, que le Z inversé (*reversed-Z*,
+  qui demande [0, 1]) corrigerait au passage.
+
+## 2. Architecture cible
+
+```
+                  ┌──────────────────────────────────────────────────┐
+ applications     │ dementia · eMapFactory · eMapFactoryZeroK         │
+                  ├──────────────────────────────────────────────────┤
+ moteurs          │ ewol (UI)   ege (scène, passes)   eMapRender      │
+                  ├──────────────────────────────────────────────────┤
+ gale  (API)      │ Window · RenderDevice · CommandEncoder · handles  │  ← aucun org.lwjgl ici
+                  ├────────────────┬────────────────┬────────────────┤
+ backends rendu   │ gale-gl        │ gale-vk        │ gale-null      │  (+ plus tard gale-gles, …)
+                  ├────────────────┴───────┬────────┴────────────────┤
+ backends fenêtre │ AWT (Swing, éditeurs)  │ GLFW (jeu)              │
+                  └────────────────────────┴─────────────────────────┘
+```
+
+Choix par propriétés, comme pour le son : `-Dgale.backend=gl|vulkan|null` et `-Dgale.window=awt|glfw`,
+découverts par `ServiceLoader`. Le jeu choisit un défaut, la ligne de commande le remplace, un échec
+d'initialisation Vulkan retombe sur GL avec un avertissement dans le journal.
+
+### 2.1 L'API (paquet `org.atriasoft.gale.render`)
+
+Ce qui sort de la façade `OpenGL` et remplace les `int` :
+
+| Notion | Rôle | GL | Vulkan |
+|---|---|---|---|
+| `RenderDevice` | fabrique les objets, capacités (`supportsWireframe`, MSAA max…) | contexte courant | `VkDevice` + VMA |
+| `GpuBuffer` (vertex, index, uniform ; statique ou dynamique) | handle opaque | VBO / UBO | `VkBuffer` + staging |
+| `GpuTexture` + `TextureFormat` (RGBA8, RGBA8_SRGB, R8, R32F, D24S8, D32F…) | 2D, cube, cible de rendu, profondeur comparable | texture GL | `VkImage` + vue |
+| `Sampler` (filtres, wrap, compare op) | séparé de la texture | sampler object | `VkSampler` |
+| `VertexLayout` | attributs, formats, emplacements, pas | VAO | *vertex input state* |
+| `ShaderProgram` | SPIR-V + réflexion | GLSL recompilé (§2.2) | `VkShaderModule` |
+| `PipelineState` (immuable) | blend, test/écriture/fonction de profondeur, cull, fil de fer, depth bias, masque couleur, topologie | diff appliqué avec cache d'état | `VkPipeline` dans un cache haché |
+| `RenderPassDesc` | attachements, load/store, MSAA + résolution | FBO + `glBlitFramebuffer` | *dynamic rendering* (Vulkan 1.3) |
+| `CommandEncoder` | `beginPass`, `setPipeline`, `bindVertexBuffers`, `bindResources`, `pushConstants`, `setViewport`, `setScissor`, `setBlendConstant`, `draw`, `drawIndexed`, `endPass` | exécution immédiate | *command buffer* |
+| `Frame` | début/fin de frame, frames en vol (2), anneau d'upload transitoire | — | fences, sémaphores, swapchain |
+
+Règles qui en découlent :
+
+- **plus d'état global** : l'état vit dans `PipelineState` ou dans l'état dynamique (viewport, scissor, blend
+  constant) d'un `CommandEncoder` ; plus de `updateAllFlags()`, plus de lecture d'état GL (`glGetInteger`) ;
+- **la pile de matrices quitte gale** : c'est du calcul CPU, elle va dans un `RenderContext` côté ewol/ege, et
+  les matrices partent en *push constants* (par dessin) ou en UBO (par frame : caméra, lumières, ombres) ;
+- **destruction différée** : `ResourceManager` libère un objet GPU seulement quand les frames qui l'utilisaient
+  sont finies (no-op en GL, indispensable en Vulkan) ;
+- **conventions unifiées** : profondeur [0, 1] partout (GL ≥ 4.5 : `glClipControl(GL_LOWER_LEFT,
+  GL_ZERO_TO_ONE)`), Y retourné en Vulkan par viewport de hauteur négative ; `etk` gagne des projections
+  « [0, 1] » et le Z inversé devient possible.
+
+### 2.2 Les shaders
+
+- Une **seule source** : GLSL 450 « à la Vulkan » (`layout(set, binding)`, blocs uniformes, `push_constant`).
+- Compilation en **SPIR-V** avec `lwjgl-shaderc`, **réflexion** avec `lwjgl-spvc` (SPIRV-Cross) : c'est elle
+  qui donne la disposition des uniformes et des attributs, plus aucune recherche par nom à l'exécution.
+- Backend GL : SPIRV-Cross régénère du GLSL 4.10 (ou 3.00 es plus tard) à partir du SPIR-V. Plus portable que
+  `GL_ARB_gl_spirv` (absent de macOS, inégal selon les pilotes).
+- Les SPIR-V sont mis en cache (empreinte de la source) ; compilation à l'exécution au début, à la
+  construction (plugin Maven ou `exec`) quand le jeu de shaders est stable.
+- Environ 90 shaders à migrer (ewol 35, ege 24, dementia 19, eMapRender 10, eMapFactory* 4, plus 16 dans les
+  samples d'ege). La plupart sont petits ; les vrais changements : `sampler2DShadow` (sampler avec compare op),
+  tableaux de shadow samplers, uniforms regroupés en blocs.
+
+## 3. Plan par lots
+
+Chaque lot garde le jeu jouable en OpenGL et se termine par un commit par module touché. Un lot ne démarre
+qu'une fois le précédent fusionné, sauf mention.
+
+### R0 : nettoyer et poser les filets (petit)
+
+1. Supprimer l'ancien moteur d'ege (`renderEngine/`, `guis/`, `entities/`, `terrains/`, `samples/.../oldTest`),
+   après vérification qu'il ne sert plus. Une fenêtre GLFW et 7 fichiers GL bruts de moins.
+2. ewol : les `glFinish` et les shaders de thème morts sont **déjà traités** par le chantier en cours de
+   refonte d'ewol (lot 1) ; R0 attend sa fusion au lieu de toucher les mêmes fichiers.
+3. **Capture d'image de référence** : `gale` gagne une lecture du framebuffer (`readPixels` → `BufferedImage`)
+   et dementia une option qui rend une scène déterministe (seed, caméra et heure fixes), l'enregistre en PNG et
+   quitte. Quelques scènes (village de jour, nuit + brouillard, combat, menu ewol) sous Xvfb, comparées avec une
+   tolérance. C'est **le** filet de toute la suite : avant/après chaque lot, puis GL contre Vulkan.
+4. Un test « cliquet » dans chaque module qui compte les `import org.lwjgl` hors de gale et échoue si le
+   nombre augmente.
+
+### R1 : sceller OpenGL dans gale (moyen)
+
+Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
+
+- Ajouter à la façade ce qui manque : blit de framebuffer, renderbuffer multisample, `polygonOffset`,
+  `blendColor`, `scissor`, `polygonMode`, `depthFunc`, upload de texture R32F/profondeur.
+- Remplacer les lectures d'état (`GameSceneWidget`, `InsetRenderer`, `SkyRenderer`, `FogRenderer`,
+  `ShadowMapResources`) par un suivi d'état de gale (`OpenGL.currentFramebuffer()`, un `try (StateScope s = …)`
+  qui restaure ce qu'il a changé).
+- Porter les VBO/VAO bruts de `TreeRenderer`, `LitMeshRenderer`, `TreeShadowCaster`, `ObstacleRenderer`,
+  `GuiRenderer`, `LabRenderer` sur `ResourceVirtualArrayObject`.
+- Ordre : ege, puis dementia, puis eMapFactory* (un commit par module).
+
+### R2 : l'API et le backend GL (gros, le cœur)
+
+- Créer `org.atriasoft.gale.render` (§2.1) et son implémentation GL `org.atriasoft.gale.render.gl`.
+- Introduire `TextureFormat`, `VertexLayout`, `PipelineState`, `RenderPassDesc`, `CommandEncoder`, les handles
+  objets. Les `Resource*` existants deviennent des enveloppes sur ces handles (leurs `getRendererId()` sont
+  dépréciés).
+- **Réécrire la façade `OpenGL` par-dessus l'API** (couche de compatibilité, `@Deprecated`) : tout le code
+  existant continue de tourner, et les appelants migrent à leur rythme.
+- Séparer la fenêtre : interface `WindowBackend` ; `ContextLWJGLAWT` devient `AwtWindow` + le backend GL.
+  `Gale.run` passe par la fabrique.
+- Backend `null` : un `RenderDevice` qui accepte tout et ne dessine rien. Les tests de dementia qui ont
+  besoin de gale n'ont plus besoin d'écran.
+
+### R3 : la chaîne de shaders (moyen, peut avancer en parallèle de R2)
+
+- `ShaderCompiler` (shaderc + spvc), cache SPIR-V, réflexion → `ShaderProgram`.
+- Convention de nommage des blocs : `set 0` = frame (caméra, lumières, ombres, brouillard), `set 1` = matériau
+  (textures, couleurs), push constants = par dessin (matrice modèle, couleur).
+- Migrer les shaders module par module, en même temps que leurs appelants (R4) ; GL lit le GLSL régénéré.
+- Basculer la profondeur en [0, 1] (`glClipControl` + projections etk + picking d'ege) en un commit dédié,
+  validé par les images de référence.
+
+### R4 : migrer les appelants (gros, découpable en sous-lots parallèles)
+
+Du bas vers le haut, un sous-lot par module :
+
+1. **loader3d** : maillages → `GpuBuffer` + `VertexLayout`, matériaux → `PipelineState` + set 1.
+2. **ewol** : chaque couche de compositing écrit dans un **anneau de vertex par frame** au lieu d'un VBO
+   réuploadé ; clipping par **scissor** au lieu du viewport ; blend/profondeur dans des `PipelineState`
+   préparés (texte, image, SVG, formes). À caler après la refonte d'ewol en cours.
+3. **ege** : ombres (cibles profondeur + depth bias), skybox, rendu, post-process sur `RenderPassDesc` ;
+   l'ordre des engines devient une liste de passes déclarées (un frame graph minimal : passes, entrées, sorties,
+   allocation et redimensionnement des cibles).
+4. **eMapRender** : terrain et lumières (set 0 partagé avec ege).
+5. **dementia** : `SceneTarget`/`FogRenderer` (MSAA + résolution dans un `RenderPassDesc`), `InsetRenderer`,
+   arbres, décalques (`CombatRenderer`), ciel, lab.
+6. **eMapFactory*** : le fil de fer passe par `PipelineState`.
+
+Fin de R4 : suppression de la façade `OpenGL` et des `getRendererId()`. Le test cliquet passe à « zéro appel
+GL hors de `gale.render.gl` ».
+
+### R5 : découper en modules Maven (petit)
+
+`gale` (API, fenêtre, entrées, ressources) · `gale-gl` · `gale-vk` · `gale-null` ; les natives LWJGL
+spécifiques (`lwjgl-opengl`, `lwjgl-vulkan`, `lwjgl-vma`, `lwjgl-shaderc`, `lwjgl-spvc`) ne sont tirées que par
+le backend qui s'en sert. Mettre à jour l'ordre du `pom.xml` racine et le manifeste.
+
+### R6 : le backend Vulkan (gros)
+
+- Vulkan 1.3 minimum : *dynamic rendering* (pas de `VkRenderPass`), *synchronization2*. Allocation par
+  `lwjgl-vma`. Couches de validation activées en debug.
+- Swapchain + surface : GLFW pour le jeu ; pour AWT (les éditeurs), `AWTVKCanvas` de lwjgl3-awt, à valider tôt
+  par un prototype (c'est le risque principal côté fenêtre).
+- Cache de pipelines haché sur `PipelineState` × `VertexLayout` × programme × formats de cible, persisté sur
+  disque.
+- Descripteurs : pool par frame pour le set 0, sets mis en cache par matériau.
+- Uploads par buffer de staging et anneau transitoire, transitions d'images automatiques dans
+  `CommandEncoder.beginPass`.
+- Validation : les scènes de référence de R0 en GL et en Vulkan, comparées avec tolérance ; partie complète
+  sous Vulkan avec `smoke.sh`.
+
+### R7 : d'autres backends (optionnel)
+
+L'API étant à plat, on peut ajouter plus tard un backend : OpenGL ES 3 (Android, Raspberry Pi), Metal via
+MoltenVK (macOS, presque gratuit avec Vulkan : extension *portability*), WebGPU. Rien à décider maintenant.
+
+## 4. Décisions à prendre
+
+| # | Question | Recommandation |
+|---|---|---|
+| D1 | Fenêtre du jeu : rester sur AWT/Swing ou passer à GLFW ? | **GLFW pour le jeu** (Vulkan et GL natifs, thread de rendu dédié, plus d'EDT) ; **AWT gardé pour les éditeurs** s'ils mêlent des composants Swing. |
+| D2 | Version GL minimale ? | **4.5** (`glClipControl`, DSA) ; 4.1 seulement si macOS en GL compte. |
+| D3 | Shaders compilés à la construction ou à l'exécution ? | Exécution + cache d'abord, construction quand c'est stable. |
+| D4 | Paquets dans gale ou modules Maven tout de suite ? | Paquets d'abord (R2), modules en R5 quand l'API est figée. |
+| D5 | Garder l'ancien moteur d'ege (`renderEngine/` …) ? | Le supprimer (R0). |
+
+## 5. Risques
+
+- **Volume** : environ 110 fichiers et 90 shaders à toucher. Le parapluie de compatibilité de R2 permet de
+  migrer par petits commits sans jamais casser le jeu.
+- **Régressions visuelles invisibles aux tests** : d'où les images de référence dès R0, à garder à jour.
+- **AWT + Vulkan** : `AWTVKCanvas` est moins éprouvé que `AWTGLCanvas`, d'où un prototype tôt dans R6 (ou
+  GLFW partout, voir D1).
+- **Coût de chaque changement d'état** en Vulkan (un pipeline par combinaison) : grouper les combinaisons
+  dans des `PipelineState` nommés et réutilisés, surtout dans ewol.
+- **Chantiers en cours** : la refonte d'ewol touche le compositing et les shaders de thème ; R4.2 passe
+  après elle.
