@@ -3,12 +3,17 @@ package org.atriasoft.gale.render.nil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.atriasoft.gale.render.BlendState;
 import org.atriasoft.gale.render.BufferDesc;
@@ -36,6 +41,7 @@ import org.junit.jupiter.api.Test;
 /** Frames in flight and deferred destruction on the null device, as the resource lifecycle will use them (R2.5). */
 class NullDeviceLifecycleTest {
 	private final NullDevice device = new NullDevice();
+	private final Thread renderThread = Thread.currentThread();
 
 	private void frames(final int count) {
 		for (int i = 0; i < count; i++) {
@@ -200,6 +206,127 @@ class NullDeviceLifecycleTest {
 		other.start();
 		other.join();
 		assertEquals(0, this.device.pendingDestroyCount());
+	}
+
+	@Test
+	void aDeferredDeletionRunsWhenTheFrameTwoAfterBegins() {
+		final List<Long> ranAt = new ArrayList<>();
+		try (Frame frame = this.device.beginFrame()) {
+			this.device.deferDestruction(() -> ranAt.add(this.device.frameCount() + 1));
+		}
+		assertEquals(1, this.device.pendingDeletionCount());
+		frames(1);
+		assertTrue(ranAt.isEmpty(), "frame 2 begins: frame 1 may still be in flight");
+		frames(1);
+		assertEquals(List.of(3L), ranAt, "frame 3 = 1 + framesInFlight");
+		assertEquals(0, this.device.pendingDeletionCount());
+		frames(2);
+		assertEquals(1, ranAt.size(), "run once");
+	}
+
+	@Test
+	void aDeferredDeletionGivenOnAnotherThreadRunsOnTheRenderThread() throws InterruptedException {
+		frames(1);
+		final AtomicReference<Thread> ranOn = new AtomicReference<>();
+		final Thread other = new Thread(() -> this.device.deferDestruction(() -> ranOn.set(Thread.currentThread())));
+		other.start();
+		other.join();
+		frames(1);
+		assertNull(ranOn.get());
+		frames(1);
+		assertSame(Thread.currentThread(), ranOn.get());
+	}
+
+	@Test
+	void aDeletionGivenByADeletionWaitsForItsOwnFrames() {
+		final List<String> ran = new ArrayList<>();
+		this.device.deferDestruction(() -> {
+			ran.add("program");
+			// the clean-up of a program releases its shaders
+			this.device.deferDestruction(() -> ran.add("shader"));
+		});
+		frames(2);
+		assertEquals(List.of("program"), ran);
+		frames(1);
+		assertEquals(List.of("program"), ran, "given while frame 2 began: due at frame 4");
+		frames(1);
+		assertEquals(List.of("program", "shader"), ran);
+	}
+
+	@Test
+	void deferredDeletionsRunInOrderAndAFailureStopsNone() {
+		final List<Integer> ran = new ArrayList<>();
+		this.device.deferDestruction(() -> ran.add(1));
+		this.device.deferDestruction(() -> {
+			throw new IllegalStateException("test: a deletion that fails");
+		});
+		this.device.deferDestruction(() -> ran.add(3));
+		frames(2);
+		assertEquals(List.of(1, 3), ran);
+	}
+
+	@Test
+	void closeRunsTheDeletionsLeftThenIgnoresTheNextOnes() throws InterruptedException {
+		final AtomicInteger ran = new AtomicInteger();
+		frames(1);
+		this.device.deferDestruction(ran::incrementAndGet);
+		this.device.close();
+		assertEquals(1, ran.get(), "closed on the render thread: run at once");
+		this.device.deferDestruction(ran::incrementAndGet);
+		final Thread other = new Thread(() -> this.device.deferDestruction(ran::incrementAndGet));
+		other.start();
+		other.join();
+		assertEquals(0, this.device.pendingDeletionCount());
+		assertEquals(1, ran.get());
+	}
+
+	@Test
+	void closeOffTheRenderThreadDropsTheDeletionsLeft() throws InterruptedException {
+		final AtomicInteger ran = new AtomicInteger();
+		this.device.deferDestruction(ran::incrementAndGet);
+		final Thread other = new Thread(this.device::close);
+		other.start();
+		other.join();
+		assertEquals(0, ran.get(), "no context there: dropped");
+		assertEquals(0, this.device.pendingDeletionCount());
+	}
+
+	@Test
+	void manyThreadsGiveDeletionsWhileTheRenderThreadDrawsAndEachRunsOnceAndNeverEarly() throws InterruptedException {
+		final int threadCount = 4;
+		final int perThread = 500;
+		final List<long[]> runs = Collections.synchronizedList(new ArrayList<>());
+		final AtomicReference<Throwable> failure = new AtomicReference<>();
+		final List<Thread> threads = new ArrayList<>();
+		for (int t = 0; t < threadCount; t++) {
+			final Thread thread = new Thread(() -> {
+				try {
+					for (int i = 0; i < perThread; i++) {
+						// the last frame begun when the deletion is given: it runs two frames after it at the soonest
+						final long given = this.device.frameCount();
+						this.device.deferDestruction(() -> runs.add(new long[] { given, this.device.frameCount() + 1,
+								Thread.currentThread() == this.renderThread ? 1 : 0 }));
+					}
+				} catch (final Throwable ex) {
+					failure.compareAndSet(null, ex);
+				}
+			});
+			threads.add(thread);
+			thread.start();
+		}
+		while (threads.stream().anyMatch(Thread::isAlive)) {
+			frames(1);
+		}
+		for (final Thread thread : threads) {
+			thread.join();
+		}
+		frames(2);
+		assertNull(failure.get());
+		assertEquals(threadCount * perThread, runs.size(), "each deletion runs once");
+		for (final long[] run : runs) {
+			assertTrue(run[1] >= run[0] + 2, "given after frame " + run[0] + ", run when frame " + run[1] + " began");
+			assertEquals(1, run[2], "on the render thread");
+		}
 	}
 
 	@Test

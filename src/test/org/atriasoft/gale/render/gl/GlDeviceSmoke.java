@@ -387,11 +387,14 @@ public final class GlDeviceSmoke {
 					floats(arena, 1, 2, 3, 4));
 			final long first;
 			final List<PixelData> captured = new ArrayList<>();
+			final List<Long> deletedAt = new ArrayList<>();
 			try (Frame frame = device.beginFrame()) {
 				first = frame.index();
 				require(first == device.lastFrameIndex(), "lastFrameIndex");
 				require(frame.window().width() > 0 && frame.window().color().texture().isWindow(), "window " + frame.window().width());
 				device.destroyLater(doomed);
+				// what the device does not own (a facade resource's names) goes with the same frames
+				device.deferDestruction(() -> deletedAt.add(device.lastFrameIndex()));
 				final TransientSlice vertices = frame.transientVertices(48);
 				vertices.memory().set(ValueLayout.JAVA_FLOAT, 0, 1f);
 				final TransientSlice block = frame.transientUniforms(64);
@@ -409,11 +412,13 @@ public final class GlDeviceSmoke {
 					"captured colour " + (pixels.data()[center] & 0xFF) + "," + (pixels.data()[center + 2] & 0xFF));
 			try (Frame frame = device.beginFrame()) {
 				require(device.pendingDestroyCount() == 1, "deleted while its frame may be in flight");
+				require(deletedAt.isEmpty() && device.pendingDeletionCount() == 1, "a deferred deletion ran while its frame may be in flight");
 			}
 			require(device.framesInFlight() == 2, "frames in flight " + device.framesInFlight());
 			try (Frame frame = device.beginFrame()) {
 				require(frame.index() == first + 2, "frame index");
 				require(device.pendingDestroyCount() == 0, "not deleted two frames later");
+				require(deletedAt.equals(List.of(first + 2)) && device.pendingDeletionCount() == 0, "deferred deletion ran at " + deletedAt);
 				require(device.framesInFlight() == 1, "the fence of the first frame was waited for");
 			}
 		});

@@ -18,6 +18,7 @@ import java.util.function.LongConsumer;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
+import org.atriasoft.gale.render.DeferredDeletions;
 import org.atriasoft.gale.render.DepthResolve;
 import org.atriasoft.gale.render.DeviceCapabilities;
 import org.atriasoft.gale.render.DeviceLostException;
@@ -66,7 +67,8 @@ import org.lwjgl.opengl.GL45C;
  * {@code framesInFlight} frames ago; closing it puts its fence after its commands.
  * <p>
  * Everything runs on the render thread, the thread that makes the device, whose OpenGL context is current (checked,
- * {@link IllegalStateException}), except {@link #capabilities()} and {@link #destroyLater(GpuObject)}. Objects are made
+ * {@link IllegalStateException}), except {@link #capabilities()}, {@link #destroyLater(GpuObject)} and
+ * {@link #deferDestruction(Runnable)}. Objects are made
  * with direct state access: creating or filling one never touches a binding point of the facade. The device writes
  * state only through its {@link GlStateCache}, the one the facade shares.
  */
@@ -91,6 +93,8 @@ public final class GlDevice implements RenderDevice {
 	private final UploadTracker uploads = new UploadTracker();
 	private final Set<GlObject> live = ConcurrentHashMap.newKeySet();
 	private final ConcurrentLinkedQueue<Retired> retired = new ConcurrentLinkedQueue<>();
+	/** What the device deletes for others (deferDestruction): the OpenGL names of the facade's resources. */
+	private final DeferredDeletions deletions = new DeferredDeletions();
 	private final Map<SamplerDesc, GlSampler> samplers = new ConcurrentHashMap<>();
 	private final Map<PipelineState, GlPipeline> pipelines = new ConcurrentHashMap<>();
 	private final AtomicInteger pipelineIds = new AtomicInteger();
@@ -614,6 +618,7 @@ public final class GlDevice implements RenderDevice {
 		this.fences.awaitSlot(index);
 		this.lastBegun = index;
 		collectRetired(index);
+		this.deletions.runDue(index, this.caps.framesInFlight());
 		if (this.ring == null) {
 			this.ring = new GlRing(this, GlDevice.RING_REGION_BYTES, GlDevice.FRAMES_IN_FLIGHT);
 		}
@@ -715,6 +720,16 @@ public final class GlDevice implements RenderDevice {
 		}
 	}
 
+	@Override
+	public void deferDestruction(final Runnable deletion) {
+		synchronized (this.lifecycleLock) {
+			if (this.closed) {
+				return; // a release at shutdown from another thread: the context is going away
+			}
+			this.deletions.add(deletion, this.lastBegun);
+		}
+	}
+
 	/**
 	 * Delete the objects whose {@code destroyLater} is {@code framesInFlight} frames old: {@link #beginFrame()} calls it,
 	 * once the fence of the frame {@code frameIndex - framesInFlight} was waited for.
@@ -777,6 +792,14 @@ public final class GlDevice implements RenderDevice {
 		return this.retired.size();
 	}
 
+	/**
+	 * Number of deletions given by {@link #deferDestruction(Runnable)} that wait for the frames in flight.
+	 * @return the count
+	 */
+	public int pendingDeletionCount() {
+		return this.deletions.size();
+	}
+
 	@Override
 	public void close() {
 		synchronized (this.lifecycleLock) {
@@ -812,5 +835,11 @@ public final class GlDevice implements RenderDevice {
 			this.live.clear();
 			this.retired.clear();
 		}
+		// the deletions given by others: now, with the context, on the render thread (out of the lock: one may release more,
+		// refused now that the device is closed); dropped elsewhere, the context is going away
+		if (Thread.currentThread() == this.renderThread) {
+			this.deletions.runAll();
+		}
+		this.deletions.clear();
 	}
 }

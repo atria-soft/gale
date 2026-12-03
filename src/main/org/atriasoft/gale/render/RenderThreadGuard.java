@@ -28,6 +28,14 @@ public final class RenderThreadGuard {
 	}
 
 	/**
+	 * Tell if the caller is the render thread.
+	 * @return true on the render thread
+	 */
+	public boolean isRenderThread() {
+		return Thread.currentThread() == this.renderThread;
+	}
+
+	/**
 	 * Refuse a call from another thread.
 	 * @param operation name of the call, for the message
 	 */

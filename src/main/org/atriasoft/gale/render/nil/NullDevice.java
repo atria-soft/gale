@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUsage;
+import org.atriasoft.gale.render.DeferredDeletions;
 import org.atriasoft.gale.render.DepthResolve;
 import org.atriasoft.gale.render.DeviceCapabilities;
 import org.atriasoft.gale.render.Frame;
@@ -62,6 +63,8 @@ public final class NullDevice implements RenderDevice {
 	private final UploadTracker uploads = new UploadTracker();
 	private final Set<NullObject> live = ConcurrentHashMap.newKeySet();
 	private final ConcurrentLinkedQueue<Retired> retired = new ConcurrentLinkedQueue<>();
+	/** What the device deletes for others (deferDestruction). */
+	private final DeferredDeletions deletions = new DeferredDeletions();
 	private final Map<SamplerDesc, Sampler> samplers = new ConcurrentHashMap<>();
 	private final Map<PipelineState, NullPipeline> pipelines = new ConcurrentHashMap<>();
 	private final Map<String, ProgramReflection> knownPrograms = new ConcurrentHashMap<>();
@@ -270,6 +273,7 @@ public final class NullDevice implements RenderDevice {
 		final long index = this.lastBegun + 1;
 		this.lastBegun = index;
 		retire(index);
+		this.deletions.runDue(index, this.caps.framesInFlight());
 		this.vertexRing.beginFrame();
 		this.indexRing.beginFrame();
 		this.uniformRing.beginFrame();
@@ -316,6 +320,16 @@ public final class NullDevice implements RenderDevice {
 	}
 
 	@Override
+	public void deferDestruction(final Runnable deletion) {
+		synchronized (this.lifecycleLock) {
+			if (this.closed) {
+				return; // a release at shutdown from another thread: the context is going away
+			}
+			this.deletions.add(deletion, this.lastBegun);
+		}
+	}
+
+	@Override
 	public void close() {
 		synchronized (this.lifecycleLock) {
 			if (this.closed) {
@@ -330,6 +344,11 @@ public final class NullDevice implements RenderDevice {
 			this.retired.clear();
 			this.pipelines.clear();
 		}
+		// as on a real backend: what is left runs now on the render thread (out of the lock), is dropped elsewhere
+		if (this.guard.isRenderThread()) {
+			this.deletions.runAll();
+		}
+		this.deletions.clear();
 	}
 
 	/**
@@ -445,6 +464,14 @@ public final class NullDevice implements RenderDevice {
 	 */
 	public int pendingDestroyCount() {
 		return this.retired.size();
+	}
+
+	/**
+	 * Number of deletions given by {@link #deferDestruction(Runnable)} that wait for the frames in flight.
+	 * @return the count
+	 */
+	public int pendingDeletionCount() {
+		return this.deletions.size();
 	}
 
 	/**
