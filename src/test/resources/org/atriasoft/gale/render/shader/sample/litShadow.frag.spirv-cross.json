@@ -1,0 +1,263 @@
+{
+    "entryPoints" : [
+        {
+            "name" : "main",
+            "mode" : "frag"
+        }
+    ],
+    "types" : {
+        "_30" : {
+            "name" : "View",
+            "members" : [
+                {
+                    "name" : "in_matrixProjection",
+                    "type" : "mat4",
+                    "offset" : 0,
+                    "matrix_stride" : 16
+                },
+                {
+                    "name" : "in_matrixView",
+                    "type" : "mat4",
+                    "offset" : 64,
+                    "matrix_stride" : 16
+                },
+                {
+                    "name" : "in_lightSpaceMatrix",
+                    "type" : "mat4",
+                    "array" : [
+                        12
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ],
+                    "offset" : 128,
+                    "array_stride" : 64,
+                    "matrix_stride" : 16
+                },
+                {
+                    "name" : "in_cascadeSplits",
+                    "type" : "float",
+                    "array" : [
+                        4
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ],
+                    "offset" : 896,
+                    "array_stride" : 16
+                },
+                {
+                    "name" : "in_shadowCasterCount",
+                    "type" : "int",
+                    "offset" : 960
+                },
+                {
+                    "name" : "in_cascadeCount",
+                    "type" : "int",
+                    "offset" : 964
+                },
+                {
+                    "name" : "in_pcfHalfKernel",
+                    "type" : "int",
+                    "offset" : 968
+                }
+            ]
+        },
+        "_74" : {
+            "name" : "Material",
+            "members" : [
+                {
+                    "name" : "in_ambient",
+                    "type" : "vec4",
+                    "offset" : 0
+                },
+                {
+                    "name" : "in_diffuse",
+                    "type" : "vec4",
+                    "offset" : 16
+                }
+            ]
+        },
+        "_88" : {
+            "name" : "Light",
+            "members" : [
+                {
+                    "name" : "color",
+                    "type" : "vec3",
+                    "offset" : 0
+                },
+                {
+                    "name" : "position",
+                    "type" : "vec3",
+                    "offset" : 16
+                },
+                {
+                    "name" : "attenuation",
+                    "type" : "vec3",
+                    "offset" : 32
+                },
+                {
+                    "name" : "direction",
+                    "type" : "vec3",
+                    "offset" : 48
+                },
+                {
+                    "name" : "cutoffCos",
+                    "type" : "float",
+                    "offset" : 60
+                },
+                {
+                    "name" : "cutoffCosInner",
+                    "type" : "float",
+                    "offset" : 64
+                },
+                {
+                    "name" : "range",
+                    "type" : "float",
+                    "offset" : 68
+                }
+            ]
+        },
+        "_91" : {
+            "name" : "Draw",
+            "members" : [
+                {
+                    "name" : "in_lights",
+                    "type" : "_88",
+                    "array" : [
+                        8
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ],
+                    "offset" : 0,
+                    "array_stride" : 80
+                },
+                {
+                    "name" : "in_sunCount",
+                    "type" : "int",
+                    "offset" : 640
+                },
+                {
+                    "name" : "in_lightCount",
+                    "type" : "int",
+                    "offset" : 644
+                }
+            ]
+        },
+        "_127" : {
+            "name" : "Push",
+            "members" : [
+                {
+                    "name" : "in_matrixTransformation",
+                    "type" : "mat4",
+                    "offset" : 0,
+                    "matrix_stride" : 16
+                },
+                {
+                    "name" : "in_colors",
+                    "type" : "vec4",
+                    "offset" : 64
+                },
+                {
+                    "name" : "in_weights",
+                    "type" : "float",
+                    "array" : [
+                        4
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ],
+                    "offset" : 80,
+                    "array_stride" : 4
+                }
+            ]
+        }
+    },
+    "inputs" : [
+        {
+            "type" : "vec4",
+            "name" : "io_lightSpace",
+            "location" : 2
+        },
+        {
+            "type" : "vec3",
+            "name" : "io_normal",
+            "location" : 1
+        },
+        {
+            "type" : "vec2",
+            "name" : "io_texCoord",
+            "location" : 0
+        }
+    ],
+    "outputs" : [
+        {
+            "type" : "vec4",
+            "name" : "out_Color",
+            "location" : 0
+        }
+    ],
+    "textures" : [
+        {
+            "type" : "sampler2DShadow",
+            "name" : "in_shadowMap",
+            "array" : [
+                12
+            ],
+            "array_size_is_literal" : [
+                true
+            ],
+            "set" : 0,
+            "binding" : 1
+        },
+        {
+            "type" : "sampler2D",
+            "name" : "in_textureBase",
+            "set" : 1,
+            "binding" : 0
+        },
+        {
+            "type" : "sampler2DArray",
+            "name" : "in_atlas",
+            "set" : 1,
+            "binding" : 2
+        },
+        {
+            "type" : "samplerCube",
+            "name" : "in_environment",
+            "set" : 1,
+            "binding" : 1
+        }
+    ],
+    "ubos" : [
+        {
+            "type" : "_30",
+            "name" : "View",
+            "block_size" : 972,
+            "set" : 0,
+            "binding" : 0
+        },
+        {
+            "type" : "_74",
+            "name" : "Material",
+            "block_size" : 32,
+            "set" : 1,
+            "binding" : 3
+        },
+        {
+            "type" : "_91",
+            "name" : "Draw",
+            "block_size" : 648,
+            "set" : 2,
+            "binding" : 0
+        }
+    ],
+    "push_constants" : [
+        {
+            "type" : "_127",
+            "name" : "_129",
+            "push_constant" : true
+        }
+    ]
+}

@@ -1,0 +1,206 @@
+{
+  "stage" : "fragment",
+  "dialect" : "native",
+  "source" : "gale/data/sample/litShadow.frag",
+  "sourceHash" : "sha256:e62cc9a1bde09714e698177c4ea36d18f7e8303671fe55f0cbe36ed4e44221a3",
+  "inputs" : [ {
+    "name" : "io_texCoord",
+    "location" : 0,
+    "type" : "vec2"
+  }, {
+    "name" : "io_normal",
+    "location" : 1,
+    "type" : "vec3"
+  }, {
+    "name" : "io_lightSpace",
+    "location" : 2,
+    "type" : "vec4"
+  } ],
+  "outputs" : [ {
+    "name" : "out_Color",
+    "location" : 0,
+    "type" : "vec4"
+  } ],
+  "sets" : [ {
+    "set" : 0,
+    "bindings" : [ {
+      "binding" : 0,
+      "kind" : "ring",
+      "name" : "View",
+      "glSlot" : 0,
+      "block" : {
+        "name" : "View",
+        "size" : 972,
+        "members" : [ {
+          "name" : "in_matrixProjection",
+          "type" : "mat4",
+          "offset" : 0,
+          "matrixStride" : 16
+        }, {
+          "name" : "in_matrixView",
+          "type" : "mat4",
+          "offset" : 64,
+          "matrixStride" : 16
+        }, {
+          "name" : "in_lightSpaceMatrix",
+          "type" : "mat4",
+          "offset" : 128,
+          "arrayLength" : 12,
+          "arrayStride" : 64,
+          "matrixStride" : 16
+        }, {
+          "name" : "in_cascadeSplits",
+          "type" : "float",
+          "offset" : 896,
+          "arrayLength" : 4,
+          "arrayStride" : 16
+        }, {
+          "name" : "in_shadowCasterCount",
+          "type" : "int",
+          "offset" : 960
+        }, {
+          "name" : "in_cascadeCount",
+          "type" : "int",
+          "offset" : 964
+        }, {
+          "name" : "in_pcfHalfKernel",
+          "type" : "int",
+          "offset" : 968
+        } ]
+      }
+    }, {
+      "binding" : 1,
+      "kind" : "texture",
+      "name" : "in_shadowMap",
+      "count" : 12,
+      "dim" : "2D",
+      "shadow" : true,
+      "glSlot" : 1
+    } ]
+  }, {
+    "set" : 1,
+    "bindings" : [ {
+      "binding" : 0,
+      "kind" : "texture",
+      "name" : "in_textureBase",
+      "count" : 1,
+      "dim" : "2D",
+      "shadow" : false,
+      "glSlot" : 16
+    }, {
+      "binding" : 1,
+      "kind" : "texture",
+      "name" : "in_environment",
+      "count" : 1,
+      "dim" : "cube",
+      "shadow" : false,
+      "glSlot" : 17
+    }, {
+      "binding" : 2,
+      "kind" : "texture",
+      "name" : "in_atlas",
+      "count" : 1,
+      "dim" : "2DArray",
+      "shadow" : false,
+      "glSlot" : 18
+    }, {
+      "binding" : 3,
+      "kind" : "buffer",
+      "name" : "Material",
+      "glSlot" : 11,
+      "block" : {
+        "name" : "Material",
+        "size" : 32,
+        "members" : [ {
+          "name" : "in_ambient",
+          "type" : "vec4",
+          "offset" : 0
+        }, {
+          "name" : "in_diffuse",
+          "type" : "vec4",
+          "offset" : 16
+        } ]
+      }
+    } ]
+  }, {
+    "set" : 2,
+    "bindings" : [ {
+      "binding" : 0,
+      "kind" : "ring",
+      "name" : "Draw",
+      "glSlot" : 16,
+      "block" : {
+        "name" : "Draw",
+        "size" : 648,
+        "members" : [ {
+          "name" : "in_lights",
+          "type" : "struct",
+          "offset" : 0,
+          "arrayLength" : 8,
+          "arrayStride" : 80,
+          "struct" : {
+            "name" : "Light",
+            "size" : 80,
+            "members" : [ {
+              "name" : "color",
+              "type" : "vec3",
+              "offset" : 0
+            }, {
+              "name" : "position",
+              "type" : "vec3",
+              "offset" : 16
+            }, {
+              "name" : "attenuation",
+              "type" : "vec3",
+              "offset" : 32
+            }, {
+              "name" : "direction",
+              "type" : "vec3",
+              "offset" : 48
+            }, {
+              "name" : "cutoffCos",
+              "type" : "float",
+              "offset" : 60
+            }, {
+              "name" : "cutoffCosInner",
+              "type" : "float",
+              "offset" : 64
+            }, {
+              "name" : "range",
+              "type" : "float",
+              "offset" : 68
+            } ]
+          }
+        }, {
+          "name" : "in_sunCount",
+          "type" : "int",
+          "offset" : 640
+        }, {
+          "name" : "in_lightCount",
+          "type" : "int",
+          "offset" : 644
+        } ]
+      }
+    } ]
+  } ],
+  "pushConstants" : {
+    "name" : "Push",
+    "size" : 96,
+    "members" : [ {
+      "name" : "in_matrixTransformation",
+      "type" : "mat4",
+      "offset" : 0,
+      "matrixStride" : 16
+    }, {
+      "name" : "in_colors",
+      "type" : "vec4",
+      "offset" : 64
+    }, {
+      "name" : "in_weights",
+      "type" : "float",
+      "offset" : 80,
+      "arrayLength" : 4,
+      "arrayStride" : 4
+    } ]
+  }
+}

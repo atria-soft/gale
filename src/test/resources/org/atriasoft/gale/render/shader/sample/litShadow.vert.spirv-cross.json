@@ -1,0 +1,192 @@
+{
+    "entryPoints" : [
+        {
+            "name" : "main",
+            "mode" : "vert"
+        }
+    ],
+    "types" : {
+        "_14" : {
+            "name" : "Push",
+            "members" : [
+                {
+                    "name" : "in_matrixTransformation",
+                    "type" : "mat4",
+                    "offset" : 0,
+                    "matrix_stride" : 16
+                },
+                {
+                    "name" : "in_colors",
+                    "type" : "vec4",
+                    "offset" : 64
+                },
+                {
+                    "name" : "in_weights",
+                    "type" : "float",
+                    "array" : [
+                        4
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ],
+                    "offset" : 80,
+                    "array_stride" : 4
+                }
+            ]
+        },
+        "_34" : {
+            "name" : "gl_PerVertex",
+            "members" : [
+                {
+                    "name" : "gl_Position",
+                    "type" : "vec4"
+                },
+                {
+                    "name" : "gl_PointSize",
+                    "type" : "float"
+                },
+                {
+                    "name" : "gl_ClipDistance",
+                    "type" : "float",
+                    "array" : [
+                        1
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ]
+                },
+                {
+                    "name" : "gl_CullDistance",
+                    "type" : "float",
+                    "array" : [
+                        1
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ]
+                }
+            ]
+        },
+        "_40" : {
+            "name" : "View",
+            "members" : [
+                {
+                    "name" : "in_matrixProjection",
+                    "type" : "mat4",
+                    "offset" : 0,
+                    "matrix_stride" : 16
+                },
+                {
+                    "name" : "in_matrixView",
+                    "type" : "mat4",
+                    "offset" : 64,
+                    "matrix_stride" : 16
+                },
+                {
+                    "name" : "in_lightSpaceMatrix",
+                    "type" : "mat4",
+                    "array" : [
+                        12
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ],
+                    "offset" : 128,
+                    "array_stride" : 64,
+                    "matrix_stride" : 16
+                },
+                {
+                    "name" : "in_cascadeSplits",
+                    "type" : "float",
+                    "array" : [
+                        4
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ],
+                    "offset" : 896,
+                    "array_stride" : 16
+                },
+                {
+                    "name" : "in_shadowCasterCount",
+                    "type" : "int",
+                    "offset" : 960
+                },
+                {
+                    "name" : "in_cascadeCount",
+                    "type" : "int",
+                    "offset" : 964
+                },
+                {
+                    "name" : "in_pcfHalfKernel",
+                    "type" : "int",
+                    "offset" : 968
+                }
+            ]
+        }
+    },
+    "inputs" : [
+        {
+            "type" : "vec3",
+            "name" : "in_position",
+            "location" : 0
+        },
+        {
+            "type" : "vec2",
+            "name" : "in_texCoord",
+            "location" : 1
+        },
+        {
+            "type" : "vec3",
+            "name" : "in_normal",
+            "location" : 2
+        }
+    ],
+    "outputs" : [
+        {
+            "type" : "vec2",
+            "name" : "io_texCoord",
+            "location" : 0
+        },
+        {
+            "type" : "vec3",
+            "name" : "io_normal",
+            "location" : 1
+        },
+        {
+            "type" : "vec4",
+            "name" : "io_lightSpace",
+            "location" : 2
+        }
+    ],
+    "textures" : [
+        {
+            "type" : "sampler2DShadow",
+            "name" : "in_shadowMap",
+            "array" : [
+                12
+            ],
+            "array_size_is_literal" : [
+                true
+            ],
+            "set" : 0,
+            "binding" : 1
+        }
+    ],
+    "ubos" : [
+        {
+            "type" : "_40",
+            "name" : "View",
+            "block_size" : 972,
+            "set" : 0,
+            "binding" : 0
+        }
+    ],
+    "push_constants" : [
+        {
+            "type" : "_14",
+            "name" : "_16",
+            "push_constant" : true
+        }
+    ]
+}

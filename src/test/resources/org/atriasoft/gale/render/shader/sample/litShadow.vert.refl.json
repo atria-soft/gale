@@ -1,0 +1,109 @@
+{
+  "stage" : "vertex",
+  "dialect" : "native",
+  "source" : "gale/data/sample/litShadow.vert",
+  "sourceHash" : "sha256:40cc72e1ab952ddba4db3eb5b1233f8aecd6bb27f245dc36a74c8fd197cb4f3c",
+  "inputs" : [ {
+    "name" : "in_position",
+    "location" : 0,
+    "type" : "vec3"
+  }, {
+    "name" : "in_texCoord",
+    "location" : 1,
+    "type" : "vec2"
+  }, {
+    "name" : "in_normal",
+    "location" : 2,
+    "type" : "vec3"
+  } ],
+  "outputs" : [ {
+    "name" : "io_texCoord",
+    "location" : 0,
+    "type" : "vec2"
+  }, {
+    "name" : "io_normal",
+    "location" : 1,
+    "type" : "vec3"
+  }, {
+    "name" : "io_lightSpace",
+    "location" : 2,
+    "type" : "vec4"
+  } ],
+  "sets" : [ {
+    "set" : 0,
+    "bindings" : [ {
+      "binding" : 0,
+      "kind" : "ring",
+      "name" : "View",
+      "glSlot" : 0,
+      "block" : {
+        "name" : "View",
+        "size" : 972,
+        "members" : [ {
+          "name" : "in_matrixProjection",
+          "type" : "mat4",
+          "offset" : 0,
+          "matrixStride" : 16
+        }, {
+          "name" : "in_matrixView",
+          "type" : "mat4",
+          "offset" : 64,
+          "matrixStride" : 16
+        }, {
+          "name" : "in_lightSpaceMatrix",
+          "type" : "mat4",
+          "offset" : 128,
+          "arrayLength" : 12,
+          "arrayStride" : 64,
+          "matrixStride" : 16
+        }, {
+          "name" : "in_cascadeSplits",
+          "type" : "float",
+          "offset" : 896,
+          "arrayLength" : 4,
+          "arrayStride" : 16
+        }, {
+          "name" : "in_shadowCasterCount",
+          "type" : "int",
+          "offset" : 960
+        }, {
+          "name" : "in_cascadeCount",
+          "type" : "int",
+          "offset" : 964
+        }, {
+          "name" : "in_pcfHalfKernel",
+          "type" : "int",
+          "offset" : 968
+        } ]
+      }
+    }, {
+      "binding" : 1,
+      "kind" : "texture",
+      "name" : "in_shadowMap",
+      "count" : 12,
+      "dim" : "2D",
+      "shadow" : true,
+      "glSlot" : 1
+    } ]
+  } ],
+  "pushConstants" : {
+    "name" : "Push",
+    "size" : 96,
+    "members" : [ {
+      "name" : "in_matrixTransformation",
+      "type" : "mat4",
+      "offset" : 0,
+      "matrixStride" : 16
+    }, {
+      "name" : "in_colors",
+      "type" : "vec4",
+      "offset" : 64
+    }, {
+      "name" : "in_weights",
+      "type" : "float",
+      "offset" : 80,
+      "arrayLength" : 4,
+      "arrayStride" : 4
+    } ]
+  }
+}

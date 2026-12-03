@@ -1,0 +1,19 @@
+#!/bin/bash
+# Regenerates the committed reflection fixtures of the shader chain tests from the sample shaders
+# (src/resources/resources/gale/data/sample/litShadow.*): the raw output of the real spirv-cross (what the reader
+# parses) and the reflection file the build writes (what the reader must give back).
+# Run after changing a sample shader, an include it uses, or the reflection format; then run the tests of
+# org.atriasoft.gale.render.shader and commit the fixtures with the change.
+# Needs glslc and spirv-cross, and a JDK with the project's maven setup (see the root CLAUDE.md).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. ../.island/manifest/java-home.sh
+fixtures=src/test/resources/org/atriasoft/gale/render/shader/sample
+built=target/classes/resources/gale/data/sample
+if command -v lourd > /dev/null; then lourd mvn -q -o prepare-package -DskipTests; else mvn -q -o prepare-package -DskipTests; fi
+mkdir -p "$fixtures"
+for stage in vert frag; do
+	spirv-cross "$built/litShadow.$stage.spv" --reflect --output "$fixtures/litShadow.$stage.spirv-cross.json"
+	cp "$built/litShadow.$stage.refl.json" "$fixtures/litShadow.$stage.refl.json"
+done
+echo "fixtures refreshed in $fixtures"

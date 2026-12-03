@@ -187,6 +187,13 @@
 			<version>1.18</version>
 		</dependency>
 
+		<!-- reflection files of the shader build (render.shader) -->
+		<dependency>
+			<groupId>com.fasterxml.jackson.core</groupId>
+			<artifactId>jackson-databind</artifactId>
+			<version>2.18.3</version>
+		</dependency>
+
 		<!-- generate with https://www.lwjgl.org/customize -->
 		<dependency>
 			<groupId>org.lwjgl</groupId>
@@ -297,6 +304,37 @@
 					<source>25</source>
 					<target>25</target>
 				</configuration>
+			</plugin>
+			<!-- Native shaders (#version 450): SPIR-V, reflection and GL source next to the source in target/classes.
+				Runs after the tests (prepare-package), so that `mvn test` does not need glslc and spirv-cross; the tools are
+				required only when the module has native shaders. Another module copies this execution (see doc/RENDER_API.md section 5.2). -->
+			<plugin>
+				<groupId>org.codehaus.mojo</groupId>
+				<artifactId>exec-maven-plugin</artifactId>
+				<version>3.6.3</version>
+				<executions>
+					<execution>
+						<id>shader-build</id>
+						<phase>prepare-package</phase>
+						<goals>
+							<goal>exec</goal>
+						</goals>
+						<configuration>
+							<executable>${java.home}/bin/java</executable>
+							<classpathScope>compile</classpathScope>
+							<arguments>
+								<argument>-Xmx256m</argument>
+								<argument>-classpath</argument>
+								<classpath />
+								<argument>org.atriasoft.gale.render.shader.ShaderBuild</argument>
+								<argument>--sources</argument>
+								<argument>${project.basedir}/src/resources</argument>
+								<argument>--out</argument>
+								<argument>${project.build.outputDirectory}</argument>
+							</arguments>
+						</configuration>
+					</execution>
+				</executions>
 			</plugin>
 			<!-- Create the source bundle -->
 			<plugin>

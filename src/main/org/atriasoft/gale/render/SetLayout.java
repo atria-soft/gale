@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The layout of one set of a program: set 0 view, 1 material, 2 per draw block.
+ * The layout of one set of a program: set 0 view, 1 material, 2 per draw block. A RING_BLOCK can only be the binding 0 of its set.
  * @param set set index, 0 to 2
  * @param bindings the bindings of the set
  */
@@ -22,6 +22,10 @@ public record SetLayout(int set, List<BindingLayout> bindings) {
 		for (final BindingLayout binding : bindings) {
 			if (!seen.add(binding.binding())) {
 				throw new IllegalArgumentException("set " + set + ": binding " + binding.binding() + " declared twice");
+			}
+			if (binding.kind() == BindingKind.RING_BLOCK && binding.binding() != 0) {
+				throw new IllegalArgumentException("set " + set + ": the RING_BLOCK " + binding.name() + " is at binding "
+						+ binding.binding() + ", it must be at binding 0 (one dynamic offset per set)");
 			}
 		}
 	}
