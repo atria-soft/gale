@@ -944,7 +944,10 @@ exception rend quand même l'état ; une passe restée ouverte est refermée par
   restent hors frame. L'anneau du `GlDevice` naît au premier `transient*` et non au premier `beginFrame` : une frame de la façade seule coûte une fence.
 - **Destruction des ressources** — écart avec §2.10 : elles tiennent encore des noms GL, pas des `GpuObject` (R2.6). `RenderDevice.deferDestruction(Runnable)`
   (tout fil ; `DeferredDeletions`, commun aux backends) exécute un travail sur le fil de rendu quand la frame `index + framesInFlight` commence,
-  comme `destroyLater` ; `close()` sur le fil de rendu exécute ce qui reste, ailleurs l'oublie ; ignoré après `close()`. `ResourceManager.release` à 0 :
+  comme `destroyLater` ; `close()` sur le fil de rendu exécute ce qui reste, ailleurs l'oublie ; refusé après `close()` ou `abandon()` (retourne `false`, le gestionnaire reprend alors le chemin sans périphérique :
+  `resourceListToDestroy`, nettoyé à l'`updateContext` suivant). `RenderDevice.abandon()` : contexte perdu, aucun appel GL quel que soit le fil (un nouveau contexte peut être courant),
+  les objets sont marqués détruits, la file est oubliée, l'écouteur de `GlStateCache` retiré. Un périphérique remplacé (`setRenderDevice(D2)`) laisse ses fermetures dans sa file :
+  `destroyRetired` ne fait rien si le gestionnaire tient un autre périphérique que celui où la fermeture fut posée (la file du remplaçant en est propriétaire), donc `D1.close()` après la bascule ne saute pas les deux frames de D2. `DeferredDeletions.runDue` ne lance une entrée que s'il la retire lui-même (`remove` par identité) : un `clear()` d'un autre fil (fermeture hors fil de rendu) ne la fait ni lancer deux fois ni en prendre une autre. `ResourceManager.release` à 0 :
   la ressource quitte la liste tout de suite, entre dans `retired` et passe à `deferDestruction` ; `cleanUp()` tourne donc sur le fil de rendu deux
   frames plus tard, quel que soit le fil qui libère (aujourd'hui l'EDT dans et hors `paintGL`, le fil périodique, les chargeurs). Qui la sort de
   `retired` la nettoie, une fois : le périphérique, `updateContext` une fois le périphérique détaché, `contextHasBeenDestroyed` (après
@@ -954,15 +957,15 @@ exception rend quand même l'état ; une passe restée ouverte est refermée par
 - **Capture** : `FrameCapture.processPending(Frame)` par `captureWindow`, convertie par `toImage(PixelData)` (haut en bas) ; sans périphérique,
   la lecture de la façade ; rien tant que la fenêtre n'a pas de taille, comme avant.
 - **Fermeture** : `operatingSystemShutdown` détache le périphérique après `onDestroy`, les deux `updateContext` nettoient ce qui attendait ses
-  frames, puis `close()` sur le fil de rendu, contexte courant ; sans contexte il est abandonné sans `close()` (aucun appel GL).
-  `operatingSystemOpenGlContextDestroy` (qu'aucun backend n'appelle) le détache sans le fermer.
+  frames, puis `close()` sur le fil de rendu, contexte courant ; sans contexte il est abandonné (`abandon()`, aucun appel GL, écouteur retiré).
+  `operatingSystemOpenGlContextDestroy` le détache et l'abandonne (`abandon()`) ; `ContextLWJGLAWT.makeRenderDevice` l'appelle quand un périphérique existe déjà : lwjgl3-awt détruit le contexte du canvas quand il est retiré de la fenêtre et rappelle `initGL` à l'ajout suivant.
 
 **Ce que R2.6 doit savoir** : (1) avec des `GpuObject`, `cleanUp()` pourra appeler `destroyLater` de n'importe quel fil et `release` nettoyer
 tout de suite ; mais `cleanUp()` tourne aujourd'hui sur le fil de rendu (plusieurs sont `synchronized`, ou lisent des champs du fil de rendu) :
 le sortir de ce fil est un changement de contrat à vérifier ressource par ressource. Les ressources d'ewol, ege, eMapRender, loader3d gardent
 leurs noms GL jusqu'à R4 : `deferDestruction` reste leur chemin. (2) Sans périphérique (GL < 4.5), les ressources sur l'API ne pourront plus
-exister : refuser au démarrage, ou garder un chemin. (3) Un `GlDevice` abandonné (contexte perdu) garde son écouteur sur `GlStateCache.shared()` :
-un backend qui recrée son contexte (R2.7) doit d'abord pouvoir le retirer sans GL. (4) `beginFrame` (l'attente de la fence de n − 2 et les
+exister : refuser au démarrage, ou garder un chemin. (3) Un `GlDevice` dont le contexte est perdu est abandonné par `abandon()` (écouteur de `GlStateCache.shared()` retiré, aucun appel GL) :
+un backend qui recrée son contexte (R2.7) passe par `operatingSystemOpenGlContextDestroy()` avant de faire le nouveau périphérique. (4) `beginFrame` (l'attente de la fence de n − 2 et les
 nettoyages) tourne sous le verrou des messages, comme `updateContext` avant lui ; `DeviceLostException` (fence > 10 s) sort de
 `operatingSystemDraw` et arrête l'application, sans reprise. (5) Le chemin de dessin de `GaleContext` appelle encore la façade (GL) : un test sans
 écran passe un `NullDevice` à `GaleContextTest.setRenderDevice` (ou au `ResourceManager`) et tourne les frames lui-même, jusqu'à R2.7/R2.8.

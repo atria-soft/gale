@@ -30,7 +30,10 @@ The `operatingSystemDraw()` call internally:
 7. Cleans removed resources
 8. Unlocks OpenGL context
 
-A frame that draws nothing (no redraw needed) opens no frame of the device.
+A frame that draws nothing (no redraw needed) opens no frame of the device: the deferred clean-ups advance with the frames
+drawn only, so a skipped frame frees nothing (an idle application keeps what it released until its next redraw).
+A canvas that is removed and added again to its window makes a new OpenGL context: the backend abandons the device of the
+dead one (`operatingSystemOpenGlContextDestroy()`, no OpenGL call) before it makes a new device.
 
 ### Frame Rate Control
 

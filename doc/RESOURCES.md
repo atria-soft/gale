@@ -29,9 +29,10 @@ updates are ignored, and `cleanUp()` deletes its OpenGL objects. With the render
 context (`GaleContext.setRenderDevice`, made by the AWT backend) the clean-up goes through its
 deferred destruction (`RenderDevice.deferDestruction`): on the render thread, when the second
 frame after the release begins, whichever thread released it (the frames in flight may still
-draw with it; a frame gale skips, nothing to redraw, does not count). Without a device (a test,
-an OpenGL context older than 4.5): at once on the OpenGL thread, at the next `updateContext()`
-otherwise. A released resource must not be used any more
+draw with it; a frame gale skips, nothing to redraw, does not count: until the next frame drawn,
+a released resource frees nothing, so an idle application keeps what it released). Without a
+device (a test, an OpenGL context older than 4.5, or a device already closed, which refuses the
+deletion): at once on the OpenGL thread, at the next `updateContext()` otherwise. A released resource must not be used any more
 (`isReleased()`); a second `release()` is logged and ignored. Do not delete a resource's GL ids
 yourself (`glDeleteVertexArrays`...): `release()` does it, and `removeContext()` forgets the ids.
 To delete raw GL objects of your own from a thread without context, use
