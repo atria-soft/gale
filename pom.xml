@@ -334,6 +334,27 @@
 							</arguments>
 						</configuration>
 					</execution>
+					<!-- Not bound to a phase: mvn exec:exec@shader-lint (tools/shader-lint.sh) rewrites doc/SHADER_LINT.md -->
+					<execution>
+						<id>shader-lint</id>
+						<goals>
+							<goal>exec</goal>
+						</goals>
+						<configuration>
+							<executable>${java.home}/bin/java</executable>
+							<classpathScope>compile</classpathScope>
+							<arguments>
+								<argument>-Xmx256m</argument>
+								<argument>-classpath</argument>
+								<classpath />
+								<argument>org.atriasoft.gale.render.shader.ShaderLint</argument>
+								<argument>--root</argument>
+								<argument>${project.basedir}/..</argument>
+								<argument>--out</argument>
+								<argument>${project.basedir}/doc/SHADER_LINT.md</argument>
+							</arguments>
+						</configuration>
+					</execution>
 				</executions>
 			</plugin>
 			<!-- Create the source bundle -->
