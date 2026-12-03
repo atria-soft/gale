@@ -36,7 +36,9 @@ import org.atriasoft.gale.render.gl.GlInterop;
  * flight are over.
  * <p>
  * It is not a managed resource: the owner gives it back with {@link #destroy()}, from any thread. Every other method
- * but {@link #validate} and {@link #layout} must be called on the render thread (the thread of the OpenGL context).
+ * but {@link #validate}, {@link #layout} and the getters must be called on the render thread (the thread of the OpenGL
+ * context); {@link #upload}, {@link #setIndices} and {@link #destroy()} hold the same lock, so a destroy from another
+ * thread never runs in the middle of an upload.
  * <p>
  * {@link #drawArrays}, {@link #drawElements}, {@link #setIndices} and the creation leave the vertex array 0 bound,
  * whatever was bound before, and {@link #bind()} leaves this one bound until {@link #unbind()}. A caller that binds a
@@ -331,7 +333,7 @@ public final class VertexArray {
 	 * @param usage how often the content changes (a hint the buffers of the device do not need: each upload is a new buffer)
 	 * @throws IllegalStateException if the vertex array was destroyed
 	 */
-	public void upload(final FloatBuffer data, final Usage usage) {
+	public synchronized void upload(final FloatBuffer data, final Usage usage) {
 		this.checkNotDestroyed();
 		final GpuBuffer next = buffer("VertexArray.vertices", MemorySegment.ofBuffer(data), BufferUsage.VERTEX);
 		this.vertexArray.vertexBuffer(0, next);
@@ -348,7 +350,7 @@ public final class VertexArray {
 	 * @param usage how often the content changes (a hint the buffers of the device do not need)
 	 * @throws IllegalStateException if the vertex array was destroyed
 	 */
-	public void setIndices(final IntBuffer data, final Usage usage) {
+	public synchronized void setIndices(final IntBuffer data, final Usage usage) {
 		this.checkNotDestroyed();
 		final GpuBuffer next = buffer("VertexArray.indices", MemorySegment.ofBuffer(data), BufferUsage.INDEX);
 		this.vertexArray.indexBuffer(next);
