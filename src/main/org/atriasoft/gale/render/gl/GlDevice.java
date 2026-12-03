@@ -153,9 +153,7 @@ public final class GlDevice implements RenderDevice {
 	public GlDevice(final GlStateCache cache) {
 		this.cache = Objects.requireNonNull(cache, "cache");
 		this.framebuffers = new GlFramebuffers(cache);
-		// a texture the facade deletes takes the framebuffers that use its name with it: the name may be a new texture tomorrow
 		this.textureGone = name -> this.framebuffers.attachmentDeleted(name, false);
-		cache.addTextureDeletedListener(this.textureGone);
 		if (!GL.getCapabilities().OpenGL45) {
 			throw new RenderException("device", "OpenGL 4.5 is needed (direct state access), the context is "
 					+ GL11C.glGetString(GL11C.GL_VERSION), "");
@@ -177,6 +175,9 @@ public final class GlDevice implements RenderDevice {
 		this.windowDepth = windowDepthFormat();
 		// a new context: what the API alone touches is unknown, the first draw writes what it needs
 		this.cache.forgetApiState();
+		// a texture the facade deletes takes the framebuffers that use its name with it: the name may be a new texture tomorrow;
+		// listened to once the device is made (a context that is refused leaves nothing on the shared cache)
+		cache.addTextureDeletedListener(this.textureGone);
 	}
 
 	/** The depth format of the window, null when it has no depth buffer. */
