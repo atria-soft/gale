@@ -1,0 +1,98 @@
+package org.atriasoft.gale.window;
+
+import java.util.List;
+
+import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.context.MonitorInfo;
+import org.atriasoft.gale.render.RenderApi;
+
+/**
+ * A window system (RENDER_API.md section 6): AWT now, SDL3 later, headless for the tests. Made by its
+ * {@link WindowBackendProvider} (found by {@link java.util.ServiceLoader}, chosen by {@code -Dgale.window=NAME}), it opens the
+ * window with the surface of one graphic API, sends the input events to a {@link WindowListener} and runs the loop that asks
+ * a {@link FrameDriver} for the frames. It knows nothing of the render backend: the backend makes its device on
+ * {@link #surface()}. The setters are called on the GUI thread of the window.
+ */
+public interface WindowBackend extends AutoCloseable {
+	/**
+	 * The name given to {@code -Dgale.window}.
+	 * @return the name, lower case ({@code awt}, {@code headless})
+	 */
+	String name();
+
+	/**
+	 * Open the window, once, on the thread that starts the application.
+	 * @param config title, size and place asked by the application
+	 * @param api the graphic API of the render backend: the window opens a surface for it
+	 * @param listener receives the events of the window (input, size, place, close request)
+	 * @throws IllegalArgumentException when the window has no surface for this API
+	 */
+	void open(final WindowConfig config, final RenderApi api, final WindowListener listener);
+
+	/**
+	 * What the render backend draws into.
+	 * @return the surface, null before {@link #open}
+	 */
+	RenderSurface surface();
+
+	/**
+	 * Run the loop of the window: the events, a frame when one is due, until the application asks its end; then the
+	 * application is closed ({@link FrameDriver#shutdown}) and the window with it.
+	 * @param driver what draws the frames and ends the application
+	 * @return the exit code, for a window that runs its loop on the calling thread; a window whose loop runs on another
+	 *         thread (AWT: the event dispatch thread) returns 0 at once and ends the process itself
+	 */
+	int run(final FrameDriver driver);
+
+	/**
+	 * Set the title.
+	 * @param title the new title
+	 */
+	void setTitle(final String title);
+
+	/**
+	 * Resize the window.
+	 * @param size the new size, in pixels
+	 */
+	void setSize(final Vector2f size);
+
+	/**
+	 * Move the window.
+	 * @param position its top-left corner, absolute screen coordinates; null is ignored
+	 */
+	void setPosition(final Vector2f position);
+
+	/**
+	 * Move the window to a monitor, centered on it.
+	 * @param index the monitor, -1 for the default one
+	 */
+	void setMonitor(final int index);
+
+	/**
+	 * Show the window full screen or not.
+	 * @param status true for full screen
+	 */
+	void setFullScreen(final boolean status);
+
+	/**
+	 * Grab the pointer (hidden, its moves given relative to the center) or release it.
+	 * @param status true to grab it
+	 */
+	void grabPointer(final boolean status);
+
+	/**
+	 * Whether the pointer is grabbed.
+	 * @return true when grabbed
+	 */
+	boolean isPointerGrabbed();
+
+	/**
+	 * The monitors of the system.
+	 * @return the monitors, index 0 is the primary one; empty when the window system has none
+	 */
+	List<MonitorInfo> monitors();
+
+	/** Close the window and release its surface. */
+	@Override
+	void close();
+}

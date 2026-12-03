@@ -1,6 +1,6 @@
 package org.atriasoft.gale.render;
 
-/** The window of the frame: colour and depth views, size, samples (4 today, ContextLWJGLAWT.java:192). */
+/** The window of the frame: colour and depth views, size, samples (4 today, GlAwtSurface.SAMPLES). */
 public interface WindowTarget {
 	/**
 	 * The colour of the window.

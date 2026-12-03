@@ -2,8 +2,7 @@ package org.atriasoft.gale;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.context.GaleContext;
-//import org.atriasoft.gale.context.JOGL.ContextJOGL;
-import org.atriasoft.gale.context.LWJG_AWT.ContextLWJGLAWT;
+import org.atriasoft.gale.context.WindowContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,22 +33,21 @@ public class Gale {
 	 *       Does not exist in the android platform, then gale call other start
 	 *       and stop function, to permit to have only one code
 	 * @note The main can not be in the gale, due to the fact thet is an librairy
-	 * @param _application just created instance of the applicationo
-	 * @param _argc Standard argc
-	 * @param _argv Standard argv
-	 * @return normal error int for the application error management
+	 * @note The window and the render backend are chosen by {@code -Dgale.window} and {@code -Dgale.backend} (AWT and
+	 *       OpenGL by default, see {@link org.atriasoft.gale.context.Backends}).
+	 * @param application just created instance of the applicationo
+	 * @param arg Standard argv
+	 * @return normal error int for the application error management: -1 when no window can be made (an unknown backend or
+	 *         window); the exit code of the application for a window that runs its loop here (headless), 0 for one that runs
+	 *         it on its own thread (AWT, which ends the process itself)
 	 */
 	public static int run(final GaleApplication application, final String[] arg) {
 		init();
-		//etk::init(_argc, _argv);
-		GaleContext context = null;
-		final String request = "";
-
-		//context = ContextLWJGL.create(application, arg);
-		//context = ContextJOGL.create(application, arg);
-		context = ContextLWJGLAWT.create(application, arg);
-		if (context == null) {
-			LOGGER.error("Can not allocate the interface of the GUI ...");
+		final GaleContext context;
+		try {
+			context = WindowContext.create(application, arg);
+		} catch (final IllegalArgumentException ex) {
+			LOGGER.error("Can not allocate the interface of the GUI: {}", ex.getMessage());
 			return -1;
 		}
 		return context.run();

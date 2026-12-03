@@ -1,7 +1,8 @@
-package org.atriasoft.gale.context.LWJG_AWT;
+package org.atriasoft.gale.window.awt;
 
 import java.awt.AWTException;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Frame;
@@ -29,130 +30,194 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
 
-import org.atriasoft.etk.Color;
-import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
-import org.atriasoft.gale.DisplayManagerDraw;
-import org.atriasoft.gale.Fps;
-import org.atriasoft.gale.GaleApplication;
-import org.atriasoft.gale.backend3d.OpenGL;
-import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
 import org.atriasoft.gale.key.KeyType;
-import org.atriasoft.gale.render.RenderException;
-import org.atriasoft.gale.render.gl.GlDevice;
-import org.lwjgl.opengl.GL;
-import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.awt.AWTGLCanvas;
-//import org.lwjgl.Version;
-//import org.lwjgl.glfw.GLFWErrorCallback;
-//import org.lwjgl.glfw.GLFWVidMode;
-//import org.lwjgl.opengl.GL;
-//import org.lwjgl.system.MemoryStack;
-import org.lwjgl.opengl.awt.GLData;
+import org.atriasoft.gale.render.RenderApi;
+import org.atriasoft.gale.window.FrameDriver;
+import org.atriasoft.gale.window.RenderSurface;
+import org.atriasoft.gale.window.SurfaceListener;
+import org.atriasoft.gale.window.WindowBackend;
+import org.atriasoft.gale.window.WindowConfig;
+import org.atriasoft.gale.window.WindowListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class ContextLWJGLAWT extends GaleContext
-		implements MouseListener, MouseMotionListener, KeyListener, MouseWheelListener {
-	static final Logger LOGGER = LoggerFactory.getLogger(ContextLWJGLAWT.class);
-	private static final int WIDTH = 800;
-	private static final int HEIGHT = 600;
+/**
+ * The AWT window ({@code -Dgale.window=awt}, RENDER_API.md section 6): a {@link JFrame} that holds the surface the render
+ * backend gives for its API ({@link AwtSurfaceFactory}: the OpenGL canvas of {@code render.gl}), listens to its input
+ * ({@link TypedCharacters} for the characters) and runs the loop of the application on the event dispatch thread, one frame
+ * per {@link SwingUtilities#invokeLater}: the events, a frame drawn through the surface, the events again, then a wait for
+ * the rest of the frame time. The event dispatch thread is the GUI thread and the render thread. At the end of the
+ * application the window is disposed and the process exits with the code of the application.
+ */
+public final class AwtWindow implements WindowBackend, MouseListener, MouseMotionListener, KeyListener, MouseWheelListener {
+	private static final Logger LOGGER = LoggerFactory.getLogger(AwtWindow.class);
 	private static final int MAX_MANAGE_INPUT = 15;
-	private static final String TITLE = "Gale basic UI";
-	private static long lastFrameTime;
-	private static float delta;
-	private static double whellOffsetY;
-	private static double whellOffsetX;
-
-	private static boolean rightButtonStateDown = false;
-	private static boolean leftButtonStateDown = false;
-
-	private static double lastMousePositionX = 0;
-
-	private static double lastMousePositionY = 0;
-	private static double currentMousePositionX = 0;
-	private static double currentMousePositionY = 0;
-
-	public static GaleContext create(final GaleApplication application, final String[] arg) {
-		// TODO Auto-generated method stub
-		return new ContextLWJGLAWT(application, arg);
-	}
-
-	private static long getCurrentTime() {
-		return System.currentTimeMillis();
-	}
-
-	public static float getFrameTimeSecconds() {
-		return ContextLWJGLAWT.delta;
-	}
-
-	private final boolean[] inputIsPressed = new boolean[ContextLWJGLAWT.MAX_MANAGE_INPUT];
-	private Vector2f decoratedWindowsSize = Vector2f.ZERO;
-	private Vector2f cursorPos = Vector2f.ZERO;
-
-	private final Vector2f cursorSize = Vector2f.ZERO;
-	private final Fps fps = new Fps("Main Loop", true);
-
-	private DisplayManagerDraw drawer = null;
-	// The window handle
-	private final long window = 0;
-	private final KeySpecial guiKeyBoardMode = new KeySpecial();
-	// Generic UI properties
-	private JFrame frame;
-	private GLData glData;
-
-	private AWTGLCanvas canvas;
-
-	private Robot robot = null;
-
 	/** Longest time between the release and the press of one auto-repeat of a held key, in milliseconds. */
 	private static final long AUTO_REPEAT_PAIR_MS = 2;
 
+	private final boolean[] inputIsPressed = new boolean[AwtWindow.MAX_MANAGE_INPUT];
+	/** The size of the surface, read before each frame: the pointer positions are given from its bottom-left corner. */
+	private Vector2f decoratedWindowsSize = Vector2f.ZERO;
+	private Vector2f cursorPos = Vector2f.ZERO;
+	private final Vector2f cursorSize = Vector2f.ZERO;
+	private final KeySpecial guiKeyBoardMode = new KeySpecial();
 	private final List<Integer> pressedKey = new ArrayList<>();
 	/** Time of the last release of each key, to tell the auto-repeat of a held key from a key pressed again. */
 	private final Map<Integer, Long> releasedAt = new HashMap<>();
 	/** The character of each key, the same from its press to its release (Control does not make it a control code). */
 	private final TypedCharacters typedCharacters = new TypedCharacters();
-	private Boolean isInitialized = false;
-	/** First error that ended the GUI loop, handed to the default uncaught exception handler at exit. */
-	private Throwable fatalError = null;
+	private JFrame frame;
+	private AwtSurface surface;
+	private WindowListener listener;
+	/** What draws the frames, given by {@link #run}: the surface calls it back from its first frame on. */
+	private volatile FrameDriver driver;
+	private Robot robot = null;
 
-	public ContextLWJGLAWT(final GaleApplication application, final String[] args) {
-		super(application, args);
-		System.out.println("Hello JOGL !");
-		initWindows();
-		start2ndThreadProcessing();
-		this.isInitialized = true;
-	}
-
-	/** The number of the key of an event, its own for each key ({@link TypedCharacters#keyOf}). */
-	private static int getUniqueIndex(final KeyEvent e) {
-		return TypedCharacters.keyOf(e.getKeyCode(), e.getExtendedKeyCode(), e.getKeyLocation());
+	@Override
+	public String name() {
+		return AwtWindowProvider.NAME;
 	}
 
 	@Override
-	protected void grabPointerEventsThreadGUI(final boolean status, final Vector2f forcedPosition) {
+	public RenderSurface surface() {
+		return this.surface;
+	}
+
+	@Override
+	public void open(final WindowConfig config, final RenderApi api, final WindowListener windowListener) {
+		if (this.frame != null) {
+			throw new IllegalStateException("the AWT window is open already");
+		}
+		final AwtSurfaceFactory factory = AwtSurfaceFactory.find(api);
+		if (factory == null) {
+			throw new IllegalArgumentException("the AWT window has no surface for the render API " + api);
+		}
+		this.listener = Objects.requireNonNull(windowListener, "listener");
+		// The size, position and monitor asked by the application are read BEFORE the window is created: no "create at
+		// 800x600 then resize" flash.
+		this.frame = new JFrame(config.title());
+		// Closing the window asks the application (onKillDemand); it ends through stop(), see run().
+		this.frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+		this.frame.addWindowListener(new WindowAdapter() {
+			@Override
+			public void windowClosing(final WindowEvent e) {
+				AwtWindow.this.listener.closeRequested();
+			}
+		});
+		this.frame.setLayout(new BorderLayout());
+		this.frame.setPreferredSize(new Dimension((int) config.size().x(), (int) config.size().y()));
+		this.surface = factory.create(new SurfaceListener() {
+			@Override
+			public void surfaceCreated() {
+				requireDriver().surfaceCreated();
+			}
+
+			@Override
+			public boolean drawFrame() {
+				return AwtWindow.this.drawFrame();
+			}
+		});
+		final Component component = this.surface.component();
+		this.frame.add(component, BorderLayout.CENTER);
+		this.frame.pack();
+		// Place the window: explicit position > monitor > centered fallback.
+		if (config.position() != null) {
+			this.frame.setLocation((int) config.position().x(), (int) config.position().y());
+		} else if (config.monitorIndex() >= 0) {
+			centerOnMonitor(config.monitorIndex());
+		} else {
+			this.frame.setLocationRelativeTo(null);
+		}
+		// Listen for user-initiated resize/move so the application can react and persist them.
+		this.frame.addComponentListener(new ComponentAdapter() {
+			@Override
+			public void componentMoved(final ComponentEvent e) {
+				final Point p = AwtWindow.this.frame.getLocation();
+				AwtWindow.this.listener.moved(new Vector2f(p.x, p.y));
+				final int newMonitor = computeMonitorIndex(AwtWindow.this.frame.getBounds());
+				AwtWindow.this.listener.monitorChanged(newMonitor);
+			}
+
+			@Override
+			public void componentResized(final ComponentEvent e) {
+				// The frame of the surface already detects size changes (drawFrame) and reports them.
+				// We don't duplicate the call here to avoid reporting the frame size (which includes
+				// decorations) instead of the canvas (drawable) size.
+			}
+		});
+		this.frame.setVisible(true);
+		// Seed the context's known position from what AWT actually placed us at.
+		final Point placed = this.frame.getLocation();
+		this.listener.placed(new Vector2f(placed.x, placed.y), computeMonitorIndex(this.frame.getBounds()));
+		component.requestFocus();
+		component.addMouseListener(this);
+		component.addMouseMotionListener(this);
+		component.addKeyListener(this);
+		component.addMouseWheelListener(this);
+		this.frame.transferFocus();
+	}
+
+	private FrameDriver requireDriver() {
+		final FrameDriver current = this.driver;
+		if (current == null) {
+			throw new IllegalStateException("the surface of the AWT window draws before run()");
+		}
+		return current;
+	}
+
+	/**
+	 * A frame of the surface, on the GUI thread with its context current: the size of the surface first (a resize is
+	 * reported), then the frame of the application. Nothing at all once the render device could not be made.
+	 * @return true when drawn: the surface presents it
+	 */
+	private boolean drawFrame() {
+		final FrameDriver frameDriver = requireDriver();
+		if (!frameDriver.canDraw()) {
+			// no device: the application stops at the next loop, and its draw needs one (VertexArray, the resources)
+			return false;
+		}
+		// Check for resize
+		final Component component = this.surface.component();
+		final int w = component.getWidth();
+		final int h = component.getHeight();
+		if (this.decoratedWindowsSize.x() != w || this.decoratedWindowsSize.y() != h) {
+			this.decoratedWindowsSize = new Vector2f(w, h);
+			final Rectangle bounds = component.getBounds();
+			this.listener.resized(new Vector2f(bounds.width, bounds.height));
+		}
+		// Draw only if needed
+		return frameDriver.drawFrame();
+	}
+
+	@Override
+	public void grabPointer(final boolean status) {
 		if (status) {
 			try {
 				this.robot = new Robot();
 				hideCursor();
 			} catch (final AWTException e) {
-				// TODO Auto-generated catch block
-				e.printStackTrace();
+				LOGGER.error("Cannot grab the pointer", e);
 			}
 		} else {
 			this.robot = null;
 			showCursor();
 		}
+	}
+
+	@Override
+	public boolean isPointerGrabbed() {
+		return this.robot != null;
 	}
 
 	private void hideCursor() {
@@ -163,141 +228,13 @@ public class ContextLWJGLAWT extends GaleContext
 		this.frame.setCursor(transparentCursor);
 	}
 
-	/** True once the render device could not be made on the context: nothing is drawn, the application is stopping. */
-	private volatile boolean noRenderDevice = false;
-
-	/**
-	 * The render device of the canvas, made in its context on the GUI thread, which draws every frame (the render
-	 * thread). A context older than OpenGL 4.5 has none: the textures, buffers and programs of the resources of gale
-	 * are objects of the device, so the application stops at once with the reason, rather than draw without them.
-	 * <p>
-	 * The canvas initializes again each time it is added to a window anew (lwjgl3-awt disposes its context when it is
-	 * removed): the device of the dead context is abandoned first, as a lost context, so that its listener is removed
-	 * and the resources of the dead context are forgotten rather than deleted in the new one.
-	 */
-	private void makeRenderDevice() {
-		if (getRenderDevice() != null) {
-			operatingSystemOpenGlContextDestroy();
-		}
-		try {
-			setRenderDevice(new GlDevice());
-			this.noRenderDevice = false;
-		} catch (final RenderException ex) {
-			// the resources of gale are objects of the device (RENDER_API.md, R2.6): without one nothing they hold is drawn,
-			// and stop() only acts at the next loop: paintGL draws nothing until then
-			this.noRenderDevice = true;
-			LOGGER.error("No render device on this OpenGL context, the application stops (gale needs OpenGL 4.5 and 32 texture units;"
-					+ " a compatibility profile below 4.5 is refused): {}. OpenGL version '{}' on '{}'",
-					ex.getMessage(), GL11C.glGetString(GL11C.GL_VERSION), GL11C.glGetString(GL11C.GL_RENDERER));
-			stop(1);
-		}
+	private void showCursor() {
+		this.frame.setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
 	}
 
-	private void initWindows() {
-		// Read startup preferences from the application BEFORE creating the window.
-		// This avoids the "create at 800x600 then resize" flash and lets the user pick
-		// initial size, position, and monitor via setSize()/setPosition()/setMonitorIndex().
-		final GaleApplication appl = getApplication();
-		Vector2f initialSize = new Vector2f(WIDTH, HEIGHT);
-		Vector2f initialPos = null;
-		int initialMonitor = -1;
-		if (appl != null) {
-			final Vector2f s = appl.getSize();
-			if (s != null && s.x() > 0 && s.y() > 0) {
-				initialSize = s;
-			}
-			initialPos = appl.getPosition();
-			initialMonitor = appl.getMonitorIndex();
-		}
-
-		this.frame = new JFrame("Gale base");
-		// Closing the window asks the application (onKillDemand); it ends through stop(), see run().
-		this.frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-		this.frame.addWindowListener(new WindowAdapter() {
-			@Override
-			public void windowClosing(final WindowEvent e) {
-				operatingSystemStop();
-			}
-		});
-		this.frame.setLayout(new BorderLayout());
-		this.frame.setPreferredSize(new Dimension((int) initialSize.x(), (int) initialSize.y()));
-		this.glData = new GLData();
-		this.glData.samples = 4;
-		this.glData.swapInterval = 0;
-		this.frame.add(this.canvas = new AWTGLCanvas(this.glData) {
-			@Override
-			public void initGL() {
-				System.out.println("OpenGL version: " + this.effective.majorVersion + "." + this.effective.minorVersion
-						+ " (Profile: " + this.effective.profile + ")");
-				GL.createCapabilities();
-				OpenGL.clearColor(new Color(0.3f, 0.4f, 0.5f, 1.0f));
-				OpenGL.blendFuncAuto();
-				makeRenderDevice();
-			}
-
-			@Override
-			public void paintGL() {
-				if (ContextLWJGLAWT.this.noRenderDevice) {
-					// no device: the application stops at the next loop, and its draw needs one (VertexArray, the resources)
-					return;
-				}
-				// Check for resize
-				final int w = getWidth();
-				final int h = getHeight();
-				if (ContextLWJGLAWT.this.decoratedWindowsSize.x() != w
-						|| ContextLWJGLAWT.this.decoratedWindowsSize.y() != h) {
-					ContextLWJGLAWT.this.decoratedWindowsSize = new Vector2f(w, h);
-					final Rectangle bounds = ContextLWJGLAWT.this.canvas.getBounds();
-					final Vector2f tmpWindowsSize = new Vector2f(bounds.width, bounds.height);
-					operatingSystemResize(tmpWindowsSize);
-				}
-				// Draw only if needed
-				final boolean didDraw = operatingSystemDraw(false);
-				if (didDraw) {
-					swapBuffers();
-				}
-			}
-		}, BorderLayout.CENTER);
-		this.frame.pack();
-		// Place the window: explicit position > monitor > centered fallback.
-		if (initialPos != null) {
-			this.frame.setLocation((int) initialPos.x(), (int) initialPos.y());
-		} else if (initialMonitor >= 0) {
-			centerOnMonitor(initialMonitor);
-		} else {
-			this.frame.setLocationRelativeTo(null);
-		}
-		// Listen for user-initiated resize/move so the application can react and persist them.
-		this.frame.addComponentListener(new ComponentAdapter() {
-			@Override
-			public void componentMoved(final ComponentEvent e) {
-				final Point p = ContextLWJGLAWT.this.frame.getLocation();
-				operatingSystemMove(new Vector2f(p.x, p.y));
-				final int newMonitor = computeMonitorIndex(ContextLWJGLAWT.this.frame.getBounds());
-				operatingSystemMonitorChange(newMonitor);
-			}
-
-			@Override
-			public void componentResized(final ComponentEvent e) {
-				// The canvas's paintGL() already detects size changes and calls operatingSystemResize.
-				// We don't duplicate the call here to avoid reporting the frame size (which includes
-				// decorations) instead of the canvas (drawable) size.
-			}
-		});
-		this.frame.setVisible(true);
-		// Seed the context's known position from what AWT actually placed us at.
-		final Point placed = this.frame.getLocation();
-		this.windowsPos = new Vector2f(placed.x, placed.y);
-		this.monitorIndex = computeMonitorIndex(this.frame.getBounds());
-		this.canvas.requestFocus();
-		this.canvas.addMouseListener(this);
-		this.canvas.addMouseMotionListener(this);
-		this.canvas.addKeyListener(this);
-		this.canvas.addMouseWheelListener(this);
-		this.frame.transferFocus();
-
-		ContextLWJGLAWT.lastFrameTime = ContextLWJGLAWT.getCurrentTime();
-
+	/** The number of the key of an event, its own for each key ({@link TypedCharacters#keyOf}). */
+	private static int getUniqueIndex(final KeyEvent e) {
+		return TypedCharacters.keyOf(e.getKeyCode(), e.getExtendedKeyCode(), e.getKeyLocation());
 	}
 
 	/**
@@ -342,12 +279,7 @@ public class ContextLWJGLAWT extends GaleContext
 		return best;
 	}
 
-	@Override
-	public boolean isGrabPointerEvents() {
-		return this.robot != null;
-	}
-
-	public void keyEvent(final KeyEvent e, final boolean pressed, final boolean thisIsAReapeateKey) {
+	private void keyEvent(final KeyEvent e, final boolean pressed, final boolean thisIsAReapeateKey) {
 		//LOGGER.info("event " + thisIsAReapeateKey + "   " + e.getKeyCode() + "   " + e);
 		boolean find = true;
 		KeyKeyboard keyInput = KeyKeyboard.UNKNOWN;
@@ -495,46 +427,46 @@ public class ContextLWJGLAWT extends GaleContext
 				find = false;
 				if (this.guiKeyBoardMode.getNumLock()) {
 					if (thisIsAReapeateKey) {
-						operatingSystemsetKeyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
+						this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 								(!pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, '.');
 					}
-					operatingSystemsetKeyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
+					this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 							(pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, '.');
 				} else {
 					if (thisIsAReapeateKey) {
-						operatingSystemsetKeyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
+						this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 								(!pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, (char) 0x7F);
 					}
-					operatingSystemsetKeyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
+					this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 							(pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, (char) 0x7F);
 				}
 				break;
 			case KeyEvent.VK_TAB: // special case for TAB
 				find = false;
 				if (thisIsAReapeateKey) {
-					operatingSystemsetKeyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
+					this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 							(!pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, (char) 0x09);
 				}
-				operatingSystemsetKeyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
+				this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 						(pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, (char) 0x09);
 				break;
 			default:
 				find = false;
 				final char typed = typedCharacter(e, pressed);
 				if (thisIsAReapeateKey) {
-					operatingSystemsetKeyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
+					this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 							(!pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, typed);
 				}
-				operatingSystemsetKeyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
+				this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 						(pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, typed);
 		}
 		if (find) {
 			if (thisIsAReapeateKey) {
-				operatingSystemsetKeyboard(this.guiKeyBoardMode, keyInput, (!pressed ? KeyStatus.down : KeyStatus.up),
-						thisIsAReapeateKey);
+				this.listener.keyboard(this.guiKeyBoardMode, keyInput, (!pressed ? KeyStatus.down : KeyStatus.up),
+						thisIsAReapeateKey, (char) 0);
 			}
-			operatingSystemsetKeyboard(this.guiKeyBoardMode, keyInput, (pressed ? KeyStatus.down : KeyStatus.up),
-					thisIsAReapeateKey);
+			this.listener.keyboard(this.guiKeyBoardMode, keyInput, (pressed ? KeyStatus.down : KeyStatus.up),
+					thisIsAReapeateKey, (char) 0);
 		}
 	}
 
@@ -598,7 +530,7 @@ public class ContextLWJGLAWT extends GaleContext
 		// TODO Auto-generated method stub
 		//LOGGER.info("Mouse entered:" + e.getX() + " " + e.getY());
 		this.cursorPos = new Vector2f(e.getX(), this.decoratedWindowsSize.y() - e.getY());
-		operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.enter, 0, this.cursorPos);
+		this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.enter, 0, this.cursorPos);
 	}
 
 	@Override
@@ -606,7 +538,7 @@ public class ContextLWJGLAWT extends GaleContext
 		// TODO Auto-generated method stub
 		//LOGGER.info("Mouse exited:" + e.getX() + " " + e.getY());
 		this.cursorPos = new Vector2f(e.getX(), this.decoratedWindowsSize.y() - e.getY());
-		operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.leave, 0, this.cursorPos);
+		this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.leave, 0, this.cursorPos);
 		//this.frame.mouseMove(e, 200, 200);
 	}
 
@@ -633,16 +565,16 @@ public class ContextLWJGLAWT extends GaleContext
 		}
 		// For compatibility of the Android system :
 		boolean findOne = false;
-		for (int iii = 0; iii < ContextLWJGLAWT.MAX_MANAGE_INPUT; iii++) {
+		for (int iii = 0; iii < AwtWindow.MAX_MANAGE_INPUT; iii++) {
 			if (this.inputIsPressed[iii]) {
 				//LOGGER.debug("X11 event: bt=" << iii << " " << event.type << " = \"MotionNotify\" (" << m_cursorEventX << "," << m_cursorEventY << ")");
-				operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.move, iii, this.cursorPos);
+				this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.move, iii, this.cursorPos);
 				findOne = true;
 			}
 		}
 		if (!findOne) {
 			//X11_DEBUG("X11 event: bt=" << 0 << " " << event.type << " = \"MotionNotify\" (" << m_cursorEventX << "," << m_cursorEventY << ")");
-			operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.move, 0, this.cursorPos);
+			this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.move, 0, this.cursorPos);
 		}
 	}
 
@@ -651,10 +583,10 @@ public class ContextLWJGLAWT extends GaleContext
 		LOGGER.debug("Mouse pressed: {} {}", e.getX(), e.getY());
 		final int button = e.getButton();
 		this.cursorPos = new Vector2f(e.getX(), this.decoratedWindowsSize.y() - e.getY());
-		if (button < ContextLWJGLAWT.MAX_MANAGE_INPUT) {
+		if (button < AwtWindow.MAX_MANAGE_INPUT) {
 			this.inputIsPressed[button] = true;
 		}
-		operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.down, button, this.cursorPos);
+		this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.down, button, this.cursorPos);
 	}
 
 	@Override
@@ -663,10 +595,10 @@ public class ContextLWJGLAWT extends GaleContext
 		//		LOGGER.info("mouse value: GLFW_RELEASE" + action + " bt=" + button);
 		final int button = e.getButton();
 		this.cursorPos = new Vector2f(e.getX(), this.decoratedWindowsSize.y() - e.getY());
-		if (button < ContextLWJGLAWT.MAX_MANAGE_INPUT) {
+		if (button < AwtWindow.MAX_MANAGE_INPUT) {
 			this.inputIsPressed[button] = false;
 		}
-		operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.up, button, this.cursorPos);
+		this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.up, button, this.cursorPos);
 	}
 
 	@Override
@@ -675,123 +607,95 @@ public class ContextLWJGLAWT extends GaleContext
 		this.cursorPos = new Vector2f(e.getX(), this.decoratedWindowsSize.y() - e.getY());
 		if (e.getWheelRotation() < 0) {
 			this.inputIsPressed[5] = true;
-			operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.down, 5, this.cursorPos);
+			this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.down, 5, this.cursorPos);
 			this.inputIsPressed[5] = false;
-			operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.up, 5, this.cursorPos);
+			this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.up, 5, this.cursorPos);
 		} else if (e.getWheelRotation() > 0) {
 			this.inputIsPressed[4] = true;
-			operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.down, 4, this.cursorPos);
+			this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.down, 4, this.cursorPos);
 			this.inputIsPressed[4] = false;
-			operatingSystemSetInput(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.up, 4, this.cursorPos);
+			this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.up, 4, this.cursorPos);
 		}
 	}
 
 	@Override
-	public int run() {
+	public int run(final FrameDriver frameDriver) {
+		this.driver = Objects.requireNonNull(frameDriver, "driver");
 		// Main loop: process events then render, with frame rate limiting.
 		// Events are processed on the Swing EDT via invokeLater, rendering
-		// is triggered by canvas.render() which calls paintGL().
+		// is triggered by surface.render() which draws through drawFrame().
 		final Runnable renderLoop = new Runnable() {
 			@Override
 			public void run() {
-				if (isStopRequested() || !ContextLWJGLAWT.this.canvas.isValid()) {
-					shutdownAndExit();
+				if (frameDriver.isStopRequested() || !AwtWindow.this.surface.isValid()) {
+					shutdownAndExit(frameDriver);
 					return;
 				}
-				if (ContextLWJGLAWT.this.isInitialized) {
-					try {
-						runFrame();
-					} catch (final Throwable ex) {
-						// The loop must go on: it is the only one to empty the GUI queue, and it ends the application.
-						// Stop first: logging may fail too (out of memory) and must not skip the stop.
-						if (ContextLWJGLAWT.this.fatalError == null) {
-							ContextLWJGLAWT.this.fatalError = ex;
-						}
-						stop(-1);
-						LOGGER.error("The GUI loop failed: the application ends", ex);
-					}
+				try {
+					runFrame(frameDriver);
+				} catch (final Throwable ex) {
+					// The loop must go on: it is the only one to empty the GUI queue, and it ends the application.
+					frameDriver.frameFailed(ex);
 				}
 				// Schedule next frame
 				SwingUtilities.invokeLater(this);
-			}
-
-			private void runFrame() {
-				final long frameStartMs = System.currentTimeMillis();
-				final long targetFrameMs = getTargetFrameTimeMs();
-				final long frameDeadlineMs = frameStartMs + targetFrameMs;
-
-				// 1. Process events while we have time budget
-				processEventsGui();
-
-				// 2. Render (paintGL will only draw if needRedraw)
-				ContextLWJGLAWT.this.canvas.render();
-
-				// 3. If more events arrived during render, process them too
-				//    (keeps UI responsive without waiting for next frame)
-				processEventsGui();
-
-				// 4. Wait for remaining frame budget, waking instantly on new events.
-				//    Uses wait/notify on the message queue instead of polling.
-				long nowMs = System.currentTimeMillis();
-				while (nowMs < frameDeadlineMs - 1) {
-					final long remainingMs = frameDeadlineMs - nowMs;
-					waitForGuiEvent(remainingMs);
-					processEventsGui();
-					nowMs = System.currentTimeMillis();
-				}
 			}
 		};
 		SwingUtilities.invokeLater(renderLoop);
 		return 0;
 	}
 
-	/**
-	 * End of the application, on the GUI thread: the application is destroyed
-	 * with the OpenGL context current (its OpenGL objects are deleted), the
-	 * window and its drawing surface are released (dispose), then the process
-	 * ends with the exit code given to {@link #stop(int)}.
-	 */
-	private void shutdownAndExit() {
-		try {
-			// Its join must not wait under the lock of the drawing surface (the global AWT lock on X11).
-			this.periodicThread.threadStop();
-			if (this.canvas.isValid()) {
-				try {
-					this.canvas.runInContext(() -> operatingSystemShutdown(true));
-				} catch (final RuntimeException ex) {
-					LOGGER.error("Cannot close the application with its OpenGL context", ex);
-					operatingSystemShutdown(false);
-				}
-			} else {
-				// The window is gone with its OpenGL context: the application is closed all the same.
-				operatingSystemShutdown(false);
-			}
-			this.frame.dispose();
-		} catch (final Throwable ex) {
-			LOGGER.error("Closing the application failed", ex);
-		} finally {
-			final Throwable fatal = this.fatalError;
-			final Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
-			if (fatal != null && handler != null) {
-				// The application is closed: the crash handler of the application (crash report) gets the error.
-				try {
-					handler.uncaughtException(Thread.currentThread(), fatal);
-				} catch (final Throwable ex) {
-					LOGGER.error("The uncaught exception handler failed", ex);
-				}
-			}
-			LOGGER.info("Gale exits (code {})", getExitCode());
-			System.exit(getExitCode());
+	private void runFrame(final FrameDriver frameDriver) {
+		final long frameStartMs = System.currentTimeMillis();
+		final long targetFrameMs = frameDriver.frameTimeMs();
+		final long frameDeadlineMs = frameStartMs + targetFrameMs;
+
+		// 1. Process events while we have time budget
+		frameDriver.processEvents();
+
+		// 2. Render (the frame only draws if a redraw is needed)
+		this.surface.render();
+
+		// 3. If more events arrived during render, process them too
+		//    (keeps UI responsive without waiting for next frame)
+		frameDriver.processEvents();
+
+		// 4. Wait for remaining frame budget, waking instantly on new events.
+		//    Uses wait/notify on the message queue instead of polling.
+		long nowMs = System.currentTimeMillis();
+		while (nowMs < frameDeadlineMs - 1) {
+			final long remainingMs = frameDeadlineMs - nowMs;
+			frameDriver.waitForEvents(remainingMs);
+			frameDriver.processEvents();
+			nowMs = System.currentTimeMillis();
 		}
 	}
 
-	public void setDrawer(final DisplayManagerDraw drawer) {
-		this.drawer = drawer;
+	/**
+	 * End of the application, on the GUI thread: the application is closed with the context of the surface current (its
+	 * objects are deleted), the window and its surface are released (dispose), then the process ends with the exit code
+	 * given to {@code stop(int)}.
+	 */
+	private void shutdownAndExit(final FrameDriver frameDriver) {
+		try {
+			frameDriver.shutdown(this.surface);
+			close();
+		} catch (final Throwable ex) {
+			LOGGER.error("Closing the application failed", ex);
+		} finally {
+			System.exit(frameDriver.finish());
+		}
 	}
 
 	@Override
-	public void setFullScreenThreadGUI(final boolean status) {
-		super.setFullScreen(status);
+	public void close() {
+		if (this.frame != null) {
+			this.frame.dispose();
+		}
+	}
+
+	@Override
+	public void setFullScreen(final boolean status) {
 		if (status) {
 			this.frame.setExtendedState(Frame.MAXIMIZED_BOTH);
 			this.frame.setUndecorated(true);
@@ -802,18 +706,12 @@ public class ContextLWJGLAWT extends GaleContext
 	}
 
 	@Override
-	public void setIconThreadGUI(final Uri inputFile) {
-
-	}
-
-	/****************************************************************************************/
-	@Override
-	public void setTitleThreadGUI(final String title) {
+	public void setTitle(final String title) {
 		this.frame.setTitle(title);
 	}
 
 	@Override
-	protected void setSizeThreadGUI(final Vector2f size) {
+	public void setSize(final Vector2f size) {
 		if (size == null || size.x() <= 0 || size.y() <= 0) {
 			LOGGER.error("Invalid size requested: {}", size);
 			return;
@@ -824,23 +722,23 @@ public class ContextLWJGLAWT extends GaleContext
 	}
 
 	@Override
-	protected void setPosThreadGUI(final Vector2f pos) {
-		if (pos == null) {
+	public void setPosition(final Vector2f position) {
+		if (position == null) {
 			return;
 		}
-		this.frame.setLocation((int) pos.x(), (int) pos.y());
+		this.frame.setLocation((int) position.x(), (int) position.y());
 	}
 
 	@Override
-	protected void setMonitorThreadGUI(final int index) {
+	public void setMonitor(final int index) {
 		centerOnMonitor(index);
 	}
 
 	@Override
-	public java.util.List<MonitorInfo> getMonitors() {
+	public List<MonitorInfo> monitors() {
 		final GraphicsDevice[] devices = GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices();
 		final GraphicsDevice primary = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice();
-		final java.util.List<MonitorInfo> out = new ArrayList<>(devices.length);
+		final List<MonitorInfo> out = new ArrayList<>(devices.length);
 		for (int i = 0; i < devices.length; i++) {
 			final Rectangle b = devices[i].getDefaultConfiguration().getBounds();
 			out.add(new MonitorInfo(
@@ -852,13 +750,4 @@ public class ContextLWJGLAWT extends GaleContext
 		}
 		return out;
 	}
-
-	private void showCursor() {
-		this.frame.setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
-	}
-
-	public void unInit() {
-
-	}
-
 }

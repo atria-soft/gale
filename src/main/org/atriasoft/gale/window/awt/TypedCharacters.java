@@ -1,4 +1,4 @@
-package org.atriasoft.gale.context.LWJG_AWT;
+package org.atriasoft.gale.window.awt;
 
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;

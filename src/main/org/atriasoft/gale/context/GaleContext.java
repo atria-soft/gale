@@ -511,7 +511,7 @@ public abstract class GaleContext {
 						try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
 							if (this.applicationState == ApplicationState.RUNNING) {
 								this.application.onDraw(this);
-							} else {
+							} else if (usesFacade()) {
 								OpenGL.setViewPort(new Vector2f(0, 0), this.application.getSize());
 								final Color bgColor = new Color(0.8f, 0.5f, 0.8f, 1.0f);
 								OpenGL.clearColor(bgColor);
@@ -530,7 +530,9 @@ public abstract class GaleContext {
 					if (this.displayFps) {
 						this.fpsFlush.incrementCounter();
 					}
-					flushFacade();
+					if (usesFacade()) {
+						flushFacade();
+					}
 					// A capture asked for the next frame (reference images): read before the buffers are swapped.
 					captureWindow(frame);
 				}
@@ -586,7 +588,19 @@ public abstract class GaleContext {
 	}
 
 	/**
-	 * Flush what the facade drew in the frame. Overridden by the context of the tests, which has no OpenGL context.
+	 * Whether the facade ({@link OpenGL}) can be called while gale draws: an OpenGL context is current on the render thread.
+	 * False under another render API (the null backend, Vulkan later): gale itself then makes no facade call (the clear
+	 * before the application runs, the flush), and the application must not either (RENDER_API.md R2.8 makes the facade do
+	 * nothing there).
+	 * @return true by default
+	 */
+	protected boolean usesFacade() {
+		return true;
+	}
+
+	/**
+	 * Flush what the facade drew in the frame, when {@link #usesFacade()}. Overridden by the context of the tests, which has
+	 * no OpenGL context.
 	 */
 	protected void flushFacade() {
 		OpenGL.flush();

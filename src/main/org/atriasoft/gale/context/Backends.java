@@ -1,0 +1,154 @@
+package org.atriasoft.gale.context;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.ServiceLoader;
+import java.util.function.Function;
+
+import org.atriasoft.gale.render.RenderApi;
+import org.atriasoft.gale.render.RenderBackendProvider;
+import org.atriasoft.gale.window.WindowBackendProvider;
+
+/**
+ * The choice of the render backend and of the window at the start of an application (RENDER_API.md section 6). Both are
+ * found by {@link ServiceLoader} (each module declares its own in {@code META-INF/services}) and chosen by name:
+ * <ul>
+ * <li>{@code -Dgale.backend=NAME} ({@code gl}, {@code null}); without it the backend of the highest priority that draws,
+ * never the null one;</li>
+ * <li>{@code -Dgale.window=NAME} ({@code awt}, {@code headless}); without it the window of the highest priority that shows
+ * the API of the backend: AWT for OpenGL, headless for the null backend.</li>
+ * </ul>
+ * An unknown name, or a window that cannot show the API of the backend, is refused with the names available.
+ */
+public final class Backends {
+	/** The system property that names the render backend. */
+	public static final String BACKEND_PROPERTY = "gale.backend";
+	/** The system property that names the window. */
+	public static final String WINDOW_PROPERTY = "gale.window";
+
+	/**
+	 * What was chosen.
+	 * @param backend the render backend
+	 * @param window the window
+	 */
+	public record Selection(RenderBackendProvider backend, WindowBackendProvider window) {
+	}
+
+	private Backends() {
+	}
+
+	/**
+	 * The render backends declared on the class path, the highest priority first.
+	 * @return the providers
+	 */
+	public static List<RenderBackendProvider> renderBackends() {
+		final List<RenderBackendProvider> found = new ArrayList<>();
+		ServiceLoader.load(RenderBackendProvider.class, RenderBackendProvider.class.getClassLoader()).forEach(found::add);
+		found.sort(Comparator.comparingInt(RenderBackendProvider::priority).reversed().thenComparing(RenderBackendProvider::name));
+		return found;
+	}
+
+	/**
+	 * The windows declared on the class path, the highest priority first.
+	 * @return the providers
+	 */
+	public static List<WindowBackendProvider> windowBackends() {
+		final List<WindowBackendProvider> found = new ArrayList<>();
+		ServiceLoader.load(WindowBackendProvider.class, WindowBackendProvider.class.getClassLoader()).forEach(found::add);
+		found.sort(Comparator.comparingInt(WindowBackendProvider::priority).reversed().thenComparing(WindowBackendProvider::name));
+		return found;
+	}
+
+	/**
+	 * The choice of the system properties among the declared providers.
+	 * @return the backend and the window
+	 * @throws IllegalArgumentException for an unknown name or a window that cannot show the backend, with the names available
+	 */
+	public static Selection select() {
+		return Backends.select(System.getProperty(Backends.BACKEND_PROPERTY), System.getProperty(Backends.WINDOW_PROPERTY),
+				Backends.renderBackends(), Backends.windowBackends());
+	}
+
+	/**
+	 * Choose among given providers.
+	 * @param backendName the name asked for the backend, null or blank for the default
+	 * @param windowName the name asked for the window, null or blank for the default
+	 * @param backends the render backends, the highest priority first
+	 * @param windows the windows, the highest priority first
+	 * @return the backend and the window
+	 * @throws IllegalArgumentException for an unknown name or a window that cannot show the backend, with the names available
+	 */
+	public static Selection select(final String backendName, final String windowName, final List<RenderBackendProvider> backends,
+			final List<WindowBackendProvider> windows) {
+		final RenderBackendProvider backend = Backends.chooseBackend(backendName, backends);
+		return new Selection(backend, Backends.chooseWindow(windowName, backend, windows));
+	}
+
+	private static RenderBackendProvider chooseBackend(final String name, final List<RenderBackendProvider> backends) {
+		if (Backends.isBlank(name)) {
+			for (final RenderBackendProvider backend : backends) {
+				if (backend.api() != RenderApi.NONE) {
+					return backend;
+				}
+			}
+			throw new IllegalArgumentException("No render backend draws: available " + Backends.names(backends, RenderBackendProvider::name)
+					+ " (the null backend draws nothing: ask for it with -D" + Backends.BACKEND_PROPERTY + "=null)");
+		}
+		final String wanted = Backends.normalized(name);
+		for (final RenderBackendProvider backend : backends) {
+			if (backend.name().equals(wanted)) {
+				return backend;
+			}
+		}
+		throw new IllegalArgumentException("Unknown render backend '" + name + "' (-D" + Backends.BACKEND_PROPERTY + "): available "
+				+ Backends.names(backends, RenderBackendProvider::name));
+	}
+
+	private static WindowBackendProvider chooseWindow(final String name, final RenderBackendProvider backend,
+			final List<WindowBackendProvider> windows) {
+		final List<WindowBackendProvider> showing = new ArrayList<>();
+		for (final WindowBackendProvider window : windows) {
+			if (window.supports(backend.api())) {
+				showing.add(window);
+			}
+		}
+		if (Backends.isBlank(name)) {
+			if (showing.isEmpty()) {
+				throw new IllegalArgumentException("No window shows the render API " + backend.api() + " of the backend '" + backend.name()
+						+ "': windows available " + Backends.names(windows, WindowBackendProvider::name));
+			}
+			return showing.get(0);
+		}
+		final String wanted = Backends.normalized(name);
+		for (final WindowBackendProvider window : windows) {
+			if (!window.name().equals(wanted)) {
+				continue;
+			}
+			if (!showing.contains(window)) {
+				throw new IllegalArgumentException("The window '" + window.name() + "' (-D" + Backends.WINDOW_PROPERTY + ") cannot show the render API "
+						+ backend.api() + " of the backend '" + backend.name() + "': windows for it " + Backends.names(showing, WindowBackendProvider::name));
+			}
+			return window;
+		}
+		throw new IllegalArgumentException("Unknown window '" + name + "' (-D" + Backends.WINDOW_PROPERTY + "): available "
+				+ Backends.names(windows, WindowBackendProvider::name));
+	}
+
+	private static boolean isBlank(final String value) {
+		return value == null || value.isBlank();
+	}
+
+	private static String normalized(final String name) {
+		return name.trim().toLowerCase(Locale.ROOT);
+	}
+
+	private static <T> String names(final List<T> providers, final Function<T, String> name) {
+		final List<String> names = new ArrayList<>();
+		for (final T provider : providers) {
+			names.add(name.apply(provider));
+		}
+		return names.isEmpty() ? "none" : String.join(", ", names);
+	}
+}

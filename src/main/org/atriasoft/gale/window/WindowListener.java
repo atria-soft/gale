@@ -1,0 +1,61 @@
+package org.atriasoft.gale.window;
+
+import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.key.KeyKeyboard;
+import org.atriasoft.gale.key.KeySpecial;
+import org.atriasoft.gale.key.KeyStatus;
+import org.atriasoft.gale.key.KeyType;
+
+/**
+ * The events of a window, sent to the context of gale (which queues them for the application). Called on the thread of the
+ * window system; the {@link KeySpecial} given may be changed by the window afterwards (the context copies it).
+ */
+public interface WindowListener {
+	/**
+	 * Where the window system placed the window when it opened.
+	 * @param position its top-left corner, absolute screen coordinates
+	 * @param monitorIndex the monitor it is on, -1 when unknown
+	 */
+	void placed(final Vector2f position, final int monitorIndex);
+
+	/**
+	 * The drawing surface has a new size.
+	 * @param size the size, in pixels
+	 */
+	void resized(final Vector2f size);
+
+	/**
+	 * The window moved.
+	 * @param position its top-left corner, absolute screen coordinates
+	 */
+	void moved(final Vector2f position);
+
+	/**
+	 * The window is now on another monitor.
+	 * @param monitorIndex the monitor
+	 */
+	void monitorChanged(final int monitorIndex);
+
+	/** The user asks to close the window: the application is asked, it ends itself. */
+	void closeRequested();
+
+	/**
+	 * A pointer event.
+	 * @param special the keys held
+	 * @param type the kind of pointer
+	 * @param status what happened
+	 * @param pointerId the button (or finger)
+	 * @param position where, origin at the bottom-left of the surface (or a relative move while the pointer is grabbed)
+	 */
+	void pointer(final KeySpecial special, final KeyType type, final KeyStatus status, final int pointerId, final Vector2f position);
+
+	/**
+	 * A keyboard event.
+	 * @param special the keys held
+	 * @param key the key, {@link KeyKeyboard#CHARACTER} for a character
+	 * @param status pressed or released
+	 * @param repeat true for the auto-repeat of a held key
+	 * @param character the character of a {@link KeyKeyboard#CHARACTER} key, 0 otherwise
+	 */
+	void keyboard(final KeySpecial special, final KeyKeyboard key, final KeyStatus status, final boolean repeat, final char character);
+}

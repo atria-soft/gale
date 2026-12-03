@@ -1,4 +1,4 @@
-package org.atriasoft.gale.context.LWJG_AWT;
+package org.atriasoft.gale.window.awt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;

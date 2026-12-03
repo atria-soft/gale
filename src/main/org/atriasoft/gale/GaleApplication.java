@@ -324,7 +324,7 @@ public class GaleApplication {
 		this.windowsPosition = pos;
 		final GaleContext context = Gale.getContext();
 		if (context == null) {
-			// Pre-init: just remember the value; ContextLWJGLAWT will read it in initWindows().
+			// Pre-init: just remember the value; the window reads it when it opens (WindowContext).
 			return;
 		}
 		context.setPos(pos);
@@ -360,7 +360,7 @@ public class GaleApplication {
 		this.windowsSize = size;
 		final GaleContext context = Gale.getContext();
 		if (context == null) {
-			// Pre-init: just remember the value; ContextLWJGLAWT will read it in initWindows().
+			// Pre-init: just remember the value; the window reads it when it opens (WindowContext).
 			return;
 		}
 		context.setSize(size);

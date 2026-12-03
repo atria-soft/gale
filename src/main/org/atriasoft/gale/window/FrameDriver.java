@@ -1,0 +1,68 @@
+package org.atriasoft.gale.window;
+
+/**
+ * What the loop of a window drives: the context of gale. The window calls it on its GUI thread, which is also the render
+ * thread (the thread of the surface's context).
+ */
+public interface FrameDriver {
+	/**
+	 * The surface has a new context (the first one, or a new one when the window made its surface again): the render device
+	 * is made on it, the one of the old context abandoned. When no device can be made, the application stops and nothing is
+	 * drawn any more ({@link #canDraw()} is false). Render thread, context current.
+	 */
+	void surfaceCreated();
+
+	/**
+	 * Whether a frame may be drawn: false once the render device could not be made (the application is stopping, its draw
+	 * needs the device). The window then draws nothing, not even what it does before a frame (a resize).
+	 * @return true when a device exists or none was asked for yet
+	 */
+	boolean canDraw();
+
+	/**
+	 * Draw a frame when one is due (the application needs a redraw). Render thread, context current.
+	 * @return true when something was drawn: the window presents it (swaps)
+	 */
+	boolean drawFrame();
+
+	/** Run the events posted to the GUI thread. */
+	void processEvents();
+
+	/**
+	 * Wait for an event posted to the GUI thread.
+	 * @param timeoutMs the longest wait, in milliseconds
+	 */
+	void waitForEvents(final long timeoutMs);
+
+	/**
+	 * The time a frame should take.
+	 * @return milliseconds
+	 */
+	long frameTimeMs();
+
+	/**
+	 * Whether the application asked its end.
+	 * @return true once asked: the window ends its loop
+	 */
+	boolean isStopRequested();
+
+	/**
+	 * A frame of the loop failed: the application ends (exit code -1), the error goes to the default uncaught exception
+	 * handler at {@link #finish()}. The loop goes on until then (it empties the GUI queue).
+	 * @param error the error
+	 */
+	void frameFailed(final Throwable error);
+
+	/**
+	 * End of the application, once, on the GUI thread: the periodic thread stops, then the application is closed with the
+	 * context of the surface current when it is still valid (its objects are deleted), without it otherwise.
+	 * @param surface the surface of the window
+	 */
+	void shutdown(final RenderSurface surface);
+
+	/**
+	 * After {@link #shutdown}: the error that ended the loop, if any, goes to the default uncaught exception handler.
+	 * @return the exit code of the process
+	 */
+	int finish();
+}

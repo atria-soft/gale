@@ -1,0 +1,300 @@
+package org.atriasoft.gale.context;
+
+import java.util.List;
+import java.util.Objects;
+
+import org.atriasoft.etk.Uri;
+import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.GaleApplication;
+import org.atriasoft.gale.key.KeyKeyboard;
+import org.atriasoft.gale.key.KeySpecial;
+import org.atriasoft.gale.key.KeyStatus;
+import org.atriasoft.gale.key.KeyType;
+import org.atriasoft.gale.render.RenderApi;
+import org.atriasoft.gale.render.RenderBackendProvider;
+import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.window.FrameDriver;
+import org.atriasoft.gale.window.RenderSurface;
+import org.atriasoft.gale.window.WindowBackend;
+import org.atriasoft.gale.window.WindowConfig;
+import org.atriasoft.gale.window.WindowListener;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The context of an application shown in a window (RENDER_API.md section 6), made by {@link org.atriasoft.gale.Gale#run}:
+ * it owns a {@link WindowBackend} (AWT, headless), which brings the events and runs the loop, and a
+ * {@link RenderBackendProvider} (OpenGL, null), which makes the render device on the surface of the window; the life cycle of
+ * the application, the event queues and the frames stay in {@link GaleContext}.
+ * <p>
+ * The device is required (RENDER_API.md R2.6): it is made each time the surface gets a context, before the first update of
+ * the resources; a device left by an older context is abandoned first ({@link #operatingSystemOpenGlContextDestroy()}); when
+ * none can be made (an OpenGL context older than 4.5) the application stops, and nothing is drawn until then.
+ */
+public final class WindowContext extends GaleContext {
+	private static final Logger LOGGER = LoggerFactory.getLogger(WindowContext.class);
+	/** Size of the window of an application that asks none. */
+	private static final Vector2f DEFAULT_SIZE = new Vector2f(800, 600);
+	/** Title of the window until the application sets its own. */
+	private static final String DEFAULT_TITLE = "Gale base";
+
+	private final RenderBackendProvider backend;
+	private final WindowBackend window;
+	private final FrameDriver driver = new Driver();
+	/** True once the render device could not be made on the surface: nothing is drawn, the application is stopping. */
+	private volatile boolean noRenderDevice = false;
+	/** First error that ended the loop, handed to the default uncaught exception handler at the end. */
+	private Throwable fatalError = null;
+
+	/**
+	 * The context of the backend and the window the system properties choose ({@link Backends#select()}).
+	 * @param application the application
+	 * @param args the command line
+	 * @return the context, its window open
+	 * @throws IllegalArgumentException for an unknown backend or window, or a window that cannot show the backend
+	 */
+	public static WindowContext create(final GaleApplication application, final String[] args) {
+		final Backends.Selection selection = Backends.select();
+		return new WindowContext(application, args, selection.backend(), selection.window().create());
+	}
+
+	/**
+	 * Open the window of an application for a render backend.
+	 * @param application the application
+	 * @param args the command line
+	 * @param backend the render backend
+	 * @param window the window, not open yet
+	 */
+	public WindowContext(final GaleApplication application, final String[] args, final RenderBackendProvider backend,
+			final WindowBackend window) {
+		super(application, args);
+		this.backend = Objects.requireNonNull(backend, "backend");
+		this.window = Objects.requireNonNull(window, "window");
+		LOGGER.info("Render backend '{}' ({}) in the window '{}'", backend.name(), backend.api(), window.name());
+		this.window.open(WindowContext.configOf(getApplication()), backend.api(), new Events());
+		start2ndThreadProcessing();
+	}
+
+	/** Size, position and monitor asked by the application before the window opens. */
+	private static WindowConfig configOf(final GaleApplication application) {
+		Vector2f size = WindowContext.DEFAULT_SIZE;
+		final Vector2f asked = application.getSize();
+		if (asked != null && asked.x() > 0 && asked.y() > 0) {
+			size = asked;
+		}
+		return new WindowConfig(WindowContext.DEFAULT_TITLE, size, application.getPosition(), application.getMonitorIndex());
+	}
+
+	/**
+	 * The render backend.
+	 * @return the backend
+	 */
+	public RenderBackendProvider getRenderBackend() {
+		return this.backend;
+	}
+
+	/**
+	 * The window.
+	 * @return the window
+	 */
+	public WindowBackend getWindow() {
+		return this.window;
+	}
+
+	@Override
+	public int run() {
+		return this.window.run(this.driver);
+	}
+
+	/** The facade draws only on an OpenGL context: under another render API gale makes no call to it. */
+	@Override
+	protected boolean usesFacade() {
+		return this.backend.api() == RenderApi.OPENGL;
+	}
+
+	@Override
+	protected void grabPointerEventsThreadGUI(final boolean status, final Vector2f forcedPosition) {
+		this.window.grabPointer(status);
+	}
+
+	@Override
+	public boolean isGrabPointerEvents() {
+		return this.window.isPointerGrabbed();
+	}
+
+	@Override
+	protected void setFullScreenThreadGUI(final boolean status) {
+		this.window.setFullScreen(status);
+	}
+
+	/** No window sets an icon yet. */
+	@Override
+	public void setIconThreadGUI(final Uri inputFile) {
+	}
+
+	@Override
+	protected void setTitleThreadGUI(final String title) {
+		this.window.setTitle(title);
+	}
+
+	@Override
+	protected void setSizeThreadGUI(final Vector2f size) {
+		this.window.setSize(size);
+	}
+
+	@Override
+	protected void setPosThreadGUI(final Vector2f pos) {
+		this.window.setPosition(pos);
+	}
+
+	@Override
+	protected void setMonitorThreadGUI(final int index) {
+		this.window.setMonitor(index);
+	}
+
+	@Override
+	public List<MonitorInfo> getMonitors() {
+		return this.window.monitors();
+	}
+
+	/** The events of the window, queued for the application. */
+	private final class Events implements WindowListener {
+		@Override
+		public void placed(final Vector2f position, final int monitor) {
+			WindowContext.this.windowsPos = position;
+			WindowContext.this.monitorIndex = monitor;
+		}
+
+		@Override
+		public void resized(final Vector2f size) {
+			operatingSystemResize(size);
+		}
+
+		@Override
+		public void moved(final Vector2f position) {
+			operatingSystemMove(position);
+		}
+
+		@Override
+		public void monitorChanged(final int monitor) {
+			operatingSystemMonitorChange(monitor);
+		}
+
+		@Override
+		public void closeRequested() {
+			operatingSystemStop();
+		}
+
+		@Override
+		public void pointer(final KeySpecial special, final KeyType type, final KeyStatus status, final int pointerId,
+				final Vector2f position) {
+			operatingSystemSetInput(special, type, status, pointerId, position);
+		}
+
+		@Override
+		public void keyboard(final KeySpecial special, final KeyKeyboard key, final KeyStatus status, final boolean repeat,
+				final char character) {
+			operatingSystemsetKeyboard(special, key, status, repeat, character);
+		}
+	}
+
+	/** The loop of the window drives the frames and the end of the application through this. */
+	private final class Driver implements FrameDriver {
+		@Override
+		public void surfaceCreated() {
+			// A new context (the AWT canvas added to a window anew): the device of the dead one is abandoned, as a lost context,
+			// so that its listeners go and the resources forget the objects of the dead context rather than delete them here.
+			if (getRenderDevice() != null) {
+				operatingSystemOpenGlContextDestroy();
+			}
+			try {
+				setRenderDevice(WindowContext.this.backend.create(WindowContext.this.window));
+				WindowContext.this.noRenderDevice = false;
+			} catch (final RenderException ex) {
+				// the resources of gale are objects of the device (RENDER_API.md, R2.6): without one nothing they hold is drawn,
+				// and stop() only acts at the next loop: nothing is drawn until then
+				WindowContext.this.noRenderDevice = true;
+				LOGGER.error("No render device for the backend '{}', the application stops: {}", WindowContext.this.backend.name(),
+						ex.getMessage());
+				stop(1);
+			}
+		}
+
+		@Override
+		public boolean canDraw() {
+			return !WindowContext.this.noRenderDevice;
+		}
+
+		@Override
+		public boolean drawFrame() {
+			if (WindowContext.this.noRenderDevice) {
+				// no device: the application stops at the next loop, and its draw needs one (VertexArray, the resources)
+				return false;
+			}
+			return operatingSystemDraw(false);
+		}
+
+		@Override
+		public void processEvents() {
+			processEventsGui();
+		}
+
+		@Override
+		public void waitForEvents(final long timeoutMs) {
+			waitForGuiEvent(timeoutMs);
+		}
+
+		@Override
+		public long frameTimeMs() {
+			return getTargetFrameTimeMs();
+		}
+
+		@Override
+		public boolean isStopRequested() {
+			return WindowContext.this.isStopRequested();
+		}
+
+		@Override
+		public void frameFailed(final Throwable error) {
+			// Stop first: logging may fail too (out of memory) and must not skip the stop.
+			if (WindowContext.this.fatalError == null) {
+				WindowContext.this.fatalError = error;
+			}
+			stop(-1);
+			LOGGER.error("The GUI loop failed: the application ends", error);
+		}
+
+		@Override
+		public void shutdown(final RenderSurface surface) {
+			// Its join must not wait under the lock of the drawing surface (the global AWT lock on X11).
+			WindowContext.this.periodicThread.threadStop();
+			if (surface != null && surface.isValid()) {
+				try {
+					surface.runWithContext(() -> operatingSystemShutdown(true));
+				} catch (final RuntimeException ex) {
+					LOGGER.error("Cannot close the application with the context of its surface", ex);
+					operatingSystemShutdown(false);
+				}
+			} else {
+				// The surface is gone with its context: the application is closed all the same.
+				operatingSystemShutdown(false);
+			}
+		}
+
+		@Override
+		public int finish() {
+			final Throwable fatal = WindowContext.this.fatalError;
+			final Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
+			if (fatal != null && handler != null) {
+				// The application is closed: the crash handler of the application (crash report) gets the error.
+				try {
+					handler.uncaughtException(Thread.currentThread(), fatal);
+				} catch (final Throwable ex) {
+					LOGGER.error("The uncaught exception handler failed", ex);
+				}
+			}
+			LOGGER.info("Gale exits (code {})", getExitCode());
+			return getExitCode();
+		}
+	}
+}
