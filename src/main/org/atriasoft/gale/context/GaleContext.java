@@ -686,9 +686,13 @@ public abstract class GaleContext {
 	 * The OS inform that the openGL ext has been destroy  == > use to automaticly reload the texture and other thinks ...
 	 */
 	public void operatingSystemOpenGlContextDestroy() {
-		// The device went with the context: detached, not closed (no OpenGL call on a lost context); the resources forget
-		// their OpenGL names, the released ones are cleaned up now. A backend that makes a new context gives a new device.
-		detachRenderDevice();
+		// The device went with the context: detached and abandoned, not closed (no OpenGL call on a lost context, a new one may
+		// be current already); its listeners are removed. The resources forget their OpenGL names, the released ones are
+		// cleaned up now. A backend that makes a new context gives a new device.
+		final RenderDevice device = detachRenderDevice();
+		if (device != null) {
+			device.abandon();
+		}
 		this.resourceManager.contextHasBeenDestroyed();
 	}
 
@@ -834,7 +838,7 @@ public abstract class GaleContext {
 	 * render device is closed and the resource manager is closed.
 	 * @param hasGlContext true when the OpenGL context is current on the caller
 	 *            (the OpenGL objects can be deleted), false when it is lost (the
-	 *            device is then dropped without being closed).
+	 *            device is then abandoned: no call to the graphic API).
 	 */
 	protected void operatingSystemShutdown(final boolean hasGlContext) {
 		if (this.applicationState == ApplicationState.DIED) {
@@ -868,6 +872,9 @@ public abstract class GaleContext {
 						LOGGER.error("The render device failed to close", ex);
 					}
 				}
+			} else if (device != null) {
+				// no context: nothing to delete, but its listeners go
+				device.abandon();
 			}
 			LOGGER.info("{} resources still alive at the end", this.resourceManager.getResourceCount());
 			this.resourceManager.applicationExiting();

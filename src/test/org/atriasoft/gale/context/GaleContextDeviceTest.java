@@ -214,8 +214,8 @@ class GaleContextDeviceTest {
 		assertNull(this.context.getRenderDevice(), "the device went with its context");
 		assertEquals(1, waiting.cleanUps);
 		assertTrue(waiting.forgotBeforeCleanUp, "its OpenGL names forgotten first: they are gone with the context");
-		frames(3);
-		assertEquals(1, waiting.cleanUps, "the device found nothing left to clean up");
+		assertThrows(IllegalStateException.class, () -> frames(1), "the device was abandoned: it finds nothing to clean up");
+		assertEquals(1, waiting.cleanUps);
 		// no device any more: the next update cleans up (the test thread has no OpenGL context)
 		final CountingResource later = new CountingResource("context.later");
 		later.release();
@@ -243,8 +243,27 @@ class GaleContextDeviceTest {
 		assertEquals(1, waiting.cleanUps);
 		assertTrue(waiting.forgotBeforeCleanUp, "no context: its OpenGL names are forgotten, not deleted");
 		assertNull(this.context.getRenderDevice());
+		assertThrows(IllegalStateException.class, () -> this.device.beginFrame(), "abandoned: no frame comes, no call was made");
+		assertEquals(1, waiting.cleanUps, "nothing left for it");
+	}
+
+	@Test
+	void aLostContextAbandonsTheDeviceWithoutRunningWhatItHeld() {
+		final CountingResource waiting = new CountingResource("context.abandoned");
 		frames(1);
-		assertEquals(1, waiting.cleanUps, "not closed (no OpenGL call without the context), and nothing left for it");
+		waiting.release();
+		this.context.operatingSystemOpenGlContextDestroy();
+		assertEquals(1, waiting.cleanUps, "forgotten and cleaned up once, by the manager");
+		assertEquals(0, this.device.pendingDeletionCount(), "what the device held was dropped, not run");
+		assertThrows(IllegalStateException.class, () -> this.device.beginFrame(), "abandoned, so closed");
+		final NullDevice next = new NullDevice();
+		this.context.setRenderDevice(next);
+		final CountingResource later = new CountingResource("context.after");
+		later.release();
+		next.beginFrame().close();
+		next.beginFrame().close();
+		assertEquals(1, later.cleanUps, "the new device times the clean-ups");
+		assertEquals(1, waiting.cleanUps);
 	}
 
 	@Test

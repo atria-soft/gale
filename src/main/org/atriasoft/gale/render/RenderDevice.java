@@ -111,4 +111,12 @@ public interface RenderDevice extends AutoCloseable {
 	/** Destroy everything at once (the context is going away). */
 	@Override
 	void close();
+
+	/**
+	 * Drop the device without a single call to the graphic API: its context is lost or gone (the window recreates its
+	 * canvas, the application ends without a context). Every object is marked destroyed, what waited for the frames is
+	 * forgotten, and whatever the device registered elsewhere (a listener on a shared state cache) is removed. Any
+	 * thread, even one with another context current; the device is closed afterwards.
+	 */
+	void abandon();
 }

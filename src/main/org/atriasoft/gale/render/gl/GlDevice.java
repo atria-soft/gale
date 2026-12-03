@@ -813,13 +813,26 @@ public final class GlDevice implements RenderDevice {
 
 	@Override
 	public void close() {
+		shutdown(true);
+	}
+
+	@Override
+	public void abandon() {
+		shutdown(false);
+	}
+
+	/**
+	 * @param contextAlive false when the context is lost: no OpenGL call, no deferred deletion runs, whichever thread this
+	 *            is (a new context may be current on the render thread, where these names mean other objects)
+	 */
+	private void shutdown(final boolean contextAlive) {
 		synchronized (this.lifecycleLock) {
 			if (this.closed) {
 				return;
 			}
 			this.closed = true;
 			this.cache.removeTextureDeletedListener(this.textureGone);
-			final boolean onRenderThread = Thread.currentThread() == this.renderThread;
+			final boolean onRenderThread = contextAlive && Thread.currentThread() == this.renderThread;
 			for (final GlObject object : this.live) {
 				object.markDestroyed();
 				if (onRenderThread) {
@@ -848,7 +861,7 @@ public final class GlDevice implements RenderDevice {
 		}
 		// the deletions given by others: now, with the context, on the render thread (out of the lock: one may release more,
 		// refused now that the device is closed); dropped elsewhere, the context is going away
-		if (Thread.currentThread() == this.renderThread) {
+		if (contextAlive && Thread.currentThread() == this.renderThread) {
 			this.deletions.runAll();
 		}
 		this.deletions.clear();

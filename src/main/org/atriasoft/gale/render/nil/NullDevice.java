@@ -332,6 +332,18 @@ public final class NullDevice implements RenderDevice {
 
 	@Override
 	public void close() {
+		shutdown(true);
+	}
+
+	@Override
+	public void abandon() {
+		shutdown(false);
+	}
+
+	/**
+	 * @param contextAlive false when the context is lost: no deferred deletion runs, whichever thread this is
+	 */
+	private void shutdown(final boolean contextAlive) {
 		synchronized (this.lifecycleLock) {
 			if (this.closed) {
 				return;
@@ -346,7 +358,7 @@ public final class NullDevice implements RenderDevice {
 			this.pipelines.clear();
 		}
 		// as on a real backend: what is left runs now on the render thread (out of the lock), is dropped elsewhere
-		if (this.guard.isRenderThread()) {
+		if (contextAlive && this.guard.isRenderThread()) {
 			this.deletions.runAll();
 		}
 		this.deletions.clear();

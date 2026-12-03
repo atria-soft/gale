@@ -292,6 +292,23 @@ class NullDeviceLifecycleTest {
 	}
 
 	@Test
+	void anAbandonedDeviceRunsNothingEvenOnTheRenderThreadAndRefusesTheNextDeletions() {
+		final AtomicInteger ran = new AtomicInteger();
+		final GpuBuffer buffer = this.device.createBuffer(
+				new BufferDesc("abandoned", 16, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.DYNAMIC), null);
+		frames(1);
+		assertTrue(this.device.deferDestruction(ran::incrementAndGet));
+		this.device.abandon();
+		assertEquals(0, ran.get(), "the context is lost: nothing is run, even on the render thread");
+		assertEquals(0, this.device.pendingDeletionCount());
+		assertTrue(buffer.isDestroyed());
+		assertFalse(this.device.deferDestruction(ran::incrementAndGet));
+		assertThrows(IllegalStateException.class, () -> this.device.beginFrame(), "an abandoned device is closed");
+		this.device.close();
+		assertEquals(0, ran.get());
+	}
+
+	@Test
 	void closeOffTheRenderThreadDropsTheDeletionsLeft() throws InterruptedException {
 		final AtomicInteger ran = new AtomicInteger();
 		this.device.deferDestruction(ran::incrementAndGet);
