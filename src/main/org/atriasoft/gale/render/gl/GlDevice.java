@@ -4,6 +4,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -90,7 +91,8 @@ public final class GlDevice implements RenderDevice {
 	private final Map<SamplerDesc, GlSampler> samplers = new ConcurrentHashMap<>();
 	private final Map<PipelineState, GlPipeline> pipelines = new ConcurrentHashMap<>();
 	private final AtomicInteger pipelineIds = new AtomicInteger();
-	private final GlVertexArrays vertexArrays;
+	private final Map<VertexLayout, GlVertexInput> vertexInputs = new HashMap<>();
+	private final GlFramebuffers framebuffers;
 	private final Object lifecycleLock = new Object();
 	private final FrameFences fences = new FrameFences(new GlFences(), GlDevice.FRAMES_IN_FLIGHT);
 	private final int windowSamples;
@@ -140,7 +142,7 @@ public final class GlDevice implements RenderDevice {
 	 */
 	public GlDevice(final GlStateCache cache) {
 		this.cache = Objects.requireNonNull(cache, "cache");
-		this.vertexArrays = new GlVertexArrays(cache);
+		this.framebuffers = new GlFramebuffers(cache);
 		if (!GL.getCapabilities().OpenGL45) {
 			throw new RenderException("device", "OpenGL 4.5 is needed (direct state access), the context is "
 					+ GL11C.glGetString(GL11C.GL_VERSION), "");
@@ -425,30 +427,34 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
-	 * The vertex array object of a layout with buffers bound, made on first use (a draw of lot R2.4 binds it through the cache).
-	 * @param layout the vertex layout of the pipeline
-	 * @param vertexBuffers the buffer on each binding of the layout, in the order of its bindings (null for none)
-	 * @param vertexOffsets the byte offset on each binding, same order
-	 * @param indexBuffer the index buffer, null for none
-	 * @return the OpenGL vertex array name
+	 * The vertex array object of a layout, made on first use; the draws bind their buffers into it by difference.
+	 * @param layout the vertex layout of a pipeline
+	 * @return its vertex input
 	 */
-	int vertexArray(final VertexLayout layout, final GpuBuffer[] vertexBuffers, final long[] vertexOffsets, final GpuBuffer indexBuffer) {
-		requireUsable("vertexArray");
-		final int[] names = new int[vertexBuffers.length];
-		for (int i = 0; i < names.length; i++) {
-			if (vertexBuffers[i] != null) {
-				owned(vertexBuffers[i], "vertex buffer");
-				RenderRules.requireAlive(vertexBuffers[i], "vertex buffer");
-				names[i] = ((GlBuffer) vertexBuffers[i]).name();
-			}
+	GlVertexInput vertexInput(final VertexLayout layout) {
+		requireUsable("vertexInput");
+		GlVertexInput input = this.vertexInputs.get(layout);
+		if (input == null) {
+			input = new GlVertexInput(layout);
+			this.vertexInputs.put(layout, input);
 		}
-		int index = 0;
-		if (indexBuffer != null) {
-			owned(indexBuffer, "index buffer");
-			RenderRules.requireAlive(indexBuffer, "index buffer");
-			index = ((GlBuffer) indexBuffer).name();
-		}
-		return this.vertexArrays.get(new VaoKey(layout, names, vertexOffsets, index));
+		return input;
+	}
+
+	/**
+	 * Number of vertex arrays made (one per vertex layout).
+	 * @return the count
+	 */
+	int vertexInputCount() {
+		return this.vertexInputs.size();
+	}
+
+	/**
+	 * The framebuffers of the passes, blits and readbacks, made on first use per set of attachments.
+	 * @return the cache
+	 */
+	GlFramebuffers framebuffers() {
+		return this.framebuffers;
 	}
 
 	@Override
@@ -666,7 +672,9 @@ public final class GlDevice implements RenderDevice {
 
 	void bufferReleased(final GlBuffer buffer) {
 		this.cache.bufferDeleted(buffer.name());
-		this.vertexArrays.bufferDeleted(buffer.name());
+		for (final GlVertexInput input : this.vertexInputs.values()) {
+			input.bufferDeleted(buffer.name());
+		}
 	}
 
 	void programReleased(final GlProgram program) {
@@ -675,6 +683,15 @@ public final class GlDevice implements RenderDevice {
 
 	void textureReleased(final GlTexture texture) {
 		this.cache.textureDeleted(texture.name());
+		this.framebuffers.attachmentDeleted(texture.name(), false);
+	}
+
+	/**
+	 * A renderbuffer, or a texture the device does not delete, goes: the framebuffers that use it go with it.
+	 * @param texture the attachment
+	 */
+	void attachmentReleased(final GlTexture texture) {
+		this.framebuffers.attachmentDeleted(texture.name(), texture.isRenderbuffer());
 	}
 
 	/**
@@ -715,10 +732,14 @@ public final class GlDevice implements RenderDevice {
 			}
 			this.samplers.clear();
 			if (onRenderThread) {
-				this.vertexArrays.clear();
+				for (final GlVertexInput input : this.vertexInputs.values()) {
+					input.delete(this.cache);
+				}
+				this.framebuffers.clear();
 				this.fences.close();
 			}
 			this.current = null;
+			this.vertexInputs.clear();
 			this.pipelines.clear();
 			this.live.clear();
 			this.retired.clear();

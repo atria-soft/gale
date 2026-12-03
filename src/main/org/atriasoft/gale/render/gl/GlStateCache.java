@@ -678,6 +678,19 @@ public final class GlStateCache {
 	}
 
 	/**
+	 * Use a program (tracked by the facade's tracker).
+	 * @param program the program name
+	 * @param writer where the difference goes
+	 */
+	public void useProgram(final int program, final Writer writer) {
+		if (this.tracker.getProgram() != program) {
+			touch();
+			writer.useProgram(program);
+			this.tracker.setProgram(program);
+		}
+	}
+
+	/**
 	 * Enable or disable a flag for the API (the scissor test of its draws and clears, the ones a pass must turn off).
 	 * @param flag the flag
 	 * @param enabled the value

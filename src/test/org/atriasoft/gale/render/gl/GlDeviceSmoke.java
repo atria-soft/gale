@@ -5,6 +5,8 @@ import java.awt.Dimension;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -12,53 +14,61 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 
-import org.atriasoft.gale.render.BufferDesc;
-import org.atriasoft.gale.render.BufferUpdate;
-import org.atriasoft.gale.render.BufferUsage;
-import org.atriasoft.gale.render.GpuBuffer;
-import org.atriasoft.gale.render.GpuTexture;
-import org.atriasoft.gale.render.Sampler;
-import org.atriasoft.gale.render.SamplerDesc;
-import org.atriasoft.gale.render.TextureDesc;
-import org.atriasoft.gale.render.TextureFormat;
-import org.atriasoft.gale.render.TextureKind;
-import org.atriasoft.gale.render.TextureRegion;
-import org.atriasoft.gale.render.TextureUsage;
-import org.atriasoft.gale.render.Frame;
-import org.atriasoft.gale.render.PixelData;
-import org.atriasoft.gale.render.TransientSlice;
-import java.util.ArrayList;
-import java.util.Arrays;
+import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.render.BindingKind;
 import org.atriasoft.gale.render.BindingLayout;
 import org.atriasoft.gale.render.BlendState;
+import org.atriasoft.gale.render.BufferDesc;
+import org.atriasoft.gale.render.BufferUpdate;
+import org.atriasoft.gale.render.BufferUsage;
+import org.atriasoft.gale.render.ColorAttachment;
 import org.atriasoft.gale.render.CullMode;
+import org.atriasoft.gale.render.DepthAttachment;
 import org.atriasoft.gale.render.DepthBias;
 import org.atriasoft.gale.render.DepthState;
+import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.FrontFace;
+import org.atriasoft.gale.render.GpuBuffer;
+import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.LoadOp;
 import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.PipelineState;
+import org.atriasoft.gale.render.PixelData;
+import org.atriasoft.gale.render.PixelRect;
 import org.atriasoft.gale.render.PolygonMode;
 import org.atriasoft.gale.render.RasterState;
+import org.atriasoft.gale.render.RenderPassDesc;
+import org.atriasoft.gale.render.RenderPassEncoder;
 import org.atriasoft.gale.render.ResourceBinding;
+import org.atriasoft.gale.render.Sampler;
+import org.atriasoft.gale.render.SamplerDesc;
 import org.atriasoft.gale.render.SetLayout;
 import org.atriasoft.gale.render.ShaderDialect;
 import org.atriasoft.gale.render.ShaderProgram;
+import org.atriasoft.gale.render.StoreOp;
+import org.atriasoft.gale.render.TextureDesc;
+import org.atriasoft.gale.render.TextureFormat;
+import org.atriasoft.gale.render.TextureKind;
+import org.atriasoft.gale.render.TextureRegion;
+import org.atriasoft.gale.render.TextureUsage;
+import org.atriasoft.gale.render.TextureView;
 import org.atriasoft.gale.render.Topology;
+import org.atriasoft.gale.render.TransientSlice;
 import org.atriasoft.gale.render.UniformData;
 import org.atriasoft.gale.render.UniformRef;
 import org.atriasoft.gale.render.VertexAttribute;
 import org.atriasoft.gale.render.VertexBinding;
 import org.atriasoft.gale.render.VertexFormat;
 import org.atriasoft.gale.render.VertexLayout;
-import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL43C;
 import org.lwjgl.opengl.GL45C;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.awt.AWTGLCanvas;
 import org.lwjgl.opengl.awt.GLData;
 
@@ -257,25 +267,24 @@ public final class GlDeviceSmoke {
 				}
 			}
 		});
-		check("vertex arrays: one per layout and buffers, made without binding anything", () -> {
+		check("vertex arrays: one per layout, made without binding anything, buffers bound into it by difference", () -> {
 			final GpuBuffer positions = device.createBuffer(new BufferDesc("p", 36, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
 					floats(arena, 0, 0, 0, 1, 0, 0, 0, 1, 0));
 			final GpuBuffer uvs = device.createBuffer(new BufferDesc("uv", 24, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
 					floats(arena, 0, 0, 1, 0, 0, 1));
-			final GpuBuffer normals = device.createBuffer(new BufferDesc("n", 36, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
-					floats(arena, 0, 0, 1, 0, 0, 1, 0, 0, 1));
-			final GpuBuffer indices = device.createBuffer(new BufferDesc("i", 6, EnumSet.of(BufferUsage.INDEX), BufferUpdate.STATIC),
-					MemorySegment.ofArray(new short[] { 0, 1, 2 }));
 			final int boundBefore = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
-			final int first = device.vertexArray(litLayout, new GpuBuffer[] { positions, uvs, normals }, new long[3], indices);
-			final int again = device.vertexArray(litLayout, new GpuBuffer[] { positions, uvs, normals }, new long[3], indices);
-			final int shifted = device.vertexArray(litLayout, new GpuBuffer[] { positions, uvs, normals }, new long[] { 12, 0, 0 }, indices);
-			require(first == again && first != shifted, "cache: " + first + " " + again + " " + shifted);
+			final GlVertexInput input = device.vertexInput(litLayout);
+			require(input == device.vertexInput(litLayout), "one vertex array per layout");
 			require(GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING) == boundBefore, "a vertex array was bound by its creation");
-			require(GL30C.glIsVertexArray(first), "not a vertex array");
+			require(GL30C.glIsVertexArray(input.name()), "not a vertex array");
+			final int uvName = ((GlBuffer) uvs).name();
+			require(input.bindVertexBuffer(0, ((GlBuffer) positions).name(), 0) && input.bindVertexBuffer(1, uvName, 0), "first binds");
+			require(!input.bindVertexBuffer(1, uvName, 0), "the same buffer bound again");
+			require(input.bindVertexBuffer(1, uvName, 8), "a new offset");
+			require(GL45C.glGetVertexArrayIndexed64i(input.name(), 1, GL43C.GL_VERTEX_BINDING_OFFSET) == 8, "offset in the vertex array");
 			device.destroyLater(uvs);
 			device.collectRetired(200);
-			require(!GL30C.glIsVertexArray(first) && !GL30C.glIsVertexArray(shifted), "the vertex arrays of a deleted buffer must go");
+			require(input.bindVertexBuffer(1, uvName, 8), "a deleted buffer is forgotten: its name may come back");
 		});
 	}
 
@@ -407,6 +416,52 @@ public final class GlDeviceSmoke {
 				require(device.pendingDestroyCount() == 0, "not deleted two frames later");
 				require(device.framesInFlight() == 1, "the fence of the first frame was waited for");
 			}
+		});
+		check("passes: clears, MSAA resolve, readback, framebuffers cached, the facade's state given back", () -> {
+			final GpuTexture resolved = device.createTexture(new TextureDesc("resolved", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 32, 32, 1,
+					1, 1, EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC)));
+			final GpuTexture msaa = device.createTexture(new TextureDesc("msaa", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 32, 32, 1, 1, 4,
+					EnumSet.of(TextureUsage.COLOR_TARGET)));
+			final GpuTexture depth = device.createTexture(new TextureDesc("msaaDepth", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 32, 32,
+					1, 1, 4, EnumSet.of(TextureUsage.DEPTH_TARGET)));
+			GL11C.glViewport(1, 2, 3, 4);
+			device.cache().tracker().setViewport(1, 2, 3, 4);
+			final int framebufferBefore = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
+			int made = 0;
+			for (int round = 0; round < 2; round++) {
+				try (Frame frame = device.beginFrame()) {
+					try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("smoke",
+							List.of(new ColorAttachment(TextureView.of(msaa), LoadOp.CLEAR, StoreOp.DONT_CARE, Color.RED, TextureView.of(resolved))),
+							new DepthAttachment(TextureView.of(depth), LoadOp.CLEAR, StoreOp.DONT_CARE, 1f, null, null), null))) {
+						require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) != framebufferBefore, "the pass binds its framebuffer");
+						pass.clearColor(new PixelRect(0, 0, 8, 4), 0, Color.GREEN);
+					}
+					require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) == framebufferBefore, "the facade's framebuffer is bound again");
+					final int[] viewport = new int[4];
+					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, viewport);
+					require(viewport[0] == 1 && viewport[3] == 4, "the facade's viewport is set again " + Arrays.toString(viewport));
+					require(!GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST), "the scissor test of the API is off again");
+					final PixelData pixels = frame.encoder().readback(TextureView.of(resolved), new PixelRect(0, 0, 32, 32)).await();
+					// rows top-down: the bottom-left green rectangle is in the last rows
+					final byte[] data = pixels.data();
+					final int bottomLeft = (31 * 32) * 4;
+					final int topRight = (0 * 32 + 31) * 4;
+					require((data[bottomLeft] & 0xFF) == 0 && (data[bottomLeft + 1] & 0xFF) == 128,
+							"green (0, 128, 0) at the bottom left: " + (data[bottomLeft] & 0xFF) + "," + (data[bottomLeft + 1] & 0xFF));
+					require((data[topRight] & 0xFF) == 255 && (data[topRight + 1] & 0xFF) == 0, "red elsewhere");
+				}
+				if (round == 0) {
+					made = device.framebuffers().size();
+				}
+			}
+			require(device.framebuffers().size() == made, "framebuffers made again: " + made + " -> " + device.framebuffers().size());
+			device.destroyLater(msaa);
+			for (int i = 0; i < 3; i++) {
+				try (Frame frame = device.beginFrame()) {
+					frame.index();
+				}
+			}
+			require(device.framebuffers().size() < made, "the framebuffers of a deleted attachment must go");
 		});
 		check("frames: the ring grows when a frame asks for more than its region", () -> {
 			final TransientSlice before;

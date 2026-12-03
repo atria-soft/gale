@@ -89,6 +89,7 @@ final class GlTexture extends GlObject implements GpuTexture {
 			return;
 		}
 		if (this.renderbuffer) {
+			owner().attachmentReleased(this);
 			GL30C.glDeleteRenderbuffers(this.name);
 		} else {
 			owner().textureReleased(this);

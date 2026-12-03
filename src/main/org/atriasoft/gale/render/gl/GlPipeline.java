@@ -12,6 +12,7 @@ final class GlPipeline extends GlObject implements Pipeline {
 	private final PipelineState state;
 	private final GlPipelineState glState;
 	private final int id;
+	private GlVertexInput input;
 
 	GlPipeline(final GlDevice owner, final PipelineState state, final GlPipelineState glState, final String label, final int id) {
 		super(owner, label);
@@ -36,6 +37,17 @@ final class GlPipeline extends GlObject implements Pipeline {
 	 */
 	GlPipelineState glState() {
 		return this.glState;
+	}
+
+	/**
+	 * The vertex array of the pipeline's layout (shared with the pipelines of the same layout), found once.
+	 * @return the vertex input
+	 */
+	GlVertexInput vertexInput() {
+		if (this.input == null) {
+			this.input = owner().vertexInput(this.state.vertexLayout());
+		}
+		return this.input;
 	}
 
 	@Override
