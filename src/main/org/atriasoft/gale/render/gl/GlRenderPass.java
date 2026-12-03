@@ -75,6 +75,7 @@ final class GlRenderPass implements RenderPassEncoder {
 		final int foreign = foreignFramebuffer(this.desc);
 		this.framebuffer = foreign >= 0 ? foreign : device.framebuffers().get(GlRenderPass.key(this.desc), this.desc.label());
 		final GlState tracker = this.cache.tracker();
+		GlRenderPass.learnBoxes(tracker);
 		this.savedDraw = tracker.getDrawFramebuffer();
 		this.savedRead = tracker.getReadFramebuffer();
 		this.savedViewport = tracker.getViewport();
@@ -94,6 +95,23 @@ final class GlRenderPass implements RenderPassEncoder {
 			load();
 		} finally {
 			this.cache.endOwnWrites();
+		}
+	}
+
+	/**
+	 * A tracker that never saw the viewport or the scissor box learns what OpenGL has (the size of the window it made the
+	 * context for), once: the pass gives that back when it closes, not the area of a shadow map.
+	 */
+	private static void learnBoxes(final GlState tracker) {
+		if (tracker.getViewport() == null) {
+			final int[] box = new int[4];
+			GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+			tracker.setViewport(box[0], box[1], box[2], box[3]);
+		}
+		if (tracker.getScissor() == null) {
+			final int[] box = new int[4];
+			GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, box);
+			tracker.setScissor(box[0], box[1], box[2], box[3]);
 		}
 	}
 

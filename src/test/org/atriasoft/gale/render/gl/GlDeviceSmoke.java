@@ -594,7 +594,8 @@ public final class GlDeviceSmoke {
 			}
 			require(device.framebuffers().size() < made, "the framebuffers of a deleted attachment must go");
 		});
-		check("passes: a pass the facade alone draws in is no hand-back, and its clear gives the facade's masks and scissor test back", () -> {
+		check("passes: a pass the facade draws in is no hand-back, and gives back the viewport and the scissor box OpenGL had", () -> {
+			// a cache whose tracker never saw a viewport nor a scissor box: OpenGL has its own (the window's)
 			try (GlDevice fresh = new GlDevice(new GlStateCache())) {
 				final GlStateCache cache = fresh.cache();
 				final GpuTexture map = fresh.createTexture(new TextureDesc("map", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 64, 64, 1, 1, 1,
@@ -624,6 +625,13 @@ public final class GlDeviceSmoke {
 						}
 						require(!cache.isApiTouched(), "the close of a pass nobody drew in is not a write of the API");
 					}
+					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					require(box[0] == 5 && box[1] == 6 && box[2] == 700 && box[3] == 300,
+							"the viewport OpenGL had is back, not the map's (round " + round + "): " + Arrays.toString(box));
+					GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, box);
+					require(box[0] == 9 && box[1] == 10 && box[2] == 600 && box[3] == 200, "the scissor box is back: " + Arrays.toString(box));
+					final org.atriasoft.gale.backend3d.PixelRect viewport = cache.tracker().getViewport();
+					require(viewport != null && viewport.width() == 700, "the tracker records what OpenGL has");
 				}
 				require(cache.handBackCount() == 0, "no hand-back for passes the facade alone draws in: " + cache.handBackCount());
 				GL11C.glDepthMask(true);
