@@ -513,6 +513,10 @@ public final class GlDevice implements RenderDevice {
 		requireUsable("pipeline");
 		Objects.requireNonNull(label, "label");
 		owned(state.program(), "pipeline program");
+		if (((GlProgram) state.program()).isFacadeOnly()) {
+			throw new IllegalArgumentException("pipeline: '" + state.program().label() + "' is a program the facade linked (ResourceProgram):"
+					+ " its samplers keep the facade's texture units; load it with RenderDevice.loadProgram for a pipeline");
+		}
 		RenderRules.checkPipeline(this.caps, state);
 		synchronized (this.lifecycleLock) {
 			// the program may have been sent to destroyLater from another thread since checkPipeline: look again under the lock
@@ -520,6 +524,19 @@ public final class GlDevice implements RenderDevice {
 			return this.pipelines.computeIfAbsent(state, key -> track(
 					new GlPipeline(this, key, GlPipelineState.of(((GlProgram) key.program()).name(), key), label, this.pipelineIds.incrementAndGet())));
 		}
+	}
+
+	/**
+	 * A program the facade linked, adopted as an object of the device ({@link GlInterop#adoptProgram}).
+	 * @param program the OpenGL program
+	 * @param label name for the debug tools
+	 * @return the program
+	 */
+	GlProgram adoptProgram(final int program, final String label) {
+		requireUsable("adoptProgram");
+		final GlProgram adopted = GlProgram.adopt(this, program, label);
+		objectLabel(GL43C.GL_PROGRAM, program, label);
+		return track(adopted);
 	}
 
 	/**

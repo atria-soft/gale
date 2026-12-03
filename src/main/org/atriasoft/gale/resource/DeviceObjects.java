@@ -14,6 +14,7 @@ import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.render.SamplerDesc;
+import org.atriasoft.gale.render.ShaderProgram;
 import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.VertexLayout;
 import org.atriasoft.gale.render.gl.GlDevice;
@@ -165,6 +166,17 @@ final class DeviceObjects {
 		}
 		Resource.LOGGER.error("Not managed VBO model: {}", data == null ? "null" : data.getClass().getCanonicalName());
 		return null;
+	}
+
+	/**
+	 * A program the facade linked, as a program of the OpenGL device, which deletes it from now on.
+	 * @param device the device
+	 * @param program the linked OpenGL program
+	 * @param label name for the debug tools
+	 * @return the program of the device
+	 */
+	static ShaderProgram adoptProgram(final GlDevice device, final int program, final String label) {
+		return GlInterop.adoptProgram(device, program, label);
 	}
 
 	/**

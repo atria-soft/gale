@@ -11,6 +11,7 @@ import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.PixelRect;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.SamplerDesc;
+import org.atriasoft.gale.render.ShaderProgram;
 import org.atriasoft.gale.render.TextureDesc;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
@@ -20,6 +21,7 @@ import org.atriasoft.gale.render.TextureView;
 import org.atriasoft.gale.render.VertexLayout;
 import org.atriasoft.gale.render.WindowTarget;
 import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL32C;
 import org.lwjgl.opengl.GL45C;
@@ -34,6 +36,7 @@ import org.lwjgl.opengl.GL45C;
  * <li>{@link #wrap}: the API samples a texture made by the facade;</li>
  * <li>{@link #uploadForFacade}: a resource of the facade changes the texture it made on the device the facade's way;</li>
  * <li>{@link #vertexArray}: the facade draws buffers made by the API through a vertex array of its own;</li>
+ * <li>{@link #adoptProgram}: a program the facade linked becomes an object of the device, which deletes it;</li>
  * <li>{@link #currentTarget}: a migrated caller called by legacy code draws into the framebuffer the facade bound.</li>
  * </ul>
  */
@@ -85,6 +88,40 @@ public final class GlInterop {
 	}
 
 	private GlInterop() {
+	}
+
+	/**
+	 * A program the facade linked (ResourceProgram: its shaders, the four attributes bound by name, linked and validated)
+	 * as a {@link ShaderProgram} of the device: its reflection is read from it, nothing of it is changed, and it is deleted
+	 * by {@code destroyLater} once the frames in flight are over. Its samplers keep the units the facade gives them
+	 * (glUniform1i), not the ones of the slots of the API: a pipeline of the API refuses it (load the program with
+	 * {@code RenderDevice.loadProgram} for that).
+	 * @param device the device
+	 * @param program the linked OpenGL program, the device's from now on
+	 * @param label name for the debug tools
+	 * @return the program
+	 */
+	public static ShaderProgram adoptProgram(final GlDevice device, final int program, final String label) {
+		Objects.requireNonNull(label, "label");
+		device.guard().require("GlInterop.adoptProgram");
+		if (program <= 0 || !GL20C.glIsProgram(program)) {
+			throw new IllegalArgumentException("GlInterop.adoptProgram: " + program + " is not a program");
+		}
+		return device.adoptProgram(program, label);
+	}
+
+	/**
+	 * The OpenGL name of a program of the API, for the facade ({@code OpenGL.programUse}).
+	 * @param program a program of a {@link GlDevice}
+	 * @return its name
+	 */
+	public static int glName(final ShaderProgram program) {
+		Objects.requireNonNull(program, "program");
+		deviceOf(program).guard().require("GlInterop.glName");
+		if (program.isDestroyed()) {
+			throw new IllegalStateException("GlInterop.glName: '" + program.label() + "' is destroyed");
+		}
+		return ((GlProgram) program).name();
 	}
 
 	/**

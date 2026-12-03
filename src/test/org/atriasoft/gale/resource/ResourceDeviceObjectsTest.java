@@ -257,4 +257,18 @@ class ResourceDeviceObjectsTest {
 		frames(device, 4);
 		assertTrue(device.isReleased(slot0));
 	}
+
+	@Test
+	void aProgramWaitsForADeviceAndMakesNothingOnADeviceWithoutOpenGl() {
+		final ResourceProgram program = ResourceProgram.create(new Uri("DATA", "nil.vert"), new Uri("DATA", "nil.frag"));
+		assertFalse(program.updateContext(), "no device: linked at a later update");
+		final NullDevice device = withDevice();
+		assertTrue(program.updateContext(), "the facade draws on OpenGL only: nothing to make");
+		assertNull(program.getShaderProgram());
+		assertEquals(0, device.liveObjectCount());
+		program.release();
+		frames(device, 2);
+		assertTrue(program.isReleased());
+		assertNull(program.getShaderProgram());
+	}
 }

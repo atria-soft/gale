@@ -222,6 +222,49 @@ public final class GlDeviceSmoke {
 			org.lwjgl.opengl.GL20C.glGetUniformfv(gl.name(), org.lwjgl.opengl.GL20C.glGetUniformLocation(gl.name(), "in_colors"), colors);
 			require(Arrays.equals(colors, new float[] { 0.25f, 0.5f, 0.75f, 1f }), "in_colors = " + Arrays.toString(colors));
 		});
+		check("GlInterop: a program the facade linked, adopted as is, refused by a pipeline, deleted by destroyLater", () -> {
+			final int program = GL20C.glCreateProgram();
+			final int vertex = GL20C.glCreateShader(GL20C.GL_VERTEX_SHADER);
+			GL20C.glShaderSource(vertex, "#version 400\nin vec3 in_position;\nuniform mat4 in_matrix;\n"
+					+ "void main() { gl_Position = in_matrix * vec4(in_position, 1.0); }\n");
+			GL20C.glCompileShader(vertex);
+			final int fragment = GL20C.glCreateShader(GL20C.GL_FRAGMENT_SHADER);
+			GL20C.glShaderSource(fragment, "#version 400\nuniform sampler2D in_texture;\nout vec4 out_color;\n"
+					+ "void main() { out_color = texture(in_texture, vec2(0.5)); }\n");
+			GL20C.glCompileShader(fragment);
+			GL20C.glAttachShader(program, vertex);
+			GL20C.glAttachShader(program, fragment);
+			GL20C.glBindAttribLocation(program, 0, "in_position");
+			GL20C.glLinkProgram(program);
+			GL20C.glDeleteShader(vertex);
+			GL20C.glDeleteShader(fragment);
+			require(GL20C.glGetProgrami(program, GL20C.GL_LINK_STATUS) != 0, "the sample does not link: " + GL20C.glGetProgramInfoLog(program));
+			final int sampler = GL20C.glGetUniformLocation(program, "in_texture");
+			org.lwjgl.opengl.GL41C.glProgramUniform1i(program, sampler, 3);
+			final ShaderProgram adopted = GlInterop.adoptProgram(device, program, "facade program");
+			require(GlInterop.glName(adopted) == program, "another name");
+			require(adopted.reflection().dialect() == ShaderDialect.LEGACY, "not legacy");
+			require(adopted.reflection().inputs().size() == 1 && adopted.reflection().inputs().get(0).location() == 0, "inputs");
+			require(GL20C.glGetUniformi(program, sampler) == 3, "the unit the facade gave was changed");
+			final VertexLayout positions = new VertexLayout(List.of(new VertexBinding(0, 12, false)),
+					List.of(new VertexAttribute(0, 0, VertexFormat.FLOAT3, 0)));
+			try {
+				device.pipeline(new PipelineState(adopted, positions, Topology.TRIANGLES,
+						new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.OFF, BlendState.OPAQUE), "refused");
+				throw new IllegalStateException("a pipeline took a program of the facade");
+			} catch (final IllegalArgumentException e) {
+				require(e.getMessage().contains("facade"), e.getMessage());
+			}
+			try {
+				GlInterop.adoptProgram(device, 0, "none");
+				throw new IllegalStateException("0 was adopted");
+			} catch (final IllegalArgumentException e) {
+				// expected
+			}
+			device.destroyLater(adopted);
+			device.collectRetired(150);
+			require(!GL20C.glIsProgram(program), "not deleted by destroyLater");
+		});
 		check("pipelines are cached, translate their state and go with their program", () -> {
 			final ShaderProgram program = device.loadProgram(new Uri("DATA", "simple3D.vert", "gale"), new Uri("DATA", "simple3D.frag", "gale"));
 			final VertexLayout positions = new VertexLayout(List.of(new VertexBinding(0, 12, false)),

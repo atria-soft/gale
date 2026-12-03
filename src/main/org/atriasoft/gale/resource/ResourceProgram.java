@@ -14,6 +14,9 @@ import org.atriasoft.etk.math.Vector3f;
 import org.atriasoft.etk.math.Vector3i;
 import org.atriasoft.etk.math.Vector4f;
 import org.atriasoft.gale.backend3d.OpenGL;
+import org.atriasoft.gale.render.RenderDevice;
+import org.atriasoft.gale.render.ShaderProgram;
+import org.atriasoft.gale.render.gl.GlDevice;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
@@ -28,6 +31,13 @@ class ProgAttributeElement {
 	public boolean isLinked; // !< if this element does not exist this is false
 }
 
+/**
+ * A program of two {@link ResourceShader}s, linked as the facade does (the four attributes bound by name: 0
+ * {@code in_position}, 1 {@code in_extureCoords}, 2 {@code in_normal}, 3 {@code in_colors}), then adopted by the OpenGL
+ * render device as a legacy {@link ShaderProgram} ({@code GlInterop.adoptProgram}): the device deletes it once the frames in
+ * flight are over when the resource is released. Its callers draw through the facade: uniforms by location, samplers on
+ * the units they give.
+ */
 public class ResourceProgram extends Resource {
 	static final Logger LOGGER = LoggerFactory.getLogger(ResourceProgram.class);
 	static final boolean DEBUG = false; // TODO externalize this ...
@@ -73,6 +83,10 @@ public class ResourceProgram extends Resource {
 
 	private boolean exist = false; // !< the file existed
 	private int program = 0; // !< openGL id of the current program
+	/** The program as an object of the device, null until it is linked. */
+	private volatile ShaderProgram shaderProgram = null;
+	/** The device that adopted {@link #shaderProgram}, the one it goes back to. */
+	private RenderDevice programDevice = null;
 	private ResourceShader shaderVertex = null;
 	private ResourceShader shaderFragment = null;
 
@@ -140,11 +154,18 @@ public class ResourceProgram extends Resource {
 			return;
 		}
 		LOGGER.debug("Add shader on program: {}frag", fragmentLabel);
-		if (OpenGL.hasContext()) {
-			updateContext();
-		} else {
+		if (!OpenGL.hasContext() || !updateContext()) {
 			Resource.getManager().update(this);
 		}
+	}
+
+	/**
+	 * The program as an object of the render device (a legacy program: its samplers keep the facade's units, so it makes
+	 * no pipeline of the API).
+	 * @return the program, null until it is linked (or after the context was lost, until it is linked again)
+	 */
+	public ShaderProgram getShaderProgram() {
+		return this.shaderProgram;
 	}
 
 	public void bindAttribute(final int attribute, final String variableName) {
@@ -344,8 +365,15 @@ public class ResourceProgram extends Resource {
 	@Override
 	public void removeContext() {
 		if (this.exist) {
-			final int oldProgram = this.program;
-			runOnGlThread(() -> OpenGL.programRemove(oldProgram));
+			if (this.shaderProgram != null) {
+				// given back to the device: deleted once the frames in flight are over
+				DeviceObjects.destroy(this.programDevice, this.shaderProgram);
+			} else {
+				final int oldProgram = this.program;
+				runOnGlThread(() -> OpenGL.programRemove(oldProgram));
+			}
+			this.shaderProgram = null;
+			this.programDevice = null;
 			this.program = 0;
 			this.exist = false;
 			for (final ProgAttributeElement it : this.elementList) {
@@ -361,9 +389,10 @@ public class ResourceProgram extends Resource {
 	 */
 	@Override
 	public void removeContextToLate() {
-
 		this.exist = false;
 		this.program = 0;
+		this.shaderProgram = null;
+		this.programDevice = null;
 	}
 
 	/**
@@ -917,11 +946,21 @@ public class ResourceProgram extends Resource {
 
 	/**
 	 * This load/reload the data in the opengl context, needed when removed
-	 *        previously.
+	 *        previously. The program is linked through the facade, then adopted by the OpenGL render device; on a device
+	 *        of another backend nothing is made (the facade draws on OpenGL only).
+	 * @return false when there is no device yet: linked at a later update
 	 */
 	@Override
 	public boolean updateContext() {
 		if (isReleased()) {
+			return true;
+		}
+		final RenderDevice device = DeviceObjects.device();
+		if (device == null) {
+			LOGGER.trace("Program '{}' waits for a render device", this.name);
+			return false;
+		}
+		if (!(device instanceof final GlDevice glDevice)) {
 			return true;
 		}
 		if (this.exist) {
@@ -952,6 +991,13 @@ public class ResourceProgram extends Resource {
 				OpenGL.programRemove(this.program);
 				this.program = 0;
 				return true;
+			}
+			try {
+				this.shaderProgram = DeviceObjects.adoptProgram(glDevice, this.program, this.name);
+				this.programDevice = glDevice;
+			} catch (final RuntimeException e) {
+				// the facade still draws with it: deleted by the facade, as before
+				LOGGER.error("The render device cannot take the program '{}': {}", this.name, e.getMessage());
 			}
 			// now get the old attribute requested priviously ...
 			long iii = 0;
