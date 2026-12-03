@@ -18,6 +18,7 @@ import javax.swing.SwingUtilities;
 import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.Gale;
+import org.atriasoft.gale.backend3d.GlState;
 import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.backend3d.OpenGL.Flag;
 import org.atriasoft.gale.backend3d.OpenGL.Usage;
@@ -71,6 +72,7 @@ import org.atriasoft.gale.render.VertexFormat;
 import org.atriasoft.gale.render.VertexLayout;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
@@ -590,6 +592,87 @@ public final class GlDeviceSmoke {
 				}
 			}
 			require(device.framebuffers().size() < made, "the framebuffers of a deleted attachment must go");
+		});
+		check("facade: the attachment and storage entries get the facade's state back after the API wrote, the tracker follows OpenGL", () -> {
+			// the facade works on the shared cache: a device that takes it is the one whose tracker the facade writes
+			try (GlDevice shared = new GlDevice()) {
+				final GlStateCache cache = shared.cache();
+				final GlState tracker = cache.tracker();
+				final GpuTexture target = shared.createTexture(new TextureDesc("handBack", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 8, 8, 1, 1,
+						1, EnumSet.of(TextureUsage.COLOR_TARGET)));
+				final int framebuffer = OpenGL.glGenFramebuffers();
+				OpenGL.bindFramebuffer(framebuffer);
+				final int color = OpenGL.glGenTextures();
+				OpenGL.bindTexture2D(color);
+				OpenGL.glTexImage2D(0, GL11C.GL_RGBA8, 16, 8, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE);
+				OpenGL.glFramebufferTexture2D(GL30C.GL_COLOR_ATTACHMENT0, color);
+				final int renderbuffer = OpenGL.glGenRenderbuffers();
+				OpenGL.glBindRenderbuffer(renderbuffer);
+				OpenGL.glRenderbufferStorage(GL14C.GL_DEPTH_COMPONENT24, 16, 8);
+				OpenGL.glFramebufferRenderbuffer(GL30C.GL_DEPTH_ATTACHMENT, renderbuffer);
+				final int unit = tracker.getActiveTexture();
+				// a texture of the API, bound on the unit the facade uses: what a draw of the API leaves behind
+				final int intruder = GL45C.glCreateTextures(GL11C.GL_TEXTURE_2D);
+				final Runnable apiWrites = () -> {
+					try (Frame frame = shared.beginFrame()) {
+						try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("api",
+								List.of(new ColorAttachment(TextureView.of(target), LoadOp.CLEAR, StoreOp.STORE, Color.RED, null)), null, null))) {
+							pass.clearColor(new PixelRect(0, 0, 2, 2), 0, Color.GREEN);
+						}
+					}
+					cache.bindTexture(unit, GlStateCache.TARGET_2D, intruder, GlWriter.INSTANCE);
+					require(cache.isApiTouched(), "the API wrote");
+				};
+				final Runnable inSync = () -> {
+					require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) == tracker.getDrawFramebuffer(), "the framebuffer follows OpenGL");
+					require(GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE) - GL13C.GL_TEXTURE0 == tracker.getActiveTexture(), "the unit follows OpenGL");
+					require(GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D) == tracker.getTexture2D(unit),
+							"the texture follows OpenGL: " + GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D) + " against " + tracker.getTexture2D(unit));
+					require(GL11C.glGetInteger(GL30C.GL_RENDERBUFFER_BINDING) == renderbuffer, "the renderbuffer follows OpenGL");
+				};
+				inSync.run();
+				apiWrites.run();
+				OpenGL.glTexImage2D(0, GL11C.GL_RGBA8, 32, 16, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE);
+				require(!cache.isApiTouched(), "glTexImage2D gave the state back");
+				require(GL45C.glGetTextureLevelParameteri(color, 0, GL11C.GL_TEXTURE_WIDTH) == 32, "the image went to the facade's texture");
+				require(GL45C.glGetTextureLevelParameteri(intruder, 0, GL11C.GL_TEXTURE_WIDTH) == 0, "and not to the texture of the API");
+				inSync.run();
+				apiWrites.run();
+				OpenGL.glTexSubImage2D(0, 0, 0, 1, 1, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, new byte[] { 1, 2, 3, 4 });
+				require(!cache.isApiTouched(), "glTexSubImage2D gave the state back");
+				inSync.run();
+				final int other = OpenGL.glGenTextures();
+				OpenGL.bindTexture2D(other);
+				OpenGL.glTexImage2D(0, GL11C.GL_RGBA8, 16, 8, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE);
+				apiWrites.run();
+				OpenGL.glFramebufferTexture2D(GL30C.GL_COLOR_ATTACHMENT0, other);
+				require(!cache.isApiTouched(), "glFramebufferTexture2D gave the state back");
+				require(GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, GL30C.GL_COLOR_ATTACHMENT0,
+						GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) == other, "the facade's framebuffer got the texture");
+				inSync.run();
+				final int second = OpenGL.glGenRenderbuffers();
+				apiWrites.run();
+				OpenGL.glBindRenderbuffer(second);
+				require(!cache.isApiTouched(), "glBindRenderbuffer gave the state back");
+				apiWrites.run();
+				OpenGL.glRenderbufferStorage(GL14C.GL_DEPTH_COMPONENT24, 16, 8);
+				require(!cache.isApiTouched(), "glRenderbufferStorage gave the state back");
+				apiWrites.run();
+				OpenGL.glFramebufferRenderbuffer(GL30C.GL_DEPTH_ATTACHMENT, second);
+				require(!cache.isApiTouched(), "glFramebufferRenderbuffer gave the state back");
+				require(GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, GL30C.GL_DEPTH_ATTACHMENT,
+						GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) == second, "the facade's framebuffer got the renderbuffer");
+				require(GL11C.glGetInteger(GL30C.GL_RENDERBUFFER_BINDING) == second, "the renderbuffer bound is the facade's");
+				OpenGL.glBindRenderbuffer(0);
+				OpenGL.bindFramebuffer(0);
+				OpenGL.glDeleteFramebuffers(framebuffer);
+				OpenGL.glDeleteTextures(color);
+				OpenGL.glDeleteTextures(other);
+				OpenGL.glDeleteRenderbuffers(renderbuffer);
+				OpenGL.glDeleteRenderbuffers(second);
+				GL11C.glDeleteTextures(intruder);
+				shared.destroyLater(target);
+			}
 		});
 		check("GlInterop: the facade's framebuffer as a target, a facade texture wrapped, a texture of the API named", () -> {
 			// a framebuffer of the facade: a colour texture and a depth renderbuffer, bound with a viewport

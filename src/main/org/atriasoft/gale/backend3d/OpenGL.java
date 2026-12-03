@@ -626,6 +626,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, attachment, GL11.GL_TEXTURE_2D, textureId, 0);
 		OpenGL.CACHE.framebufferAttached();
 		OpenGL.checkGlError("glFramebufferTexture2D");
@@ -644,6 +645,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, renderbuffer);
 		OpenGL.CACHE.renderbufferBound(renderbuffer);
 		OpenGL.checkGlError("glBindRenderbuffer");
@@ -653,6 +655,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, internalFormat, width, height);
 		OpenGL.CACHE.renderbufferStorageSet();
 		OpenGL.checkGlError("glRenderbufferStorage");
@@ -662,6 +665,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, attachment, GL30.GL_RENDERBUFFER, renderbuffer);
 		OpenGL.CACHE.framebufferAttached();
 		OpenGL.checkGlError("glFramebufferRenderbuffer");
@@ -941,6 +945,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		final ByteBuffer dataBuffer = ByteBuffer.allocateDirect(data.length);
 		for (final byte element : data) {
 			dataBuffer.put(element);
@@ -963,6 +968,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, level, internalFormat, width, height, border, format, sizeObject, data);
 		OpenGL.CACHE.textureImageSet();
 	}
@@ -978,6 +984,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, level, internalFormat, width, height, border, format, type,
 				(ByteBuffer) null);
 		OpenGL.CACHE.textureImageSet();
@@ -996,6 +1003,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		final ByteBuffer dataBuffer = ByteBuffer.allocateDirect(data.length);
 		for (final byte element : data) {
 			dataBuffer.put(element);
@@ -1017,6 +1025,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, level, xOffset, yOffset, width, height, format, sizeObject, data);
 	}
 	
@@ -2527,6 +2536,7 @@ public class OpenGL {
 		if (!FacadeMode.callsGl()) {
 			return;
 		}
+		OpenGL.handBack();
 		GL30.glRenderbufferStorageMultisample(GL30.GL_RENDERBUFFER, samples, format.internalFormat(), width, height);
 		OpenGL.CACHE.renderbufferStorageSet();
 		OpenGL.checkGlError("glRenderbufferStorageMultisample");
