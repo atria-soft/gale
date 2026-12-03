@@ -22,7 +22,8 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 | `-Dgale.window` | `awt` (`window.awt.AwtWindow`), `headless` (`window.headless.HeadlessWindow`) | the highest priority that shows the API of the backend: `awt` for `gl`, `headless` for `null` |
 
 An unknown name, or a window that cannot show the backend (`headless` with `gl`, `awt` with `null`), is refused before
-anything starts: `Gale.run` logs the reason with the names available and returns -1. The window opens with the size,
+anything starts: `Gale.run` throws a `GaleStartException` (unchecked, the reason with the names available; a class path without
+the `META-INF/services` files says so), so a `main` that ignores the result still dies with a failure. The window opens with the size,
 position and monitor the application asked (`GaleApplication.setSize` & co before `Gale.run`); the AWT window asks the
 backend for its canvas (`window.awt.AwtSurfaceFactory`: `render.gl.GlAwtSurface`, the `AWTGLCanvas`, 4 samples, no vsync).
 The render device is made each time the surface gets a context (`FrameDriver.surfaceCreated`, before the first
@@ -41,7 +42,8 @@ the exit code at the end):
 
 The headless window runs the same steps on the thread that called `Gale.run` (no pacing while the application asks a
 redraw, a wait of one frame time otherwise) until the application stops; then `Gale.run` returns its exit code without
-ending the process. With `-Dgale.backend=null` an application runs in `mvn test` (`HeadlessApiCheckTest`), as long as it
+ending the process (the thread gets its name back and the static context is cleared; an error while closing gives -1 and goes to
+the uncaught exception handler). With `-Dgale.backend=null` an application runs in `mvn test` (`HeadlessApiCheckTest`), as long as it
 makes no call to the facade (`OpenGL`): gale itself makes none under a render API other than OpenGL.
 
 The `operatingSystemDraw()` call internally:
