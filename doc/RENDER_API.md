@@ -1469,6 +1469,56 @@ reste le seul pont de dementia tant qu'ewol dessine ses widgets dans le framebuf
 frame porte les passes d'ewol. (7) *Fait* : `night_fog_msaa` couvre le chemin MSAA de la cible de la vue principale en permanence. (8) Pour le pilote 4 (fil de fer d'eMapFactory) : rien de
 spécifique, sinon le schéma de passe ci-dessus si sa vue migre.
 
+**Pilote 4, faits (2026-12-03) : le fil de fer des éditeurs de carte.** loader3d `45021fe` (le tableau de sommets d'un
+maillage) ; ege `6899faa` (la vue d'ege dans une passe de l'API), `86fcf60` (le fil de fer par un pipeline `LINE`), `bb66984`
+(le constructeur par shaders retiré) ; eMapFactory `e0081ff` ; eMapFactoryZeroK `c2f4067` (`EgeScene` devient le widget
+d'ege au lieu d'une copie), `ca04c95`. Aucun commit de gale : l'API avait tout (`RasterState.polygonMode`, la capacité
+`wireframe`, `RenderRules` qui refuse `LINE` sans elle, le « fil de fer » de `render-api-check.sh`).
+
+- **Ce qui a bougé** : plus de `glPolygonMode` ni de `polygonOffset` par la façade. Avant, WIREFRAME mettait toute la scène
+  (`env.render`) en `LINE`, et DEBUG_NORMALS_WIREFRAME ajoutait une entité par tronçon dont `ComponentRenderMeshWireframe`
+  passait la façade en `LINE` + `polygonOffset(-1, -1)` puis la rétablissait. Après : `ege.render.WireframeRenderer`, un par
+  programme et par sorte, partagé par tous les tronçons : `PipelineState(programme hérité, flux 0 à 3 du
+  `ResourceVirtualArrayObject`, `TRIANGLES`, `RasterState(NONE, CCW, LINE, DepthBias(-1, -1, 0)` pour la surcouche, largeur 1`),
+  `LESS_WRITE`, `ALPHA)`. En WIREFRAME les tronçons portent un `ComponentRenderMeshWireframe` (lignes seules, `terrainFlat.*`)
+  à la place du remplissage ; la surcouche blanche garde `wireframeOverlay.*`. Les programmes hérités sont repris tels quels
+  (§5.4 : le bloc Draw = leurs uniforms libres ; `in_lights[8]` écrit comme `LightRender`). La projection de la façade passe en
+  [0, 1] par `ClipSpace.zeroToOne` (ligne z' = (z + w) / 2 : même profondeur fenêtre, le tampon de profondeur reste partagé avec
+  les dessins de la façade).
+- **Passe** : `Ege3DSceneWidget.onDraw` dessine les cartes d'ombre d'abord (pilote 1), puis ouvre une `ege.render.ViewPass` (le
+  schéma de dementia : commencée au premier dessin de l'API seulement, sous OpenGL sur la cible de la façade lue par
+  `GlInterop.currentTarget`, sinon la fenêtre de la frame) ; `env.render(delta, caméra, vue)` la donne aux composants
+  (`RenderContext.getViewPass()`) ; `EnginePostProcess` la termine (`suspend()`) avant de lier ses FBO (la façade refuse un
+  framebuffer dans une passe ouverte), le dessin suivant de l'API la rouvre en relisant la cible. Les deux éditeurs appellent
+  `super.onDraw()`.
+- **Sans la capacité `wireframe`** (Vulkan sans `fillModeNonSolid`) : la surcouche n'est pas dessinée (pleine, elle cacherait le
+  remplissage), les lignes seules sont dessinées pleines (le terrain reste visible) ; un avertissement par renderer. Sur
+  `NullDevice` : `WireframeRendererTest`, `ViewPassTest`, `ClipSpaceTest` (ege).
+- **Vérification** : les deux éditeurs sous Xvfb, `-Dgale.glDebug=true` + `MESA_DEBUG=1`, les quatre vues avant et après :
+  aucune erreur GL ; **0 px** de différence en FINAL, DEBUG_NORMALS et DEBUG_NORMALS_WIREFRAME ; en WIREFRAME 40 px sur 1,92 M
+  d'un niveau de gris (127 ↔ 128), sur des arêtes communes à deux faces de couleurs voisines dont l'égalité de profondeur
+  (`LESS`) se tranche autrement avec la projection en [0, 1]. dementia : 6 scènes à 0 px (`REF_FUZZ=0 REF_MAX_PIXELS=0`).
+- **Restitutions** (sonde locale sur `GlStateCache.handBackCount()`, non commise) : 0 par frame en FINAL et DEBUG_NORMALS (aucun
+  dessin de l'API, aucune passe ouverte) ; **1** en WIREFRAME et DEBUG_NORMALS_WIREFRAME (la façade reprend après les tronçons :
+  les autres entités puis `onDrawScene`).
+- **Comportement** : en WIREFRAME seuls les tronçons du terrain sont en lignes ; les entités de l'environnement (objets placés)
+  restent pleines, la façade ne passant plus en `LINE` (marqueurs et outils, dessinés après la restauration, l'étaient déjà).
+  Le dialogue de rendu, qui ne rechargeait pas le sol, le fait quand le mode de vue change (`applyRenderSettings`).
+- **Cliquets** : eMapFactory `OpenGL.` 16 → **2** ; ZeroK 26 → 16 (la copie retirée) → **2** ; ege `OpenGL.` 166 → **158**,
+  `GlInterop.` 1 → **2** (`currentTarget` dans `ViewPass`, comme dementia) ; `GlInterop.` 0 aux éditeurs.
+- **Non vérifié** : la sélection d'un objet en vue fil de fer (`EnginePostProcess` sur une passe suspendue : aucun objet sur la
+  carte de démarrage ; la suspension est couverte par `ViewPassTest`) ; le dialogue de rendu (pas cliqué) ; Vulkan.
+
+**Ce que R4 doit savoir après le pilote 4** : (1) **Pas de passe de vue dans gale** : dementia et ege ont chacun leur
+`ViewPass` (même schéma) ; une passe « sur la cible de la façade » dans `gale.render` retirerait les deux `currentTarget`.
+(2) **`ResourceVirtualArrayObject` n'a pas de description de dessin** : flux et tampon d'indices, mais un compte de sommets
+qui peut annoncer la donnée suivante avant son envoi (d'où le minimum sur la taille des tampons) et aucun `VertexLayout` ; un
+`drawInfo()` (tampons, compte, indexé ou non) servirait chaque composant migré. (3) **Les programmes hérités repris par l'API**
+demandent chacun leurs `UniformRef` et les lumières écrites à la main : un bloc de lumières partagé (ou `terrainFlat` passé en
+natif sur `gale:view_scene.glsl`) éviterait de recopier `LightRender`. (4) **La projection est convertie à chaque dessin** : quand
+la vue quittera la façade, la caméra devra donner une projection [0, 1]. (5) Les modes `LINE_LOOP`, `QUAD`, `QUAD_STRIP` et `POLYGON`
+de la façade n'ont pas de `Topology` : le fil de fer les ignore avec un avertissement.
+
 ## 9. Questions
 
 > **Tranché le 2026-12-02 : les cinq recommandations sont retenues** (façade gardée à côté, set 2 par dessin,

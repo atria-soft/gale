@@ -241,6 +241,9 @@ Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
 > **Pilote 1 fait le 2026-12-03** (ege, cartes d'ombre : `RENDER_API.md` §8, « Pilote 1, faits ») : cibles et passes
 > profondeur seule sur l'API, lanceurs encore par la façade (donc biais et [-1, 1] de la façade), récepteurs par
 > `GlInterop.glName` ; les ombres sont dessinées avant la passe de la vue.
+> **Pilote 4 fait le 2026-12-03** (eMapFactory et ZeroK, fil de fer : `RENDER_API.md` §8, « Pilote 4, faits ») : plus de
+> `glPolygonMode` ; les tronçons du terrain par un pipeline `PolygonMode.LINE` d'ege (`WireframeRenderer`), dans une passe de
+> vue d'ege (`ViewPass`) ; sans la capacité `wireframe`, surcouche omise et lignes seules pleines ; aucun changement de gale.
 
 Du bas vers le haut, un sous-lot par module :
 
@@ -254,7 +257,8 @@ Du bas vers le haut, un sous-lot par module :
 4. **eMapRender** : terrain et lumières (set 0 partagé avec ege).
 5. **dementia** : `SceneTarget`/`FogRenderer` (MSAA + résolution dans un `RenderPassDesc`), `InsetRenderer`,
    arbres, décalques (`CombatRenderer`), ciel, lab.
-6. **eMapFactory*** : le fil de fer passe par `PipelineState`.
+6. **eMapFactory*** : le fil de fer passe par `PipelineState` (**fait**, pilote 4 ; le reste de leurs vues est encore
+   dessiné par la façade, dans la passe de vue d'ege).
 
 Fin de R4 : suppression de la façade `OpenGL` et des `getRendererId()`. Le test cliquet passe à « zéro appel
 GL hors de `gale.render.gl` ».
