@@ -8,6 +8,7 @@ import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.render.RingAllocator;
 import org.atriasoft.gale.render.TransientSlice;
 import org.lwjgl.opengl.GL15C;
 import org.lwjgl.opengl.GL30C;

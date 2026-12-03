@@ -1,6 +1,4 @@
-package org.atriasoft.gale.render.gl;
-
-import org.atriasoft.gale.render.RenderException;
+package org.atriasoft.gale.render;
 
 /**
  * Where the transient slices of a frame go in the ring buffer (RENDER_API.md section 2.2): the buffer holds one region per
@@ -13,11 +11,11 @@ import org.atriasoft.gale.render.RenderException;
  * buffer, the slices taken before stay in the old one, which is deleted once the frames in flight are over. Pure: no
  * OpenGL call, the buffers are the backend's.
  */
-final class RingAllocator {
+public final class RingAllocator {
 	/** Largest region of one frame. */
-	static final long MAX_REGION_BYTES = 256L << 20;
+	public static final long MAX_REGION_BYTES = 256L << 20;
 	/** A region is a multiple of this, so that each region starts aligned for any block offset (at most 256 in GL and Vulkan). */
-	static final long REGION_GRANULARITY = 4096L;
+	public static final long REGION_GRANULARITY = 4096L;
 
 	private final int slots;
 	private long regionBytes;
@@ -29,7 +27,7 @@ final class RingAllocator {
 	 * @param regionBytes size of the region of one frame, rounded up to {@link #REGION_GRANULARITY}
 	 * @param slots number of frames in flight
 	 */
-	RingAllocator(final long regionBytes, final int slots) {
+	public RingAllocator(final long regionBytes, final int slots) {
 		if (regionBytes <= 0 || regionBytes > RingAllocator.MAX_REGION_BYTES || slots <= 0) {
 			throw new IllegalArgumentException("ring of " + slots + " regions of " + regionBytes + " bytes");
 		}
@@ -45,7 +43,7 @@ final class RingAllocator {
 	 * Size of the region of one frame.
 	 * @return bytes
 	 */
-	long regionBytes() {
+	public long regionBytes() {
 		return this.regionBytes;
 	}
 
@@ -53,7 +51,7 @@ final class RingAllocator {
 	 * Size of the buffer that holds the regions of all the frames in flight.
 	 * @return bytes
 	 */
-	long bufferBytes() {
+	public long bufferBytes() {
 		return this.regionBytes * this.slots;
 	}
 
@@ -62,7 +60,7 @@ final class RingAllocator {
 	 * @param newRegionBytes the size returned by {@link #grownRegion}
 	 * @return bytes
 	 */
-	long bufferBytesFor(final long newRegionBytes) {
+	public long bufferBytesFor(final long newRegionBytes) {
 		return newRegionBytes * this.slots;
 	}
 
@@ -70,7 +68,7 @@ final class RingAllocator {
 	 * Bytes taken by the current frame in its region.
 	 * @return bytes
 	 */
-	long used() {
+	public long used() {
 		return this.cursor;
 	}
 
@@ -78,7 +76,7 @@ final class RingAllocator {
 	 * A frame begins: its region is recycled (the caller waited for the fence of the frame that used it before).
 	 * @param frameIndex number of the frame
 	 */
-	void beginFrame(final long frameIndex) {
+	public void beginFrame(final long frameIndex) {
 		this.frame = frameIndex;
 		this.base = Math.floorMod(frameIndex, (long) this.slots) * this.regionBytes;
 		this.cursor = 0L;
@@ -90,7 +88,7 @@ final class RingAllocator {
 	 * @param alignment alignment of the offset, a power of two up to {@link #REGION_GRANULARITY}
 	 * @return the offset in the buffer, or -1 when the region of this frame has no room left (see {@link #grownRegion})
 	 */
-	long allocate(final long bytes, final long alignment) {
+	public long allocate(final long bytes, final long alignment) {
 		if (this.frame < 0) {
 			throw new IllegalStateException("no frame has begun");
 		}
@@ -111,7 +109,7 @@ final class RingAllocator {
 	 * @return the new region size: the current one doubled until it holds the request
 	 * @throws RenderException when that is above {@link #MAX_REGION_BYTES}
 	 */
-	long grownRegion(final long bytes) {
+	public long grownRegion(final long bytes) {
 		long region = this.regionBytes * 2;
 		while (region < bytes && region <= RingAllocator.MAX_REGION_BYTES) {
 			region *= 2;
@@ -127,7 +125,7 @@ final class RingAllocator {
 	 * The backend made a new buffer with regions of a new size: the current frame goes on at the start of its region in it.
 	 * @param newRegionBytes the size returned by {@link #grownRegion}
 	 */
-	void grow(final long newRegionBytes) {
+	public void grow(final long newRegionBytes) {
 		if (newRegionBytes <= this.regionBytes || newRegionBytes % RingAllocator.REGION_GRANULARITY != 0) {
 			throw new IllegalArgumentException("a ring grows to a larger multiple of " + RingAllocator.REGION_GRANULARITY + ": " + newRegionBytes);
 		}

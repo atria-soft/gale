@@ -24,6 +24,7 @@ import org.atriasoft.gale.render.DepthResolve;
 import org.atriasoft.gale.render.DeviceCapabilities;
 import org.atriasoft.gale.render.DeviceLostException;
 import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.FrameFences;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;

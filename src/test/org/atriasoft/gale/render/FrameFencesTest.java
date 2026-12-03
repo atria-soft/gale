@@ -1,4 +1,4 @@
-package org.atriasoft.gale.render.gl;
+package org.atriasoft.gale.render;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -8,7 +8,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import org.atriasoft.gale.render.DeviceLostException;
 import org.junit.jupiter.api.Test;
 
 /** The frames in flight and their fences, with fences that a test signals. */

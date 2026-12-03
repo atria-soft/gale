@@ -1,8 +1,6 @@
-package org.atriasoft.gale.render.gl;
+package org.atriasoft.gale.render;
 
 import java.util.Objects;
-
-import org.atriasoft.gale.render.DeviceLostException;
 
 /**
  * The frames in flight (RENDER_API.md section 2.10): when a frame ends, a fence goes after its commands; before frame
@@ -12,9 +10,9 @@ import org.atriasoft.gale.render.DeviceLostException;
  * <p>
  * A wait that lasts more than {@link #LOST_AFTER_NANOS} is a lost device: {@link DeviceLostException}.
  */
-final class FrameFences {
+public final class FrameFences {
 	/** Where the fences come from. */
-	interface Source {
+	public interface Source {
 		/**
 		 * Put a fence after the commands sent so far (glFenceSync).
 		 * @return the fence, not 0
@@ -37,9 +35,9 @@ final class FrameFences {
 	}
 
 	/** Each wait lasts at most this long, then it is tried again until {@link #LOST_AFTER_NANOS}. */
-	static final long WAIT_STEP_NANOS = 1_000_000_000L;
+	public static final long WAIT_STEP_NANOS = 1_000_000_000L;
 	/** A frame the GPU has not finished after this long is a lost device. */
-	static final long LOST_AFTER_NANOS = 10_000_000_000L;
+	public static final long LOST_AFTER_NANOS = 10_000_000_000L;
 
 	private final Source source;
 	private final long[] fences;
@@ -49,7 +47,7 @@ final class FrameFences {
 	 * @param source where the fences come from
 	 * @param framesInFlight number of frames recorded while the GPU works
 	 */
-	FrameFences(final Source source, final int framesInFlight) {
+	public FrameFences(final Source source, final int framesInFlight) {
 		this.source = Objects.requireNonNull(source, "source");
 		if (framesInFlight <= 0) {
 			throw new IllegalArgumentException("frames in flight: " + framesInFlight);
@@ -68,7 +66,7 @@ final class FrameFences {
 	 * @return the frame waited for, 0 when none was in flight in this slot
 	 * @throws DeviceLostException when the GPU does not finish that frame in time
 	 */
-	long awaitSlot(final long frameIndex) {
+	public long awaitSlot(final long frameIndex) {
 		final int slot = slot(frameIndex);
 		final long fence = this.fences[slot];
 		if (fence == 0L) {
@@ -93,7 +91,7 @@ final class FrameFences {
 	 * A frame ended: its fence goes after its commands.
 	 * @param frameIndex the frame
 	 */
-	void frameEnded(final long frameIndex) {
+	public void frameEnded(final long frameIndex) {
 		final int slot = slot(frameIndex);
 		if (this.fences[slot] != 0L) {
 			throw new IllegalStateException("frame " + frameIndex + " ends while the fence of frame " + this.frames[slot]
@@ -107,7 +105,7 @@ final class FrameFences {
 	 * Number of frames whose fence is not waited for yet.
 	 * @return the count
 	 */
-	int inFlight() {
+	public int inFlight() {
 		int count = 0;
 		for (final long fence : this.fences) {
 			if (fence != 0L) {
@@ -118,7 +116,7 @@ final class FrameFences {
 	}
 
 	/** Forget every fence (the device closes: the context finishes its work or goes away). */
-	void close() {
+	public void close() {
 		for (int slot = 0; slot < this.fences.length; slot++) {
 			if (this.fences[slot] != 0L) {
 				this.source.delete(this.fences[slot]);

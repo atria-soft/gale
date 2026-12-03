@@ -1,10 +1,9 @@
-package org.atriasoft.gale.render.gl;
+package org.atriasoft.gale.render;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.atriasoft.gale.render.RenderException;
 import org.junit.jupiter.api.Test;
 
 /** The allocator of the frame ring, without a context. */
