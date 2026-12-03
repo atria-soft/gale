@@ -137,6 +137,16 @@ final class GlWriter implements GlStateCache.Writer {
 	}
 
 	@Override
+	public void bindDrawFramebuffer(final int framebuffer) {
+		GL30C.glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, framebuffer);
+	}
+
+	@Override
+	public void bindReadFramebuffer(final int framebuffer) {
+		GL30C.glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, framebuffer);
+	}
+
+	@Override
 	public void unpackAlignment(final int alignment) {
 		GL11C.glPixelStorei(GL11C.GL_UNPACK_ALIGNMENT, alignment);
 	}

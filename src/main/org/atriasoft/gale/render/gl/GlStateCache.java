@@ -151,6 +151,18 @@ public final class GlStateCache {
 		void bindUniformRange(int point, int buffer, long offset, long size);
 
 		/**
+		 * glBindFramebuffer(GL_DRAW_FRAMEBUFFER).
+		 * @param framebuffer the framebuffer, 0 for the window
+		 */
+		void bindDrawFramebuffer(int framebuffer);
+
+		/**
+		 * glBindFramebuffer(GL_READ_FRAMEBUFFER).
+		 * @param framebuffer the framebuffer, 0 for the window
+		 */
+		void bindReadFramebuffer(int framebuffer);
+
+		/**
 		 * glPixelStorei(GL_UNPACK_ALIGNMENT).
 		 * @param alignment 1, 2, 4 or 8
 		 */
@@ -396,6 +408,32 @@ public final class GlStateCache {
 			this.blockBuffer[point] = buffer;
 			this.blockOffset[point] = offset;
 			this.blockSize[point] = size;
+			this.apiTouched = true;
+		}
+	}
+
+	/**
+	 * Bind the framebuffer the draws and clears go to (tracked by the facade's tracker).
+	 * @param framebuffer the framebuffer, 0 for the window
+	 * @param writer where the difference goes
+	 */
+	public void bindDrawFramebuffer(final int framebuffer, final Writer writer) {
+		if (this.tracker.getDrawFramebuffer() != framebuffer) {
+			writer.bindDrawFramebuffer(framebuffer);
+			this.tracker.setDrawFramebuffer(framebuffer);
+			this.apiTouched = true;
+		}
+	}
+
+	/**
+	 * Bind the framebuffer the pixels are read from (tracked by the facade's tracker).
+	 * @param framebuffer the framebuffer, 0 for the window
+	 * @param writer where the difference goes
+	 */
+	public void bindReadFramebuffer(final int framebuffer, final Writer writer) {
+		if (this.tracker.getReadFramebuffer() != framebuffer) {
+			writer.bindReadFramebuffer(framebuffer);
+			this.tracker.setReadFramebuffer(framebuffer);
 			this.apiTouched = true;
 		}
 	}

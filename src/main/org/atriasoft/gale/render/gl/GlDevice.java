@@ -2,6 +2,7 @@ package org.atriasoft.gale.render.gl;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -17,12 +18,14 @@ import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.DepthResolve;
 import org.atriasoft.gale.render.DeviceCapabilities;
+import org.atriasoft.gale.render.DeviceLostException;
 import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.PipelineState;
+import org.atriasoft.gale.render.PixelData;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.RenderRules;
@@ -35,7 +38,9 @@ import org.atriasoft.gale.render.SetLayout;
 import org.atriasoft.gale.render.ShaderProgram;
 import org.atriasoft.gale.render.TextureDesc;
 import org.atriasoft.gale.render.TextureFormat;
+import org.atriasoft.gale.render.TextureKind;
 import org.atriasoft.gale.render.TextureRegion;
+import org.atriasoft.gale.render.TextureUsage;
 import org.atriasoft.gale.render.UploadTracker;
 import org.atriasoft.gale.render.VertexLayout;
 import org.lwjgl.opengl.GL;
@@ -47,13 +52,16 @@ import org.lwjgl.opengl.GL15C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL31C;
+import org.lwjgl.opengl.GL32C;
 import org.lwjgl.opengl.GL33C;
 import org.lwjgl.opengl.GL43C;
 import org.lwjgl.opengl.GL45C;
 
 /**
- * The OpenGL 4.5 backend of the render API (RENDER_API.md sections 2 and 3). Lot R2.3: the objects (buffers, textures,
- * samplers, programs, pipelines, resource sets) and their creation; frames, encoders and draws are lot R2.4.
+ * The OpenGL 4.5 backend of the render API (RENDER_API.md sections 2 and 3): the objects (buffers, textures, samplers,
+ * programs, pipelines, resource sets) and the frames. A frame waits for the fence of the frame that used its slot (two
+ * frames in flight), recycles its region of the ring, then deletes what {@link #destroyLater} retired
+ * {@code framesInFlight} frames ago; closing it puts its fence after its commands.
  * <p>
  * Everything runs on the render thread, the thread that makes the device, whose OpenGL context is current (checked,
  * {@link IllegalStateException}), except {@link #capabilities()} and {@link #destroyLater(GpuObject)}. Objects are made
@@ -63,6 +71,8 @@ import org.lwjgl.opengl.GL45C;
 public final class GlDevice implements RenderDevice {
 	/** Frames recorded while the GPU works (RENDER_API.md section 2.10): two, in GL too. */
 	static final int FRAMES_IN_FLIGHT = 2;
+	/** Region of the ring for one frame, before it grows. */
+	static final long RING_REGION_BYTES = 4L << 20;
 	private static final int TEXTURE_MAX_ANISOTROPY = 0x84FE;
 	private static final int MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF;
 
@@ -82,8 +92,38 @@ public final class GlDevice implements RenderDevice {
 	private final AtomicInteger pipelineIds = new AtomicInteger();
 	private final GlVertexArrays vertexArrays;
 	private final Object lifecycleLock = new Object();
+	private final FrameFences fences = new FrameFences(new GlFences(), GlDevice.FRAMES_IN_FLIGHT);
+	private final int windowSamples;
+	private final TextureFormat windowDepth;
+	private int windowWidth;
+	private int windowHeight;
+	private GlWindowTarget window;
+	private GlRing ring;
+	private GlFrame current;
 	private volatile long lastBegun;
 	private volatile boolean closed;
+
+	/** The fences of the frames: glFenceSync, glClientWaitSync, glDeleteSync. */
+	private static final class GlFences implements FrameFences.Source {
+		@Override
+		public long insert() {
+			return GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+		}
+
+		@Override
+		public boolean await(final long fence, final long timeoutNanos) {
+			final int result = GL32C.glClientWaitSync(fence, GL32C.GL_SYNC_FLUSH_COMMANDS_BIT, timeoutNanos);
+			if (result == GL32C.GL_WAIT_FAILED) {
+				throw new DeviceLostException("glClientWaitSync failed", "");
+			}
+			return result != GL32C.GL_TIMEOUT_EXPIRED;
+		}
+
+		@Override
+		public void delete(final long fence) {
+			GL32C.glDeleteSync(fence);
+		}
+	}
 
 	/**
 	 * A device on the context current on this thread, which becomes the render thread. Uses the cache the facade writes through.
@@ -113,8 +153,31 @@ public final class GlDevice implements RenderDevice {
 		this.anisotropy = GL.getCapabilities().OpenGL46 || GL.getCapabilities().GL_ARB_texture_filter_anisotropic
 				|| GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
 		this.caps = queryCapabilities(this.anisotropy);
+		// the window: framebuffer 0, the size of the first viewport the context had (setWindowSize when it changes)
+		final int[] viewport = new int[4];
+		GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, viewport);
+		this.windowWidth = Math.max(1, viewport[2]);
+		this.windowHeight = Math.max(1, viewport[3]);
+		this.windowSamples = Math.max(1, GL45C.glGetNamedFramebufferParameteri(0, GL13C.GL_SAMPLES));
+		this.windowDepth = windowDepthFormat();
 		// a new context: what the API alone touches is unknown, the first draw writes what it needs
 		this.cache.forgetApiState();
+	}
+
+	/** The depth format of the window, null when it has no depth buffer. */
+	private static TextureFormat windowDepthFormat() {
+		if (GL45C.glGetNamedFramebufferAttachmentParameteri(0, GL30C.GL_DEPTH, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) == GL11C.GL_NONE) {
+			return null;
+		}
+		final int depthBits = GL45C.glGetNamedFramebufferAttachmentParameteri(0, GL30C.GL_DEPTH, GL30C.GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE);
+		int stencilBits = 0;
+		if (GL45C.glGetNamedFramebufferAttachmentParameteri(0, GL30C.GL_STENCIL, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) != GL11C.GL_NONE) {
+			stencilBits = GL45C.glGetNamedFramebufferAttachmentParameteri(0, GL30C.GL_STENCIL, GL30C.GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE);
+		}
+		if (depthBits >= 32) {
+			return TextureFormat.DEPTH32F;
+		}
+		return stencilBits > 0 ? TextureFormat.DEPTH24_STENCIL8 : TextureFormat.DEPTH24;
 	}
 
 	private static DeviceCapabilities queryCapabilities(final boolean anisotropy) {
@@ -177,6 +240,24 @@ public final class GlDevice implements RenderDevice {
 	private <T extends GlObject> T track(final T object) {
 		this.live.add(object);
 		return object;
+	}
+
+	/**
+	 * Count an object the device made for itself (the ring buffer) among the live ones, deleted when the device closes.
+	 * @param object the object
+	 * @return the object
+	 */
+	<T extends GlObject> T adopt(final T object) {
+		return track(object);
+	}
+
+	/**
+	 * Delete an object of the device itself once the frames in flight are over, without marking it destroyed: the slices of
+	 * the ring buffer taken in the current frame stay usable until it ends.
+	 * @param object the object
+	 */
+	void retireInternal(final GlObject object) {
+		this.retired.add(new Retired(object, this.lastBegun));
 	}
 
 	/** Raise a RenderException for an OpenGL error left by a creation call (out of memory...). */
@@ -385,6 +466,9 @@ public final class GlDevice implements RenderDevice {
 	public void upload(final GpuBuffer target, final long offset, final MemorySegment data) {
 		requireUsable("upload");
 		owned(target, "upload");
+		if (((GlBuffer) target).isRing()) {
+			throw new IllegalArgumentException("upload: " + target + " is the ring of the device, written through its transient slices");
+		}
 		RenderRules.checkBufferUpload(this.uploads, target, offset, data);
 		if (data.byteSize() > 0) {
 			withAddress(data, address -> GL45C.nglNamedBufferSubData(((GlBuffer) target).name(), offset, data.byteSize(), address));
@@ -395,6 +479,9 @@ public final class GlDevice implements RenderDevice {
 	public void upload(final GpuTexture target, final TextureRegion region, final MemorySegment pixels) {
 		requireUsable("upload");
 		owned(target, "upload");
+		if (target.isWindow()) {
+			throw new IllegalArgumentException("upload: " + target + " is a framebuffer the device does not own");
+		}
 		RenderRules.checkTextureUpload(this.uploads, target, region, pixels);
 		final GlTexture texture = (GlTexture) target;
 		final TextureDesc desc = texture.desc();
@@ -412,10 +499,113 @@ public final class GlDevice implements RenderDevice {
 		});
 	}
 
+	/**
+	 * Tell the device the size of the window (the surface it draws into): the window target of the next frame has it.
+	 * @param width width in pixels
+	 * @param height height in pixels
+	 */
+	public void setWindowSize(final int width, final int height) {
+		requireUsable("setWindowSize");
+		if (width <= 0 || height <= 0) {
+			throw new IllegalArgumentException("window size " + width + "x" + height);
+		}
+		if (this.current != null) {
+			throw new IllegalStateException("setWindowSize: frame " + this.current.index() + " is open");
+		}
+		if (width != this.windowWidth || height != this.windowHeight) {
+			this.windowWidth = width;
+			this.windowHeight = height;
+			this.window = null;
+		}
+	}
+
+	private GlWindowTarget window() {
+		if (this.window == null) {
+			final GlTexture color = new GlTexture(this, new TextureDesc("window.color", TextureKind.TEXTURE_2D, TextureFormat.RGBA8,
+					this.windowWidth, this.windowHeight, 1, 1, this.windowSamples, EnumSet.of(TextureUsage.COLOR_TARGET)), 0);
+			final GlTexture depth = this.windowDepth == null ? null
+					: new GlTexture(this, new TextureDesc("window.depth", TextureKind.TEXTURE_2D, this.windowDepth, this.windowWidth,
+							this.windowHeight, 1, 1, this.windowSamples, EnumSet.of(TextureUsage.DEPTH_TARGET)), 0);
+			this.window = new GlWindowTarget(color, depth, this.windowWidth, this.windowHeight, this.windowSamples);
+		}
+		return this.window;
+	}
+
+	GlRing ring() {
+		return this.ring;
+	}
+
 	@Override
 	public Frame beginFrame() {
 		requireUsable("beginFrame");
-		throw new UnsupportedOperationException("frames: lot R2.4");
+		if (this.current != null) {
+			throw new IllegalStateException("beginFrame: frame " + this.current.index() + " is still open");
+		}
+		final long index = this.lastBegun + 1;
+		// the frame that used this slot (index - framesInFlight) must be over before its region of the ring is written
+		this.fences.awaitSlot(index);
+		this.lastBegun = index;
+		collectRetired(index);
+		if (this.ring == null) {
+			this.ring = new GlRing(this, GlDevice.RING_REGION_BYTES, GlDevice.FRAMES_IN_FLIGHT);
+		}
+		this.ring.beginFrame(index);
+		this.current = new GlFrame(this, index, window());
+		return this.current;
+	}
+
+	/**
+	 * Number of the last frame begun.
+	 * @return the index, 0 before the first frame
+	 */
+	public long lastFrameIndex() {
+		return this.lastBegun;
+	}
+
+	/**
+	 * Number of frames whose fence the device has not waited for yet.
+	 * @return 0 to framesInFlight
+	 */
+	public int framesInFlight() {
+		return this.fences.inFlight();
+	}
+
+	/**
+	 * Read the window as it is now (the back buffer: what the frame drew), rows top-down.
+	 * @param target the window
+	 * @return the pixels, RGBA8
+	 */
+	PixelData readWindow(final GlWindowTarget target) {
+		final int width = target.width();
+		final int height = target.height();
+		final int previous = this.cache.tracker().getReadFramebuffer();
+		this.cache.bindReadFramebuffer(0, GlWriter.INSTANCE);
+		this.cache.packAlignment(1, GlWriter.INSTANCE);
+		final int rowBytes = width * 4;
+		final byte[] pixels = new byte[rowBytes * height];
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment read = arena.allocate((long) rowBytes * height);
+			GL11C.nglReadPixels(0, 0, width, height, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, read.address());
+			for (int row = 0; row < height; row++) {
+				// OpenGL gives the bottom row first, PixelData starts at the top
+				MemorySegment.copy(read, ValueLayout.JAVA_BYTE, (long) (height - 1 - row) * rowBytes, pixels, row * rowBytes, rowBytes);
+			}
+		} finally {
+			this.cache.bindReadFramebuffer(previous, GlWriter.INSTANCE);
+		}
+		return new PixelData(width, height, TextureFormat.RGBA8, pixels);
+	}
+
+	/**
+	 * A frame closed: its fence goes after its commands, the upload rule starts over.
+	 * @param frame the frame
+	 */
+	void frameEnded(final GlFrame frame) {
+		if (this.current == frame) {
+			this.current = null;
+		}
+		this.fences.frameEnded(frame.index());
+		frameEnded();
 	}
 
 	@Override
@@ -425,6 +615,9 @@ public final class GlDevice implements RenderDevice {
 				return; // release() at shutdown from another thread: everything is gone already
 			}
 			owned(object, "destroyLater");
+			if (object instanceof final GlBuffer buffer && buffer.isRing() || object instanceof final GlTexture texture && texture.isWindow()) {
+				throw new IllegalArgumentException("destroyLater: " + object + " belongs to the device");
+			}
 			final GlObject own = (GlObject) object;
 			if (!own.markDestroyed()) {
 				throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
@@ -446,8 +639,8 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
-	 * Delete the objects whose {@code destroyLater} is {@code framesInFlight} frames old: the beginning of a frame
-	 * calls it (lot R2.4).
+	 * Delete the objects whose {@code destroyLater} is {@code framesInFlight} frames old: {@link #beginFrame()} calls it,
+	 * once the fence of the frame {@code frameIndex - framesInFlight} was waited for.
 	 * @param frameIndex the frame that begins
 	 */
 	void collectRetired(final long frameIndex) {
@@ -462,7 +655,7 @@ public final class GlDevice implements RenderDevice {
 		});
 	}
 
-	/** The frame is over: the next uploads start from scratch (lot R2.4 calls it when a frame closes). */
+	/** The frame is over: the next uploads start from scratch (a frame calls it when it closes). */
 	void frameEnded() {
 		this.uploads.frameEnded();
 	}
@@ -519,7 +712,9 @@ public final class GlDevice implements RenderDevice {
 			this.samplers.clear();
 			if (onRenderThread) {
 				this.vertexArrays.clear();
+				this.fences.close();
 			}
+			this.current = null;
 			this.pipelines.clear();
 			this.live.clear();
 			this.retired.clear();

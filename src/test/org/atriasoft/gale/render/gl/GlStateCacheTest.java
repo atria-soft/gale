@@ -115,6 +115,16 @@ class GlStateCacheTest {
 		}
 
 		@Override
+		public void bindDrawFramebuffer(final int framebuffer) {
+			this.calls.add("drawFb=" + framebuffer);
+		}
+
+		@Override
+		public void bindReadFramebuffer(final int framebuffer) {
+			this.calls.add("readFb=" + framebuffer);
+		}
+
+		@Override
 		public void unpackAlignment(final int alignment) {
 			this.calls.add("unpack=" + alignment);
 		}

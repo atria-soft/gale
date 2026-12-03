@@ -24,6 +24,9 @@ import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
 import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
+import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.PixelData;
+import org.atriasoft.gale.render.TransientSlice;
 import java.util.ArrayList;
 import java.util.Arrays;
 import org.atriasoft.etk.Uri;
@@ -359,6 +362,84 @@ public final class GlDeviceSmoke {
 					throw new IllegalStateException("not deleted: " + before + " -> " + device.liveObjectCount());
 				}
 			});
+			frameChecks(device, arena);
+			check("no OpenGL error after the frames", () -> {
+				final int error = org.lwjgl.opengl.GL11C.glGetError();
+				if (error != 0) {
+					throw new IllegalStateException("glGetError 0x" + Integer.toHexString(error));
+				}
+			});
 		}
+	}
+
+	private static void frameChecks(final GlDevice device, final Arena arena) {
+		check("frames: two in flight, deferred destruction driven by the frames, captures", () -> {
+			final GpuBuffer doomed = device.createBuffer(new BufferDesc("doomed", 16, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
+					floats(arena, 1, 2, 3, 4));
+			final long first;
+			final List<PixelData> captured = new ArrayList<>();
+			try (Frame frame = device.beginFrame()) {
+				first = frame.index();
+				require(first == device.lastFrameIndex(), "lastFrameIndex");
+				require(frame.window().width() > 0 && frame.window().color().texture().isWindow(), "window " + frame.window().width());
+				device.destroyLater(doomed);
+				final TransientSlice vertices = frame.transientVertices(48);
+				vertices.memory().set(ValueLayout.JAVA_FLOAT, 0, 1f);
+				final TransientSlice block = frame.transientUniforms(64);
+				require(block.offset() % device.capabilities().uniformOffsetAlignment() == 0, "uniform slice alignment " + block.offset());
+				require(vertices.buffer() == block.buffer(), "one ring buffer");
+				GL11C.glClearColor(0.25f, 0.5f, 0.75f, 1f);
+				GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
+				frame.captureWindow(captured::add);
+			}
+			require(device.framesInFlight() == 1, "frames in flight " + device.framesInFlight());
+			require(captured.size() == 1, "capture served once");
+			final PixelData pixels = captured.get(0);
+			final int center = (pixels.height() / 2 * pixels.width() + pixels.width() / 2) * 4;
+			require(Math.abs((pixels.data()[center] & 0xFF) - 64) <= 1 && Math.abs((pixels.data()[center + 2] & 0xFF) - 191) <= 1,
+					"captured colour " + (pixels.data()[center] & 0xFF) + "," + (pixels.data()[center + 2] & 0xFF));
+			try (Frame frame = device.beginFrame()) {
+				require(device.pendingDestroyCount() == 1, "deleted while its frame may be in flight");
+			}
+			require(device.framesInFlight() == 2, "frames in flight " + device.framesInFlight());
+			try (Frame frame = device.beginFrame()) {
+				require(frame.index() == first + 2, "frame index");
+				require(device.pendingDestroyCount() == 0, "not deleted two frames later");
+				require(device.framesInFlight() == 1, "the fence of the first frame was waited for");
+			}
+		});
+		check("frames: the ring grows when a frame asks for more than its region", () -> {
+			final TransientSlice before;
+			final TransientSlice large;
+			try (Frame frame = device.beginFrame()) {
+				before = frame.transientVertices(1024);
+				large = frame.transientVertices(GlDevice.RING_REGION_BYTES + 1024);
+				require(large.buffer() != before.buffer(), "a larger ring buffer");
+				large.memory().set(ValueLayout.JAVA_BYTE, large.size() - 1, (byte) 7);
+				before.memory().set(ValueLayout.JAVA_BYTE, 0, (byte) 7);
+				require(large.buffer().desc().size() >= 2 * (GlDevice.RING_REGION_BYTES + 1024), "ring size " + large.buffer().desc().size());
+			}
+			try (Frame frame = device.beginFrame()) {
+				require(frame.transientVertices(16).buffer() == large.buffer(), "the new ring stays");
+			}
+			try (Frame frame = device.beginFrame()) {
+				frame.index();
+			}
+			try {
+				before.memory().set(ValueLayout.JAVA_BYTE, 0, (byte) 7);
+				throw new IllegalStateException("a slice of a deleted ring buffer was written");
+			} catch (final IllegalStateException e) {
+				if (e.getMessage().startsWith("a slice")) {
+					throw e;
+				}
+			}
+			try (Frame frame = device.beginFrame()) {
+				try (Frame second = device.beginFrame()) {
+					throw new IllegalStateException("two frames open " + second.index());
+				} catch (final IllegalStateException e) {
+					require(e.getMessage().contains("still open"), e.getMessage());
+				}
+			}
+		});
 	}
 }
