@@ -783,7 +783,7 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 | **R2.3** backend GL : objets | `GlDevice` : buffers DSA, textures (cube, mips), samplers, programmes natifs et hérités, VAO par disposition, pipelines ; `GlState` devient `GlStateCache` du périphérique, la façade passe par lui | `GlStateTest` étendu ; scènes à 0 px (le suivi a déménagé). **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.4** backend GL : frames et commandes | `Frame` et `beginFrame` (2 frames en vol, anneau persistant + fences), encodeurs, cache de FBO, load/store/résolution, effacement de rectangle, états dynamiques, `glClipControl` et samplers dans l'état appliqué, restauration à la fermeture, relecture, `GlInterop` ; appli `test/apicheck` (qui pilote ses frames elle-même) + `tools/render-api-check.sh` | allocateur d'anneau (pur) ; vérif API : la grille par la façade = par l'API, dont un dessin de façade dans une passe de l'API ; scènes. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.5** la frame dans gale, destruction différée | `GaleContext` passe par `beginFrame`/`close`, `destroyLater`, `ResourceManager.cleanUp` par lui, `FrameCapture` par `captureWindow` | `ResourceLifecycleTest` sur `NullDevice` (détruit après 2 frames, `release()` d'un autre thread) ; scènes. **Fait (2026-12-03)**, détails ci-dessous |
-| **R2.6** ressources sur l'API (3 commits : textures, buffers/VAO, programmes) | `ResourceTexture2`/`File`/`CubeMap` → `GpuTexture` (RGB → RGBA8) ; `ResourceVirtualArrayObject`/`BufferObject`, `VertexArray` → `GpuBuffer` + `VertexLayout` ; `ResourceProgram` → `ShaderProgram` hérité ; `getRendererId()` & co `@Deprecated` par `GlInterop` | scènes à 0 px après chaque commit ; tests de cycle de vie |
+| **R2.6** ressources sur l'API (3 commits : textures, buffers/VAO, programmes) | `ResourceTexture2`/`File`/`CubeMap` → `GpuTexture` (RGB → RGBA8) ; `ResourceVirtualArrayObject`/`BufferObject`, `VertexArray` → `GpuBuffer` + `VertexLayout` ; `ResourceProgram` → `ShaderProgram` hérité ; `getRendererId()` & co `@Deprecated` par `GlInterop` | scènes à 0 px après chaque commit ; tests de cycle de vie. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.7** fenêtre séparée | `WindowBackend`, `RenderBackendProvider`, `ServiceLoader`, `AwtWindow` + `GlAwtSurface`, `HeadlessWindow`, `Gale.run` par la fabrique, `-Dgale.backend`, `-Dgale.window` | test sans écran (null + headless, 3 frames de l'appli `apicheck` en mode API) ; scènes ; eMapFactory démarré à la main |
 | **R2.8** façade amincie | `OpenGL` `@Deprecated`, branchée sur `GlDevice`, lève sous Vulkan, ne fait rien sous null, refuse un changement de framebuffer dans une passe ; cliquets `OpenGL.` et `GlInterop.` dans les 7 modules | cliquets ; scènes |
 | **R2.9** premier appelant réel (dementia) | `SkyRenderer` (143 lignes) : `sky.vert/frag` natifs, set 0 de 12 uniforms, `GlInterop.currentTarget()` | `village_day` et `night_fog` à 0 px, plus les 3 autres |
@@ -969,6 +969,52 @@ un backend qui recrée son contexte (R2.7) passe par `operatingSystemOpenGlConte
 nettoyages) tourne sous le verrou des messages, comme `updateContext` avant lui ; `DeviceLostException` (fence > 10 s) sort de
 `operatingSystemDraw` et arrête l'application, sans reprise. (5) Le chemin de dessin de `GaleContext` appelle encore la façade (GL) : un test sans
 écran passe un `NullDevice` à `GaleContextTest.setRenderDevice` (ou au `ResourceManager`) et tourne les frames lui-même, jusqu'à R2.7/R2.8.
+
+**R2.6, faits (2026-12-03).** Trois commits (textures, buffers et vertex arrays, programmes), chacun suivi des 5 scènes à 0 px ;
+vérifiés par `ResourceDeviceObjectsTest` (`NullDevice`), `ResourceLifecycleTest`, `VertexArrayLayoutTest`, `GlLabelTest`,
+`tools/gl-device-check.sh` (vertex array et programme de la façade) et `tools/render-api-check.sh`.
+
+- **Le périphérique est requis** (point (2) de R2.5, tranché) : sans lui (contexte < 4.5), `ContextLWJGLAWT.makeRenderDevice` journalise
+  et arrête l'application (`stop(1)`) ; il n'y a plus de chemin sans périphérique pour les ressources migrées. llvmpipe donne 4.6 : rien ne
+  change pour les tests. Tant qu'il n'y en a pas (tests unitaires, fermeture), une ressource attend : `updateContext` rend `false`.
+- **Point d'entrée** : `resource.DeviceObjects` (privé au paquet), le périphérique de `ResourceManager.getRenderDevice()`. Sur `GlDevice`
+  la façade nomme les objets par `GlInterop` ; sur un autre backend (le null des tests) les mêmes objets sont faits, rien n'est demandé à
+  la façade. Les ressources ne touchent pas le cache : créations en DSA, puis l'état que l'ancien code laissait (texture liée à l'unité 0,
+  VAO 0, `GL_ARRAY_BUFFER` 0), remis par la façade.
+- **Textures** : `ResourceTexture2` (donc `ResourceTextureFile`) et `ResourceTextureCubeMap` tiennent une `GpuTexture` RGBA8 sans mip
+  (une image RGB est élargie) ; même taille, même texture renvoyée ; autre taille ou autre périphérique, une nouvelle et l'ancienne par
+  `destroyLater`. Filtre et wrap sont posés sur la texture par `GlInterop.glName(texture, sampler)` (la façade n'a pas de sampler).
+  Écart avec la règle d'upload de §2 : `GlInterop.uploadForFacade` envoie sans la vérifier (une ressource de la façade change sa texture
+  quand elle veut, plusieurs fois par frame : les polices d'ewol) et remet `GL_UNPACK_ALIGNMENT` à la main, hors cache.
+- **Buffers** : `ResourceVirtualArrayObject` (`VertexLayout.SEPARATE_STREAMS`), `ResourceVirtualBufferObject` et `VertexArray` font un
+  buffer `STATIC` neuf à chaque envoi (ce que donnait `glBufferData`), l'ancien par `destroyLater`. La façade les lit par un vertex array
+  du périphérique (`GlInterop.vertexArray` → `FacadeVertexArray` : formats posés en DSA, rien de lié à la création ; attributs activés par la
+  façade pour le VAO de ressource, à la création pour `VertexArray`), supprimé par `destroyLater`. `VertexArray.create` prend le périphérique
+  du contexte, ou celui qu'on lui donne (`create(device, …)` : l'appli `apicheck`, qui fait le sien) ; un attribut sans `VertexFormat`
+  est refusé (les appelants n'ont que des floats).
+- **Programmes** : `ResourceProgram` lie toujours par la façade (attributs par nom, `glValidateProgram`), puis le périphérique l'adopte
+  (`GlInterop.adoptProgram`) : un `ShaderProgram` hérité dont la réflexion est lue sans rien changer. Écart avec la ligne R2.6 : ses samplers
+  gardent les unités que la façade leur donne, pas celles du set 1, donc `pipeline()` le refuse (`loadProgram` pour une pipeline) ; une
+  réflexion impossible (struct dans struct, plus de 16 unités) donne une réflexion vide. Si l'adoption échoue, la façade garde le programme et
+  le supprime comme avant. Sous un autre backend, rien n'est fait.
+- **Accesseurs** : `getRendererId()` (textures), `getGLID()` (VAO), `getOpenGlId()` (VBO), `getVertexArrayId()`/`getBufferId()` (`VertexArray`)
+  restent, `@Deprecated` vers `getTexture()`, `getStreamBuffer()`/`getIndexBuffer()`, `getBuffer()`, `getVertexBuffer()` et `GlInterop.glName` ;
+  `ResourceProgram.getShaderProgram()`.
+- **Destruction** (point (1) de R2.5) : `removeContext()` rend les objets par `destroyLater` (tout fil), `removeContextToLate()` les oublie
+  (le périphérique abandonné les a marqués). `cleanUp()` reste sur le fil de rendu par `deferDestruction`, contrat inchangé : un objet libéré
+  attend 2 frames de `deferDestruction` puis 2 de `destroyLater`. Coût accepté ; raccourcir demande de revoir chaque `cleanUp`.
+- **Erreurs** : `GlDevice` vide les erreurs GL laissées par la façade avant de créer (`drainErrors`, en debug), que `checkCreation` prenait
+  pour les siennes, et coupe une étiquette trop longue à `GL_MAX_LABEL_LENGTH` (`fitLabel`).
+- **Non migrés** : `ResourceTexture` (déprécié, mipmaps), `ResourceColored3DObject` (attributs du client sur le VAO 0), `ResourceShader`
+  (ses objets ne vivent que le temps du lien), et les ressources d'ewol, ege, eMapRender, loader3d (R4).
+
+**Ce que R2.7 doit savoir** : (1) le périphérique est requis : une nouvelle fenêtre le fait avant le premier `updateContext` des ressources,
+et arrête l'application si elle ne le peut pas. (2) Les ressources relisent `ResourceManager.getRenderDevice()` à chaque `updateContext` :
+un nouveau contexte passe par `operatingSystemOpenGlContextDestroy` (abandon, `removeContextToLate`), puis le nouveau périphérique refait
+leurs objets. (3) Un test sans écran donne un `NullDevice` au `ResourceManager` : textures, buffers et VAO s'y font, `ResourceShader` appelle
+encore GL (ne pas lancer l'`updateContext` d'un programme réel sans contexte). (4) `VertexArray.upload` fait un buffer par envoi ;
+`LitMeshRenderer` envoie à chaque dessin : sa place est l'anneau (`transientVertices`) en R4, pas dans `VertexArray`, car le même
+`Usage.streamDraw` y sert aussi à des maillages gardés plusieurs frames.
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.

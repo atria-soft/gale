@@ -31,12 +31,27 @@ deferred destruction (`RenderDevice.deferDestruction`): on the render thread, wh
 frame after the release begins, whichever thread released it (the frames in flight may still
 draw with it; a frame gale skips, nothing to redraw, does not count: until the next frame drawn,
 a released resource frees nothing, so an idle application keeps what it released). Without a
-device (a test, an OpenGL context older than 4.5, or a device already closed, which refuses the
-deletion): at once on the OpenGL thread, at the next `updateContext()` otherwise. A released resource must not be used any more
+device (a test, or a device already closed, which refuses the deletion): at once on the OpenGL
+thread, at the next `updateContext()` otherwise. A released resource must not be used any more
 (`isReleased()`); a second `release()` is logged and ignored. Do not delete a resource's GL ids
 yourself (`glDeleteVertexArrays`...): `release()` does it, and `removeContext()` forgets the ids.
 To delete raw GL objects of your own from a thread without context, use
-`ResourceManager.runOnGlThread(Runnable)`. The manager logs (DEBUG) the number of living
+`ResourceManager.runOnGlThread(Runnable)`.
+
+**Objects of the render device** (lot R2.6, `doc/RENDER_API.md`): the textures
+(`ResourceTexture2`, `ResourceTextureFile`, `ResourceTextureCubeMap`), the buffers
+(`ResourceVirtualArrayObject`, `ResourceVirtualBufferObject`, `backend3d.VertexArray`) and the programs
+(`ResourceProgram`) of gale are objects of the render device of the context
+(`ResourceManager.getRenderDevice()`), given back through `destroyLater`: a clean-up running two frames
+after the release gives them back, and the device deletes them two frames later. The device is
+required: below OpenGL 4.5 the application stops at startup. Until there is one (a unit test), these
+resources wait: their `updateContext()` returns `false` and the manager calls them again. Under the
+null device of the tests they make the same objects, and nothing is asked of the facade. Textures are
+RGBA8 whatever the image; each upload of a vertex or index buffer is a new STATIC buffer. Their raw GL
+names (`getRendererId()`, `getGLID()`, `getOpenGlId()`, `getVertexArrayId()`, `getBufferId()`) are
+still there for the facade, deprecated: the objects of the API come from `getTexture()`,
+`getStreamBuffer()`/`getIndexBuffer()`, `getBuffer()`, `getVertexBuffer()` and `getShaderProgram()`.
+`ResourceTexture`, `ResourceShader` and `ResourceColored3DObject` keep raw GL names. The manager logs (DEBUG) the number of living
 resources when it changes: a number that grows after each level/match is a missing `release()`.
 
 ### ResourceShader
@@ -102,7 +117,8 @@ tex.bindForRendering(0);                                       // Bind to textur
 tex.unBindForRendering();
 
 // Properties
-int glId = tex.getRendererId();                                // OpenGL texture ID
+GpuTexture texture = tex.getTexture();                         // the RGBA8 texture of the render device
+int glId = tex.getRendererId();                                // OpenGL texture ID (deprecated, for the facade)
 Vector2i size = tex.getOpenGlSize();                           // Texture dimensions
 Vector2i realSize = tex.getUsableSize();                       // Actual image dimensions
 ```
@@ -186,7 +202,8 @@ program.sendAttributePointer(attrId, vbo, slotIndex);
 program.bindVBO(attrId, vbo, slotIndex);
 
 // Properties
-int glId = vbo.getOpenGlId(slotIndex);
+GpuBuffer buffer = vbo.getBuffer(slotIndex);                   // the buffer of the render device
+int glId = vbo.getOpenGlId(slotIndex);                         // its OpenGL name (deprecated, for the facade)
 int elementSize = vbo.getElementSize(slotIndex);  // 1=float, 2=vec2, 3=vec3, 4=color
 int bufSize = vbo.bufferSize(slotIndex);
 ```
