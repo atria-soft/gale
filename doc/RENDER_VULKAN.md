@@ -1,6 +1,6 @@
 # Lot R6 : le backend Vulkan de gale
 
-Date : 2026-12-03. **Proposition, à valider avant tout code.** Document de conception, comme `RENDER_API.md` pour R2. Il
+Date : 2026-12-03. **Validé le 2026-12-04** (§11 : les recommandations retenues, V4 et V11 précisés par l'utilisateur). Document de conception, comme `RENDER_API.md` pour R2. Il
 prolonge `RENDER_BACKENDS.md` (le plan ; décisions D1-D7 du 2026-12-02 : `gale-vk` en FFM dès le départ, `gale-gl` en LWJGL
 tant qu'il sert, fenêtre du jeu en SDL3 par FFM, éditeurs en AWT + GL tant que Vulkan n'est pas validé dans AWT) et
 `RENDER_API.md` (l'API, ses conventions, les faits de R2 et du pilote 1 de R4) : ce qui y est décidé n'est pas rediscuté. Les
@@ -323,8 +323,11 @@ silencieuse ; l'ancien buffer part deux frames plus tard, son `Arena.ofShared()`
   copiée, comme sans fenêtre ;
   (5) passage en `PRESENT_SRC` ; (6) soumission (attend `acquired`, signale `rendered[i]` et la timeline) ; (7)
   `vkQueuePresentKHR`. `beginFrame` n'attend jamais la swapchain ; en FIFO, l'attente est à l'acquisition.
-- **Mode de présentation** (V11) : `MAILBOX` > `IMMEDIATE` > `FIFO`, sans vsync comme aujourd'hui (`GlAwtSurface` : intervalle 0) ;
-  `-Dgale.vsync=true` → `FIFO`. Images : `minImageCount + 1`, borné à `maxImageCount`
+- **Mode de présentation** (V11) : la synchronisation verticale est **un réglage logiciel de l'application**, lu au démarrage
+  et changeable en cours de route (`setVsync(boolean)` côté fenêtre, neutre : intervalle d'échange sous GL, mode de
+  présentation sous Vulkan, swapchain refaite à la fermeture suivante). Avec : `FIFO` (toujours présent). Sans :
+  `MAILBOX` > `IMMEDIATE` > `FIFO`. Le défaut de gale reste **sans** (éditeurs, vérifications) ; le jeu l'active par défaut
+  dans ses options ; `-Dgale.vsync=true|false` force le réglage (vérifications, essais). Images : `minImageCount + 1`, borné à `maxImageCount`
   (0 : sans borne).
 - **Redimensionnement** : `WindowListener.resized` → `setWindowSize` entre deux frames (déjà le chemin de GL) → images de la
   fenêtre refaites (les anciennes par `destroyLater`), swapchain marquée périmée ; refaite à la fermeture suivante :
@@ -375,8 +378,11 @@ d'`independentBlend`).
 
 **Spécialisation et cache disque** (V4). Le `VkPipeline` naît au premier dessin dans une disposition de passe (formats connus au
 `beginPass`) : un à-coup la première fois. Le cache `VkPipelineCache` est relu à la création (en-tête vérifié : fabricant,
-périphérique, `pipelineCacheUUID` ; sinon ignoré) depuis `$XDG_CACHE_HOME/atriasoft/gale/vulkan/<pipelineCacheUUID>.bin`
-(`~/.cache` par défaut). Il est écrit à la fermeture et toutes les 64 créations (fichier temporaire puis renommage atomique,
+périphérique, `pipelineCacheUUID` ; sinon ignoré) depuis `<dossier de cache>/<pipelineCacheUUID>.bin`. Le dossier de cache suit la
+plateforme : Linux `$XDG_CACHE_HOME/atriasoft/gale/vulkan/` (`~/.cache` par défaut), Windows
+`%LOCALAPPDATA%\atriasoft\gale\vulkan\`, macOS `~/Library/Caches/atriasoft/gale/vulkan/` ; **l'application peut le fixer au
+démarrage** par l'API (`Gale` / options de lancement : un jeu sous Steam y met un dossier à lui) ; sinon le défaut de la
+plateforme. Il est écrit à la fermeture et toutes les 64 créations (fichier temporaire puis renommage atomique,
 64 Mo au plus). `-Dgale.vk.pipelineCache=off|CHEMIN` ; les vérifications tournent en `off`.
 
 **Transitions d'images** (*synchronization2*). Chaque texture a un **layout de repos** : `READ_ONLY_OPTIMAL` si elle est `SAMPLED`
@@ -512,19 +518,24 @@ Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est en
 
 ## 11. Questions
 
+> **Tranché le 2026-12-04** : V1-V3 et V5-V10 suivent la recommandation ; V4 et V11 sont précisés dans le tableau. Les
+> paquets de §12 sont installés ; lavapipe (Mesa 26.3.1, Vulkan 1.4.363) a montré ce que §12 supposait : `VK_EXT_headless_surface`,
+> `VK_KHR_depth_stencil_resolve`, *timeline*, rendu dynamique, *synchronization2*, `fillModeNonSolid`, `X8_D24_UNORM_PACK32`,
+> `maxVertexOutputComponents` = 128, la couche `VK_LAYER_KHRONOS_validation`.
+
 | # | Question | Recommandation |
 |---|---|---|
 | V1 | Liaisons : générateur maison sur `vk.xml`, jextract, ou écrites à la main ? | **Générateur maison** (§1.2) : ≈ 6-8 k lignes au style du dépôt contre ≈ 35-50 k ; dispositions contre-vérifiées par gcc (0 écart à la sonde) ; `sType` posé tout seul ; aucun outil hors paquets Arch. Il lit `vk.xml` par le DOM du JDK, écart accepté à « XML par jackson ». |
 | V2 | Code généré commis, ou produit à chaque build ? | **Commis**, régénéré à la main par `tools/vk-bindings.sh`, gardé frais par `VkBindingsFreshTest` : gale se construit sans `vulkan-headers`. |
 | V3 | Sémaphore timeline pour les frames ? | **Oui** : une timeline (valeur = numéro de frame) remplace les *fences* ; binaires seulement pour la swapchain (la présentation l'exige). Cœur depuis 1.2 ; lavapipe, NVIDIA, RADV, MoltenVK l'ont. |
-| V4 | Où mettre le cache de pipelines ? | **`$XDG_CACHE_HOME/atriasoft/gale/vulkan/<pipelineCacheUUID>.bin`** (`~/.cache` par défaut), `-Dgale.vk.pipelineCache=off|CHEMIN` ; `off` dans les vérifications. |
+| V4 | Où mettre le cache de pipelines ? | **Retenu, précisé** : le dossier de cache de la plateforme (Linux `$XDG_CACHE_HOME/atriasoft/gale/vulkan/`, Windows `%LOCALAPPDATA%`, macOS `~/Library/Caches`), fixable au démarrage par l'application (Steam), `-Dgale.vk.pipelineCache=off|CHEMIN` ; `off` dans les vérifications (§6). |
 | V5 | SDL3 : dans R6, ou tout en S1 ? | **Fenêtre minimale dans R6** (surface, boucle, taille, fermeture : la swapchain se vérifie), **entrées et bascule du jeu en S1**, en parallèle de R4 (§7). |
 | V6 | Le GPU NVIDIA dans les vérifications ? | **Jamais** : `VK_DRIVER_FILES` vers lavapipe (le pilote NVIDIA n'est pas chargé) et refus d'un GPU qui n'est pas un CPU sauf `GALE_VK_ALLOW_GPU=1` ; essais sur NVIDIA à la main, par l'utilisateur. |
 | V7 | Propriété de débogage ? | **`-Dgale.debug=true`**, neutre (GL et Vulkan, déjà annoncée par §2.10 de `RENDER_API.md`) ; `gale.glDebug` gardé comme alias. |
 | V8 | `DEPTH24` absent (AMD) ? | **Substitué par D32F**, annoncé une fois, `DEPTH24` toujours dans les capacités : les appelants ne branchent pas ; risque 5 accepté. |
 | V9 | Vulkan dans `mvn test` ? | **Non** : scripts seulement, comme GL ; ce qui est pur (allocateur, choix du GPU, Y, barrières, clés) est testé dans `mvn test`. |
 | V10 | Quand R6 est-il fini ? | **Partagé** : R6 = backend vérifié par `vk-device-check`, `apicheck` et la swapchain (R6.0-R6.9) ; images et partie (R6.10) après R4 et S1, porte de R6bis. |
-| V11 | Synchronisation verticale par défaut ? | **Sans**, comme aujourd'hui (`MAILBOX` > `IMMEDIATE` > `FIFO`) ; `-Dgale.vsync=true` pour `FIFO`. |
+| V11 | Synchronisation verticale par défaut ? | **Décidé autrement** : un réglage logiciel de l'application, changeable en cours de route, neutre GL / Vulkan ; avec pour le jeu par défaut, sans pour le reste (éditeurs, vérifications) ; `-Dgale.vsync` le force (§5). |
 
 ## 12. À installer
 
@@ -542,6 +553,6 @@ Arch : le binaire de jdk.java.net/jextract, ou la construction depuis `github.co
 autre chose que `23`, et le script attend `libclang.so.23` là où Arch installe `libclang.so.23.1`. Il faut un dossier de liens
 (`lib/clang/23` → `/usr/lib/clang/23`, `lib/libclang.so.23` → `/usr/lib/libclang.so.23.1`, `include` → `/usr/include`).
 
-Juste après l'installation, R6.1 affiche pour lavapipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`) ce que la
+Juste après l'installation, R6.1 affiche pour lavapipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`) ce que la
 conception suppose sans l'avoir vu : version ≥ 1.3, `VK_EXT_headless_surface`, les fonctionnalités optionnelles de §3.2,
 `X8_D24_UNORM_PACK32`, `maxVertexOutputComponents` ≥ 104. Un « non » change la conception à cet endroit.

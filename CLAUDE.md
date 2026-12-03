@@ -71,7 +71,7 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | `doc/EXAMPLES.md` | Complete rendering example |
 | `doc/RENDER_BACKENDS.md` | Plan (2026-12-02) for a modular renderer: GL inventory of every module, target API, lots R0-R7 towards OpenGL + Vulkan + null backends (R0-R2 done) |
 | `doc/RENDER_API.md` | Lot R2 (done 2026-12-03): the backend-neutral render API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames, deferred destruction), its GL and null backends, the deprecated facade beside it (shared state, hand-back, `GlInterop`), the shader build chain, the window split, and the facts of each lot (R2.1-R2.10, R4 pre-pilot, R4 pilot 1: ege's shadow maps, R4 pilot 3: dementia's scene target and fog) with what the next pilots need. French |
-| `doc/RENDER_VULKAN.md` | Lot R6 design (2026-12-03, proposition, à valider): the Vulkan backend in FFM (bindings generated from `vk.xml`, Java memory allocator, timeline frames, late swapchain acquisition), the minimal SDL3 window, what can be checked on lavapipe before R4 ends, lots R6.0-R6.10, questions V1-V11, what to install. French |
+| `doc/RENDER_VULKAN.md` | Lot R6 design (2026-12-03, validated 2026-12-04): the Vulkan backend in FFM (bindings generated from `vk.xml`, Java memory allocator, timeline frames, late swapchain acquisition), the minimal SDL3 window, what can be checked on lavapipe before R4 ends, lots R6.0-R6.10, decisions V1-V11, what to install. French |
 | `doc/SHADER_LINT.md` | Generated (`tools/shader-lint.sh`): what each legacy shader of the checkout needs to become native, ported mechanically or with care |
 
 ## Native shaders (`#version 450`)
