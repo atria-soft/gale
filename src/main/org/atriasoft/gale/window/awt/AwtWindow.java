@@ -165,6 +165,7 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		component.addMouseMotionListener(this);
 		component.addKeyListener(this);
 		component.addMouseWheelListener(this);
+		deliverFocusTraversalKeys(component);
 		this.frame.transferFocus();
 	}
 
@@ -235,6 +236,17 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	/** The number of the key of an event, its own for each key ({@link TypedCharacters#keyOf}). */
 	private static int getUniqueIndex(final KeyEvent e) {
 		return TypedCharacters.keyOf(e.getKeyCode(), e.getExtendedKeyCode(), e.getKeyLocation());
+	}
+
+	/**
+	 * Let Tab and Shift+Tab (Control held or not) reach the key listener of a component as any other key. AWT keeps
+	 * them to move its focus from one component to the next: its keyboard focus manager consumes them before any
+	 * listener, so the application never saw them (no focus traversal in ewol, no score table on a held Tab). The
+	 * surface is the only component of the window: AWT has nothing to move the focus to, the application moves its own.
+	 * @param component the component that receives the keys
+	 */
+	static void deliverFocusTraversalKeys(final Component component) {
+		component.setFocusTraversalKeysEnabled(false);
 	}
 
 	/**

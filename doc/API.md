@@ -63,6 +63,8 @@ the exit code (the headless window returns it from `Gale.run`). Override
 
 ### KeyKeyboard (keyboard keys)
 
+Tab is a `CHARACTER` (`'\t'`, Shift or Control in `KeySpecial`): the AWT window turns off the focus traversal of AWT on its surface, which consumed Tab and Shift+Tab before any listener, so the application gets them as any other key.
+
 Common values: `CHARACTER`, `LEFT`, `RIGHT`, `UP`, `DOWN`, `PAGE_UP`, `PAGE_DOWN`, `START`, `END`, `INSERT`, `F1`-`F12`, `SHIFT_LEFT`, `SHIFT_RIGHT`, `CTRL_LEFT`, `CTRL_RIGHT`, `ALT_LEFT`, `ALT_RIGHT`, `META_LEFT`, `META_RIGHT`, `CAP_LOCK`, `NUM_LOCK`, `BACK`, `HOME`, `MENU`
 
 ### KeyStatus (event states)
