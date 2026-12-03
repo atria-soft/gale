@@ -123,6 +123,8 @@ public final class RenderApiCheck {
 	static final int CELL = 64;
 	static final int COLUMNS = 5;
 	static final int WIDTH = RenderApiCheck.CELL * RenderApiCheck.COLUMNS;
+	/** A transient request above the 4 MiB region of the ring of a frame: the frame that asks makes it grow. */
+	static final long RING_GROWTH_BYTES = 5L << 20;
 	static final int HEIGHT = RenderApiCheck.CELL * 2;
 	private static final AtomicInteger FAILURES = new AtomicInteger();
 	private static final float[] RED = { 1f, 0f, 0f, 1f };
@@ -222,6 +224,14 @@ public final class RenderApiCheck {
 			final int[] facadeFirst = RenderApiCheck.readWindow();
 			final int[] apiFirst = api.frame();
 			final int[] apiSecond = api.frame();
+			// frames 3 and 4 wait for the fence of the frame two before and write its region of the ring again; frame 5 asks for
+			// more than a region holds, so the ring grows (a new buffer, the old one retired); frame 6 runs on the new buffer
+			final int[] apiThird = api.frame();
+			final int[] apiFourth = api.frame();
+			final String ringBefore = api.ringBuffer;
+			final int[] apiFifth = api.frame(RenderApiCheck.RING_GROWTH_BYTES);
+			final String ringAfter = api.ringBuffer;
+			final int[] apiSixth = api.frame();
 			facade.draw();
 			final int[] facadeAgain = RenderApiCheck.readWindow();
 			RenderApiCheck.write(out.resolve("facade.png"), facadeFirst);
@@ -229,6 +239,15 @@ public final class RenderApiCheck {
 			Files.write(out.resolve("api.rgba"), RenderApiCheck.rgba(apiFirst));
 			RenderApiCheck.compare("the API draws the grid of the facade", facadeFirst, apiFirst, out.resolve("diff-facade-api.png"));
 			RenderApiCheck.compare("a second frame of the API draws the same", apiFirst, apiSecond, out.resolve("diff-api-api.png"));
+			RenderApiCheck.compare("a third frame of the API (fence of frame 1 waited for, its ring region reused) draws the same", apiFirst,
+					apiThird, out.resolve("diff-api-3.png"));
+			RenderApiCheck.compare("a fourth frame of the API (fence of frame 2 waited for, its ring region reused) draws the same", apiFirst,
+					apiFourth, out.resolve("diff-api-4.png"));
+			RenderApiCheck.compare("the frame that grows the ring draws the same", apiFirst, apiFifth, out.resolve("diff-api-5.png"));
+			RenderApiCheck.compare("a frame on the grown ring draws the same", apiFirst, apiSixth, out.resolve("diff-api-6.png"));
+			check("the ring grew on the fifth frame", !ringBefore.equals(ringAfter) && ringAfter.equals(api.ringBuffer),
+					ringBefore + " then " + ringAfter + " then " + api.ringBuffer);
+			check("no more than two frames in flight", device.framesInFlight() <= 2, "framesInFlight " + device.framesInFlight());
 			RenderApiCheck.compare("the facade draws the same after the API (its state was handed back)", facadeFirst, facadeAgain,
 					out.resolve("diff-facade-facade.png"));
 			check("the readback of the resolved colour is cell 5 of the window", api.readbackMatches, api.readbackDetail);
@@ -907,6 +926,8 @@ public final class RenderApiCheck {
 		private final ResourceSet litMaterial;
 		boolean readbackMatches = true;
 		String readbackDetail = "";
+		/** The label of the ring buffer the last frame took its slices from. */
+		String ringBuffer = "";
 
 		ApiGrid(final Scene scene, final GlDevice device) {
 			this.scene = scene;
@@ -1021,8 +1042,20 @@ public final class RenderApiCheck {
 		 * @return the window, ARGB rows top-down
 		 */
 		int[] frame() {
+			return frame(0L);
+		}
+
+		/**
+		 * One frame of the API.
+		 * @param extraRingBytes size of a transient slice taken (and left unwritten) before the passes, 0 for none
+		 * @return the window, ARGB rows top-down
+		 */
+		int[] frame(final long extraRingBytes) {
 			final List<PixelData> captured = new ArrayList<>();
 			try (Frame frame = this.device.beginFrame()) {
+				if (extraRingBytes > 0) {
+					frame.transientVertices(extraRingBytes);
+				}
 				final CommandEncoder encoder = frame.encoder();
 				offscreen(encoder);
 				final WindowTarget window = frame.window();
@@ -1086,6 +1119,7 @@ public final class RenderApiCheck {
 			ApiGrid.cell(pass, 0);
 			final float[] c0 = RenderApiCheck.concat(Scene.C0_NEAR, Scene.C0_FAR);
 			final TransientSlice vertices = frame.transientVertices((long) c0.length * Float.BYTES);
+			this.ringBuffer = vertices.buffer().label();
 			MemorySegment.copy(c0, 0, vertices.memory(), ValueLayout.JAVA_FLOAT, 0, c0.length);
 			final TransientSlice indices = frame.transientIndices((long) Scene.C0_INDICES.length * Short.BYTES);
 			MemorySegment.copy(Scene.C0_INDICES, 0, indices.memory(), ValueLayout.JAVA_SHORT, 0, Scene.C0_INDICES.length);
