@@ -50,6 +50,7 @@ import org.atriasoft.gale.key.KeyType;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.gl.GlDevice;
 import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.awt.AWTGLCanvas;
 //import org.lwjgl.Version;
 //import org.lwjgl.glfw.GLFWErrorCallback;
@@ -162,6 +163,9 @@ public class ContextLWJGLAWT extends GaleContext
 		this.frame.setCursor(transparentCursor);
 	}
 
+	/** True once the render device could not be made on the context: nothing is drawn, the application is stopping. */
+	private volatile boolean noRenderDevice = false;
+
 	/**
 	 * The render device of the canvas, made in its context on the GUI thread, which draws every frame (the render
 	 * thread). A context older than OpenGL 4.5 has none: the textures, buffers and programs of the resources of gale
@@ -177,9 +181,14 @@ public class ContextLWJGLAWT extends GaleContext
 		}
 		try {
 			setRenderDevice(new GlDevice());
+			this.noRenderDevice = false;
 		} catch (final RenderException ex) {
-			// the resources of gale are objects of the device (RENDER_API.md, R2.6): without one nothing they hold is drawn
-			LOGGER.error("No render device on this OpenGL context, the application stops (gale needs OpenGL 4.5): {}", ex.getMessage());
+			// the resources of gale are objects of the device (RENDER_API.md, R2.6): without one nothing they hold is drawn,
+			// and stop() only acts at the next loop: paintGL draws nothing until then
+			this.noRenderDevice = true;
+			LOGGER.error("No render device on this OpenGL context, the application stops (gale needs OpenGL 4.5 and 32 texture units;"
+					+ " a compatibility profile below 4.5 is refused): {}. OpenGL version '{}' on '{}'",
+					ex.getMessage(), GL11C.glGetString(GL11C.GL_VERSION), GL11C.glGetString(GL11C.GL_RENDERER));
 			stop(1);
 		}
 	}
@@ -228,6 +237,10 @@ public class ContextLWJGLAWT extends GaleContext
 
 			@Override
 			public void paintGL() {
+				if (ContextLWJGLAWT.this.noRenderDevice) {
+					// no device: the application stops at the next loop, and its draw needs one (VertexArray, the resources)
+					return;
+				}
 				// Check for resize
 				final int w = getWidth();
 				final int h = getHeight();

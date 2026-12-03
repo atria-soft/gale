@@ -87,6 +87,8 @@ public final class GlDevice implements RenderDevice {
 	private static final int MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF;
 	/** Most errors drained before a creation: OpenGL keeps one flag per kind of error, fewer than this. */
 	private static final int MAX_PENDING_ERRORS = 16;
+	/** The system property that turns the checks of the creations and the labels on ({@code -Dgale.glDebug=true}). */
+	public static final String DEBUG_PROPERTY = "gale.glDebug";
 
 	private record Retired(GlObject object, long frame) {
 	}
@@ -115,6 +117,12 @@ public final class GlDevice implements RenderDevice {
 	private final TextureFormat windowDepth;
 	/** GL_MAX_LABEL_LENGTH: a longer label is an OpenGL error. */
 	private final int maxLabelLength;
+	/**
+	 * Whether the creations read the OpenGL errors and name their objects: only in debug ({@link #wantsChecks}). A glGetError is
+	 * a synchronization point of the driver and the facade re-creates buffers several times per update: a release build
+	 * checks nothing and labels nothing.
+	 */
+	private final boolean checks;
 	private int windowWidth;
 	private int windowHeight;
 	private GlWindowTarget window;
@@ -175,6 +183,7 @@ public final class GlDevice implements RenderDevice {
 				|| GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
 		this.caps = queryCapabilities(this.anisotropy);
 		this.maxLabelLength = GL11C.glGetInteger(GL43C.GL_MAX_LABEL_LENGTH);
+		this.checks = GlDevice.wantsChecks(System.getProperty(GlDevice.DEBUG_PROPERTY), GL11C.glGetInteger(GL30C.GL_CONTEXT_FLAGS));
 		// the window: framebuffer 0, the size of the first viewport the context had (setWindowSize when it changes)
 		final int[] viewport = new int[4];
 		GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, viewport);
@@ -293,10 +302,28 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
+	 * Whether the creations check the OpenGL errors and label their objects.
+	 * @param property the value of {@link #DEBUG_PROPERTY}, null when not set
+	 * @param contextFlags GL_CONTEXT_FLAGS of the context
+	 * @return true when the property is {@code true} or the context is a debug context (KHR_debug is then active)
+	 */
+	static boolean wantsChecks(final String property, final int contextFlags) {
+		return Boolean.parseBoolean(property) || (contextFlags & GL43C.GL_CONTEXT_FLAG_DEBUG_BIT) != 0;
+	}
+
+	/** @return whether the creations check the OpenGL errors and label their objects (debug only) */
+	public boolean checksCreations() {
+		return this.checks;
+	}
+
+	/**
 	 * Forget the OpenGL errors left by earlier calls before a creation: the facade never reads them (its checkGlError
 	 * does nothing), so without this a creation would take the error of some facade call for its own.
 	 */
-	private static void drainErrors() {
+	private void drainErrors() {
+		if (!this.checks) {
+			return;
+		}
 		for (int i = 0; i < GlDevice.MAX_PENDING_ERRORS; i++) {
 			final int error = GL11C.glGetError();
 			if (error == GL11C.GL_NO_ERROR) {
@@ -307,7 +334,10 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/** Raise a RenderException for an OpenGL error left by a creation call (out of memory...). */
-	private static void checkCreation(final String label) {
+	private void checkCreation(final String label) {
+		if (!this.checks) {
+			return;
+		}
 		final int error = GL11C.glGetError();
 		if (error != GL11C.GL_NO_ERROR) {
 			throw new RenderException(label, "OpenGL error 0x" + Integer.toHexString(error) + " while creating the object", "");
@@ -316,6 +346,9 @@ public final class GlDevice implements RenderDevice {
 
 	/** Name an object for the debug tools; a label the driver finds too long is cut (a longer one is an OpenGL error). */
 	private void objectLabel(final int identifier, final int name, final String label) {
+		if (!this.checks) {
+			return;
+		}
 		GL43C.glObjectLabel(identifier, name, fitLabel(label, this.maxLabelLength));
 	}
 

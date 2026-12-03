@@ -3,7 +3,8 @@
 # (Xvfb) with the software OpenGL of Mesa (llvmpipe), like dementia/tools/reference-images.sh. Needs a build of the
 # module with its test classes (mvn -o test-compile). The native sample shader (src/test/resources/.../sample/litShadow.*,
 # not in gale's main jar) is built here, into $OUT/shaders, with glslc and spirv-cross. Prints PASS/FAIL per check;
-# exit status 0 when all passed, 1 when one failed, 2 for a missing tool.
+# exit status 0 when all passed, 1 when one failed, 2 for a missing tool. Runs with -Dgale.glDebug=true: the creations
+# check the OpenGL errors and label their objects, which a release run does not.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 command -v Xvfb > /dev/null || { echo "gl-device-check: Xvfb is not installed" >&2; exit 2; }
@@ -32,5 +33,5 @@ done
 export DISPLAY=":$(cat "$DISPLAY_FILE")"
 unset WAYLAND_DISPLAY
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=${LP_NUM_THREADS:-4}
-timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx512m --enable-native-access=ALL-UNNAMED \
+timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.glDebug=true --enable-native-access=ALL-UNNAMED \
 	-cp "$OUT/shaders:target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.gl.GlDeviceSmoke
