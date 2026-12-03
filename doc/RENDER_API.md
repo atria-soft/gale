@@ -443,7 +443,7 @@ public interface Frame extends AutoCloseable {
 
 **Cycle.** `GaleContext` remplace le corps de `GaleContext.java:424-475` par : `beginFrame()` (attend la fence du
 créneau, détruit ce qui est retiré, recycle sa région d'anneau) ; `resourceManager.updateContext()` (les uploads) ;
-`application.onDraw(context)`, où `context.frame()` donne la frame aux appelants migrés ; `FrameCapture` par
+`application.onDraw(context)`, où `context.frame()` (`getFrame()`, R2.5) donne la frame aux appelants migrés ; `FrameCapture` par
 `captureWindow` ; `close()` (GL : `glFenceSync` du créneau ; Vulkan : soumission et présentation). L'échange des
 tampons reste à la surface (§6). **Deux frames en vol**, y compris en GL : c'est l'anneau persistant qui l'exige, et
 GL rejoue ainsi le comportement de Vulkan. Une frame n'existe que si gale dessine (`needRedraw`) ; des uploads hors
@@ -782,7 +782,7 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 | **R2.2** chaîne de shaders (début de R3) | `ShaderBuild` (glslc, spirv-cross, réflexion, `glSlot`, GLSL GL), includes déplacés d'ege, lint des shaders hérités, `gale:view_scene.glsl` ; ege délègue `ShaderAssembler` | tests du lecteur de réflexion sur des JSON de référence (sans outil dans `mvn test`) ; build de gale avec l'outil ; `ShaderAssemblerTest` d'ege. **Fait (2026-12-03)**, détails en §5.2 |
 | **R2.3** backend GL : objets | `GlDevice` : buffers DSA, textures (cube, mips), samplers, programmes natifs et hérités, VAO par disposition, pipelines ; `GlState` devient `GlStateCache` du périphérique, la façade passe par lui | `GlStateTest` étendu ; scènes à 0 px (le suivi a déménagé). **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.4** backend GL : frames et commandes | `Frame` et `beginFrame` (2 frames en vol, anneau persistant + fences), encodeurs, cache de FBO, load/store/résolution, effacement de rectangle, états dynamiques, `glClipControl` et samplers dans l'état appliqué, restauration à la fermeture, relecture, `GlInterop` ; appli `test/apicheck` (qui pilote ses frames elle-même) + `tools/render-api-check.sh` | allocateur d'anneau (pur) ; vérif API : la grille par la façade = par l'API, dont un dessin de façade dans une passe de l'API ; scènes. **Fait (2026-12-03)**, détails ci-dessous |
-| **R2.5** la frame dans gale, destruction différée | `GaleContext` passe par `beginFrame`/`close`, `destroyLater`, `ResourceManager.cleanUp` par lui, `FrameCapture` par `captureWindow` | `ResourceLifecycleTest` sur `NullDevice` (détruit après 2 frames, `release()` d'un autre thread) ; scènes |
+| **R2.5** la frame dans gale, destruction différée | `GaleContext` passe par `beginFrame`/`close`, `destroyLater`, `ResourceManager.cleanUp` par lui, `FrameCapture` par `captureWindow` | `ResourceLifecycleTest` sur `NullDevice` (détruit après 2 frames, `release()` d'un autre thread) ; scènes. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.6** ressources sur l'API (3 commits : textures, buffers/VAO, programmes) | `ResourceTexture2`/`File`/`CubeMap` → `GpuTexture` (RGB → RGBA8) ; `ResourceVirtualArrayObject`/`BufferObject`, `VertexArray` → `GpuBuffer` + `VertexLayout` ; `ResourceProgram` → `ShaderProgram` hérité ; `getRendererId()` & co `@Deprecated` par `GlInterop` | scènes à 0 px après chaque commit ; tests de cycle de vie |
 | **R2.7** fenêtre séparée | `WindowBackend`, `RenderBackendProvider`, `ServiceLoader`, `AwtWindow` + `GlAwtSurface`, `HeadlessWindow`, `Gale.run` par la fabrique, `-Dgale.backend`, `-Dgale.window` | test sans écran (null + headless, 3 frames de l'appli `apicheck` en mode API) ; scènes ; eMapFactory démarré à la main |
 | **R2.8** façade amincie | `OpenGL` `@Deprecated`, branchée sur `GlDevice`, lève sous Vulkan, ne fait rien sous null, refuse un changement de framebuffer dans une passe ; cliquets `OpenGL.` et `GlInterop.` dans les 7 modules | cliquets ; scènes |
@@ -930,6 +930,42 @@ fermeture rend l'état et pose la fence) ; `setWindowSize` avant `beginFrame` qu
 les frames. (3) `captureWindow` donne des lignes du haut en bas, alors que `FrameCapture.toImage` attend celles de `glReadPixels` : convertir.
 (4) Le périphérique doit utiliser `GlStateCache.shared()` (le défaut de `new GlDevice()`), celui de la façade. (5) Une frame fermée par une
 exception rend quand même l'état ; une passe restée ouverte est refermée par la frame.
+
+**R2.5, faits (2026-12-03).** Vérifiés par `ResourceLifecycleTest`, `GaleContextDeviceTest`, `NullDeviceLifecycleTest` (`NullDevice`),
+`tools/gl-device-check.sh`, `tools/render-api-check.sh` et les 5 scènes à 0 px.
+
+- **Le périphérique** : `ContextLWJGLAWT.initGL` fait un `GlDevice` (cache `GlStateCache.shared()`) sur l'EDT, contexte courant, et le donne à
+  `GaleContext.setRenderDevice`, qui le passe au `ResourceManager`. Un contexte < 4.5 n'en a pas (journalisé) : la façade dessine seule, les
+  ressources se nettoient comme avant. Accesseurs `getRenderDevice()` et `getFrame()` (écart : `getFrame()`, le style de `GaleContext`, et non `frame()`).
+- **La frame** (`GaleContext.drawWithContext`) n'existe que si gale dessine (`needRedraw`) : une frame sautée n'ouvre rien, la destruction différée
+  attend le dessin suivant (un éditeur au repos garde jusque-là ce qu'il a libéré). Ordre : `setWindowSize` si la taille a changé (écart : ajouté à
+  `RenderDevice`, GL et null l'avaient), `beginFrame` sous le verrou des messages, `updateContext`, `onDraw`, `OpenGL.flush`, la capture, `close()`
+  (try-with-resources : une exception de `onDraw` ferme la frame), puis `swapBuffers`. `onRegenerateDisplay` et les `updateContext` d'après le dessin
+  restent hors frame. L'anneau du `GlDevice` naît au premier `transient*` et non au premier `beginFrame` : une frame de la façade seule coûte une fence.
+- **Destruction des ressources** — écart avec §2.10 : elles tiennent encore des noms GL, pas des `GpuObject` (R2.6). `RenderDevice.deferDestruction(Runnable)`
+  (tout fil ; `DeferredDeletions`, commun aux backends) exécute un travail sur le fil de rendu quand la frame `index + framesInFlight` commence,
+  comme `destroyLater` ; `close()` sur le fil de rendu exécute ce qui reste, ailleurs l'oublie ; ignoré après `close()`. `ResourceManager.release` à 0 :
+  la ressource quitte la liste tout de suite, entre dans `retired` et passe à `deferDestruction` ; `cleanUp()` tourne donc sur le fil de rendu deux
+  frames plus tard, quel que soit le fil qui libère (aujourd'hui l'EDT dans et hors `paintGL`, le fil périodique, les chargeurs). Qui la sort de
+  `retired` la nettoie, une fois : le périphérique, `updateContext` une fois le périphérique détaché, `contextHasBeenDestroyed` (après
+  `removeContextToLate`), ou un nouveau périphérique (`setRenderDevice` lui repasse l'attente). Une cascade (un programme rend ses shaders) attend
+  ses propres frames. Sans périphérique, rien ne change (`resourceListToDestroy`, `runOnGlThread`). Aucun verrou par dessin : `release` appelle le
+  périphérique hors du verrou du gestionnaire, `deferDestruction` prend `lifecycleLock` comme `destroyLater`, `beginFrame` vide la file sans verrou.
+- **Capture** : `FrameCapture.processPending(Frame)` par `captureWindow`, convertie par `toImage(PixelData)` (haut en bas) ; sans périphérique,
+  la lecture de la façade ; rien tant que la fenêtre n'a pas de taille, comme avant.
+- **Fermeture** : `operatingSystemShutdown` détache le périphérique après `onDestroy`, les deux `updateContext` nettoient ce qui attendait ses
+  frames, puis `close()` sur le fil de rendu, contexte courant ; sans contexte il est abandonné sans `close()` (aucun appel GL).
+  `operatingSystemOpenGlContextDestroy` (qu'aucun backend n'appelle) le détache sans le fermer.
+
+**Ce que R2.6 doit savoir** : (1) avec des `GpuObject`, `cleanUp()` pourra appeler `destroyLater` de n'importe quel fil et `release` nettoyer
+tout de suite ; mais `cleanUp()` tourne aujourd'hui sur le fil de rendu (plusieurs sont `synchronized`, ou lisent des champs du fil de rendu) :
+le sortir de ce fil est un changement de contrat à vérifier ressource par ressource. Les ressources d'ewol, ege, eMapRender, loader3d gardent
+leurs noms GL jusqu'à R4 : `deferDestruction` reste leur chemin. (2) Sans périphérique (GL < 4.5), les ressources sur l'API ne pourront plus
+exister : refuser au démarrage, ou garder un chemin. (3) Un `GlDevice` abandonné (contexte perdu) garde son écouteur sur `GlStateCache.shared()` :
+un backend qui recrée son contexte (R2.7) doit d'abord pouvoir le retirer sans GL. (4) `beginFrame` (l'attente de la fence de n − 2 et les
+nettoyages) tourne sous le verrou des messages, comme `updateContext` avant lui ; `DeviceLostException` (fence > 10 s) sort de
+`operatingSystemDraw` et arrête l'application, sans reprise. (5) Le chemin de dessin de `GaleContext` appelle encore la façade (GL) : un test sans
+écran passe un `NullDevice` à `GaleContextTest.setRenderDevice` (ou au `ResourceManager`) et tourne les frames lui-même, jusqu'à R2.7/R2.8.
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.
