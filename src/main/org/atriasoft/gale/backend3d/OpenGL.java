@@ -50,7 +50,11 @@ import org.slf4j.LoggerFactory;
  * that are never 0, a complete framebuffer, a linked program, active locations, a blank image), so that an application built on
  * it runs headless; under any other API (Vulkan) every entry throws {@link IllegalStateException}. Inside a pass of the render
  * API, binding another framebuffer than the pass's, or deleting the pass's, is refused.
+ * @deprecated new code draws through the render API ({@link org.atriasoft.gale.render.RenderDevice}: frames, passes, pipelines);
+ *             legacy code that meets it goes through {@code org.atriasoft.gale.render.gl.GlInterop}. The facade and GlInterop go at
+ *             the end of lot R4 (gale/doc/RENDER_BACKENDS.md), and a ratchet in each module counts their uses.
  */
+@Deprecated
 public class OpenGL {
 	static final Logger LOGGER = LoggerFactory.getLogger(OpenGL.class);
 
