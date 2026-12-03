@@ -155,7 +155,7 @@ public final class RenderApiCheck {
 		Files.createDirectories(out);
 		final JFrame frame = new JFrame("render api check");
 		final GLData data = new GLData();
-		// the window of the game: 4 samples (ContextLWJGLAWT)
+		// the window of the game: 4 samples (as render.gl.GlAwtSurface)
 		data.samples = 4;
 		final AWTGLCanvas canvas = new AWTGLCanvas(data) {
 			private boolean done;
