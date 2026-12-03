@@ -268,6 +268,7 @@ class FacadeModeTest {
 		// tested under the null backend, which has no context: the refusal comes before any call to OpenGL
 		FacadeMode.set(RenderApi.NONE);
 		OpenGL.bindFramebuffer(5);
+		OpenGL.bindReadFramebuffer(7);
 		final GlStateCache cache = GlStateCache.shared();
 		cache.beginPass();
 		try {
@@ -275,6 +276,7 @@ class FacadeModeTest {
 			assertThrows(IllegalStateException.class, () -> OpenGL.bindDrawFramebuffer(0));
 			assertThrows(IllegalStateException.class, () -> OpenGL.bindReadFramebuffer(6));
 			assertThrows(IllegalStateException.class, () -> OpenGL.glDeleteFramebuffers(5), "deleting it would bind the framebuffer 0");
+			assertThrows(IllegalStateException.class, () -> OpenGL.glDeleteFramebuffers(7), "the framebuffer read from, bound before the pass");
 			OpenGL.bindFramebuffer(5);
 			OpenGL.bindDrawFramebuffer(5);
 			OpenGL.glDeleteFramebuffers(6);

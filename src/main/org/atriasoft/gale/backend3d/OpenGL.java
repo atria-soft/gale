@@ -672,8 +672,9 @@ public class OpenGL {
 
 	public static void glDeleteFramebuffers(final int framebuffer) {
 		final boolean gl = FacadeMode.callsGl();
-		if (OpenGL.CACHE.isPassOpen() && framebuffer != 0 && framebuffer == OpenGL.STATE.getDrawFramebuffer()) {
-			// OpenGL would bind the framebuffer 0 in its place: a framebuffer change inside the pass
+		if (OpenGL.CACHE.isPassOpen() && framebuffer != 0
+				&& (framebuffer == OpenGL.STATE.getDrawFramebuffer() || framebuffer == OpenGL.STATE.getReadFramebuffer())) {
+			// OpenGL would bind the framebuffer 0 in its place, to draw to or to read from: a framebuffer change inside the pass
 			throw new IllegalStateException("glDeleteFramebuffers(" + framebuffer + "): a pass of the render API is open on it");
 		}
 		if (gl) {
