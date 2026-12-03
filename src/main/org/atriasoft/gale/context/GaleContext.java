@@ -530,7 +530,7 @@ public abstract class GaleContext {
 					if (this.displayFps) {
 						this.fpsFlush.incrementCounter();
 					}
-					OpenGL.flush();
+					flushFacade();
 					// A capture asked for the next frame (reference images): read before the buffers are swapped.
 					captureWindow(frame);
 				}
@@ -583,6 +583,13 @@ public abstract class GaleContext {
 			this.deviceHeight = height;
 		}
 		return device.beginFrame();
+	}
+
+	/**
+	 * Flush what the facade drew in the frame. Overridden by the context of the tests, which has no OpenGL context.
+	 */
+	protected void flushFacade() {
+		OpenGL.flush();
 	}
 
 	/**

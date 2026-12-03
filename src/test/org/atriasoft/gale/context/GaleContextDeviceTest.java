@@ -7,12 +7,24 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
 import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.backend3d.FrameCapture;
 import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.PixelData;
+import org.atriasoft.gale.render.RenderDevice;
+import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.nil.NullDevice;
 import org.atriasoft.gale.resource.Resource;
 import org.atriasoft.gale.resource.ResourceManager;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -45,9 +57,30 @@ class GaleContextDeviceTest {
 		}
 	}
 
+	/** An application that draws nothing (no OpenGL call) and counts its draws; {@code failure} is thrown by its draw. */
+	private static final class QuietApplication extends GaleApplicationTest {
+		private final List<String> events;
+		private final RuntimeException failure;
+
+		QuietApplication(final List<String> events, final RuntimeException failure) {
+			this.events = events;
+			this.failure = failure;
+		}
+
+		@Override
+		public void onDraw(final GaleContext context) {
+			this.events.add("onDraw");
+			if (this.failure != null) {
+				throw this.failure;
+			}
+		}
+	}
+
 	private GaleContextTest context;
 	private ResourceManager manager;
 	private NullDevice device;
+	/** What the recording device saw, in order: setWindowSize(WxH), beginFrame, captureWindow, close. */
+	private final List<String> events = new ArrayList<>();
 
 	@BeforeEach
 	void setUp() {
@@ -56,6 +89,66 @@ class GaleContextDeviceTest {
 		this.manager.updateContext();
 		this.device = new NullDevice();
 		this.context.setRenderDevice(this.device);
+	}
+
+	/** A capture left pending by a test that failed would be served by the next one. */
+	@AfterEach
+	void drainCaptures() {
+		try (Frame frame = new NullDevice().beginFrame()) {
+			FrameCapture.processPending(frame);
+		}
+	}
+
+	/**
+	 * The null device seen through a recorder: every setWindowSize, beginFrame, captureWindow and close of a frame is noted
+	 * in {@link #events}. When {@code windowPixels} is given, a frame serves its window captures with it (top row first)
+	 * when it closes, in place of the black the null device reads.
+	 */
+	private RenderDevice recording(final PixelData windowPixels) {
+		final Class<?>[] deviceType = {RenderDevice.class};
+		final Class<?>[] frameType = {Frame.class};
+		return (RenderDevice) Proxy.newProxyInstance(RenderDevice.class.getClassLoader(), deviceType, (proxy, method, args) -> {
+			if (method.getName().equals("setWindowSize")) {
+				this.events.add("setWindowSize(" + args[0] + "x" + args[1] + ")");
+			}
+			final Object result = invoke(this.device, method, args);
+			if (!method.getName().equals("beginFrame")) {
+				return result;
+			}
+			this.events.add("beginFrame");
+			final Frame frame = (Frame) result;
+			final List<Consumer<PixelData>> captures = new ArrayList<>();
+			return Proxy.newProxyInstance(Frame.class.getClassLoader(), frameType, (framed, call, callArgs) -> {
+				if (call.getName().equals("captureWindow") && windowPixels != null) {
+					this.events.add("captureWindow");
+					captures.add(castConsumer(callArgs[0]));
+					return null;
+				}
+				if (call.getName().equals("close")) {
+					this.events.add("close");
+					invoke(frame, call, callArgs);
+					captures.forEach(capture -> capture.accept(windowPixels));
+					return null;
+				}
+				if (call.getName().equals("captureWindow")) {
+					this.events.add("captureWindow");
+				}
+				return invoke(frame, call, callArgs);
+			});
+		});
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Consumer<PixelData> castConsumer(final Object consumer) {
+		return (Consumer<PixelData>) consumer;
+	}
+
+	private static Object invoke(final Object target, final java.lang.reflect.Method method, final Object[] args) throws Throwable {
+		try {
+			return method.invoke(target, args);
+		} catch (final InvocationTargetException ex) {
+			throw ex.getCause();
+		}
 	}
 
 	private void frames(final int count) {
@@ -152,5 +245,67 @@ class GaleContextDeviceTest {
 		assertNull(this.context.getRenderDevice());
 		frames(1);
 		assertEquals(1, waiting.cleanUps, "not closed (no OpenGL call without the context), and nothing left for it");
+	}
+
+	@Test
+	void theWindowSizeIsGivenBeforeTheFrameOfTheSameDrawBegins() {
+		this.context.setRenderDevice(recording(null));
+		this.context.application = null;
+		this.context.windowsSize = new Vector2f(640, 480);
+		this.context.operatingSystemDraw(true);
+		assertEquals(List.of("setWindowSize(640x480)", "beginFrame", "close"), this.events);
+		this.events.clear();
+		this.context.operatingSystemDraw(true);
+		assertEquals(List.of("beginFrame", "close"), this.events, "the same size is not given again");
+		this.events.clear();
+		this.context.windowsSize = new Vector2f(320, 200);
+		this.context.operatingSystemDraw(true);
+		assertEquals(List.of("setWindowSize(320x200)", "beginFrame", "close"), this.events,
+				"a new size goes before the frame, never between its begin and its close");
+	}
+
+	@Test
+	void aDrawThatThrowsClosesTheFrameAndLeavesNoneOpen() {
+		final IllegalStateException failure = new IllegalStateException("test: onDraw fails");
+		this.context.setRenderDevice(recording(null));
+		this.context.application = new QuietApplication(this.events, failure);
+		this.context.applicationState = ApplicationState.RUNNING;
+		this.context.windowsSize = new Vector2f(64, 32);
+		final IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> this.context.operatingSystemDraw(true));
+		assertSame(failure, thrown);
+		assertEquals(List.of("setWindowSize(64x32)", "beginFrame", "onDraw", "close"), this.events,
+				"the frame closed after the draw that failed");
+		assertNull(this.context.getFrame(), "no frame left open on the context");
+		assertEquals(1, this.device.frameCount());
+		frames(1);
+		assertEquals(2, this.device.frameCount(), "the device accepts a next frame");
+	}
+
+	@Test
+	void aCaptureRequestIsServedThroughTheFrameOfTheDeviceTopRowFirst() {
+		// 2x2 window, rows from the top: red red / blue blue
+		final byte[] rgba = {
+				(byte) 255, 0, 0, (byte) 255, (byte) 255, 0, 0, (byte) 255,
+				0, 0, (byte) 255, (byte) 255, 0, 0, (byte) 255, (byte) 255};
+		this.context.setRenderDevice(recording(new PixelData(2, 2, TextureFormat.RGBA8, rgba)));
+		this.context.application = new QuietApplication(this.events, null);
+		this.context.applicationState = ApplicationState.RUNNING;
+		this.context.windowsSize = new Vector2f(2, 2);
+		final List<BufferedImage> got = new ArrayList<>();
+		FrameCapture.request(got::add);
+		this.context.operatingSystemDraw(true);
+		assertEquals(List.of("setWindowSize(2x2)", "beginFrame", "onDraw", "captureWindow", "close"), this.events,
+				"asked through the frame, read when it closes");
+		assertEquals(1, got.size());
+		final BufferedImage image = got.get(0);
+		assertEquals(2, image.getWidth());
+		assertEquals(0xFFFF0000, image.getRGB(0, 0), "the top row of the frame is the top row of the image");
+		assertEquals(0xFFFF0000, image.getRGB(1, 0));
+		assertEquals(0xFF0000FF, image.getRGB(0, 1), "the bottom row stays at the bottom");
+		assertEquals(0xFF0000FF, image.getRGB(1, 1));
+		this.events.clear();
+		this.context.operatingSystemDraw(true);
+		assertEquals(1, got.size(), "served once");
+		assertFalse(this.events.contains("captureWindow"), "nothing asked: nothing read");
 	}
 }
