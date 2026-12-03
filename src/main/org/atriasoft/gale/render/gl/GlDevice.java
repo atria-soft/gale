@@ -603,7 +603,16 @@ public final class GlDevice implements RenderDevice {
 		return this.window;
 	}
 
+	/**
+	 * The ring of the frames, made on the first slice a frame takes: a frame that takes none (the facade alone draws) costs no
+	 * ring. Render thread, a frame open.
+	 * @return the ring
+	 */
 	GlRing ring() {
+		if (this.ring == null) {
+			this.ring = new GlRing(this, GlDevice.RING_REGION_BYTES, GlDevice.FRAMES_IN_FLIGHT);
+			this.ring.beginFrame(this.lastBegun);
+		}
 		return this.ring;
 	}
 
@@ -619,10 +628,9 @@ public final class GlDevice implements RenderDevice {
 		this.lastBegun = index;
 		collectRetired(index);
 		this.deletions.runDue(index, this.caps.framesInFlight());
-		if (this.ring == null) {
-			this.ring = new GlRing(this, GlDevice.RING_REGION_BYTES, GlDevice.FRAMES_IN_FLIGHT);
+		if (this.ring != null) {
+			this.ring.beginFrame(index);
 		}
-		this.ring.beginFrame(index);
 		this.current = new GlFrame(this, index, window());
 		return this.current;
 	}
