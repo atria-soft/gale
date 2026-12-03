@@ -35,7 +35,7 @@ class FacadeRatchetTest {
 	/** Uses of {@code OpenGL.} allowed: debt to remove by lot R4 of gale/doc/RENDER_BACKENDS.md. */
 	private static final int OPENGL_CEILING = 188;
 	/** Uses of {@code GlInterop.} allowed. */
-	private static final int GL_INTEROP_CEILING = 23;
+	private static final int GL_INTEROP_CEILING = 21;
 
 	/** An import statement: the names it brings in are not uses, only the code that follows is. */
 	private static final Pattern IMPORT = Pattern.compile("\\bimport\\s[^;]*;");

@@ -1,7 +1,6 @@
 package org.atriasoft.gale.render.gl;
 
 import java.util.Arrays;
-import java.util.Objects;
 
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.RenderRules;
@@ -70,10 +69,7 @@ final class GlFacadeVertexArray extends GlObject implements GlInterop.FacadeVert
 		if (slot == null) {
 			throw new IllegalArgumentException("FacadeVertexArray.vertexBuffer: the layout of '" + label() + "' has no binding " + binding);
 		}
-		final int bufferName = buffer == null ? 0 : GlInterop.glName(buffer);
-		if (buffer != null) {
-			owner().owned(buffer, "FacadeVertexArray.vertexBuffer");
-		}
+		final int bufferName = bufferName(buffer, "FacadeVertexArray.vertexBuffer");
 		GL45C.glVertexArrayVertexBuffer(this.name, binding, bufferName, 0L, slot.stride());
 		this.buffers[binding] = bufferName;
 	}
@@ -82,10 +78,25 @@ final class GlFacadeVertexArray extends GlObject implements GlInterop.FacadeVert
 	public void indexBuffer(final GpuBuffer buffer) {
 		owner().guard().require("FacadeVertexArray.indexBuffer");
 		RenderRules.requireAlive(this, "FacadeVertexArray.indexBuffer");
-		if (buffer != null) {
-			owner().owned(buffer, "FacadeVertexArray.indexBuffer");
+		GL45C.glVertexArrayElementBuffer(this.name, bufferName(buffer, "FacadeVertexArray.indexBuffer"));
+	}
+
+	/**
+	 * The OpenGL name of a buffer of this device, read from the buffer itself: the backend does not go through
+	 * {@link GlInterop#glName(GpuBuffer)}, which follows the mode of the facade.
+	 * @param buffer the buffer, null for none
+	 * @param entry the entry that uses it, for the messages
+	 * @return its name, 0 for none
+	 */
+	private int bufferName(final GpuBuffer buffer, final String entry) {
+		if (buffer == null) {
+			return 0;
 		}
-		GL45C.glVertexArrayElementBuffer(this.name, buffer == null ? 0 : GlInterop.glName(Objects.requireNonNull(buffer)));
+		owner().owned(buffer, entry);
+		if (buffer.isDestroyed()) {
+			throw new IllegalStateException(entry + ": '" + buffer.label() + "' is destroyed");
+		}
+		return ((GlBuffer) buffer).name();
 	}
 
 	@Override
