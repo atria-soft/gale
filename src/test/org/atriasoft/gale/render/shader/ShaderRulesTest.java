@@ -77,6 +77,16 @@ class ShaderRulesTest {
 	}
 
 	@Test
+	void aTextureInsideTheUnitsOfAnArrayIsRefusedInALoneStage() {
+		final SetLayout overlapping = new SetLayout(1, List.of(BindingLayout.textures(2, "in_b", 1, TextureKind.TEXTURE_2D, false, 18),
+				BindingLayout.textures(0, "in_a", 4, TextureKind.TEXTURE_2D, false, 16)));
+		assertTrue(mentions(problems(List.of(overlapping), null), "set 1 binding 2 (in_b) is inside the 4 texture units taken by an array"));
+		final SetLayout fine = new SetLayout(1, List.of(BindingLayout.textures(0, "in_a", 4, TextureKind.TEXTURE_2D, false, 16),
+				BindingLayout.textures(4, "in_b", 1, TextureKind.TEXTURE_2D, false, 20)));
+		assertEquals(List.of(), problems(List.of(fine), null));
+	}
+
+	@Test
 	void aNameUsedTwiceInAStageIsRefused() {
 		final SetLayout set1 = new SetLayout(1, List.of(BindingLayout.block(0, BindingKind.BUFFER_BLOCK, block("Material", "in_color"), 8),
 				BindingLayout.textures(1, "in_color", 1, TextureKind.TEXTURE_2D, false, 17)));

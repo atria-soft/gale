@@ -1,6 +1,7 @@
 package org.atriasoft.gale.render.shader;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,6 +80,15 @@ public final class ShaderRules {
 				if (set.set() == 0 && binding.binding() == 0 && !binding.name().equals(VIEW_BLOCK)) {
 					problems.add(where + ": set 0 binding 0 is the block " + VIEW_BLOCK);
 				}
+			}
+			int nextFreeUnit = 0;
+			for (final BindingLayout binding : set.bindings().stream().filter(candidate -> candidate.kind() == BindingKind.TEXTURE)
+					.sorted(Comparator.comparingInt(BindingLayout::binding)).toList()) {
+				if (binding.binding() < nextFreeUnit) {
+					problems.add("set " + set.set() + " binding " + binding.binding() + " (" + binding.name() + ") is inside the " + nextFreeUnit
+							+ " texture units taken by an array of the set");
+				}
+				nextFreeUnit = Math.max(nextFreeUnit, binding.binding() + binding.count());
 			}
 			if (set.set() == 0) {
 				final SetLayout view = ViewScene.set0();
