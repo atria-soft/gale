@@ -53,6 +53,24 @@ class ShaderBuildTest {
 	}
 
 	@Test
+	void theEarlyCheckNamesTheMissingToolOnlyWhenANativeShaderExists(@TempDir final Path directory) throws IOException {
+		final Path legacy = directory.resolve("legacy/resources");
+		write(legacy.resolve("resources/lib/data/old.vert"), "#version 400 core\nvoid main() {}\n");
+		final Path natives = directory.resolve("natives/resources");
+		write(natives.resolve("resources/lib/data/new.frag"), "#version 450\nlayout(location = 0) out vec4 out_Color;\nvoid main() { out_Color = vec4(1.0); }\n");
+		final String previous = System.getProperty("gale.glslc");
+		System.setProperty("gale.glslc", "/nonexistent/glslc");
+		try {
+			ShaderBuild.requireToolsForNativeShaders(List.of(legacy));
+			final IllegalStateException failure = assertThrows(IllegalStateException.class, () -> ShaderBuild.requireToolsForNativeShaders(List.of(natives)));
+			assertTrue(failure.getMessage().contains("missing glslc"), failure.getMessage());
+			assertTrue(failure.getMessage().contains("-Dgale.glslc=PATH") && failure.getMessage().contains("-Dexec.skip=true"), failure.getMessage());
+		} finally {
+			restore("gale.glslc", previous);
+		}
+	}
+
+	@Test
 	void aNativeShaderOutsideTheDataFolderFailsOnItsOwnWithoutTheTools(@TempDir final Path directory) throws IOException {
 		write(directory.resolve("src/resources/resources/lib/other/odd.vert"), "#version 450\nvoid main() { gl_Position = vec4(0.0); }\n");
 		final String previous = System.getProperty("gale.glslc");

@@ -216,6 +216,22 @@ public final class ShaderBuild {
 		return new Result(built, upToDate, legacy, failures);
 	}
 
+	/**
+	 * Fail now, with the way out, when the source folders hold native shaders and a tool of the build is missing: the
+	 * check {@link ShaderCheck} runs before the compilation of a module, where {@link #build} would fail after it.
+	 *
+	 * @param sourceRoots folders holding {@code resources/<lib>/data/...} (a module's {@code src/resources})
+	 * @throws IllegalStateException naming each missing tool, when a native shader exists; nothing otherwise
+	 */
+	public static void requireToolsForNativeShaders(final List<Path> sourceRoots) {
+		for (final Path shader : scan(sourceRoots).values()) {
+			if (ShaderSources.isNative(read(shader))) {
+				ShaderTools.require();
+				return;
+			}
+		}
+	}
+
 	/** Every .vert and .frag under the source roots, by path relative to its root ({@code resources/lib/data/...}). */
 	private static Map<String, Path> scan(final List<Path> sourceRoots) {
 		final Map<String, Path> shaders = new TreeMap<>();

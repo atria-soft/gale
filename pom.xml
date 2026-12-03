@@ -320,6 +320,36 @@
 				<artifactId>exec-maven-plugin</artifactId>
 				<version>3.6.3</version>
 				<executions>
+					<!-- Clear failure: without glslc or spirv-cross, a module that has native shaders in its main resources stops
+						here, and the missing tool and the way out end the Maven output (in the Failed to execute goal line) instead of
+						being buried in the output of the forked shader-build. gale itself holds none, so it never fails here; a module
+						that copies this execution binds it to validate to fail before its compilation (dementia does). exec:java runs
+						in the JVM of Maven, tiny: it only starts each tool with its version option. -->
+					<execution>
+						<id>shader-check</id>
+						<phase>compile</phase>
+						<goals>
+							<goal>java</goal>
+						</goals>
+						<configuration>
+							<mainClass>org.atriasoft.gale.render.shader.ShaderCheck</mainClass>
+							<classpathScope>compile</classpathScope>
+							<arguments>
+								<argument>--sources</argument>
+								<argument>${project.basedir}/src/resources</argument>
+							</arguments>
+							<systemProperties>
+								<systemProperty>
+									<key>gale.glslc</key>
+									<value>${gale.glslc}</value>
+								</systemProperty>
+								<systemProperty>
+									<key>gale.spirvcross</key>
+									<value>${gale.spirvcross}</value>
+								</systemProperty>
+							</systemProperties>
+						</configuration>
+					</execution>
 					<execution>
 						<id>shader-build</id>
 						<phase>compile</phase>

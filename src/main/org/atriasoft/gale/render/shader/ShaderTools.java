@@ -41,10 +41,10 @@ public final class ShaderTools {
 	public static ShaderTools require() {
 		final List<String> missing = missing();
 		if (!missing.isEmpty()) {
-			throw new IllegalStateException("The native shaders need the shader tools of the build, missing: " + String.join("; ", missing)
-					+ ". Install them (Arch: pacman -S shaderc spirv-cross; Debian/Ubuntu: apt install glslc spirv-cross), or point mvn -Dgale.glslc=PATH"
-					+ " -Dgale.spirvcross=PATH (system properties of the same names when ShaderBuild runs by hand) at them, or skip the shader build with"
-					+ " mvn -Dexec.skip=true (the native shaders then have no build outputs). Only a module that has native (#version 450) shaders needs them.");
+			throw new IllegalStateException("Cannot build the native shaders (#version 450): missing " + String.join(", ", missing)
+					+ ". Install them (Arch: pacman -S shaderc spirv-cross; Debian/Ubuntu: apt install glslc spirv-cross), or give their path"
+					+ " with mvn -Dgale.glslc=PATH -Dgale.spirvcross=PATH, or skip the shader build with mvn -Dexec.skip=true (the native"
+					+ " shaders then have no build outputs, and their programs do not load). Only a module that has native shaders needs them.");
 		}
 		return new ShaderTools(command("gale.glslc", "glslc"), command("gale.spirvcross", "spirv-cross"));
 	}
