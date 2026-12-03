@@ -57,6 +57,8 @@ import org.atriasoft.gale.render.PixelData;
 import org.atriasoft.gale.render.PixelRect;
 import org.atriasoft.gale.render.PolygonMode;
 import org.atriasoft.gale.render.RasterState;
+import org.atriasoft.gale.render.ReadbackTicket;
+import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.render.RenderPassDesc;
 import org.atriasoft.gale.render.RenderPassEncoder;
 import org.atriasoft.gale.render.ResourceBinding;
@@ -213,7 +215,7 @@ public final class RenderApiCheck {
 			device.setWindowSize(RenderApiCheck.WIDTH, RenderApiCheck.HEIGHT);
 			final Scene scene = new Scene(device);
 			final FacadeGrid facade = new FacadeGrid(scene);
-			final ApiGrid api = new ApiGrid(scene, device);
+			final ApiGrid api = new ApiGrid(scene, device, true);
 			// the facade sets these once and relies on them afterwards, as legacy code does
 			OpenGL.lock();
 			OpenGL.depthFunc(CompareFunc.LESS);
@@ -466,7 +468,7 @@ public final class RenderApiCheck {
 		static final PixelRect C4_CLEAR = new PixelRect(4 * RenderApiCheck.CELL + 8, 8, 24, 40);
 		static final PixelRect C4_SCISSOR = new PixelRect(4 * RenderApiCheck.CELL + 16, 0, 32, RenderApiCheck.CELL);
 
-		final GlDevice device;
+		final RenderDevice device;
 		final Arena arena = Arena.ofAuto();
 		final GpuTexture base;
 		final GpuTexture environment;
@@ -481,7 +483,7 @@ public final class RenderApiCheck {
 		final UniformData draw;
 		final UniformData push;
 
-		Scene(final GlDevice device) {
+		Scene(final RenderDevice device) {
 			this.device = device;
 			final EnumSet<TextureUsage> sampled = EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST);
 			this.base = device.createTexture(new TextureDesc("base", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 2, 2, 1, 1, 1, sampled));
@@ -884,10 +886,19 @@ public final class RenderApiCheck {
 		}
 	}
 
-	/** The grid drawn through the render API. */
+	/**
+	 * The grid drawn through the render API, on any device: on OpenGL with a draw of the facade inside its window pass (cell
+	 * 7), without it elsewhere (the API mode of {@link ApiCheckApplication}, on the null backend).
+	 */
 	static final class ApiGrid {
+		/** Draws of the device in a frame: 1 in each offscreen pass, 13 in the window pass (the draw of the facade in cell 7 is not one). */
+		static final int API_DRAWS_PER_FRAME = 15;
+		/** Passes of a frame: MSAA, shadow, window. */
+		static final int PASSES_PER_FRAME = 3;
 		private final Scene scene;
-		private final GlDevice device;
+		private final RenderDevice device;
+		/** Cell 7 has a draw of the facade (OpenGL only). */
+		private final boolean facadeInPass;
 		private final ShaderProgram color;
 		private final Pipeline poison;
 		private final Pipeline depthLess;
@@ -929,9 +940,10 @@ public final class RenderApiCheck {
 		/** The label of the ring buffer the last frame took its slices from. */
 		String ringBuffer = "";
 
-		ApiGrid(final Scene scene, final GlDevice device) {
+		ApiGrid(final Scene scene, final RenderDevice device, final boolean facadeInPass) {
 			this.scene = scene;
 			this.device = device;
+			this.facadeInPass = facadeInPass;
 			this.color = device.loadProgram(new Uri("DATA", "apicheck/color.vert", "gale"), new Uri("DATA", "apicheck/color.frag", "gale"));
 			final ShaderProgram texturedProgram = device.loadProgram(new Uri("DATA", "apicheck/textured.vert", "gale"),
 					new Uri("DATA", "apicheck/textured.frag", "gale"));
@@ -1053,24 +1065,33 @@ public final class RenderApiCheck {
 		int[] frame(final long extraRingBytes) {
 			final List<PixelData> captured = new ArrayList<>();
 			try (Frame frame = this.device.beginFrame()) {
-				if (extraRingBytes > 0) {
-					frame.transientVertices(extraRingBytes);
-				}
-				final CommandEncoder encoder = frame.encoder();
-				offscreen(encoder);
-				final WindowTarget window = frame.window();
-				try (RenderPassEncoder pass = encoder.beginPass(new RenderPassDesc("window",
-						List.of(new ColorAttachment(window.color(), LoadOp.CLEAR, StoreOp.STORE, RenderApiCheck.CLEAR, null)),
-						new DepthAttachment(window.depth(), LoadOp.CLEAR, StoreOp.STORE, 1f, null, null), null))) {
-					cells(frame, pass);
-				}
-				final PixelData readback = encoder.readback(TextureView.of(this.resolvedColor),
-						new PixelRect(0, 0, RenderApiCheck.CELL, RenderApiCheck.CELL)).await();
+				final PixelData readback = record(frame, extraRingBytes).await();
 				frame.captureWindow(captured::add);
 				frame.close();
 				compareReadback(readback, captured.get(0));
 			}
 			return RenderApiCheck.argb(captured.get(0));
+		}
+
+		/**
+		 * Record the grid in a frame: the offscreen passes, the window pass, the readback of the resolved colour.
+		 * @param frame the frame, open
+		 * @param extraRingBytes size of a transient slice taken (and left unwritten) before the passes, 0 for none
+		 * @return the readback of the resolved colour (cell 5), ready once the frame is closed
+		 */
+		ReadbackTicket record(final Frame frame, final long extraRingBytes) {
+			if (extraRingBytes > 0) {
+				frame.transientVertices(extraRingBytes);
+			}
+			final CommandEncoder encoder = frame.encoder();
+			offscreen(encoder);
+			final WindowTarget window = frame.window();
+			try (RenderPassEncoder pass = encoder.beginPass(new RenderPassDesc("window",
+					List.of(new ColorAttachment(window.color(), LoadOp.CLEAR, StoreOp.STORE, RenderApiCheck.CLEAR, null)),
+					new DepthAttachment(window.depth(), LoadOp.CLEAR, StoreOp.STORE, 1f, null, null), null))) {
+				cells(frame, pass);
+			}
+			return encoder.readback(TextureView.of(this.resolvedColor), new PixelRect(0, 0, RenderApiCheck.CELL, RenderApiCheck.CELL));
 		}
 
 		private void compareReadback(final PixelData readback, final PixelData window) {
@@ -1169,7 +1190,9 @@ public final class RenderApiCheck {
 			pass.draw(6, 0);
 			// c7: a draw of the facade inside the pass, then one of the API
 			ApiGrid.cell(pass, 7);
-			FacadeInsideAPass.draw(this.scene);
+			if (this.facadeInPass) {
+				FacadeInsideAPass.draw(this.scene);
+			}
 			pass.setPipeline(this.depthLess);
 			pass.setDrawUniforms(this.colorDraw);
 			pass.setVertexBuffer(0, this.c7, 0);
