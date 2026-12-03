@@ -19,7 +19,7 @@ public enum CompareFunc {
 		this.glValue = glValue;
 	}
 
-	int glValue() {
+	public int glValue() {
 		return this.glValue;
 	}
 

@@ -126,7 +126,7 @@ public class ResourceVirtualArrayObject extends Resource {
 		if (!this.exist) {
 			return;
 		}
-		GL30.glBindVertexArray(this.vaoID);
+		OpenGL.bindVertexArray(this.vaoID);
 		if (this.positions != null) {
 			GL20.glEnableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS);
 			//LOGGER.info("unbind POSITION");
@@ -179,7 +179,7 @@ public class ResourceVirtualArrayObject extends Resource {
 	private void createVAO() {
 		LOGGER.trace("create VAO...");
 		this.vaoID = GL30.glGenVertexArrays();
-		GL30.glBindVertexArray(this.vaoID);
+		OpenGL.bindVertexArray(this.vaoID);
 	}
 
 	/**
@@ -204,7 +204,7 @@ public class ResourceVirtualArrayObject extends Resource {
 	}
 
 	public void loadAgainToVAO() {
-		GL30.glBindVertexArray(this.vaoID);
+		OpenGL.bindVertexArray(this.vaoID);
 		LOGGER.trace("push VAO: [{}] '{}'", getId(), getName());
 		// Delete old VBOs before creating new ones
 		for (final Integer vboId : this.vbo) {
@@ -429,12 +429,12 @@ public class ResourceVirtualArrayObject extends Resource {
 		if (this.colors != null) {
 			GL20.glDisableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_COLORS);
 		}
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 	}
 
 	private void unbindVAO() {
 		LOGGER.trace("Unbind VAO ...");
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 	}
 
 	/**

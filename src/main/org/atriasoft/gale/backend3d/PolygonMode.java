@@ -17,7 +17,7 @@ public enum PolygonMode {
 		this.glValue = glValue;
 	}
 
-	int glValue() {
+	public int glValue() {
 		return this.glValue;
 	}
 }

@@ -28,6 +28,7 @@ import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.etk.math.Vector3f;
 import org.atriasoft.etk.math.Vector3i;
 import org.atriasoft.etk.math.Vector4f;
+import org.atriasoft.gale.render.gl.GlStateCache;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -180,9 +181,10 @@ public class OpenGL {
 	
 	private static Matrix4f matrixCamera = Matrix4f.IDENTITY;
 	
-	private static int programId = 0;
-	/** What gale knows of the OpenGL state, updated each time the facade sets one (see {@link GlState}). */
-	private static final GlState STATE = new GlState();
+	/** What gale knows of the OpenGL state, shared with the OpenGL backend of the render API (see {@link GlStateCache}). */
+	private static final GlStateCache CACHE = GlStateCache.shared();
+	/** The part of it the facade sets: updated each time the facade sets one (see {@link GlState}). The program in use is in it too. */
+	private static final GlState STATE = OpenGL.CACHE.tracker();
 	private static final Map<RenderMode, Integer> CONVERT_RENDER_MODE = Map.of(RenderMode.POINT, GL11.GL_POINTS,
 			RenderMode.LINE, GL11.GL_LINES, RenderMode.LINE_STRIP, GL11.GL_LINE_STRIP, RenderMode.LINE_LOOP,
 			GL11.GL_LINE_LOOP, RenderMode.TRIANGLE, GL11.GL_TRIANGLES, RenderMode.TRIANGLE_STRIP,
@@ -192,39 +194,10 @@ public class OpenGL {
 	private static final Map<Flag, Integer> BASIC_FLAG;
 	private static boolean flagsStatesChange = false;
 	
-	private static final Map<Flag, StateFlag> FLAGS_STATES = new HashMap<>();
+	/** The flags asked for and applied, shared with the render API: one {@link StateFlag} per flag. */
+	private static final Map<Flag, StateFlag> FLAGS_STATES = OpenGL.CACHE.flagStates();
 	public static Map<Usage, Integer> convertUsage;
 	static {
-		OpenGL.FLAGS_STATES.put(Flag.flag_blend, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_clipDistanceI, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_colorLogigOP, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_cullFace, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_debugOutput, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_debugOutputSynchronous, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_depthClamp, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_depthTest, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_dither, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_framebufferSRGB, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_lineSmooth, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_multisample, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_polygonOffsetFill, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_polygonOffsetLine, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_polygonOffsetPoint, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_polygonSmooth, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_primitiveRestart, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_primitiveRestartFixedIndex, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_sampleAlphaToCoverage, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_sampleAlphaToOne, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_sampleCoverage, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_sampleShading, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_sampleMask, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_scissorTest, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_stencilTest, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_programPointSize, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_texture2D, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_alphaTest, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_fog, new StateFlag());
-		OpenGL.FLAGS_STATES.put(Flag.flag_back, new StateFlag());
 		BASIC_FLAG = new HashMap<>();
 		OpenGL.BASIC_FLAG.put(Flag.flag_blend, GL11.GL_BLEND);
 		// basicFlag.put(Flag.flag_clipDistanceI, GL_CLIP_DISTANCE0);
@@ -272,12 +245,12 @@ public class OpenGL {
 	 * @param textureID Id of the texture 0 .. 13
 	 */
 	public static void activeTexture(final int textureID) {
-		if (OpenGL.programId >= 0) {
+		if (OpenGL.STATE.getProgram() >= 0) {
 			GL13.glActiveTexture(OpenGL.TEXTURE_ID_BINDING[textureID]);
 			OpenGL.STATE.setActiveTexture(textureID);
 			OpenGL.checkGlError("glActiveTexture");
 		} else {
-			LOGGER.warn("activeTexture({}): programId={} < 0, skipping glActiveTexture call!", textureID, OpenGL.programId);
+			LOGGER.warn("activeTexture({}): programId={} < 0, skipping glActiveTexture call!", textureID, OpenGL.STATE.getProgram());
 		}
 	}
 	
@@ -502,11 +475,21 @@ public class OpenGL {
 	}
 
 	/**
+	 * Bind a vertex array, the cache of the render API knows which one is bound.
+	 * @param vertexArray OpenGL vertex array name, 0 for none
+	 */
+	public static void bindVertexArray(final int vertexArray) {
+		GL30.glBindVertexArray(vertexArray);
+		OpenGL.CACHE.vertexArraySet(vertexArray);
+	}
+
+	/**
 	 * Specify the width of rasterized lines.
 	 * @param width Line width in pixels
 	 */
 	public static void lineWidth(final float width) {
 		GL11.glLineWidth(width);
+		OpenGL.CACHE.lineWidthSet(width);
 		OpenGL.checkGlError("glLineWidth");
 	}
 
@@ -571,6 +554,7 @@ public class OpenGL {
 
 	public static void colorMask(final boolean red, final boolean green, final boolean blue, final boolean alpha) {
 		GL11.glColorMask(red, green, blue, alpha);
+		OpenGL.CACHE.colorMaskSet(red, green, blue, alpha);
 		OpenGL.checkGlError("glColorMask");
 	}
 
@@ -619,7 +603,7 @@ public class OpenGL {
 	 *  draw a specific array == > this enable mode difference ...
 	 */
 	public static void drawArrays(final RenderMode mode, final int first, final int count) {
-		if (OpenGL.programId >= 0) {
+		if (OpenGL.STATE.getProgram() >= 0) {
 			OpenGL.updateAllFlags();
 			GL11.glDrawArrays(OpenGL.CONVERT_RENDER_MODE.get(mode), first, count);
 			OpenGL.checkGlError("glDrawArrays");
@@ -627,7 +611,7 @@ public class OpenGL {
 	}
 	
 	public static void drawElements(final RenderMode mode, final int vertexCount) {
-		if (OpenGL.programId >= 0) {
+		if (OpenGL.STATE.getProgram() >= 0) {
 			OpenGL.updateAllFlags();
 			GL11.glDrawElements(OpenGL.CONVERT_RENDER_MODE.get(mode), vertexCount, GL11.GL_UNSIGNED_INT, 0);
 			OpenGL.checkGlError("glDrawElements");
@@ -656,7 +640,7 @@ public class OpenGL {
 	 *
 	 */
 	public static void finish() {
-		OpenGL.programId = -1;
+		OpenGL.STATE.setProgram(-1);
 	}
 	
 	/**
@@ -684,6 +668,7 @@ public class OpenGL {
 		GL11.glReadBuffer(previousReadBuffer);
 		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousReadFramebuffer);
 		GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, previousPack);
+		OpenGL.CACHE.packAlignmentSet(previousPack);
 		OpenGL.checkGlError("glReadPixels");
 		final byte[] rgba = new byte[width * height * 4];
 		buffer.get(rgba);
@@ -694,7 +679,7 @@ public class OpenGL {
 	 *
 	 */
 	public static void flush() {
-		OpenGL.programId = -1;
+		OpenGL.STATE.setProgram(-1);
 		GL11.glFlush();
 		// checkGlError("glFlush");
 		// LOGGER.info("========================" );
@@ -854,7 +839,7 @@ public class OpenGL {
 		OpenGL.MATRIX_LIST.add(tmpMat);
 		OpenGL.matrixCamera = Matrix4f.IDENTITY;
 		OpenGL.resetFlagState();
-		OpenGL.programId = -1;
+		OpenGL.STATE.setProgram(-1);
 	}
 	
 	/**
@@ -1155,9 +1140,9 @@ public class OpenGL {
 			// not used == > because it is unneded
 			return;
 		}
-		if (OpenGL.programId != id) {
-			OpenGL.programId = id;
-			GL20.glUseProgram(OpenGL.programId);
+		if (OpenGL.STATE.getProgram() != id) {
+			OpenGL.STATE.setProgram(id);
+			GL20.glUseProgram(id);
 		}
 		OpenGL.checkGlError("glUseProgram");
 	}
@@ -1223,7 +1208,7 @@ public class OpenGL {
 			LOGGER.error("TODO ...");
 		} else {
 			OpenGL.resetFlagState();
-			OpenGL.programId = -1;
+			OpenGL.STATE.setProgram(-1);
 			OpenGL.updateAllFlags();
 		}
 	}
@@ -1557,7 +1542,9 @@ public class OpenGL {
 			return;
 		}
 		// check if flags has change :
-		if (!OpenGL.flagsStatesChange) {
+		// a draw of the render API may have changed the flags applied since the last look
+		final boolean applied = OpenGL.CACHE.takeFlagsDirty();
+		if (!OpenGL.flagsStatesChange && !applied) {
 			return;
 		}
 		OpenGL.flagsStatesChange = false;
@@ -1724,6 +1711,13 @@ public class OpenGL {
 		}
 
 		@Override
+		public void blendFuncSeparate(final BlendFactor source, final BlendFactor destination, final BlendFactor sourceAlpha,
+				final BlendFactor destinationAlpha) {
+			GL14.glBlendFuncSeparate(source.glValue(), destination.glValue(), sourceAlpha.glValue(), destinationAlpha.glValue());
+			OpenGL.STATE.setBlendFuncSeparate(source, destination, sourceAlpha, destinationAlpha);
+		}
+
+		@Override
 		public void blendColor(final float r, final float g, final float b, final float a) {
 			OpenGL.blendColor(r, g, b, a);
 		}
@@ -1802,7 +1796,6 @@ public class OpenGL {
 	 * @return a copy, that later changes leave alone
 	 */
 	public static GlState captureState() {
-		OpenGL.STATE.setProgram(OpenGL.programId);
 		return OpenGL.STATE.copy();
 	}
 
@@ -1812,7 +1805,6 @@ public class OpenGL {
 	 * @param state a state taken by {@link #captureState()}
 	 */
 	public static void restoreState(final GlState state) {
-		OpenGL.STATE.setProgram(OpenGL.programId);
 		state.applyDifferences(OpenGL.STATE, OpenGL.RESTORER);
 	}
 
@@ -1874,7 +1866,7 @@ public class OpenGL {
 
 	/** @return the program in use, 0 if none, -1 after {@link #finish()} */
 	public static int currentProgram() {
-		return OpenGL.programId;
+		return OpenGL.STATE.getProgram();
 	}
 
 	/** @return the source blend factor, {@code null} if gale does not know it */
@@ -2198,6 +2190,7 @@ public class OpenGL {
 	 */
 	public static void pixelStoreUnpackAlignment(final int alignment) {
 		GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment);
+		OpenGL.CACHE.unpackAlignmentSet(alignment);
 		OpenGL.checkGlError("glPixelStorei");
 	}
 
@@ -2215,7 +2208,7 @@ public class OpenGL {
 	 * @param firstIndex index (not byte) of the first one
 	 */
 	public static void drawElements(final RenderMode mode, final int vertexCount, final int firstIndex) {
-		if (OpenGL.programId >= 0) {
+		if (OpenGL.STATE.getProgram() >= 0) {
 			OpenGL.updateAllFlags();
 			GL11.glDrawElements(OpenGL.CONVERT_RENDER_MODE.get(mode), vertexCount, GL11.GL_UNSIGNED_INT,
 					(long) firstIndex * Integer.BYTES);

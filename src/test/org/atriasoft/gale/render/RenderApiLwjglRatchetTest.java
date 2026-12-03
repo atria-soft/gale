@@ -14,9 +14,13 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
-/** The backend-neutral API must stay free of LWJGL: no class of render or render.nil mentions org.lwjgl (ratchet at 0). */
+/**
+ * The backend-neutral API must stay free of LWJGL: no class of render, render.nil or render.shader mentions org.lwjgl (ratchet
+ * at 0). Only the OpenGL backend, render.gl, may.
+ */
 class RenderApiLwjglRatchetTest {
 	private static final Path SOURCES = Path.of("src/main/org/atriasoft/gale/render");
+	private static final Path GL_BACKEND = Path.of("src/main/org/atriasoft/gale/render/gl");
 	private static final Pattern LWJGL = Pattern.compile("org\\.lwjgl");
 
 	@Test
@@ -24,7 +28,7 @@ class RenderApiLwjglRatchetTest {
 		final List<String> offenders = new ArrayList<>();
 		int files = 0;
 		try (Stream<Path> walk = Files.walk(SOURCES)) {
-			for (final Path file : walk.filter(path -> path.toString().endsWith(".java")).toList()) {
+			for (final Path file : walk.filter(path -> path.toString().endsWith(".java") && !path.startsWith(GL_BACKEND)).toList()) {
 				files++;
 				final List<String> lines = Files.readAllLines(file);
 				for (int i = 0; i < lines.size(); i++) {
@@ -47,7 +51,7 @@ class RenderApiLwjglRatchetTest {
 		final byte[] needle = "org/lwjgl".getBytes(StandardCharsets.US_ASCII);
 		final List<String> offenders = new ArrayList<>();
 		try (Stream<Path> walk = Files.walk(classes)) {
-			for (final Path file : walk.filter(path -> path.toString().endsWith(".class")).toList()) {
+			for (final Path file : walk.filter(path -> path.toString().endsWith(".class") && !path.startsWith(classes.resolve("gl"))).toList()) {
 				if (contains(Files.readAllBytes(file), needle)) {
 					offenders.add(classes.relativize(file).toString());
 				}

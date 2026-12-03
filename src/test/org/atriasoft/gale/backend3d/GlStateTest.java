@@ -54,6 +54,13 @@ class GlStateTest {
 		}
 
 		@Override
+		public void blendFuncSeparate(final BlendFactor source, final BlendFactor destination, final BlendFactor sourceAlpha,
+				final BlendFactor destinationAlpha) {
+			this.calls.add("blendSeparate=" + source + "," + destination + "," + sourceAlpha + "," + destinationAlpha);
+			this.state.setBlendFuncSeparate(source, destination, sourceAlpha, destinationAlpha);
+		}
+
+		@Override
 		public void blendColor(final float r, final float g, final float b, final float a) {
 			this.calls.add("blendColor=" + r + "," + g + "," + b + "," + a);
 			this.state.setBlendColor(r, g, b, a);
@@ -228,6 +235,21 @@ class GlStateTest {
 		recorder.calls.clear();
 		saved.applyDifferences(state, recorder);
 		assertEquals(List.of(), recorder.calls);
+	}
+
+	@Test
+	void aSeparateAlphaBlendIsRestoredApart() {
+		final GlState state = new GlState();
+		state.setBlendFuncSeparate(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA, BlendFactor.ONE, BlendFactor.ZERO);
+		final GlState saved = state.copy();
+		state.setBlendFunc(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA);
+		final Recorder recorder = new Recorder(state);
+		saved.applyDifferences(state, recorder);
+		assertEquals(List.of("blendSeparate=SRC_ALPHA,ONE_MINUS_SRC_ALPHA,ONE,ZERO"), recorder.calls);
+		// a plain glBlendFunc sets the alpha factors too
+		state.setBlendFunc(BlendFactor.ONE, BlendFactor.ONE);
+		assertEquals(BlendFactor.ONE, state.getBlendSourceAlpha());
+		assertEquals(BlendFactor.ONE, state.getBlendDestinationAlpha());
 	}
 
 	@Test

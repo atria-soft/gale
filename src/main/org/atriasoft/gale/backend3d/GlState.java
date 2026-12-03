@@ -24,6 +24,11 @@ import org.atriasoft.gale.backend3d.OpenGL.Flag;
  * A framebuffer or a texture deleted through the facade after a state was taken is not bound again when that state is
  * restored (the window, or no texture, is): the live state remembers the names deleted and not generated again.
  * <p>
+ * <p>
+ * It is the tracker shared by the facade and the OpenGL backend of the render API ({@code render.gl.GlStateCache}
+ * owns the live one): the setters are public for that backend, which writes through them exactly what it sent to
+ * OpenGL, and for nothing else. The program in use is live too ({@code -1}: given up).
+ * <p>
  * Only the thread that owns the OpenGL context touches it.
  */
 public final class GlState {
@@ -38,6 +43,9 @@ public final class GlState {
 		void scissor(int x, int y, int width, int height);
 
 		void blendFunc(BlendFactor source, BlendFactor destination);
+
+		/** The colour and alpha factors differ (set by a pipeline of the render API, never by the facade). */
+		void blendFuncSeparate(BlendFactor source, BlendFactor destination, BlendFactor sourceAlpha, BlendFactor destinationAlpha);
 
 		void blendColor(float r, float g, float b, float a);
 
@@ -76,6 +84,8 @@ public final class GlState {
 	private boolean scissorKnown = false;
 	private BlendFactor blendSource = BlendFactor.ONE;
 	private BlendFactor blendDestination = BlendFactor.ZERO;
+	private BlendFactor blendSourceAlpha = BlendFactor.ONE;
+	private BlendFactor blendDestinationAlpha = BlendFactor.ZERO;
 	private final float[] blendColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 	private CompareFunc depthFunc = CompareFunc.LESS;
 	private boolean depthMask = true;
@@ -96,7 +106,7 @@ public final class GlState {
 	static final int MAX_TEXTURE_UNITS = 32;
 
 	/** The state OpenGL starts in, as far as gale can say. */
-	GlState() {
+	public GlState() {
 	}
 
 	/** @return an independent copy */
@@ -110,6 +120,8 @@ public final class GlState {
 		copy.scissorKnown = this.scissorKnown;
 		copy.blendSource = this.blendSource;
 		copy.blendDestination = this.blendDestination;
+		copy.blendSourceAlpha = this.blendSourceAlpha;
+		copy.blendDestinationAlpha = this.blendDestinationAlpha;
 		System.arraycopy(this.blendColor, 0, copy.blendColor, 0, 4);
 		copy.depthFunc = this.depthFunc;
 		copy.depthMask = this.depthMask;
@@ -147,9 +159,14 @@ public final class GlState {
 		if (this.scissorKnown && !(current.scissorKnown && Arrays.equals(this.scissor, current.scissor))) {
 			sink.scissor(this.scissor[0], this.scissor[1], this.scissor[2], this.scissor[3]);
 		}
-		if (this.blendSource != null && this.blendDestination != null
-				&& (this.blendSource != current.blendSource || this.blendDestination != current.blendDestination)) {
-			sink.blendFunc(this.blendSource, this.blendDestination);
+		if (this.blendSource != null && this.blendDestination != null && (this.blendSource != current.blendSource
+				|| this.blendDestination != current.blendDestination || this.blendSourceAlpha != current.blendSourceAlpha
+				|| this.blendDestinationAlpha != current.blendDestinationAlpha)) {
+			if (this.blendSource == this.blendSourceAlpha && this.blendDestination == this.blendDestinationAlpha) {
+				sink.blendFunc(this.blendSource, this.blendDestination);
+			} else {
+				sink.blendFuncSeparate(this.blendSource, this.blendDestination, this.blendSourceAlpha, this.blendDestinationAlpha);
+			}
 		}
 		if (!Arrays.equals(this.blendColor, current.blendColor)) {
 			sink.blendColor(this.blendColor[0], this.blendColor[1], this.blendColor[2], this.blendColor[3]);
@@ -244,6 +261,16 @@ public final class GlState {
 		return this.blendDestination;
 	}
 
+	/** @return the source blend factor of the alpha channel (the same as {@link #getBlendSource()} unless a render API pipeline set it apart) */
+	public BlendFactor getBlendSourceAlpha() {
+		return this.blendSourceAlpha;
+	}
+
+	/** @return the destination blend factor of the alpha channel */
+	public BlendFactor getBlendDestinationAlpha() {
+		return this.blendDestinationAlpha;
+	}
+
 	/** @return the constant blend colour */
 	public Color getBlendColor() {
 		return new Color(this.blendColor[0], this.blendColor[1], this.blendColor[2], this.blendColor[3]);
@@ -317,21 +344,21 @@ public final class GlState {
 		return this.flags.getOrDefault(flag, Boolean.FALSE);
 	}
 
-	void setDrawFramebuffer(final int framebuffer) {
+	public void setDrawFramebuffer(final int framebuffer) {
 		this.drawFramebuffer = framebuffer;
 	}
 
-	void setReadFramebuffer(final int framebuffer) {
+	public void setReadFramebuffer(final int framebuffer) {
 		this.readFramebuffer = framebuffer;
 	}
 
 	/** A framebuffer name is generated: it is not a deleted one any more. */
-	void framebufferGenerated(final int framebuffer) {
+	public void framebufferGenerated(final int framebuffer) {
 		this.deletedFramebuffers.remove(framebuffer);
 	}
 
 	/** A framebuffer is deleted: OpenGL binds the window again where it was bound. */
-	void framebufferDeleted(final int framebuffer) {
+	public void framebufferDeleted(final int framebuffer) {
 		this.deletedFramebuffers.add(framebuffer);
 		if (this.drawFramebuffer == framebuffer) {
 			this.drawFramebuffer = 0;
@@ -341,7 +368,7 @@ public final class GlState {
 		}
 	}
 
-	void setViewport(final int x, final int y, final int width, final int height) {
+	public void setViewport(final int x, final int y, final int width, final int height) {
 		this.viewport[0] = x;
 		this.viewport[1] = y;
 		this.viewport[2] = width;
@@ -349,7 +376,7 @@ public final class GlState {
 		this.viewportKnown = true;
 	}
 
-	void setScissor(final int x, final int y, final int width, final int height) {
+	public void setScissor(final int x, final int y, final int width, final int height) {
 		this.scissor[0] = x;
 		this.scissor[1] = y;
 		this.scissor[2] = width;
@@ -357,13 +384,24 @@ public final class GlState {
 		this.scissorKnown = true;
 	}
 
-	/** Blend factors; {@code null}: a constant gale does not know. */
-	void setBlendFunc(final BlendFactor source, final BlendFactor destination) {
+	/** Blend factors of the colour and the alpha channel (glBlendFunc); {@code null}: a constant gale does not know. */
+	public void setBlendFunc(final BlendFactor source, final BlendFactor destination) {
 		this.blendSource = source;
 		this.blendDestination = destination;
+		this.blendSourceAlpha = source;
+		this.blendDestinationAlpha = destination;
 	}
 
-	void setBlendColor(final float r, final float g, final float b, final float a) {
+	/** Blend factors, the alpha channel apart (glBlendFuncSeparate). */
+	public void setBlendFuncSeparate(final BlendFactor source, final BlendFactor destination, final BlendFactor sourceAlpha,
+			final BlendFactor destinationAlpha) {
+		this.blendSource = source;
+		this.blendDestination = destination;
+		this.blendSourceAlpha = sourceAlpha;
+		this.blendDestinationAlpha = destinationAlpha;
+	}
+
+	public void setBlendColor(final float r, final float g, final float b, final float a) {
 		this.blendColor[0] = r;
 		this.blendColor[1] = g;
 		this.blendColor[2] = b;
@@ -371,39 +409,39 @@ public final class GlState {
 	}
 
 	/** Depth function; {@code null}: a constant gale does not know. */
-	void setDepthFunc(final CompareFunc func) {
+	public void setDepthFunc(final CompareFunc func) {
 		this.depthFunc = func;
 	}
 
-	void setDepthMask(final boolean mask) {
+	public void setDepthMask(final boolean mask) {
 		this.depthMask = mask;
 	}
 
-	void setPolygonOffset(final float factor, final float units) {
+	public void setPolygonOffset(final float factor, final float units) {
 		this.polygonOffsetFactor = factor;
 		this.polygonOffsetUnits = units;
 	}
 
-	void setPolygonMode(final PolygonMode mode) {
+	public void setPolygonMode(final PolygonMode mode) {
 		this.polygonMode = mode;
 	}
 
-	void setClearColor(final float r, final float g, final float b, final float a) {
+	public void setClearColor(final float r, final float g, final float b, final float a) {
 		this.clearColor[0] = r;
 		this.clearColor[1] = g;
 		this.clearColor[2] = b;
 		this.clearColor[3] = a;
 	}
 
-	void setClearDepth(final float depth) {
+	public void setClearDepth(final float depth) {
 		this.clearDepth = depth;
 	}
 
-	void setProgram(final int program) {
+	public void setProgram(final int program) {
 		this.program = program;
 	}
 
-	void setActiveTexture(final int unit) {
+	public void setActiveTexture(final int unit) {
 		if (unit < 0 || unit >= this.texture2D.length) {
 			throw new IllegalArgumentException("texture unit out of 0.." + (this.texture2D.length - 1) + ": " + unit);
 		}
@@ -411,17 +449,17 @@ public final class GlState {
 	}
 
 	/** The texture 2D bound on the active unit. */
-	void setTexture2D(final int texture) {
+	public void setTexture2D(final int texture) {
 		this.texture2D[this.activeTexture] = texture;
 	}
 
 	/** A texture name is generated: it is not a deleted one any more. */
-	void textureGenerated(final int texture) {
+	public void textureGenerated(final int texture) {
 		this.deletedTextures.remove(texture);
 	}
 
 	/** A texture is deleted: OpenGL binds nothing where it was bound, on every unit. */
-	void textureDeleted(final int texture) {
+	public void textureDeleted(final int texture) {
 		this.deletedTextures.add(texture);
 		for (int unit = 0; unit < this.texture2D.length; unit++) {
 			if (this.texture2D[unit] == texture) {
@@ -430,11 +468,11 @@ public final class GlState {
 		}
 	}
 
-	void setFlag(final Flag flag, final boolean enabled) {
+	public void setFlag(final Flag flag, final boolean enabled) {
 		this.flags.put(flag, enabled);
 	}
 
-	void clearFlags() {
+	public void clearFlags() {
 		this.flags.clear();
 	}
 }

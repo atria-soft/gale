@@ -82,7 +82,7 @@ public class ResourceColored3DObject extends Resource {
 			return;
 		}
 		// Unbind any VAO to avoid corrupting other VAO state
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 		if (depthtest) {
 			OpenGL.enable(OpenGL.Flag.flag_depthTest);
 			if (!updateDepthBuffer) {
@@ -138,7 +138,7 @@ public class ResourceColored3DObject extends Resource {
 			return;
 		}
 		// Unbind any VAO to avoid corrupting other VAO state
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 		if (depthtest) {
 			OpenGL.enable(OpenGL.Flag.flag_depthTest);
 			if (!updateDepthBuffer) {
@@ -474,7 +474,7 @@ public class ResourceColored3DObject extends Resource {
 			return;
 		}
 		// Unbind any VAO to avoid corrupting other VAO state
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 		if (depthtest) {
 			OpenGL.enable(OpenGL.Flag.flag_depthTest);
 			if (!updateDepthBuffer) {

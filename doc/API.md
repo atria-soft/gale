@@ -246,6 +246,13 @@ forgetting the program in use, OpenGL is not told. The setters always call OpenG
 context can be recreated and a few `glGet`-free paths still change states inside gale).
 Not tracked: the framebuffer attachments, the draw/read buffers (per framebuffer in OpenGL).
 
+The tracker is shared with the OpenGL backend of the render API (`render.gl.GlStateCache.shared()`, `doc/RENDER_API.md` section 4):
+`OpenGL` writes through the same `GlState`, and the program in use is now live in it (`GlState.getProgram()`, `-1` given up, as
+before). The setters of `GlState` are public for that backend: nothing else must call them. A `GlState` also remembers the blend
+factors of the alpha channel apart (`getBlendSourceAlpha()`; `glBlendFunc` sets all four, only a pipeline of the API separates
+them, and a restore then calls `glBlendFuncSeparate`). The facade also tells the cache of its `glColorMask`, `glLineWidth`,
+`glPixelStorei` and `glBindVertexArray` (`OpenGL.bindVertexArray`) calls, so that the API knows what to write.
+
 ### Framebuffers, textures, programs (enums)
 
 ```java

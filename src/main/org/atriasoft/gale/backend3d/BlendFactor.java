@@ -27,7 +27,7 @@ public enum BlendFactor {
 		this.glValue = glValue;
 	}
 
-	int glValue() {
+	public int glValue() {
 		return this.glValue;
 	}
 

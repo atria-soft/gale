@@ -217,7 +217,7 @@ public class ResourceTexture extends Resource {
 		OpenGL.bindTexture2D(this.texId);
 
 		// All RGB bytes are aligned to each other and each component is 1 byte
-		GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+		OpenGL.pixelStoreUnpackAlignment(1);
 		LOGGER.debug("TEXTURE: add [{}]={} OGlId={}", getId(), this.size, this.texId);
 		final byte[] raw = ResourceTexture2.extractRawBytes(this.data);
 		OpenGL.glTexImage2D(0, GL11.GL_RGBA, this.size.x(), this.size.y(), 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,

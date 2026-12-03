@@ -162,7 +162,7 @@ public final class VertexArray {
 		this.strideBytes = strideBytes;
 		this.vertexBuffer = GL15.glGenBuffers();
 		this.vertexArray = GL30.glGenVertexArrays();
-		GL30.glBindVertexArray(this.vertexArray);
+		OpenGL.bindVertexArray(this.vertexArray);
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, this.vertexBuffer);
 		for (final Attribute attribute : attributes) {
 			if (attribute.isInteger()) {
@@ -174,7 +174,7 @@ public final class VertexArray {
 			}
 			GL20.glEnableVertexAttribArray(attribute.location());
 		}
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
 		OpenGL.checkGlError("VertexArray.create");
 	}
@@ -238,13 +238,13 @@ public final class VertexArray {
 	 */
 	public void setIndices(final IntBuffer data, final Usage usage) {
 		this.checkNotDestroyed();
-		GL30.glBindVertexArray(this.vertexArray);
+		OpenGL.bindVertexArray(this.vertexArray);
 		if (this.indexBuffer == -1) {
 			this.indexBuffer = GL15.glGenBuffers();
 		}
 		GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, this.indexBuffer);
 		GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, data, OpenGL.convertUsage.get(usage));
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 		OpenGL.checkGlError("VertexArray.setIndices");
 	}
 
@@ -254,12 +254,12 @@ public final class VertexArray {
 	 */
 	public void bind() {
 		this.checkNotDestroyed();
-		GL30.glBindVertexArray(this.vertexArray);
+		OpenGL.bindVertexArray(this.vertexArray);
 	}
 
 	/** Bind no vertex array. */
 	public static void unbind() {
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 	}
 
 	/**
@@ -273,9 +273,9 @@ public final class VertexArray {
 		if (this.vertexArray == -1) {
 			return;
 		}
-		GL30.glBindVertexArray(this.vertexArray);
+		OpenGL.bindVertexArray(this.vertexArray);
 		OpenGL.drawArrays(mode, first, count);
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 	}
 
 	/**
@@ -289,9 +289,9 @@ public final class VertexArray {
 		if (this.vertexArray == -1) {
 			return;
 		}
-		GL30.glBindVertexArray(this.vertexArray);
+		OpenGL.bindVertexArray(this.vertexArray);
 		OpenGL.drawElements(mode, count, firstIndex);
-		GL30.glBindVertexArray(0);
+		OpenGL.bindVertexArray(0);
 	}
 
 	/** Delete the vertex array and its buffers; nothing is drawn afterwards. Calling it again does nothing. */
