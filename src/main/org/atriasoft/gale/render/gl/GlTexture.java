@@ -16,14 +16,29 @@ final class GlTexture extends GlObject implements GpuTexture {
 	private final int target;
 	private final boolean renderbuffer;
 	private final int framebuffer;
+	private final boolean borrowed;
 
 	GlTexture(final GlDevice owner, final TextureDesc desc, final int name, final int target, final boolean renderbuffer) {
+		this(owner, desc, name, target, renderbuffer, false);
+	}
+
+	/**
+	 * @param owner the device
+	 * @param desc what it was made with
+	 * @param name the texture or renderbuffer name
+	 * @param target the texture target, 0 for a renderbuffer
+	 * @param renderbuffer true for a renderbuffer
+	 * @param borrowed true for a texture of the facade ({@link GlInterop#wrap}): the facade deletes it, not the device
+	 */
+	GlTexture(final GlDevice owner, final TextureDesc desc, final int name, final int target, final boolean renderbuffer,
+			final boolean borrowed) {
 		super(owner, desc.label());
 		this.desc = desc;
 		this.name = name;
 		this.target = target;
 		this.renderbuffer = renderbuffer;
 		this.framebuffer = -1;
+		this.borrowed = borrowed;
 	}
 
 	/**
@@ -39,6 +54,7 @@ final class GlTexture extends GlObject implements GpuTexture {
 		this.target = 0;
 		this.renderbuffer = false;
 		this.framebuffer = framebuffer;
+		this.borrowed = true;
 	}
 
 	/**
@@ -86,6 +102,11 @@ final class GlTexture extends GlObject implements GpuTexture {
 	@Override
 	void release() {
 		if (this.framebuffer >= 0) {
+			return;
+		}
+		if (this.borrowed) {
+			// the facade deletes it: only the framebuffers of the device that use it go
+			owner().attachmentReleased(this);
 			return;
 		}
 		if (this.renderbuffer) {

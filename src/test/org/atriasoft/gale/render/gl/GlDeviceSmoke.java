@@ -463,6 +463,80 @@ public final class GlDeviceSmoke {
 			}
 			require(device.framebuffers().size() < made, "the framebuffers of a deleted attachment must go");
 		});
+		check("GlInterop: the facade's framebuffer as a target, a facade texture wrapped, a texture of the API named", () -> {
+			// a framebuffer of the facade: a colour texture and a depth renderbuffer, bound with a viewport
+			final int color = GL45C.glCreateTextures(GL11C.GL_TEXTURE_2D);
+			GL45C.glTextureStorage2D(color, 1, GL11C.GL_RGBA8, 16, 8);
+			final int depthBuffer = GL45C.glCreateRenderbuffers();
+			GL45C.glNamedRenderbufferStorage(depthBuffer, GL14C.GL_DEPTH_COMPONENT24, 16, 8);
+			final int framebuffer = GL45C.glCreateFramebuffers();
+			GL45C.glNamedFramebufferTexture(framebuffer, GL30C.GL_COLOR_ATTACHMENT0, color, 0);
+			GL45C.glNamedFramebufferRenderbuffer(framebuffer, GL30C.GL_DEPTH_ATTACHMENT, GL30C.GL_RENDERBUFFER, depthBuffer);
+			GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer);
+			device.cache().tracker().setDrawFramebuffer(framebuffer);
+			device.cache().tracker().setReadFramebuffer(framebuffer);
+			GL11C.glViewport(2, 1, 12, 6);
+			device.cache().tracker().setViewport(2, 1, 12, 6);
+			final GlInterop.Target target = GlInterop.currentTarget(device);
+			require(target.framebuffer() == framebuffer && target.width() == 16 && target.height() == 8 && target.samples() == 1,
+					"the target " + target);
+			require(target.viewport().equals(new PixelRect(2, 1, 12, 6)), "its viewport " + target.viewport());
+			require(target.color().texture().desc().format() == TextureFormat.RGBA8
+					&& target.depth().texture().desc().format() == TextureFormat.DEPTH24, "its formats");
+			final GpuTexture own = device.createTexture(new TextureDesc("own", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 16, 8, 1, 1, 1,
+					EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED)));
+			try (Frame frame = device.beginFrame()) {
+				try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("facade target",
+						List.of(new ColorAttachment(target.color(), LoadOp.CLEAR, StoreOp.STORE, Color.BLUE, null)),
+						new DepthAttachment(target.depth(), LoadOp.LOAD, StoreOp.STORE, 1f, null, null), null))) {
+					require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) == framebuffer, "the pass binds the facade's framebuffer");
+				}
+				boolean refused = false;
+				try {
+					frame.encoder().beginPass(new RenderPassDesc("mixed",
+							List.of(new ColorAttachment(target.color(), LoadOp.LOAD, StoreOp.STORE, null, null)),
+							new DepthAttachment(TextureView.of(own), LoadOp.LOAD, StoreOp.STORE, 1f, null, null), null));
+				} catch (final IllegalArgumentException e) {
+					refused = true;
+				}
+				require(refused, "a pass mixing the facade's views and a texture of the device is refused");
+			}
+			require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) == framebuffer, "the facade's framebuffer is bound again");
+			// the facade's texture, wrapped, read by the API: the blue of the pass
+			final GpuTexture wrapped = GlInterop.wrap(device, color, new TextureDesc("facade.color", TextureKind.TEXTURE_2D, TextureFormat.RGBA8,
+					16, 8, 1, 1, 1, EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC)));
+			try (Frame frame = device.beginFrame()) {
+				final byte[] data = frame.encoder().readback(TextureView.of(wrapped), new PixelRect(0, 0, 16, 8)).await().data();
+				require((data[0] & 0xFF) == 0 && (data[2] & 0xFF) == 255 && (data[data.length - 2] & 0xFF) == 255, "blue read back");
+			}
+			// a texture of the API named for the facade gets the parameters of a sampler; the window and the facade's views are refused
+			final int name = GlInterop.glName(own, SamplerDesc.SHADOW);
+			require(GL45C.glGetTextureParameteri(name, GL14C.GL_TEXTURE_COMPARE_MODE) == GL30C.GL_COMPARE_REF_TO_TEXTURE,
+					"the comparison of the sampler set on the texture");
+			boolean refused = false;
+			try {
+				GlInterop.glName(target.color().texture());
+			} catch (final IllegalArgumentException e) {
+				refused = true;
+			}
+			require(refused, "the name of a view of the facade's framebuffer is refused");
+			// destroying the wrapped texture leaves it to the facade
+			device.destroyLater(wrapped);
+			device.destroyLater(own);
+			for (int i = 0; i < 3; i++) {
+				try (Frame frame = device.beginFrame()) {
+					frame.index();
+				}
+			}
+			require(GL11C.glIsTexture(color), "the facade's texture is the facade's to delete");
+			require(!GL11C.glIsTexture(name), "the texture of the API is deleted");
+			GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
+			device.cache().tracker().setDrawFramebuffer(0);
+			device.cache().tracker().setReadFramebuffer(0);
+			GL45C.glDeleteFramebuffers(framebuffer);
+			GL11C.glDeleteTextures(color);
+			GL30C.glDeleteRenderbuffers(depthBuffer);
+		});
 		check("frames: the ring grows when a frame asks for more than its region", () -> {
 			final TransientSlice before;
 			final TransientSlice large;

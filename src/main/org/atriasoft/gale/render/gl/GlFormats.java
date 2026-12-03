@@ -63,6 +63,20 @@ public final class GlFormats {
 	}
 
 	/**
+	 * The format of the API of an OpenGL internal format (an attachment of a framebuffer of the facade).
+	 * @param internalFormat the internal format
+	 * @return the format, null when the API has none for it
+	 */
+	public static TextureFormat fromInternalFormat(final int internalFormat) {
+		for (final TextureFormat format : TextureFormat.values()) {
+			if (format != TextureFormat.BGRA8 && GlFormats.pixelFormat(format).internalFormat() == internalFormat) {
+				return format;
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * The texture target of a kind.
 	 * @param kind the kind
 	 * @return GL_TEXTURE_2D, GL_TEXTURE_2D_ARRAY or GL_TEXTURE_CUBE_MAP

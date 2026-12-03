@@ -1,0 +1,204 @@
+package org.atriasoft.gale.render.gl;
+
+import java.util.EnumSet;
+import java.util.Objects;
+
+import org.atriasoft.gale.backend3d.GlState;
+import org.atriasoft.gale.render.GpuBuffer;
+import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.PixelRect;
+import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.render.SamplerDesc;
+import org.atriasoft.gale.render.TextureDesc;
+import org.atriasoft.gale.render.TextureFormat;
+import org.atriasoft.gale.render.TextureKind;
+import org.atriasoft.gale.render.TextureUsage;
+import org.atriasoft.gale.render.TextureView;
+import org.atriasoft.gale.render.WindowTarget;
+import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL32C;
+import org.lwjgl.opengl.GL45C;
+
+/**
+ * The only bridge between the objects of the facade ({@code backend3d.OpenGL}, the {@code Resource*} classes: OpenGL
+ * names) and the objects of the render API on the OpenGL device (RENDER_API.md section 4), for the migration from R2 to
+ * R4. Deprecated from the start and counted by a ratchet: it goes with the facade at the end of R4. Render thread only.
+ * <ul>
+ * <li>{@link #glName(GpuTexture, SamplerDesc)}: a legacy receiver samples a texture made by the API (a shadow map); the
+ * texture gets the parameters of a sampler, since the facade has none;</li>
+ * <li>{@link #wrap}: the API samples a texture made by the facade;</li>
+ * <li>{@link #currentTarget}: a migrated caller called by legacy code draws into the framebuffer the facade bound.</li>
+ * </ul>
+ */
+@Deprecated
+public final class GlInterop {
+	/**
+	 * The framebuffer the facade bound, as the API sees it.
+	 * @param framebuffer the OpenGL framebuffer, 0 for the window
+	 * @param width width of its attachments
+	 * @param height height of its attachments
+	 * @param samples samples of its attachments
+	 * @param viewport the viewport the facade set, the whole framebuffer when it set none
+	 * @param color its colour attachment (a view for a pass in {@code LOAD}/{@code STORE}), null when none
+	 * @param depth its depth attachment, null when none
+	 */
+	public record Target(int framebuffer, int width, int height, int samples, PixelRect viewport, TextureView color, TextureView depth) {
+	}
+
+	private GlInterop() {
+	}
+
+	private static GlDevice deviceOf(final Object object) {
+		if (!(object instanceof final GlObject own)) {
+			throw new IllegalArgumentException(object + " is not an object of an OpenGL device");
+		}
+		return own.owner();
+	}
+
+	/**
+	 * The OpenGL name of a texture of the API, for the facade.
+	 * @param texture a texture of a {@link GlDevice}, a texture object (not a renderbuffer: a target alone)
+	 * @return its name
+	 */
+	public static int glName(final GpuTexture texture) {
+		Objects.requireNonNull(texture, "texture");
+		deviceOf(texture).guard().require("GlInterop.glName");
+		final GlTexture own = (GlTexture) texture;
+		if (own.isWindow() || own.isRenderbuffer()) {
+			throw new IllegalArgumentException("GlInterop.glName: '" + texture.label() + "' is not a texture object the facade can sample");
+		}
+		if (own.isDestroyed()) {
+			throw new IllegalStateException("GlInterop.glName: '" + texture.label() + "' is destroyed");
+		}
+		return own.name();
+	}
+
+	/**
+	 * The OpenGL name of a texture of the API, for the facade, which samples it without a sampler: the texture gets the
+	 * parameters of {@code sampler} (filters, wraps, comparison).
+	 * @param texture a texture of a {@link GlDevice}
+	 * @param sampler how the facade samples it
+	 * @return its name
+	 */
+	public static int glName(final GpuTexture texture, final SamplerDesc sampler) {
+		final int name = GlInterop.glName(texture);
+		final GlDevice device = deviceOf(texture);
+		device.samplerParameters(sampler, new GlDevice.SamplerParameters() {
+			@Override
+			public void set(final int parameter, final int value) {
+				GL45C.glTextureParameteri(name, parameter, value);
+			}
+
+			@Override
+			public void set(final int parameter, final float value) {
+				GL45C.glTextureParameterf(name, parameter, value);
+			}
+
+			@Override
+			public void set(final int parameter, final float[] value) {
+				GL45C.glTextureParameterfv(name, parameter, value);
+			}
+		});
+		return name;
+	}
+
+	/**
+	 * The OpenGL name of a buffer of the API, for the facade.
+	 * @param buffer a buffer of a {@link GlDevice}
+	 * @return its name
+	 */
+	public static int glName(final GpuBuffer buffer) {
+		Objects.requireNonNull(buffer, "buffer");
+		deviceOf(buffer).guard().require("GlInterop.glName");
+		if (buffer.isDestroyed()) {
+			throw new IllegalStateException("GlInterop.glName: '" + buffer.label() + "' is destroyed");
+		}
+		return ((GlBuffer) buffer).name();
+	}
+
+	/**
+	 * A texture made by the facade, for the API to sample: the facade keeps it (destroyLater does not delete it, the
+	 * facade does, after the frames that sample it).
+	 * @param device the device
+	 * @param name the OpenGL texture name
+	 * @param desc what it is: kind, format, size, levels (checked against OpenGL)
+	 * @return the texture of the API
+	 */
+	public static GpuTexture wrap(final GlDevice device, final int name, final TextureDesc desc) {
+		Objects.requireNonNull(desc, "desc");
+		device.guard().require("GlInterop.wrap");
+		if (name <= 0 || !GL11C.glIsTexture(name)) {
+			throw new IllegalArgumentException("GlInterop.wrap: " + name + " is not a texture");
+		}
+		final int width = GL45C.glGetTextureLevelParameteri(name, 0, GL11C.GL_TEXTURE_WIDTH);
+		final int height = GL45C.glGetTextureLevelParameteri(name, 0, GL11C.GL_TEXTURE_HEIGHT);
+		if (width != desc.width() || height != desc.height()) {
+			throw new IllegalArgumentException("GlInterop.wrap: texture " + name + " is " + width + "x" + height + ", not " + desc.width() + "x"
+					+ desc.height());
+		}
+		return device.adopt(new GlTexture(device, desc, name, GlFormats.target(desc.kind()), false, true));
+	}
+
+	/**
+	 * The framebuffer the facade bound, for a pass of the API in {@code LOAD}/{@code STORE} (a migrated caller, the sky,
+	 * draws into the framebuffer the scene bound). Its views belong to that framebuffer: a pass binds it, and refuses to mix
+	 * them with textures of the device.
+	 * @param device the device
+	 * @return the framebuffer, its size, samples, viewport and views
+	 */
+	public static Target currentTarget(final GlDevice device) {
+		device.guard().require("GlInterop.currentTarget");
+		final GlState tracker = device.cache().tracker();
+		final int framebuffer = tracker.getDrawFramebuffer();
+		final org.atriasoft.gale.backend3d.PixelRect set = tracker.getViewport();
+		if (framebuffer == 0) {
+			final WindowTarget window = device.window();
+			final PixelRect viewport = set == null ? new PixelRect(0, 0, window.width(), window.height())
+					: new PixelRect(set.x(), set.y(), set.width(), set.height());
+			return new Target(0, window.width(), window.height(), window.samples(), viewport, window.color(), window.depth());
+		}
+		final TextureView color = attachment(device, framebuffer, GL30C.GL_COLOR_ATTACHMENT0, TextureUsage.COLOR_TARGET);
+		final TextureView depth = attachment(device, framebuffer, GL30C.GL_DEPTH_ATTACHMENT, TextureUsage.DEPTH_TARGET);
+		final TextureView any = color != null ? color : depth;
+		if (any == null) {
+			throw new IllegalStateException("GlInterop.currentTarget: framebuffer " + framebuffer + " has no colour nor depth");
+		}
+		final TextureDesc desc = any.texture().desc();
+		final PixelRect viewport = set == null ? new PixelRect(0, 0, desc.width(), desc.height())
+				: new PixelRect(set.x(), set.y(), set.width(), set.height());
+		return new Target(framebuffer, desc.width(), desc.height(), desc.samples(), viewport, color, depth);
+	}
+
+	private static TextureView attachment(final GlDevice device, final int framebuffer, final int point, final TextureUsage usage) {
+		final int type = GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, point, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+		if (type == GL11C.GL_NONE) {
+			return null;
+		}
+		final int name = GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, point, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+		final int width;
+		final int height;
+		final int samples;
+		final int internalFormat;
+		if (type == GL30C.GL_RENDERBUFFER) {
+			width = GL45C.glGetNamedRenderbufferParameteri(name, GL30C.GL_RENDERBUFFER_WIDTH);
+			height = GL45C.glGetNamedRenderbufferParameteri(name, GL30C.GL_RENDERBUFFER_HEIGHT);
+			samples = GL45C.glGetNamedRenderbufferParameteri(name, GL30C.GL_RENDERBUFFER_SAMPLES);
+			internalFormat = GL45C.glGetNamedRenderbufferParameteri(name, GL30C.GL_RENDERBUFFER_INTERNAL_FORMAT);
+		} else {
+			final int level = GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, point, GL30C.GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL);
+			width = GL45C.glGetTextureLevelParameteri(name, level, GL11C.GL_TEXTURE_WIDTH);
+			height = GL45C.glGetTextureLevelParameteri(name, level, GL11C.GL_TEXTURE_HEIGHT);
+			samples = GL45C.glGetTextureLevelParameteri(name, level, GL32C.GL_TEXTURE_SAMPLES);
+			internalFormat = GL45C.glGetTextureLevelParameteri(name, level, GL11C.GL_TEXTURE_INTERNAL_FORMAT);
+		}
+		final TextureFormat format = GlFormats.fromInternalFormat(internalFormat);
+		if (format == null) {
+			throw new RenderException("GlInterop.currentTarget", "framebuffer " + framebuffer + ": the internal format 0x"
+					+ Integer.toHexString(internalFormat) + " of its attachment has no format in the API", "");
+		}
+		final TextureDesc desc = new TextureDesc("facade." + framebuffer + (usage == TextureUsage.COLOR_TARGET ? ".color" : ".depth"),
+				TextureKind.TEXTURE_2D, format, width, height, 1, 1, Math.max(1, samples), EnumSet.of(usage));
+		return TextureView.of(new GlTexture(device, desc, framebuffer));
+	}
+}

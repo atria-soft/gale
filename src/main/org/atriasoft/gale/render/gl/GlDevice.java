@@ -376,24 +376,57 @@ public final class GlDevice implements RenderDevice {
 
 	private GlSampler createSampler(final SamplerDesc desc) {
 		final int name = GL45C.glCreateSamplers();
-		GL33C.glSamplerParameteri(name, GL11C.GL_TEXTURE_MIN_FILTER, GlFormats.minFilter(desc.minFilter(), desc.mipFilter()));
-		GL33C.glSamplerParameteri(name, GL11C.GL_TEXTURE_MAG_FILTER, GlFormats.magFilter(desc.magFilter()));
-		GL33C.glSamplerParameteri(name, GL11C.GL_TEXTURE_WRAP_S, GlFormats.wrap(desc.wrapU()));
-		GL33C.glSamplerParameteri(name, GL11C.GL_TEXTURE_WRAP_T, GlFormats.wrap(desc.wrapV()));
-		GL33C.glSamplerParameteri(name, GL13C.GL_TEXTURE_WRAP_R, GlFormats.wrap(desc.wrapW()));
-		GL33C.glSamplerParameterfv(name, GL11C.GL_TEXTURE_BORDER_COLOR, GlFormats.borderColor(desc.border()));
+		samplerParameters(desc, new SamplerParameters() {
+			@Override
+			public void set(final int parameter, final int value) {
+				GL33C.glSamplerParameteri(name, parameter, value);
+			}
+
+			@Override
+			public void set(final int parameter, final float value) {
+				GL33C.glSamplerParameterf(name, parameter, value);
+			}
+
+			@Override
+			public void set(final int parameter, final float[] value) {
+				GL33C.glSamplerParameterfv(name, parameter, value);
+			}
+		});
+		checkCreation("sampler");
+		return new GlSampler(desc, name);
+	}
+
+	/** Where the parameters of a sampler go: a sampler object, or a texture object for the facade ({@link GlInterop}). */
+	interface SamplerParameters {
+		void set(int parameter, int value);
+
+		void set(int parameter, float value);
+
+		void set(int parameter, float[] value);
+	}
+
+	/**
+	 * Write the parameters of a sampler description.
+	 * @param desc the description
+	 * @param target where they go
+	 */
+	void samplerParameters(final SamplerDesc desc, final SamplerParameters target) {
+		target.set(GL11C.GL_TEXTURE_MIN_FILTER, GlFormats.minFilter(desc.minFilter(), desc.mipFilter()));
+		target.set(GL11C.GL_TEXTURE_MAG_FILTER, GlFormats.magFilter(desc.magFilter()));
+		target.set(GL11C.GL_TEXTURE_WRAP_S, GlFormats.wrap(desc.wrapU()));
+		target.set(GL11C.GL_TEXTURE_WRAP_T, GlFormats.wrap(desc.wrapV()));
+		target.set(GL13C.GL_TEXTURE_WRAP_R, GlFormats.wrap(desc.wrapW()));
+		target.set(GL11C.GL_TEXTURE_BORDER_COLOR, GlFormats.borderColor(desc.border()));
 		if (desc.compare() != null) {
-			GL33C.glSamplerParameteri(name, GL14C.GL_TEXTURE_COMPARE_MODE, GL30C.GL_COMPARE_REF_TO_TEXTURE);
-			GL33C.glSamplerParameteri(name, GL14C.GL_TEXTURE_COMPARE_FUNC, GlFormats.compare(desc.compare()));
+			target.set(GL14C.GL_TEXTURE_COMPARE_MODE, GL30C.GL_COMPARE_REF_TO_TEXTURE);
+			target.set(GL14C.GL_TEXTURE_COMPARE_FUNC, GlFormats.compare(desc.compare()));
 		} else {
-			GL33C.glSamplerParameteri(name, GL14C.GL_TEXTURE_COMPARE_MODE, GL11C.GL_NONE);
+			target.set(GL14C.GL_TEXTURE_COMPARE_MODE, GL11C.GL_NONE);
 		}
 		if (this.anisotropy && desc.maxAnisotropy() > 1f) {
 			// at most caps.maxAnisotropy() (RenderRules.checkSampler)
-			GL33C.glSamplerParameterf(name, GlDevice.TEXTURE_MAX_ANISOTROPY, desc.maxAnisotropy());
+			target.set(GlDevice.TEXTURE_MAX_ANISOTROPY, desc.maxAnisotropy());
 		}
-		checkCreation("sampler");
-		return new GlSampler(desc, name);
 	}
 
 	@Override
@@ -529,7 +562,11 @@ public final class GlDevice implements RenderDevice {
 		}
 	}
 
-	private GlWindowTarget window() {
+	/**
+	 * The window of the device as it is now (the target of the next frame), made again when its size changed.
+	 * @return the window
+	 */
+	GlWindowTarget window() {
 		if (this.window == null) {
 			final GlTexture color = new GlTexture(this, new TextureDesc("window.color", TextureKind.TEXTURE_2D, TextureFormat.RGBA8,
 					this.windowWidth, this.windowHeight, 1, 1, this.windowSamples, EnumSet.of(TextureUsage.COLOR_TARGET)), 0);
