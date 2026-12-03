@@ -37,9 +37,10 @@ public class Gale {
 	 *       OpenGL by default, see {@link org.atriasoft.gale.context.Backends}).
 	 * @param application just created instance of the applicationo
 	 * @param arg Standard argv
-	 * @return normal error int for the application error management: -1 when no window can be made (an unknown backend or
-	 *         window); the exit code of the application for a window that runs its loop here (headless), 0 for one that runs
-	 *         it on its own thread (AWT, which ends the process itself)
+	 * @return the exit code of the application for a window that runs its loop here (headless), 0 for one that runs it on
+	 *         its own thread (AWT, which ends the process itself)
+	 * @throws GaleStartException when no window can be made (an unknown backend or window, no backend on the class path):
+	 *             it is never a silent return, a caller that ignores the result still ends with a failure
 	 */
 	public static int run(final GaleApplication application, final String[] arg) {
 		init();
@@ -47,8 +48,7 @@ public class Gale {
 		try {
 			context = WindowContext.create(application, arg);
 		} catch (final IllegalArgumentException ex) {
-			LOGGER.error("Can not allocate the interface of the GUI: {}", ex.getMessage());
-			return -1;
+			throw new GaleStartException("Can not allocate the interface of the GUI: " + ex.getMessage(), ex);
 		}
 		return context.run();
 	}
