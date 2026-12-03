@@ -103,7 +103,30 @@ public class ResourceManager {
 			waiting = new ArrayList<>(this.retired);
 		}
 		for (final Resource it : waiting) {
-			device.deferDestruction(() -> destroyRetired(it));
+			deferToDevice(device, it);
+		}
+	}
+
+	/**
+	 * Queue the clean-up of a retired resource on {@code frames}; a closed device refuses it, and the resource takes the way
+	 * it had without a device.
+	 */
+	private void deferToDevice(final RenderDevice frames, final Resource object) {
+		if (frames.deferDestruction(() -> destroyRetired(object, frames))) {
+			return;
+		}
+		final boolean now;
+		synchronized (this.lock) {
+			if (!this.retired.remove(object)) {
+				return; // cleaned up already
+			}
+			now = OpenGL.hasContext();
+			if (!now) {
+				this.resourceListToDestroy.add(object);
+			}
+		}
+		if (now) {
+			destroy(object);
 		}
 	}
 
@@ -284,15 +307,22 @@ public class ResourceManager {
 		}
 		if (frames != null) {
 			// the frames in flight may still draw with it: cleaned up on the render thread once they are over
-			frames.deferDestruction(() -> destroyRetired(object));
+			deferToDevice(frames, object);
 			return;
 		}
 		destroy(object);
 	}
 
-	/** The deletion the device runs for a released resource: its clean-up, unless someone did it already. */
-	private void destroyRetired(final Resource object) {
+	/**
+	 * The deletion a device runs for a released resource: its clean-up, unless someone did it already, or the manager gave the
+	 * resource to another device since (the frames of that one time it; the one it was queued on may close before).
+	 */
+	private void destroyRetired(final Resource object, final RenderDevice queuedOn) {
 		synchronized (this.lock) {
+			final RenderDevice current = this.device;
+			if (current != null && current != queuedOn) {
+				return; // the replacement device's queue owns it
+			}
 			if (!this.retired.remove(object)) {
 				return; // cleaned up already: the device went before its frames, or the context was lost
 			}

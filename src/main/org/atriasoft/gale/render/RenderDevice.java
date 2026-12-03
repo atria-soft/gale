@@ -101,10 +101,12 @@ public interface RenderDevice extends AutoCloseable {
 	 * use it, as {@link #destroyLater(GpuObject)} does for an object: on the render thread, when the frame
 	 * {@code index + framesInFlight} begins, {@code index} being the last frame begun now. Deletions run in the order they
 	 * were given; one asked while they run (a deletion that releases another resource) waits for its own frames. Any
-	 * thread. Without frames nothing runs; {@link #close()} on the render thread runs what is left; ignored once closed.
+	 * thread. Without frames nothing runs; {@link #close()} on the render thread runs what is left. Once the device is
+	 * closed (or abandoned) the deletion is refused: the caller does the work itself.
 	 * @param deletion the work, short, on the render thread; an exception it throws is logged
+	 * @return true when the device took it, false when it is closed and will never run it
 	 */
-	void deferDestruction(final Runnable deletion);
+	boolean deferDestruction(final Runnable deletion);
 
 	/** Destroy everything at once (the context is going away). */
 	@Override

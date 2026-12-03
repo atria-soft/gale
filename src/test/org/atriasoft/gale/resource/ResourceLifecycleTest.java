@@ -225,6 +225,64 @@ class ResourceLifecycleTest {
 	}
 
 	@Test
+	void closingTheOldDeviceAfterTheSwitchDoesNotSkipTheFramesOfTheNewOne() {
+		final NullDevice first = withDevice();
+		final CountingResource resource = new CountingResource("switched");
+		frames(first, 1);
+		resource.release();
+		final NullDevice second = withDevice();
+		// the context closes the device it replaced: its queue holds the old closure, which runs now
+		first.close();
+		assertEquals(0, resource.cleanUps, "the new device's queue owns it");
+		assertEquals(1, this.manager.getPendingCleanUpCount());
+		frames(second, 1);
+		assertEquals(0, resource.cleanUps, "the first frame of the new device is not its two frames");
+		frames(second, 1);
+		assertEquals(1, resource.cleanUps, "cleaned up once its own two frames are over");
+		assertEquals(0, this.manager.getPendingCleanUpCount());
+	}
+
+	@Test
+	void closingTheDeviceTheManagerForgotStillCleansUpWhatWaitedOnIt() {
+		final NullDevice device = withDevice();
+		final CountingResource resource = new CountingResource("forgotten.device");
+		frames(device, 1);
+		resource.release();
+		this.manager.setRenderDevice(null);
+		device.close();
+		assertEquals(1, resource.cleanUps, "no device holds it any more: nobody else would clean it up");
+		assertEquals(0, this.manager.getPendingCleanUpCount());
+	}
+
+	@Test
+	void aClosedDeviceStillHeldTakesTheOldWayAndDoesNotLeakTheResource() {
+		final NullDevice device = withDevice();
+		device.close();
+		final CountingResource resource = new CountingResource("closed.device");
+		resource.release();
+		assertEquals(1, this.manager.getPendingCleanUpCount(), "not left in the queue of a device that never runs it");
+		assertEquals(0, resource.cleanUps);
+		this.manager.updateContext();
+		assertEquals(1, resource.cleanUps, "cleaned up by the next update, as without a device");
+		assertEquals(0, this.manager.getPendingCleanUpCount());
+	}
+
+	@Test
+	void aClosedDeviceGivenToTheManagerLetsWhatWaitedTakeTheOldWay() {
+		final NullDevice first = withDevice();
+		final CountingResource resource = new CountingResource("closed.replacement");
+		frames(first, 1);
+		resource.release();
+		final NullDevice closed = new NullDevice();
+		closed.close();
+		this.manager.setRenderDevice(closed);
+		assertEquals(0, resource.cleanUps);
+		this.manager.updateContext();
+		assertEquals(1, resource.cleanUps);
+		assertEquals(0, this.manager.getPendingCleanUpCount());
+	}
+
+	@Test
 	void aLostContextCleansUpWhatWaitedForFramesAfterItForgotItsNames() {
 		final NullDevice device = withDevice();
 		final CountingResource waiting = new CountingResource("waiting");

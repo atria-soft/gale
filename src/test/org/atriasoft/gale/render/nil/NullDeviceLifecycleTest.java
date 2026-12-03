@@ -281,6 +281,17 @@ class NullDeviceLifecycleTest {
 	}
 
 	@Test
+	void aClosedDeviceRefusesADeferredDeletionSoTheCallerDoesItItself() {
+		final AtomicInteger ran = new AtomicInteger();
+		assertTrue(this.device.deferDestruction(ran::incrementAndGet), "an open device takes it");
+		this.device.close();
+		assertEquals(1, ran.get());
+		assertFalse(this.device.deferDestruction(ran::incrementAndGet), "closed: refused, and never run");
+		assertEquals(1, ran.get());
+		assertEquals(0, this.device.pendingDeletionCount());
+	}
+
+	@Test
 	void closeOffTheRenderThreadDropsTheDeletionsLeft() throws InterruptedException {
 		final AtomicInteger ran = new AtomicInteger();
 		this.device.deferDestruction(ran::incrementAndGet);

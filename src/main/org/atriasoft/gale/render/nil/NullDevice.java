@@ -320,12 +320,13 @@ public final class NullDevice implements RenderDevice {
 	}
 
 	@Override
-	public void deferDestruction(final Runnable deletion) {
+	public boolean deferDestruction(final Runnable deletion) {
 		synchronized (this.lifecycleLock) {
 			if (this.closed) {
-				return; // a release at shutdown from another thread: the context is going away
+				return false; // a release at shutdown from another thread: the caller does it
 			}
 			this.deletions.add(deletion, this.lastBegun);
+			return true;
 		}
 	}
 
