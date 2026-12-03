@@ -38,7 +38,8 @@ final class LegacyReflection {
 	 * What the introspection found.
 	 * @param reflection the reflection of the program
 	 * @param samplers the sampler uniforms with the texture units of their slots, in the order of the textures binding
-	 * @param skipped the names of the uniforms the API has no type for (doubles, 3D samplers...), never written
+	 * @param skipped the names of the uniforms the API has no type for (doubles, 3D samplers...) or without location (members of a
+	 *        uniform block), never written
 	 */
 	record Result(ProgramReflection reflection, List<SamplerSlot> samplers, List<String> skipped) {
 	}
@@ -91,6 +92,11 @@ final class LegacyReflection {
 						GlSlots.texture(1, nextBinding, uniform.size())));
 				samplers.add(new SamplerSlot(uniform.location(), GlSlots.UNITS_PER_SET + nextBinding, uniform.size()));
 				nextBinding += uniform.size();
+				continue;
+			}
+			if (uniform.location() < 0) {
+				// a member of a uniform block (a std140 block of a legacy shader): it has no location, glProgramUniform cannot write it
+				skipped.add(uniform.name());
 				continue;
 			}
 			final UniformType type = GlFormats.uniformType(uniform.glType());

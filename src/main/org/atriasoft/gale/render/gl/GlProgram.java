@@ -173,12 +173,12 @@ final class GlProgram extends GlObject implements ShaderProgram {
 		if (reflection.stage() != expected) {
 			throw new RenderException(label, "its reflection says " + reflection.stage() + ", expected " + expected, "");
 		}
-		// The outputs of the build are written at prepare-package: an edited shader or include on a stale target/classes
+		// The outputs of the build are written at the compile phase: an edited shader or include on a stale target/classes
 		// would run the old GLSL without a word. The hash of the source the outputs were made from says it.
 		final String current = ShaderBuild.sourceHash(ShaderIncludes.assemble(source));
 		if (!current.equals(reflection.sourceHash())) {
 			throw new RenderException(label, "the build outputs of this shader are stale (the source or an include changed since the shader"
-					+ " build ran): run the shader build again (mvn prepare-package, or org.atriasoft.gale.render.shader.ShaderBuild)", "");
+					+ " build ran): run the shader build again (mvn compile, or org.atriasoft.gale.render.shader.ShaderBuild)", "");
 		}
 		return reflection;
 	}
@@ -217,7 +217,7 @@ final class GlProgram extends GlObject implements ShaderProgram {
 		final String fragmentSource = ShaderIncludes.assemble(fragment);
 		if (ShaderSources.isNative(vertexSource) || ShaderSources.isNative(fragmentSource)) {
 			throw new RenderException(label, "a native (#version 450) shader has no build outputs (X.spv, X.refl.json, X.gl) next to it: run the"
-					+ " shader build (mvn prepare-package)", "");
+					+ " shader build (mvn compile)", "");
 		}
 		final int vertexShader = compile(label + " (vertex)", GL20C.GL_VERTEX_SHADER, vertexSource);
 		final int fragmentShader;

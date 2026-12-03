@@ -109,7 +109,9 @@ public final class GlDevice implements RenderDevice {
 		if (combinedUnits < 32) {
 			throw new RenderException("device", "the slot scheme needs 32 texture units, the context has " + combinedUnits, "");
 		}
-		this.anisotropy = GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
+		// the same two enums in the EXT and ARB extensions, core in OpenGL 4.6
+		this.anisotropy = GL.getCapabilities().OpenGL46 || GL.getCapabilities().GL_ARB_texture_filter_anisotropic
+				|| GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
 		this.caps = queryCapabilities();
 		// a new context: what the API alone touches is unknown, the first draw writes what it needs
 		this.cache.forgetApiState();
@@ -191,6 +193,9 @@ public final class GlDevice implements RenderDevice {
 	 * is copied first.
 	 */
 	private static void withAddress(final MemorySegment data, final LongConsumer use) {
+		if (!data.scope().isAlive()) {
+			throw new IllegalStateException("the memory segment of the data is closed (its arena was closed before the upload)");
+		}
 		if (data.isNative()) {
 			use.accept(data.address());
 			return;
@@ -239,7 +244,12 @@ public final class GlDevice implements RenderDevice {
 			} else {
 				GL45C.glNamedRenderbufferStorage(name, format.internalFormat(), desc.width(), desc.height());
 			}
-			checkCreation(desc.label());
+			try {
+				checkCreation(desc.label());
+			} catch (final RenderException e) {
+				GL30C.glDeleteRenderbuffers(name);
+				throw e;
+			}
 			objectLabel(GL43C.GL_RENDERBUFFER, name, desc.label());
 			return track(new GlTexture(this, desc, name, 0, true));
 		}
@@ -262,6 +272,8 @@ public final class GlDevice implements RenderDevice {
 			throw e;
 		}
 		objectLabel(GL11C.GL_TEXTURE, name, desc.label());
+		// the name may be one the facade deleted: a state saved before must not take it for that deleted texture
+		this.cache.tracker().textureGenerated(name);
 		return track(new GlTexture(this, desc, name, target, false));
 	}
 
@@ -383,7 +395,7 @@ public final class GlDevice implements RenderDevice {
 		final GlTexture texture = (GlTexture) target;
 		final TextureDesc desc = texture.desc();
 		final GlFormats.PixelFormat format = GlFormats.pixelFormat(desc.format());
-		// the pixel storage state is global and the facade sets it without a trace: each upload sets its own
+		// the pixel storage state is global: the facade tells the cache what it sets, the cache writes 1 only when it differs
 		this.cache.unpackAlignment(1, GlWriter.INSTANCE);
 		final int name = texture.name();
 		withAddress(pixels, address -> {

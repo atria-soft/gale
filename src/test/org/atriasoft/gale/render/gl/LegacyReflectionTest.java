@@ -48,6 +48,15 @@ class LegacyReflectionTest {
 	}
 
 	@Test
+	void membersOfAUniformBlockHaveNoLocationAndAreLeftOut() {
+		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("in_colors", GL20.GL_FLOAT_VEC4, 1, 0),
+				new Active("in_blockMember", GL20.GL_FLOAT_VEC4, 1, -1)), List.of());
+		assertTrue(result.reflection().uniform("in_blockMember").isAbsent());
+		assertFalse(result.reflection().uniform("in_colors").isAbsent());
+		assertTrue(result.skipped().contains("in_blockMember"));
+	}
+
+	@Test
 	void structArraysBecomeAStructArrayMember() {
 		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("in_lights[0].color", GL20.GL_FLOAT_VEC3, 1, 0),
 				new Active("in_lights[0].range", GL11.GL_FLOAT, 1, 1), new Active("in_lights[1].color", GL20.GL_FLOAT_VEC3, 1, 2),
