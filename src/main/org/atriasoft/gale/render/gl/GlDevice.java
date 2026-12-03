@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
 import java.util.function.LongConsumer;
 
 import org.atriasoft.etk.Uri;
@@ -94,6 +95,9 @@ public final class GlDevice implements RenderDevice {
 	private final Map<VertexLayout, GlVertexInput> vertexInputs = new HashMap<>();
 	private final GlFramebuffers framebuffers;
 	private final Object lifecycleLock = new Object();
+	/** Names of facade textures destroyLater was called on from another thread: their framebuffers go on the render thread. */
+	private final ConcurrentLinkedQueue<Integer> borrowedGone = new ConcurrentLinkedQueue<>();
+	private final IntConsumer textureGone;
 	private final FrameFences fences = new FrameFences(new GlFences(), GlDevice.FRAMES_IN_FLIGHT);
 	private final int windowSamples;
 	private final TextureFormat windowDepth;
@@ -143,6 +147,9 @@ public final class GlDevice implements RenderDevice {
 	public GlDevice(final GlStateCache cache) {
 		this.cache = Objects.requireNonNull(cache, "cache");
 		this.framebuffers = new GlFramebuffers(cache);
+		// a texture the facade deletes takes the framebuffers that use its name with it: the name may be a new texture tomorrow
+		this.textureGone = name -> this.framebuffers.attachmentDeleted(name, false);
+		cache.addTextureDeletedListener(this.textureGone);
 		if (!GL.getCapabilities().OpenGL45) {
 			throw new RenderException("device", "OpenGL 4.5 is needed (direct state access), the context is "
 					+ GL11C.glGetString(GL11C.GL_VERSION), "");
@@ -487,6 +494,11 @@ public final class GlDevice implements RenderDevice {
 	 * @return the cache
 	 */
 	GlFramebuffers framebuffers() {
+		Integer name = this.borrowedGone.poll();
+		while (name != null) {
+			this.framebuffers.attachmentDeleted(name, false);
+			name = this.borrowedGone.poll();
+		}
 		return this.framebuffers;
 	}
 
@@ -670,6 +682,15 @@ public final class GlDevice implements RenderDevice {
 				throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
 			}
 			this.retired.add(new Retired(own, this.lastBegun));
+			if (own instanceof final GlTexture texture && texture.isBorrowed()) {
+				// the facade deletes the name when it wants, maybe before the frames in flight are over, and GL may reuse it
+				// for a new wrap: the cached framebuffers of this one go now
+				if (Thread.currentThread() == this.renderThread) {
+					this.framebuffers.attachmentDeleted(texture.name(), false);
+				} else {
+					this.borrowedGone.add(texture.name());
+				}
+			}
 			if (own instanceof final GlPipeline pipeline) {
 				this.pipelines.remove(pipeline.state(), pipeline);
 			} else if (own instanceof GlProgram) {
@@ -754,6 +775,7 @@ public final class GlDevice implements RenderDevice {
 				return;
 			}
 			this.closed = true;
+			this.cache.removeTextureDeletedListener(this.textureGone);
 			final boolean onRenderThread = Thread.currentThread() == this.renderThread;
 			for (final GlObject object : this.live) {
 				object.markDestroyed();

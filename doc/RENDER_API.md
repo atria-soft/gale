@@ -912,7 +912,7 @@ et `tools/gl-device-check.sh` (une vérification par sujet, dont `GlInterop`).
   `ARB_polygon_offset_clamp`, `glPolygonOffsetClamp`), l'anisotropie aussi (`maxAnisotropy`, 16 au plus) ; la compatibilité des sets est mémorisée
   par pipeline dans `PassRules` plutôt que d'internaliser les dispositions.
 - **`GlInterop`** : `glName(texture)` et `glName(texture, sampler)` (la texture reçoit les paramètres du sampler), `glName(buffer)`,
-  `wrap(device, name, desc)` (la façade la supprime ; le périphérique n'en lâche que ses framebuffers), `currentTarget(device)`.
+  `wrap(device, name, desc)` (la façade la supprime ; le périphérique n'en lâche que ses framebuffers, à `destroyLater` et dès que la façade supprime le nom, le nom pouvant être réutilisé par GL), `currentTarget(device)`.
 - **Vérif API** : `RenderApiCheck` (`src/test/.../test/apicheck`, shaders hérités dans `data/apicheck`) dessine 10 cellules de 64 px par la façade
   puis par l'API, et exige 0 px d'écart : anneau et index avec sommet de base, blend constant, depth bias, fil de fer, scissor et effacement d'un
   rectangle, résolution MSAA couleur et profondeur, passe de profondeur seule lue en `sampler2DShadow`, dessin de façade dans une passe de l'API,

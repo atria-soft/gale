@@ -520,8 +520,24 @@ public final class GlDeviceSmoke {
 				refused = true;
 			}
 			require(refused, "the name of a view of the facade's framebuffer is refused");
+			// the framebuffers of a wrapped texture go at destroyLater, not when the facade's name is released frames later (GL may
+			// give the name to another texture by then), and when the facade deletes the name first
+			final int cached = device.framebuffers().size();
+			device.framebuffers().get(new FramebufferKey(List.of(new FramebufferKey.Attachment(color, false, false, 0, 0, false)), null), "wrapped");
+			require(device.framebuffers().size() == cached + 1, "a framebuffer of the wrapped texture is cached");
+			final int color2 = GL45C.glCreateTextures(GL11C.GL_TEXTURE_2D);
+			GL45C.glTextureStorage2D(color2, 1, GL11C.GL_RGBA8, 16, 8);
+			final GpuTexture wrapped2 = GlInterop.wrap(device, color2, new TextureDesc("facade.color2", TextureKind.TEXTURE_2D,
+					TextureFormat.RGBA8, 16, 8, 1, 1, 1, EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC)));
+			device.framebuffers().get(new FramebufferKey(List.of(new FramebufferKey.Attachment(color2, false, false, 0, 0, false)), null), "wrapped2");
+			require(device.framebuffers().size() == cached + 2, "a framebuffer of the second wrapped texture is cached");
+			device.cache().textureDeleted(color2);
+			GL11C.glDeleteTextures(color2);
+			require(device.framebuffers().size() == cached + 1, "the facade deleting a name drops the framebuffers that use it");
+			device.destroyLater(wrapped2);
 			// destroying the wrapped texture leaves it to the facade
 			device.destroyLater(wrapped);
+			require(device.framebuffers().size() == cached, "destroyLater of a wrapped texture drops its framebuffers now");
 			device.destroyLater(own);
 			for (int i = 0; i < 3; i++) {
 				try (Frame frame = device.beginFrame()) {

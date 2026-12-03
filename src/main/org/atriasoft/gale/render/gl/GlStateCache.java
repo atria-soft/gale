@@ -2,8 +2,11 @@ package org.atriasoft.gale.render.gl;
 
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.IntConsumer;
 
 import org.atriasoft.gale.backend3d.BlendFactor;
 import org.atriasoft.gale.backend3d.CompareFunc;
@@ -277,6 +280,8 @@ public final class GlStateCache {
 	/** The cube texture of each unit (the facade reports its own), -1 unknown. */
 	private final int[] textureCube = new int[GlStateCache.UNITS];
 	private boolean passOpen;
+	/** The devices that keep objects keyed by a texture name (their framebuffers). */
+	private final List<IntConsumer> textureListeners = new CopyOnWriteArrayList<>();
 	/* What the facade had when the API first wrote after it: given back by restoreForFacade. */
 	private final GlState facadeState = new GlState();
 	private final boolean[] facadeFlags = new boolean[GlStateCache.FLAGS.length];
@@ -807,6 +812,9 @@ public final class GlStateCache {
 	 */
 	public void textureDeleted(final int texture) {
 		this.tracker.textureDeleted(texture);
+		for (final IntConsumer listener : this.textureListeners) {
+			listener.accept(texture);
+		}
 		for (int unit = 0; unit < GlStateCache.UNITS; unit++) {
 			if (this.textureArray[unit] == texture) {
 				this.textureArray[unit] = 0;
@@ -925,6 +933,22 @@ public final class GlStateCache {
 	 */
 	public void colorMaskSet(final boolean red, final boolean green, final boolean blue, final boolean alpha) {
 		this.colorMask = GlPipelineState.maskBits(red, green, blue, alpha);
+	}
+
+	/**
+	 * Be told of every texture name deleted through {@link #textureDeleted}, the facade's deletions included.
+	 * @param listener called with the name, on the thread that owns the context
+	 */
+	public void addTextureDeletedListener(final IntConsumer listener) {
+		this.textureListeners.add(Objects.requireNonNull(listener, "listener"));
+	}
+
+	/**
+	 * Stop telling a listener.
+	 * @param listener the one added
+	 */
+	public void removeTextureDeletedListener(final IntConsumer listener) {
+		this.textureListeners.remove(listener);
 	}
 
 	/**

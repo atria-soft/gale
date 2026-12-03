@@ -87,6 +87,14 @@ final class GlTexture extends GlObject implements GpuTexture {
 	}
 
 	/**
+	 * Tell if the texture is the facade's ({@link GlInterop#wrap}): the device never deletes its name.
+	 * @return true for a wrapped texture
+	 */
+	boolean isBorrowed() {
+		return this.borrowed;
+	}
+
+	/**
 	 * Tell if the name is a renderbuffer.
 	 * @return true for a renderbuffer, false for a texture object
 	 */
@@ -105,8 +113,7 @@ final class GlTexture extends GlObject implements GpuTexture {
 			return;
 		}
 		if (this.borrowed) {
-			// the facade deletes it: only the framebuffers of the device that use it go
-			owner().attachmentReleased(this);
+			// the facade deletes it; its framebuffers went at destroyLater (a name the facade deleted may be another texture by now)
 			return;
 		}
 		if (this.renderbuffer) {
