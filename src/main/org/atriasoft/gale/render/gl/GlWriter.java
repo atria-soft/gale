@@ -8,6 +8,7 @@ import org.atriasoft.gale.render.BlendOp;
 import org.atriasoft.gale.render.CullMode;
 import org.atriasoft.gale.render.FrontFace;
 import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
@@ -134,6 +135,58 @@ final class GlWriter implements GlStateCache.Writer {
 		} else {
 			GL30C.glBindBufferRange(GL31C.GL_UNIFORM_BUFFER, point, buffer, offset, size);
 		}
+	}
+
+	@Override
+	public void viewport(final int x, final int y, final int width, final int height) {
+		GL11C.glViewport(x, y, width, height);
+	}
+
+	@Override
+	public void scissor(final int x, final int y, final int width, final int height) {
+		GL11C.glScissor(x, y, width, height);
+	}
+
+	@Override
+	public void blendColor(final float r, final float g, final float b, final float a) {
+		GL14C.glBlendColor(r, g, b, a);
+	}
+
+	@Override
+	public void clearColor(final float r, final float g, final float b, final float a) {
+		GL11C.glClearColor(r, g, b, a);
+	}
+
+	@Override
+	public void clearDepth(final float depth) {
+		GL11C.glClearDepth(depth);
+	}
+
+	@Override
+	public void activeTexture(final int unit) {
+		GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
+	}
+
+	@Override
+	public void bindTexture2D(final int texture) {
+		GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
+	}
+
+	@Override
+	public void bindTextureUnit(final int unit, final int texture) {
+		GL45C.glBindTextureUnit(unit, texture);
+	}
+
+	@Override
+	public void bindTextureTarget(final int unit, final int target, final int texture, final int activeUnit) {
+		if (texture != 0) {
+			GL45C.glBindTextureUnit(unit, texture);
+			return;
+		}
+		// glBindTextureUnit(unit, 0) would unbind every target of the unit: unbind this one through the active unit
+		GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
+		GL11C.glBindTexture(target, 0);
+		GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + activeUnit);
 	}
 
 	@Override

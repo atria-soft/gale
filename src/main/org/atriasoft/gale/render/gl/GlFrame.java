@@ -98,6 +98,8 @@ final class GlFrame implements Frame {
 					}
 				}
 			} finally {
+				// the facade draws what follows (the widgets, the next frame of a legacy caller): it gets its state back
+				this.device.cache().restoreForFacade(GlWriter.INSTANCE);
 				this.device.frameEnded(this);
 			}
 		}

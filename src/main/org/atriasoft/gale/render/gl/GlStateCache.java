@@ -36,6 +36,8 @@ public final class GlStateCache {
 	/** Uniform block points tracked: 8 per set, three sets, the rest spare. */
 	public static final int BLOCK_POINTS = 32;
 
+	/** Before {@link #SHARED}: its constructor reads it. */
+	private static final Flag[] FLAGS = Flag.values();
 	private static final GlStateCache SHARED = new GlStateCache();
 
 	/** Where the cache says a state must be written: the OpenGL calls of the device, or a recorder in a test. */
@@ -163,6 +165,76 @@ public final class GlStateCache {
 		void bindReadFramebuffer(int framebuffer);
 
 		/**
+		 * glViewport.
+		 * @param x left
+		 * @param y bottom
+		 * @param width width
+		 * @param height height
+		 */
+		void viewport(int x, int y, int width, int height);
+
+		/**
+		 * glScissor.
+		 * @param x left
+		 * @param y bottom
+		 * @param width width
+		 * @param height height
+		 */
+		void scissor(int x, int y, int width, int height);
+
+		/**
+		 * glBlendColor.
+		 * @param r red
+		 * @param g green
+		 * @param b blue
+		 * @param a alpha
+		 */
+		void blendColor(float r, float g, float b, float a);
+
+		/**
+		 * glClearColor (the facade's clear value, given back).
+		 * @param r red
+		 * @param g green
+		 * @param b blue
+		 * @param a alpha
+		 */
+		void clearColor(float r, float g, float b, float a);
+
+		/**
+		 * glClearDepth (the facade's clear value, given back).
+		 * @param depth the value
+		 */
+		void clearDepth(float depth);
+
+		/**
+		 * glActiveTexture (the facade's selected unit, given back).
+		 * @param unit the unit, 0 to 31
+		 */
+		void activeTexture(int unit);
+
+		/**
+		 * glBindTexture(GL_TEXTURE_2D) on the active unit (the facade's texture, given back).
+		 * @param texture the texture, 0 for none
+		 */
+		void bindTexture2D(int texture);
+
+		/**
+		 * glBindTextureUnit: a texture of the API on a unit, whatever its target, the active unit left alone.
+		 * @param unit the unit
+		 * @param texture the texture, not 0
+		 */
+		void bindTextureUnit(int unit, int texture);
+
+		/**
+		 * glBindTexture of a target on a unit, to put back what the facade had there (0 unbinds that target only).
+		 * @param unit the unit
+		 * @param target GL_TEXTURE_CUBE_MAP or GL_TEXTURE_2D_ARRAY
+		 * @param texture the texture, 0 for none
+		 * @param activeUnit the unit selected now, selected again after an unbind
+		 */
+		void bindTextureTarget(int unit, int target, int texture, int activeUnit);
+
+		/**
 		 * glPixelStorei(GL_UNPACK_ALIGNMENT).
 		 * @param alignment 1, 2, 4 or 8
 		 */
@@ -174,6 +246,11 @@ public final class GlStateCache {
 		 */
 		void packAlignment(int alignment);
 	}
+
+	/** GL_TEXTURE_2D, GL_TEXTURE_2D_ARRAY, GL_TEXTURE_CUBE_MAP: the targets {@link #bindTexture} tells apart. */
+	public static final int TARGET_2D = 0x0DE1;
+	public static final int TARGET_2D_ARRAY = 0x8C1A;
+	public static final int TARGET_CUBE = 0x8513;
 
 	private final GlState tracker = new GlState();
 	private final Map<Flag, StateFlag> flagStates = new EnumMap<>(Flag.class);
@@ -195,6 +272,128 @@ public final class GlStateCache {
 	private final int[] blockBuffer = new int[GlStateCache.BLOCK_POINTS];
 	private final long[] blockOffset = new long[GlStateCache.BLOCK_POINTS];
 	private final long[] blockSize = new long[GlStateCache.BLOCK_POINTS];
+	/** The 2D array texture of each unit (only the API binds them), -1 unknown. */
+	private final int[] textureArray = new int[GlStateCache.UNITS];
+	/** The cube texture of each unit (the facade reports its own), -1 unknown. */
+	private final int[] textureCube = new int[GlStateCache.UNITS];
+	private boolean passOpen;
+	/* What the facade had when the API first wrote after it: given back by restoreForFacade. */
+	private final GlState facadeState = new GlState();
+	private final boolean[] facadeFlags = new boolean[GlStateCache.FLAGS.length];
+	private final int[] facadeCube = new int[GlStateCache.UNITS];
+	private int facadeColorMask;
+	private float facadeLineWidth;
+	private final FacadeSink facadeSink = new FacadeSink();
+	private Writer sinkWriter;
+
+	/**
+	 * Sets the facade's tracked states back through a {@link Writer}, and the tracker with them. The framebuffers, the
+	 * viewport, the scissor box and the program are a pass's business (a facade draw inside a pass draws into it),
+	 * the flags asked for are the facade's own: none of them is given back here.
+	 */
+	private final class FacadeSink implements GlState.Sink {
+		@Override
+		public void bindDrawFramebuffer(final int framebuffer) {
+			// the pass's
+		}
+
+		@Override
+		public void bindReadFramebuffer(final int framebuffer) {
+			// the pass's
+		}
+
+		@Override
+		public void viewport(final int x, final int y, final int width, final int height) {
+			// the pass's
+		}
+
+		@Override
+		public void scissor(final int x, final int y, final int width, final int height) {
+			// the pass's
+		}
+
+		@Override
+		public void blendFunc(final BlendFactor source, final BlendFactor destination) {
+			blendFuncSeparate(source, destination, source, destination);
+		}
+
+		@Override
+		public void blendFuncSeparate(final BlendFactor source, final BlendFactor destination, final BlendFactor sourceAlpha,
+				final BlendFactor destinationAlpha) {
+			GlStateCache.this.sinkWriter.blendFunc(source, destination, sourceAlpha, destinationAlpha);
+			GlStateCache.this.tracker.setBlendFuncSeparate(source, destination, sourceAlpha, destinationAlpha);
+		}
+
+		@Override
+		public void blendColor(final float r, final float g, final float b, final float a) {
+			GlStateCache.this.sinkWriter.blendColor(r, g, b, a);
+			GlStateCache.this.tracker.setBlendColor(r, g, b, a);
+		}
+
+		@Override
+		public void depthFunc(final CompareFunc func) {
+			GlStateCache.this.sinkWriter.depthFunc(func);
+			GlStateCache.this.tracker.setDepthFunc(func);
+		}
+
+		@Override
+		public void depthMask(final boolean mask) {
+			GlStateCache.this.sinkWriter.depthMask(mask);
+			GlStateCache.this.tracker.setDepthMask(mask);
+		}
+
+		@Override
+		public void polygonOffset(final float factor, final float units) {
+			GlStateCache.this.sinkWriter.polygonOffset(factor, units, 0f);
+			GlStateCache.this.tracker.setPolygonOffset(factor, units);
+			GlStateCache.this.polygonOffsetClamp = 0f;
+		}
+
+		@Override
+		public void polygonMode(final PolygonMode mode) {
+			GlStateCache.this.sinkWriter.polygonMode(mode);
+			GlStateCache.this.tracker.setPolygonMode(mode);
+		}
+
+		@Override
+		public void clearColor(final float r, final float g, final float b, final float a) {
+			GlStateCache.this.sinkWriter.clearColor(r, g, b, a);
+			GlStateCache.this.tracker.setClearColor(r, g, b, a);
+		}
+
+		@Override
+		public void clearDepth(final float depth) {
+			GlStateCache.this.sinkWriter.clearDepth(depth);
+			GlStateCache.this.tracker.setClearDepth(depth);
+		}
+
+		@Override
+		public void useProgram(final int program) {
+			// the facade sets its program before it draws (and a pass gives back the one it found)
+		}
+
+		@Override
+		public void activeTexture(final int unit) {
+			GlStateCache.this.sinkWriter.activeTexture(unit);
+			GlStateCache.this.tracker.setActiveTexture(unit);
+		}
+
+		@Override
+		public void bindTexture2D(final int texture) {
+			GlStateCache.this.sinkWriter.bindTexture2D(texture);
+			GlStateCache.this.tracker.setTexture2D(texture);
+		}
+
+		@Override
+		public void flag(final Flag flag, final boolean enabled) {
+			// the flags asked for are the facade's: the API changes the applied ones only
+		}
+
+		@Override
+		public void flagsDone() {
+			// nothing asked for changed
+		}
+	}
 
 	/** A cache of a context just made: everything the API touches is unknown. */
 	public GlStateCache() {
@@ -248,7 +447,28 @@ public final class GlStateCache {
 		return this.apiTouched;
 	}
 
-	/** A new context: everything the API alone touches is unknown, the next draw of the API writes what it needs. */
+	/** A pass of the API opens: the facade may draw inside it, not bind another framebuffer. */
+	public void beginPass() {
+		this.passOpen = true;
+	}
+
+	/** The pass of the API closed. */
+	public void endPass() {
+		this.passOpen = false;
+	}
+
+	/**
+	 * Tell if a pass of the API is open (RENDER_API.md section 4: the facade refuses to bind another framebuffer then).
+	 * @return true inside a pass
+	 */
+	public boolean isPassOpen() {
+		return this.passOpen;
+	}
+
+	/**
+	 * A new context: everything the API alone touches is unknown, the next draw of the API writes what it needs. It does
+	 * not count as a write of the API: the facade has nothing to get back until the API draws.
+	 */
 	public void forgetApiState() {
 		this.cullMode = null;
 		this.frontFace = null;
@@ -264,6 +484,25 @@ public final class GlStateCache {
 		Arrays.fill(this.blockBuffer, -1);
 		Arrays.fill(this.blockOffset, -1L);
 		Arrays.fill(this.blockSize, -1L);
+		Arrays.fill(this.textureArray, -1);
+		Arrays.fill(this.textureCube, -1);
+	}
+
+	/**
+	 * The API is about to write a state: the first write after the facade drew remembers what the facade had, which
+	 * {@link #restoreForFacade} gives back.
+	 */
+	private void touch() {
+		if (this.apiTouched) {
+			return;
+		}
+		this.tracker.copyTo(this.facadeState);
+		for (int i = 0; i < GlStateCache.FLAGS.length; i++) {
+			this.facadeFlags[i] = this.flagStates.get(GlStateCache.FLAGS[i]).current;
+		}
+		System.arraycopy(this.textureCube, 0, this.facadeCube, 0, GlStateCache.UNITS);
+		this.facadeColorMask = this.colorMask;
+		this.facadeLineWidth = this.lineWidth;
 		this.apiTouched = true;
 	}
 
@@ -276,7 +515,7 @@ public final class GlStateCache {
 	 */
 	public void apply(final GlPipelineState state, final Writer writer) {
 		Objects.requireNonNull(state, "state");
-		this.apiTouched = true;
+		touch();
 		if (this.tracker.getProgram() != state.program()) {
 			writer.useProgram(state.program());
 			this.tracker.setProgram(state.program());
@@ -361,9 +600,9 @@ public final class GlStateCache {
 	public void clipControl(final boolean zeroToOne, final Writer writer) {
 		final int wanted = zeroToOne ? 1 : 0;
 		if (this.clipControl != wanted) {
+			touch();
 			writer.clipControl(zeroToOne);
 			this.clipControl = wanted;
-			this.apiTouched = true;
 		}
 	}
 
@@ -374,9 +613,9 @@ public final class GlStateCache {
 	 */
 	public void bindVertexArray(final int name, final Writer writer) {
 		if (this.vertexArray != name) {
+			touch();
 			writer.bindVertexArray(name);
 			this.vertexArray = name;
-			this.apiTouched = true;
 		}
 	}
 
@@ -388,9 +627,9 @@ public final class GlStateCache {
 	 */
 	public void bindSampler(final int unit, final int name, final Writer writer) {
 		if (this.sampler[unit] != name) {
+			touch();
 			writer.bindSampler(unit, name);
 			this.sampler[unit] = name;
-			this.apiTouched = true;
 		}
 	}
 
@@ -404,11 +643,11 @@ public final class GlStateCache {
 	 */
 	public void bindUniformRange(final int point, final int buffer, final long offset, final long size, final Writer writer) {
 		if (this.blockBuffer[point] != buffer || this.blockOffset[point] != offset || this.blockSize[point] != size) {
+			touch();
 			writer.bindUniformRange(point, buffer, offset, size);
 			this.blockBuffer[point] = buffer;
 			this.blockOffset[point] = offset;
 			this.blockSize[point] = size;
-			this.apiTouched = true;
 		}
 	}
 
@@ -419,9 +658,9 @@ public final class GlStateCache {
 	 */
 	public void bindDrawFramebuffer(final int framebuffer, final Writer writer) {
 		if (this.tracker.getDrawFramebuffer() != framebuffer) {
+			touch();
 			writer.bindDrawFramebuffer(framebuffer);
 			this.tracker.setDrawFramebuffer(framebuffer);
-			this.apiTouched = true;
 		}
 	}
 
@@ -432,10 +671,145 @@ public final class GlStateCache {
 	 */
 	public void bindReadFramebuffer(final int framebuffer, final Writer writer) {
 		if (this.tracker.getReadFramebuffer() != framebuffer) {
+			touch();
 			writer.bindReadFramebuffer(framebuffer);
 			this.tracker.setReadFramebuffer(framebuffer);
-			this.apiTouched = true;
 		}
+	}
+
+	/**
+	 * Enable or disable a flag for the API (the scissor test of its draws and clears, the ones a pass must turn off).
+	 * @param flag the flag
+	 * @param enabled the value
+	 * @param writer where the difference goes
+	 */
+	public void flag(final Flag flag, final boolean enabled, final Writer writer) {
+		if (this.flagStates.get(flag).current != enabled) {
+			touch();
+			setFlag(flag, enabled, writer);
+		}
+	}
+
+	/**
+	 * Set the viewport (tracked by the facade's tracker).
+	 * @param x left
+	 * @param y bottom
+	 * @param width width
+	 * @param height height
+	 * @param writer where the difference goes
+	 */
+	public void viewport(final int x, final int y, final int width, final int height, final Writer writer) {
+		if (!this.tracker.isViewport(x, y, width, height)) {
+			touch();
+			writer.viewport(x, y, width, height);
+			this.tracker.setViewport(x, y, width, height);
+		}
+	}
+
+	/**
+	 * Set the scissor box (tracked by the facade's tracker).
+	 * @param x left
+	 * @param y bottom
+	 * @param width width
+	 * @param height height
+	 * @param writer where the difference goes
+	 */
+	public void scissor(final int x, final int y, final int width, final int height, final Writer writer) {
+		if (!this.tracker.isScissor(x, y, width, height)) {
+			touch();
+			writer.scissor(x, y, width, height);
+			this.tracker.setScissor(x, y, width, height);
+		}
+	}
+
+	/**
+	 * Set the blend constant (tracked by the facade's tracker).
+	 * @param r red
+	 * @param g green
+	 * @param b blue
+	 * @param a alpha
+	 * @param writer where the difference goes
+	 */
+	public void blendColor(final float r, final float g, final float b, final float a, final Writer writer) {
+		if (!this.tracker.isBlendColor(r, g, b, a)) {
+			touch();
+			writer.blendColor(r, g, b, a);
+			this.tracker.setBlendColor(r, g, b, a);
+		}
+	}
+
+	/**
+	 * Force the colour mask (a clear of the API writes every channel); the next draw sets its pipeline's again.
+	 * @param bits bit 0 red, 1 green, 2 blue, 3 alpha
+	 * @param writer where the difference goes
+	 */
+	public void colorMask(final int bits, final Writer writer) {
+		if (this.colorMask != bits) {
+			touch();
+			writer.colorMask((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0);
+			this.colorMask = bits;
+		}
+	}
+
+	/**
+	 * Force the depth mask (a depth clear of the API writes); the next draw sets its pipeline's again.
+	 * @param mask true to write
+	 * @param writer where the difference goes
+	 */
+	public void depthMask(final boolean mask, final Writer writer) {
+		if (this.tracker.isDepthMask() != mask) {
+			touch();
+			writer.depthMask(mask);
+			this.tracker.setDepthMask(mask);
+		}
+	}
+
+	/**
+	 * Bind a texture of the API on a unit (glBindTextureUnit): a 2D one is tracked by the facade's tracker.
+	 * @param unit the unit, 0 to 31
+	 * @param target {@link #TARGET_2D}, {@link #TARGET_2D_ARRAY} or {@link #TARGET_CUBE}
+	 * @param texture the texture, not 0
+	 * @param writer where the difference goes
+	 */
+	public void bindTexture(final int unit, final int target, final int texture, final Writer writer) {
+		if (target == GlStateCache.TARGET_2D) {
+			if (this.tracker.getTexture2D(unit) != texture) {
+				touch();
+				writer.bindTextureUnit(unit, texture);
+				this.tracker.setTexture2D(unit, texture);
+			}
+		} else {
+			final int[] bound = target == GlStateCache.TARGET_CUBE ? this.textureCube : this.textureArray;
+			if (bound[unit] != texture) {
+				touch();
+				writer.bindTextureUnit(unit, texture);
+				bound[unit] = texture;
+			}
+		}
+	}
+
+	/**
+	 * Forget a texture being deleted: OpenGL binds nothing where it was bound, on every unit and target.
+	 * @param texture the OpenGL texture name
+	 */
+	public void textureDeleted(final int texture) {
+		this.tracker.textureDeleted(texture);
+		for (int unit = 0; unit < GlStateCache.UNITS; unit++) {
+			if (this.textureArray[unit] == texture) {
+				this.textureArray[unit] = 0;
+			}
+			if (this.textureCube[unit] == texture) {
+				this.textureCube[unit] = 0;
+			}
+		}
+	}
+
+	/**
+	 * Record a cube texture the facade just bound on its active unit.
+	 * @param texture the texture, 0 for none
+	 */
+	public void cubeTextureSet(final int texture) {
+		this.textureCube[this.tracker.getActiveTexture()] = texture;
 	}
 
 	/**
@@ -463,14 +837,19 @@ public final class GlStateCache {
 	}
 
 	/**
-	 * Put back what the facade assumes and cannot know the API changed: the depth range [-1, 1], the OpenGL default
-	 * culling (back faces, counter-clockwise front), blend equations ADD and a full colour mask, and no sampler on the
-	 * units where the API set one (a sampler hides the parameters of the texture the facade sets). Called by the
-	 * facade's draws once the API has drawn. The facade's own blend function, depth and line width are tracked and
-	 * left alone.
+	 * Give the facade back the state it had when the API first wrote after it (RENDER_API.md section 4): what only the
+	 * API sets goes back to the OpenGL defaults the facade assumes (depth range [-1, 1], back faces culled,
+	 * counter-clockwise front, blend equations ADD, no sampler, vertex array 0, no depth bias clamp), what the facade set
+	 * goes back to its value (colour mask, line width, blend factors and colour, depth function and mask, polygon mode and
+	 * offset, clear values, the textures of each unit and the unit selected, the flags applied). The framebuffers, the
+	 * viewport, the scissor box and the program are left as they are: a facade draw inside a pass draws into the pass,
+	 * and the pass gives them back when it closes. Nothing is written when the API wrote nothing since the last call.
 	 * @param writer where the differences go
 	 */
 	public void restoreForFacade(final Writer writer) {
+		if (!this.apiTouched) {
+			return;
+		}
 		clipControl(false, writer);
 		if (this.cullMode != CullMode.BACK) {
 			writer.cullFace(CullMode.BACK);
@@ -485,17 +864,43 @@ public final class GlStateCache {
 			this.blendColorOp = BlendOp.ADD;
 			this.blendAlphaOp = BlendOp.ADD;
 		}
-		if (this.colorMask != 15) {
-			writer.colorMask(true, true, true, true);
-			this.colorMask = 15;
-		}
 		for (int unit = 0; unit < this.sampler.length; unit++) {
 			if (this.sampler[unit] != 0) {
 				writer.bindSampler(unit, 0);
 				this.sampler[unit] = 0;
 			}
 		}
+		// every vertex array of the facade is bound before its draw, and the legacy attribute calls need 0
+		bindVertexArray(0, writer);
+		if (this.polygonOffsetClamp != 0f) {
+			writer.polygonOffset(this.facadeState.getPolygonOffsetFactor(), this.facadeState.getPolygonOffsetUnits(), 0f);
+			this.tracker.setPolygonOffset(this.facadeState.getPolygonOffsetFactor(), this.facadeState.getPolygonOffsetUnits());
+			this.polygonOffsetClamp = 0f;
+		}
+		colorMask(this.facadeColorMask < 0 ? 15 : this.facadeColorMask, writer);
+		final float width = Float.isNaN(this.facadeLineWidth) ? 1f : this.facadeLineWidth;
+		if (this.lineWidth != width) {
+			writer.lineWidth(width);
+			this.lineWidth = width;
+		}
+		for (int unit = 0; unit < GlStateCache.UNITS; unit++) {
+			if (this.facadeCube[unit] >= 0 && this.textureCube[unit] != this.facadeCube[unit]) {
+				writer.bindTextureTarget(unit, GlStateCache.TARGET_CUBE, this.facadeCube[unit], this.tracker.getActiveTexture());
+				this.textureCube[unit] = this.facadeCube[unit];
+			}
+		}
+		this.sinkWriter = writer;
+		this.facadeState.applyDifferences(this.tracker, this.facadeSink);
+		this.sinkWriter = null;
+		for (int i = 0; i < GlStateCache.FLAGS.length; i++) {
+			setFlag(GlStateCache.FLAGS[i], this.facadeFlags[i], writer);
+		}
 		this.apiTouched = false;
+	}
+
+	/** {@link #restoreForFacade(Writer)} with the OpenGL calls: what a facade entry point calls once the API wrote. */
+	public void restoreForFacade() {
+		restoreForFacade(GlWriter.INSTANCE);
 	}
 
 	/**

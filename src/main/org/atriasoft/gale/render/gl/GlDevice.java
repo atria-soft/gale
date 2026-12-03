@@ -206,6 +206,10 @@ public final class GlDevice implements RenderDevice {
 		return this.cache;
 	}
 
+	GlStateCache cache() {
+		return this.cache;
+	}
+
 	RenderThreadGuard guard() {
 		return this.guard;
 	}
@@ -670,7 +674,7 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	void textureReleased(final GlTexture texture) {
-		this.cache.tracker().textureDeleted(texture.name());
+		this.cache.textureDeleted(texture.name());
 	}
 
 	/**

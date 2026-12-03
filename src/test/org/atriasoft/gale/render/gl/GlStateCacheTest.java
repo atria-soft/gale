@@ -115,6 +115,51 @@ class GlStateCacheTest {
 		}
 
 		@Override
+		public void viewport(final int x, final int y, final int width, final int height) {
+			this.calls.add("viewport=" + x + "," + y + "," + width + "," + height);
+		}
+
+		@Override
+		public void scissor(final int x, final int y, final int width, final int height) {
+			this.calls.add("scissor=" + x + "," + y + "," + width + "," + height);
+		}
+
+		@Override
+		public void blendColor(final float r, final float g, final float b, final float a) {
+			this.calls.add("blendColor=" + r + "," + g + "," + b + "," + a);
+		}
+
+		@Override
+		public void clearColor(final float r, final float g, final float b, final float a) {
+			this.calls.add("clearColor=" + r + "," + g + "," + b + "," + a);
+		}
+
+		@Override
+		public void clearDepth(final float depth) {
+			this.calls.add("clearDepth=" + depth);
+		}
+
+		@Override
+		public void activeTexture(final int unit) {
+			this.calls.add("activeTexture=" + unit);
+		}
+
+		@Override
+		public void bindTexture2D(final int texture) {
+			this.calls.add("texture2D=" + texture);
+		}
+
+		@Override
+		public void bindTextureUnit(final int unit, final int texture) {
+			this.calls.add("textureUnit" + unit + "=" + texture);
+		}
+
+		@Override
+		public void bindTextureTarget(final int unit, final int target, final int texture, final int activeUnit) {
+			this.calls.add("textureTarget" + unit + "/" + Integer.toHexString(target) + "=" + texture);
+		}
+
+		@Override
 		public void bindDrawFramebuffer(final int framebuffer) {
 			this.calls.add("drawFb=" + framebuffer);
 		}
@@ -281,6 +326,90 @@ class GlStateCacheTest {
 		recorder.calls.clear();
 		cache.bindUniformRange(16, 4, 512, 1024, recorder);
 		assertEquals(1, recorder.calls.size());
+	}
+
+	@Test
+	void aCacheIsNotTouchedUntilTheApiWrites() {
+		final GlStateCache cache = new GlStateCache();
+		assertFalse(cache.isApiTouched(), "a new cache: the facade path must not change while the API is unused");
+		cache.forgetApiState();
+		assertFalse(cache.isApiTouched(), "a new device forgets what the API set, it writes nothing");
+		final Recorder recorder = new Recorder();
+		cache.restoreForFacade(recorder);
+		assertEquals(List.of(), recorder.calls);
+		cache.clipControl(false, recorder);
+		assertTrue(cache.isApiTouched(), "an unknown clip control written is a write");
+	}
+
+	@Test
+	void theFacadeGetsBackWhatItHadWhenTheApiFirstWrote() {
+		final GlStateCache cache = new GlStateCache();
+		final Recorder recorder = new Recorder();
+		// the facade's state: depth LEQUAL without write, alpha blending, a mask without alpha, wide lines, texture 30 on
+		// unit 3 (unit 1 selected), a cube on unit 5, depth test and blend applied, a viewport and a program
+		cache.tracker().setDepthFunc(CompareFunc.LEQUAL);
+		cache.tracker().setDepthMask(false);
+		cache.tracker().setBlendFunc(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA);
+		cache.colorMaskSet(true, true, true, false);
+		cache.lineWidthSet(2f);
+		cache.tracker().setActiveTexture(3);
+		cache.tracker().setTexture2D(30);
+		cache.tracker().setActiveTexture(5);
+		cache.cubeTextureSet(31);
+		cache.tracker().setActiveTexture(1);
+		cache.flagStates().get(Flag.flag_depthTest).current = true;
+		cache.flagStates().get(Flag.flag_blend).current = true;
+		cache.tracker().setViewport(0, 0, 640, 480);
+		cache.tracker().setProgram(9);
+		// the API draws: its pipeline, a texture on unit 3, a cube on unit 5, its viewport, scissor, blend constant
+		cache.apply(gl(4, CullMode.FRONT, DepthState.LESS_WRITE, BlendState.ADDITIVE, new DepthBias(1f, 1f, 0.25f)), recorder);
+		cache.bindTexture(3, GlStateCache.TARGET_2D, 40, recorder);
+		cache.bindTexture(5, GlStateCache.TARGET_CUBE, 41, recorder);
+		cache.bindVertexArray(12, recorder);
+		cache.flag(Flag.flag_scissorTest, true, recorder);
+		cache.viewport(8, 8, 64, 64, recorder);
+		cache.scissor(8, 8, 32, 32, recorder);
+		cache.blendColor(0.5f, 0.5f, 0.5f, 0.5f, recorder);
+		assertEquals(40, cache.tracker().getTexture2D(3), "the API's binds go through the facade's tracker");
+		recorder.calls.clear();
+		cache.restoreForFacade(recorder);
+		final List<String> calls = recorder.calls;
+		for (final String expected : List.of("depthFunc=LEQUAL", "depthMask=false", "colorMask=truetruetruefalse", "lineWidth=2.0",
+				"blendFunc=SRC_ALPHA,ONE_MINUS_SRC_ALPHA,SRC_ALPHA,ONE_MINUS_SRC_ALPHA", "blendColor=0.0,0.0,0.0,0.0", "vao=0",
+				"polygonOffset=0.0,0.0", "activeTexture=3", "texture2D=30", "activeTexture=1", "textureTarget5/8513=31",
+				"flag_scissorTest=false", "flag_cullFace=false", "flag_polygonOffsetFill=false", "cullFace=BACK",
+				"clipControl=false")) {
+			assertTrue(calls.contains(expected), expected + " in " + calls);
+		}
+		assertFalse(calls.stream().anyMatch(call -> call.startsWith("viewport") || call.startsWith("scissor") || call.startsWith("program")),
+				"the viewport, the scissor box and the program are the pass's: " + calls);
+		assertEquals(1, cache.tracker().getActiveTexture());
+		assertEquals(30, cache.tracker().getTexture2D(3));
+		assertEquals(CompareFunc.LEQUAL, cache.tracker().getDepthFunc());
+		assertTrue(cache.flagStates().get(Flag.flag_depthTest).current);
+		assertFalse(cache.isApiTouched());
+		recorder.calls.clear();
+		cache.restoreForFacade(recorder);
+		assertEquals(List.of(), recorder.calls, "nothing to give back twice");
+	}
+
+	@Test
+	void aTextureDeletedSinceIsNotBoundAgainAndTheNextWriteTakesANewSnapshot() {
+		final GlStateCache cache = new GlStateCache();
+		final Recorder recorder = new Recorder();
+		cache.tracker().setActiveTexture(2);
+		cache.tracker().setTexture2D(30);
+		cache.bindTexture(2, GlStateCache.TARGET_2D, 40, recorder);
+		cache.textureDeleted(30);
+		recorder.calls.clear();
+		cache.restoreForFacade(recorder);
+		assertFalse(recorder.calls.contains("texture2D=30"), recorder.calls.toString());
+		// the facade sets a depth function of its own after that: the next API write remembers it
+		cache.tracker().setDepthFunc(CompareFunc.GREATER);
+		cache.apply(gl(4, CullMode.NONE, DepthState.LESS_WRITE, BlendState.OPAQUE, DepthBias.NONE), recorder);
+		recorder.calls.clear();
+		cache.restoreForFacade(recorder);
+		assertTrue(recorder.calls.contains("depthFunc=GREATER"), recorder.calls.toString());
 	}
 
 	@Test

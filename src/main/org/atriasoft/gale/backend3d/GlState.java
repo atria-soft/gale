@@ -33,7 +33,7 @@ import org.atriasoft.gale.backend3d.OpenGL.Flag;
  */
 public final class GlState {
 	/** What {@link #applyDifferences} calls for each state that differs: the facade sets it (and tracks it). */
-	interface Sink {
+	public interface Sink {
 		void bindDrawFramebuffer(int framebuffer);
 
 		void bindReadFramebuffer(int framebuffer);
@@ -112,6 +112,16 @@ public final class GlState {
 	/** @return an independent copy */
 	GlState copy() {
 		final GlState copy = new GlState();
+		copyTo(copy);
+		return copy;
+	}
+
+	/**
+	 * Make {@code copy} an independent copy of this state, without allocating (the render API keeps one to give the
+	 * facade back its state). The names deleted are not copied: only the live state keeps them.
+	 * @param copy the state overwritten
+	 */
+	public void copyTo(final GlState copy) {
 		copy.drawFramebuffer = this.drawFramebuffer;
 		copy.readFramebuffer = this.readFramebuffer;
 		System.arraycopy(this.viewport, 0, copy.viewport, 0, 4);
@@ -133,8 +143,8 @@ public final class GlState {
 		copy.program = this.program;
 		copy.activeTexture = this.activeTexture;
 		System.arraycopy(this.texture2D, 0, copy.texture2D, 0, this.texture2D.length);
+		copy.flags.clear();
 		copy.flags.putAll(this.flags);
-		return copy;
 	}
 
 	/**
@@ -143,7 +153,7 @@ public final class GlState {
 	 * @param current the state now
 	 * @param sink where to set the states
 	 */
-	void applyDifferences(final GlState current, final Sink sink) {
+	public void applyDifferences(final GlState current, final Sink sink) {
 		// An object deleted since this state was taken is not bound again: the window is (name 0).
 		final int draw = current.deletedFramebuffers.contains(this.drawFramebuffer) ? 0 : this.drawFramebuffer;
 		if (draw != current.drawFramebuffer) {
@@ -274,6 +284,42 @@ public final class GlState {
 	/** @return the constant blend colour */
 	public Color getBlendColor() {
 		return new Color(this.blendColor[0], this.blendColor[1], this.blendColor[2], this.blendColor[3]);
+	}
+
+	/**
+	 * Compare the viewport without making a {@link PixelRect}.
+	 * @param x left
+	 * @param y bottom
+	 * @param width width
+	 * @param height height
+	 * @return true when it is known and is this rectangle
+	 */
+	public boolean isViewport(final int x, final int y, final int width, final int height) {
+		return this.viewportKnown && this.viewport[0] == x && this.viewport[1] == y && this.viewport[2] == width && this.viewport[3] == height;
+	}
+
+	/**
+	 * Compare the scissor box without making a {@link PixelRect}.
+	 * @param x left
+	 * @param y bottom
+	 * @param width width
+	 * @param height height
+	 * @return true when it is known and is this rectangle
+	 */
+	public boolean isScissor(final int x, final int y, final int width, final int height) {
+		return this.scissorKnown && this.scissor[0] == x && this.scissor[1] == y && this.scissor[2] == width && this.scissor[3] == height;
+	}
+
+	/**
+	 * Compare the blend colour without making a {@link Color}.
+	 * @param r red
+	 * @param g green
+	 * @param b blue
+	 * @param a alpha
+	 * @return true when it is the blend colour now
+	 */
+	public boolean isBlendColor(final float r, final float g, final float b, final float a) {
+		return this.blendColor[0] == r && this.blendColor[1] == g && this.blendColor[2] == b && this.blendColor[3] == a;
 	}
 
 	/** @return the depth function, {@code null} if unknown */
@@ -451,6 +497,15 @@ public final class GlState {
 	/** The texture 2D bound on the active unit. */
 	public void setTexture2D(final int texture) {
 		this.texture2D[this.activeTexture] = texture;
+	}
+
+	/**
+	 * The texture 2D bound on a unit without selecting it (glBindTextureUnit of the render API).
+	 * @param unit the unit, 0 to 31
+	 * @param texture the texture, 0 for none
+	 */
+	public void setTexture2D(final int unit, final int texture) {
+		this.texture2D[unit] = texture;
 	}
 
 	/** A texture name is generated: it is not a deleted one any more. */
