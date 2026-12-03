@@ -37,11 +37,22 @@ final class GlRing {
 	GlRing(final GlDevice device, final long regionBytes, final int framesInFlight) {
 		this.device = device;
 		this.allocator = new RingAllocator(regionBytes, framesInFlight);
-		makeBuffer();
+		final MappedBuffer first = makeBuffer(this.allocator.bufferBytes());
+		this.buffer = first.buffer();
+		this.memory = first.memory();
 	}
 
-	private void makeBuffer() {
-		final long size = this.allocator.bufferBytes();
+	/** A buffer made and mapped, not yet in use. */
+	private record MappedBuffer(GlBuffer buffer, MemorySegment memory) {
+	}
+
+	/**
+	 * Make a ring buffer and map it. Nothing of the ring changes: the caller swaps it in once this returned.
+	 * @param size bytes
+	 * @return the buffer and its mapping
+	 * @throws RenderException when the buffer cannot be mapped (what was made is deleted)
+	 */
+	private MappedBuffer makeBuffer(final long size) {
 		final int name = GL45C.glCreateBuffers();
 		GL45C.glNamedBufferStorage(name, size, GlRing.FLAGS);
 		final long address = GL45C.nglMapNamedBufferRange(name, 0L, size, GlRing.FLAGS);
@@ -54,9 +65,10 @@ final class GlRing {
 		// the mapping lives as long as the buffer: its arena closes when the buffer is deleted, so a slice kept past that
 		// fails (IllegalStateException) instead of writing into memory that is no longer mapped
 		final Arena mapping = Arena.ofShared();
-		this.memory = MemorySegment.ofAddress(address).reinterpret(size, mapping, null);
-		this.buffer = this.device.adopt(new GlBuffer(this.device,
+		final MemorySegment memory = MemorySegment.ofAddress(address).reinterpret(size, mapping, null);
+		final GlBuffer buffer = this.device.adopt(new GlBuffer(this.device,
 				new BufferDesc(label, size, EnumSet.of(BufferUsage.VERTEX, BufferUsage.INDEX, BufferUsage.UNIFORM), BufferUpdate.DYNAMIC), name, mapping));
+		return new MappedBuffer(buffer, memory);
 	}
 
 	/**
@@ -94,10 +106,14 @@ final class GlRing {
 		long offset = this.allocator.allocate(bytes, alignment);
 		if (offset < 0) {
 			final long region = this.allocator.grownRegion(bytes);
+			// the new buffer first: when it cannot be made or mapped, the ring is as it was (RenderException, the frame may go on
+			// with what is left of its region or give up)
+			final MappedBuffer grown = makeBuffer(this.allocator.bufferBytesFor(region));
 			// the slices already taken in this frame stay in the old buffer, deleted once the frames in flight are over
 			this.device.retireInternal(this.buffer);
+			this.buffer = grown.buffer();
+			this.memory = grown.memory();
 			this.allocator.grow(region);
-			makeBuffer();
 			offset = this.allocator.allocate(bytes, alignment);
 		}
 		return new TransientSlice(this.buffer, offset, bytes, this.memory.asSlice(offset, bytes), frameIndex);

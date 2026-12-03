@@ -58,6 +58,15 @@ final class RingAllocator {
 	}
 
 	/**
+	 * Size of the buffer that would hold the regions of all the frames in flight once the ring grew.
+	 * @param newRegionBytes the size returned by {@link #grownRegion}
+	 * @return bytes
+	 */
+	long bufferBytesFor(final long newRegionBytes) {
+		return newRegionBytes * this.slots;
+	}
+
+	/**
 	 * Bytes taken by the current frame in its region.
 	 * @return bytes
 	 */

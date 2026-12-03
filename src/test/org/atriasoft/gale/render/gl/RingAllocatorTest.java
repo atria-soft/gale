@@ -23,6 +23,21 @@ class RingAllocatorTest {
 	}
 
 	@Test
+	void theAllocatorIsLeftAloneUntilTheNewBufferExists() {
+		final RingAllocator ring = new RingAllocator(4096, 2);
+		ring.beginFrame(1);
+		assertEquals(4096, ring.allocate(100, 16));
+		final long region = ring.grownRegion(5000);
+		// the backend asks for the size of the new buffer before it changes anything, and may fail to make it
+		assertEquals(8192 * 2, ring.bufferBytesFor(region));
+		assertEquals(4096 * 2, ring.bufferBytes(), "nothing changed yet");
+		assertEquals(4096, ring.regionBytes());
+		assertEquals(4096 + 112, ring.allocate(10, 16), "the frame goes on in the old region");
+		ring.grow(region);
+		assertEquals(region, ring.regionBytes());
+	}
+
+	@Test
 	void uniformBlocksAreAlignedForDynamicOffsets() {
 		final RingAllocator ring = new RingAllocator(4096, 2);
 		ring.beginFrame(2);
