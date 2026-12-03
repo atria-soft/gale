@@ -53,6 +53,8 @@ class GlFormatsTest {
 		assertEquals(GL30.GL_R32F, GlFormats.pixelFormat(TextureFormat.R32F).internalFormat());
 		assertEquals(GL11.GL_FLOAT, GlFormats.pixelFormat(TextureFormat.R32F).type());
 		assertEquals(GL14.GL_DEPTH_COMPONENT24, GlFormats.pixelFormat(TextureFormat.DEPTH24).internalFormat());
+		assertEquals(GL14.GL_DEPTH_COMPONENT16, GlFormats.pixelFormat(TextureFormat.DEPTH16).internalFormat());
+		assertEquals(TextureFormat.DEPTH16, GlFormats.fromInternalFormat(GL14.GL_DEPTH_COMPONENT16));
 		assertEquals(GL30.GL_DEPTH_COMPONENT32F, GlFormats.pixelFormat(TextureFormat.DEPTH32F).internalFormat());
 		assertEquals(GL21.GL_SRGB8_ALPHA8, GlFormats.pixelFormat(TextureFormat.RGBA8_SRGB).internalFormat());
 		// BGRA8 is stored as RGBA8 and sent as BGRA

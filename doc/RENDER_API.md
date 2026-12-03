@@ -143,7 +143,7 @@ public record TextureDesc(String label, TextureKind kind, TextureFormat format, 
 public enum TextureKind { TEXTURE_2D, TEXTURE_2D_ARRAY, CUBE }
 public enum TextureUsage { SAMPLED, COLOR_TARGET, DEPTH_TARGET, TRANSFER_SRC, TRANSFER_DST }
 /** No RGB8: an RGB image is widened to RGBA8 on upload (Vulkan rarely samples RGB8). */
-public enum TextureFormat { RGBA8, RGBA8_SRGB, BGRA8, R8, RG8, RGBA16F, R32F, DEPTH24, DEPTH32F, DEPTH24_STENCIL8 }
+public enum TextureFormat { RGBA8, RGBA8_SRGB, BGRA8, R8, RG8, RGBA16F, R32F, DEPTH16, DEPTH24, DEPTH32F, DEPTH24_STENCIL8 }
 /** Same simple name as backend3d.TextureFormat: the facade keeps the old one, converted, until it is removed. */
 public record TextureRegion(int x, int y, int width, int height, int mipLevel, int layer) {}
 public interface Sampler { SamplerDesc desc(); }

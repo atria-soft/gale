@@ -186,7 +186,10 @@ public final class GlDevice implements RenderDevice {
 		if (depthBits >= 32) {
 			return TextureFormat.DEPTH32F;
 		}
-		return stencilBits > 0 ? TextureFormat.DEPTH24_STENCIL8 : TextureFormat.DEPTH24;
+		if (stencilBits > 0) {
+			return TextureFormat.DEPTH24_STENCIL8;
+		}
+		return depthBits <= 16 ? TextureFormat.DEPTH16 : TextureFormat.DEPTH24;
 	}
 
 	private static DeviceCapabilities queryCapabilities(final boolean anisotropy) {

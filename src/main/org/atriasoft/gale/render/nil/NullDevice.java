@@ -110,7 +110,7 @@ public final class NullDevice implements RenderDevice {
 		return new DeviceCapabilities("null", "1.0", "null device", 2, 16384, 8, 128, 16384, 256, 16, true, true, true, 16f,
 				EnumSet.of(TextureFormat.RGBA8, TextureFormat.RGBA8_SRGB, TextureFormat.BGRA8, TextureFormat.R8, TextureFormat.RG8,
 						TextureFormat.RGBA16F, TextureFormat.R32F),
-				EnumSet.of(TextureFormat.DEPTH24, TextureFormat.DEPTH32F, TextureFormat.DEPTH24_STENCIL8),
+				EnumSet.of(TextureFormat.DEPTH16, TextureFormat.DEPTH24, TextureFormat.DEPTH32F, TextureFormat.DEPTH24_STENCIL8),
 				EnumSet.allOf(DepthResolve.class));
 	}
 

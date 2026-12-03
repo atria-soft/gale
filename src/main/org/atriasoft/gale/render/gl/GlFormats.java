@@ -56,6 +56,7 @@ public final class GlFormats {
 			case RG8 -> new PixelFormat(GL30.GL_RG8, GL30.GL_RG, GL11.GL_UNSIGNED_BYTE);
 			case RGBA16F -> new PixelFormat(GL30.GL_RGBA16F, GL11.GL_RGBA, GL30.GL_HALF_FLOAT);
 			case R32F -> new PixelFormat(GL30.GL_R32F, GL11.GL_RED, GL11.GL_FLOAT);
+			case DEPTH16 -> new PixelFormat(GL14.GL_DEPTH_COMPONENT16, 0, 0);
 			case DEPTH24 -> new PixelFormat(GL14.GL_DEPTH_COMPONENT24, 0, 0);
 			case DEPTH32F -> new PixelFormat(GL30.GL_DEPTH_COMPONENT32F, 0, 0);
 			case DEPTH24_STENCIL8 -> new PixelFormat(GL30.GL_DEPTH24_STENCIL8, 0, 0);

@@ -16,6 +16,8 @@ public enum TextureFormat {
 	RGBA16F(8, false),
 	/** One 32 bit float. */
 	R32F(4, false),
+	/** 16 bit depth (a window with a small depth buffer; no stencil). */
+	DEPTH16(2, true),
 	/** 24 bit depth. */
 	DEPTH24(4, true),
 	/** 32 bit float depth. */
@@ -41,7 +43,7 @@ public enum TextureFormat {
 
 	/**
 	 * Tell if this is a depth (or depth-stencil) format.
-	 * @return true for DEPTH24, DEPTH32F and DEPTH24_STENCIL8
+	 * @return true for DEPTH16, DEPTH24, DEPTH32F and DEPTH24_STENCIL8
 	 */
 	public boolean isDepth() {
 		return this.depth;
