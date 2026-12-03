@@ -756,7 +756,7 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 |---|---|---|
 | **R2.1** types et backend null (gale) | paquet `render` : énumérations, records, interfaces, `UniformData` (std140), modèle de réflexion, validation commune ; `render.nil.NullDevice` | tests unitaires : clés de pipeline, offsets std140 (vec3, struct `Light[8]`, `mat4` en colonnes), erreurs de validation sur `NullDevice` ; scènes inchangées |
 | **R2.2** chaîne de shaders (début de R3) | `ShaderBuild` (glslc, spirv-cross, réflexion, `glSlot`, GLSL GL), includes déplacés d'ege, lint des shaders hérités, `gale:view_scene.glsl` ; ege délègue `ShaderAssembler` | tests du lecteur de réflexion sur des JSON de référence (sans outil dans `mvn test`) ; build de gale avec l'outil ; `ShaderAssemblerTest` d'ege. **Fait (2026-12-03)**, détails en §5.2 |
-| **R2.3** backend GL : objets | `GlDevice` : buffers DSA, textures (cube, mips), samplers, programmes natifs et hérités, VAO par disposition, pipelines ; `GlState` devient `GlStateCache` du périphérique, la façade passe par lui | `GlStateTest` étendu ; scènes à 0 px (le suivi a déménagé) |
+| **R2.3** backend GL : objets | `GlDevice` : buffers DSA, textures (cube, mips), samplers, programmes natifs et hérités, VAO par disposition, pipelines ; `GlState` devient `GlStateCache` du périphérique, la façade passe par lui | `GlStateTest` étendu ; scènes à 0 px (le suivi a déménagé). **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.4** backend GL : frames et commandes | `Frame` et `beginFrame` (2 frames en vol, anneau persistant + fences), encodeurs, cache de FBO, load/store/résolution, effacement de rectangle, états dynamiques, `glClipControl` et samplers dans l'état appliqué, restauration à la fermeture, relecture, `GlInterop` ; appli `test/apicheck` (qui pilote ses frames elle-même) + `tools/render-api-check.sh` | allocateur d'anneau (pur) ; vérif API : la grille par la façade = par l'API, dont un dessin de façade dans une passe de l'API ; scènes |
 | **R2.5** la frame dans gale, destruction différée | `GaleContext` passe par `beginFrame`/`close`, `destroyLater`, `ResourceManager.cleanUp` par lui, `FrameCapture` par `captureWindow` | `ResourceLifecycleTest` sur `NullDevice` (détruit après 2 frames, `release()` d'un autre thread) ; scènes |
 | **R2.6** ressources sur l'API (3 commits : textures, buffers/VAO, programmes) | `ResourceTexture2`/`File`/`CubeMap` → `GpuTexture` (RGB → RGBA8) ; `ResourceVirtualArrayObject`/`BufferObject`, `VertexArray` → `GpuBuffer` + `VertexLayout` ; `ResourceProgram` → `ShaderProgram` hérité ; `getRendererId()` & co `@Deprecated` par `GlInterop` | scènes à 0 px après chaque commit ; tests de cycle de vie |
@@ -807,6 +807,52 @@ pour les lots suivants) :
   `depthBiasClamp` et l'anisotropie ; un anneau épuisé grandit (ou politique claire : erreur nommée, pas de coupe
   silencieuse) ; internaliser les dispositions, ou mettre en cache par pipeline la compatibilité vérifiée au dessin, pour
   ne pas comparer des `record` profonds (`equals` de `SetLayout`) à chaque dessin.
+
+**R2.3, faits (2026-12-03).** Paquet `org.atriasoft.gale.render.gl` (le seul de `render` à toucher LWJGL ; le cliquet `RenderApiLwjglRatchetTest` l'exclut) :
+`GlDevice` (objets, file de destruction), `GlStateCache`, `GlPipelineState`, `GlFormats` (tables, pures), `GlWriter` (les appels GL derrière le cache),
+`GlProgram` + `LegacyReflection` + `BlockLeaves` + `UniformBlockWriter`, `GlVertexArrays` + `VaoKey`, `GlBuffer`/`GlTexture`/`GlSampler`/`GlPipeline`/`GlResourceSet`.
+Vérifié sur un vrai contexte (Xvfb + llvmpipe, GL 4.6 compat) par `tools/gl-device-check.sh` (`GlDeviceSmoke`, dans `src/test`) : un objet de chaque sorte, le
+programme natif `sample/litShadow`, un programme hérité (`simple3D`), les push constants écrites puis relues par `glGetUniform`, un pipeline appliqué par le cache.
+
+- **Le suivi d'état partagé** : `GlState` reste dans `backend3d` (API publique, ege le nomme) ; `GlStateCache` (render.gl) en possède l'instance vivante (`GlStateCache.shared()`,
+  celle de `OpenGL` ; un `GlDevice` prend le même par défaut) plus les **drapeaux appliqués** (`StateFlag`, la même table que `OpenGL.FLAGS_STATES`) et ce que seule l'API
+  touche : face culling et sens, largeur de ligne, masque couleur, équations de blend, `glClipControl`, VAO, sampler par unité, plage par point de bloc, alignements de pixels.
+  Écarts avec la conception : les setters de `GlState` sont publics (le backend écrit à travers) ; le **programme en cours est vivant dans `GlState`** (plus de `OpenGL.programId`
+  synchronisé à la capture) ; `GlState` garde les facteurs de blend **alpha** à part (un `glBlendFunc` les pose tous, seul un pipeline les sépare, la restauration appelle alors
+  `glBlendFuncSeparate`) ; la façade dit au cache ses `glColorMask`, `glLineWidth`, `glPixelStorei`, `glBindVertexArray` (`OpenGL.bindVertexArray`). Un état que le cache n'a jamais
+  vu poser est *inconnu* (`forgetApiState()` à la création du périphérique) : le premier dessin de l'API l'écrit. Le diff est pur (`GlStateCache.Writer` reçoit ce qui doit être écrit).
+- **Pipeline** : `GlPipelineState.of(programme, PipelineState)` traduit une fois (primitive, culling, sens, mode, offset, ligne, profondeur, blend séparé, masque) ;
+  `GlStateCache.apply` écrit la différence. Le **clamp** du depth bias est ignoré (`glPolygonOffsetClamp` est une extension) ; l'offset s'active par le drapeau du mode de polygone.
+  Viewport, scissor, couleur de blend restent dynamiques (R2.4).
+- **Textures** : renderbuffer si l'attachement n'est ni `SAMPLED` ni `TRANSFER_DST` (tout MSAA) ; sinon objet texture en stockage immuable (`glTextureStorage2D/3D`, `levelCount()`
+  niveaux) avec des paramètres de repli (LINEAR, CLAMP_TO_EDGE) pour qu'une texture soit complète sans sampler ; `BGRA8` est stocké RGBA8 et envoyé en `GL_BGRA` ; `DEPTH24`
+  est toujours annoncé (GL 4.5 l'a, c'est Vulkan qui choisira D32F) ; `GlFormats.widenRgbToRgba` fait le RGB8 → RGBA8 de l'appelant. Un segment non natif est copié
+  avant l'envoi (un segment natif part tel quel). Capacités : `depthResolves = {ANY}` (tout ce que promet un blit GL), push 128 o, `maxSamplersPerStage = min(16, GL)`,
+  le périphérique exige 32 unités de texture combinées (le schéma de slots en prend 32).
+- **Programmes natifs** : `X.vert.spv` présent → natif (les deux étages, sinon `RenderException`). La réflexion vient de `ProgramLinker.link` sur les `.refl.json`, le GLSL de
+  `X.gl`. **Garde-fou** : le `sourceHash` du `.refl.json` est comparé à celui du source assemblé aujourd'hui (`ShaderBuild.sourceHash`, seul changement fait dans `render.shader`,
+  quatre lignes) : une sortie de build périmée (`target/classes` d'avant une modification de shader ou d'include) lève une `RenderException` qui dit de relancer le build. Un shader
+  `#version 450` sans sorties est refusé de la même façon. Les `UniformData` des push constants sont écrites **par membre** (`BlockLeaves` : `gale_push.in_colors`,
+  `gale_push.in_weights[0]`, une feuille par membre de chaque élément d'un tableau de structures) par `glProgramUniform*v`, **seulement ce qui a changé *pour ce programme***
+  (`UniformBlockWriter` garde une copie des octets envoyés à chaque programme : GL range les uniforms par programme, les push constants de Vulkan survivent au changement de
+  pipeline, donc un programme repris plus tard reçoit ce qu'il a manqué).
+- **Programmes hérités** : source assemblée par `ShaderIncludes.assemble` (le fichier tel quel s'il n'a pas d'`#include`), compilé comme `ResourceProgram` (liaison par nom de
+  `in_position` 0, `in_extureCoords` 1, `in_normal` 2, `in_colors` 3, édition de liens, validation). Réflexion par introspection (`LegacyReflection`, pure) : uniforms libres =
+  bloc `Draw` du set 2 (disposition std140 *descriptive* : les valeurs partent par `glProgramUniform*`, comme les push constants), samplers = set 1 dans l'ordre d'OpenGL (un
+  tableau prend `n` bindings), leurs unités posées une fois au chargement (`16 + binding`), attributs = entrées. Types sans équivalent (`sampler3D`, doubles) : ignorés. Une
+  structure dans une structure : refusée.
+- **VAO** : `VaoKey` = (disposition, tampon et offset par binding, tampon d'index) ; `GlVertexArrays` en fait un par clé, en DSA (rien n'est lié à la création), supprime ceux
+  d'un tampon détruit, plafonne à 2048. Les index 8 bits ne sont pas gérés ici (convertis au chargement, §2.4).
+- **Fils et destruction** : tout sur le fil de rendu (celui qui construit le périphérique), sauf `capabilities()` et `destroyLater`. La file de destruction est là
+  (`destroyLater` marque, un pipeline part avec son programme) mais **vide sans frames** : `collectRetired(frame)` et `frameEnded()` (visibilité paquet) sont à appeler par
+  `beginFrame`/`close` de la frame (R2.4) ; `beginFrame()` lève `UnsupportedOperationException` en attendant.
+
+**Ce que R2.4 doit savoir** : (1) la façade doit appeler `GlStateCache.restoreForFacade(GlWriter.INSTANCE)` avant ses dessins quand `isApiTouched()` (clip control [-1, 1], culling GL par défaut,
+équations ADD, masque couleur, plus aucun sampler là où l'API en a posé) : le crochet n'est pas câblé, aucun dessin de l'API n'existe encore ; le crochet des drapeaux appliqués l'est
+(`OpenGL.updateAllFlags` consulte `takeFlagsDirty()`). (2) Les dessins de l'API passent par `cache.apply(pipeline.glState(), GlWriter.INSTANCE)`, `bindVertexArray`, `bindSampler`,
+`bindUniformRange`, `clipControl(true, …)` du cache, jamais par un appel GL direct. (3) Ordre au dessin : programme (donc `apply`), puis `writePushConstants`/`writeDrawUniforms` du
+programme *courant* à chaque dessin (leur mémoire est par programme). (4) `GlDevice.vertexArray(...)` rend le VAO d'une disposition et de ses tampons (le lier par le cache).
+(5) Un `GlDevice` doit être construit sur le fil GL, contexte courant (`GL.createCapabilities()` fait), et refuse GL < 4.5.
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.

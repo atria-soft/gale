@@ -57,6 +57,7 @@ public class MyAppApplication extends GaleApplication {
 
 Maven module of the multi-module project (see the root `CLAUDE.md` for the build order and commit format):
 `. .island/manifest/java-home.sh && /usr/bin/mvn install -DskipTests`.
+`tools/gl-device-check.sh` (after `mvn -o test-compile`) makes a `render.gl.GlDevice` on a real context under Xvfb + llvmpipe and one object of each kind.
 
 ## Where to find what (`doc/`, read on demand: `cs PATTERN doc/`)
 
@@ -68,7 +69,7 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | `doc/RUNTIME.md` | Thread safety, render loop, frame rate control, URI system, GLSL shader conventions (attributes, uniforms) |
 | `doc/EXAMPLES.md` | Complete rendering example |
 | `doc/RENDER_BACKENDS.md` | Plan (2026-12-02) for a modular renderer: GL inventory of every module, target API, lots R0-R7 towards OpenGL + Vulkan + null backends |
-| `doc/RENDER_API.md` | Design of lot R2 (accepted 2026-12-02; R2.1 done: packages render, render.nil; R2.2 done: render.shader, the native shader build chain, section 5.2): the backend-neutral API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames), GL/Vulkan mapping, coexistence with the facade, shader build chain, window split, R2 lots |
+| `doc/RENDER_API.md` | Design of lot R2 (accepted 2026-12-02; R2.1 done: packages render, render.nil; R2.2 done: render.shader, the native shader build chain, section 5.2; R2.3 done: render.gl, the GL device objects): the backend-neutral API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames), GL/Vulkan mapping, coexistence with the facade, shader build chain, window split, R2 lots |
 
 | `doc/SHADER_LINT.md` | Generated (`tools/shader-lint.sh`): what each legacy shader of the checkout needs to become native, ported mechanically or with care |
 
