@@ -13,7 +13,9 @@ import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.context.Backends;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.nil.NullDevice;
+import org.atriasoft.gale.test.FacadeModeGuard;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * A gale application runs without a screen (RENDER_API.md R2.7): {@code Gale.run} with {@code -Dgale.backend=null} opens the
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.Test;
  * the render API check draws three frames of its grid in the frames gale opens, then stops itself; {@code Gale.run} returns
  * its exit code once the application is closed.
  */
+@ExtendWith(FacadeModeGuard.class)
 class HeadlessApiCheckTest {
 	private static final int FRAMES = 3;
 

@@ -18,17 +18,20 @@ import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.nil.NullBackendProvider;
 import org.atriasoft.gale.render.nil.NullDevice;
+import org.atriasoft.gale.test.FacadeModeGuard;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowListener;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * The loop of the headless window, on the null backend, with a context made by hand: the device exists from the first event
  * on, the size asked reaches the application, a failing frame ends the application with -1 and still closes it.
  */
 @Timeout(30)
+@ExtendWith(FacadeModeGuard.class)
 class HeadlessWindowTest {
 
 	/** Draws {@code frames} frames, the last one throwing when {@code failLast}. */

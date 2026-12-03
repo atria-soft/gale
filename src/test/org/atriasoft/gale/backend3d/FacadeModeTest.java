@@ -34,15 +34,18 @@ import org.atriasoft.gale.backend3d.OpenGL.StateFlag;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.gl.GlInterop;
 import org.atriasoft.gale.render.gl.GlStateCache;
+import org.atriasoft.gale.test.FacadeModeGuard;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * The facade follows the render API (RENDER_API.md R2.8, {@link FacadeMode}): every public entry of {@link OpenGL} and of
  * {@link GlInterop} throws under Vulkan, and every entry of the facade runs under the null backend without calling OpenGL (this
  * JVM has no OpenGL context: a call that reached LWJGL would crash the test JVM), tracking what it is told and giving sane defaults.
  */
+@ExtendWith(FacadeModeGuard.class)
 class FacadeModeTest {
 	/** A legacy shader of the test resources, read by {@code shaderLoad} under the null backend too. */
 	private static final Uri SHADER = new Uri("DATA", "apicheck/color.vert", "gale");

@@ -83,11 +83,11 @@ public final class WindowContext extends GaleContext {
 		this.facadeBefore = FacadeMode.set(backend.api());
 		try {
 			this.window.open(WindowContext.configOf(getApplication()), backend.api(), new Events());
+			start2ndThreadProcessing();
 		} catch (final RuntimeException | Error ex) {
 			FacadeMode.set(this.facadeBefore);
 			throw ex;
 		}
-		start2ndThreadProcessing();
 	}
 
 	/** Size, position and monitor asked by the application before the window opens. */
@@ -118,7 +118,14 @@ public final class WindowContext extends GaleContext {
 
 	@Override
 	public int run() {
-		final int code = this.window.run(this.driver);
+		final int code;
+		try {
+			code = this.window.run(this.driver);
+		} catch (final RuntimeException | Error ex) {
+			// the loop failed on the caller: the facade follows what it followed before, whatever the way out
+			FacadeMode.set(this.facadeBefore);
+			throw ex;
+		}
 		if (this.finishedOn == Thread.currentThread()) {
 			// The loop ran here (headless) and is over: the thread and the static context are given back. A window whose loop
 			// runs on its own thread (AWT) finishes there, and ends the process. The facade follows what it followed before.

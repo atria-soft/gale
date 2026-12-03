@@ -2,6 +2,7 @@ package org.atriasoft.gale.test.facade;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,6 +26,7 @@ import org.atriasoft.gale.render.RenderBackendProvider;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.render.nil.NullDevice;
 import org.atriasoft.gale.resource.ResourceProgram;
+import org.atriasoft.gale.test.FacadeModeGuard;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
 import org.atriasoft.gale.window.WindowBackend;
@@ -32,6 +34,7 @@ import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowListener;
 import org.atriasoft.gale.window.headless.HeadlessWindow;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * An application built on the facade runs without a screen (RENDER_API.md R2.8): under {@code -Dgale.backend=null} the facade
@@ -39,6 +42,7 @@ import org.junit.jupiter.api.Test;
  * and the draws do nothing. Under a backend whose API is Vulkan (a test backend over the null device: none exists yet) gale runs
  * without calling the facade, and an application that calls it gets a clear exception.
  */
+@ExtendWith(FacadeModeGuard.class)
 class HeadlessFacadeTest {
 	private static final int FRAMES = 4;
 
@@ -123,6 +127,29 @@ class HeadlessFacadeTest {
 				() -> "a resource of the facade throws under Vulkan: " + resourceRefused.get());
 	}
 
+	@Test
+	void theFacadeFollowsItsPreviousApiAgainWhenTheWindowFailsToOpenOrToRun() {
+		final String name = Thread.currentThread().getName();
+		final GaleContext before = GaleContext.getContext();
+		try {
+			Gale.init();
+			final IllegalStateException openFailure = new IllegalStateException("no window");
+			assertThrows(IllegalStateException.class,
+					() -> new WindowContext(new GaleApplication() {
+					}, new String[0], new VulkanOverNull(), new SurfaceLessWindow(openFailure, null)));
+			assertEquals(RenderApi.OPENGL, FacadeMode.api(), "a window that fails to open");
+			final IllegalStateException runFailure = new IllegalStateException("loop failed");
+			final WindowContext context = new WindowContext(new GaleApplication() {
+			}, new String[0], new VulkanOverNull(), new SurfaceLessWindow(null, runFailure));
+			assertEquals(RenderApi.VULKAN, FacadeMode.api(), "the window is open");
+			assertThrows(IllegalStateException.class, context::run);
+			assertEquals(RenderApi.OPENGL, FacadeMode.api(), "a loop that fails");
+		} finally {
+			Thread.currentThread().setName(name);
+			GaleContext.setContext(before);
+		}
+	}
+
 	/** A backend that says Vulkan, over the null device: the rule depends on the API of the backend, not on its device. */
 	private static final class VulkanOverNull implements RenderBackendProvider {
 		@Override
@@ -149,6 +176,21 @@ class HeadlessFacadeTest {
 	/** The headless window for any API: it opens no surface, so it can stand for a Vulkan window in a test. */
 	private static final class SurfaceLessWindow implements WindowBackend {
 		private final HeadlessWindow headless = new HeadlessWindow();
+		private final RuntimeException openFailure;
+		private final RuntimeException runFailure;
+
+		SurfaceLessWindow() {
+			this(null, null);
+		}
+
+		/**
+		 * @param openFailure thrown by {@code open}, null for none
+		 * @param runFailure thrown by {@code run}, null for none
+		 */
+		SurfaceLessWindow(final RuntimeException openFailure, final RuntimeException runFailure) {
+			this.openFailure = openFailure;
+			this.runFailure = runFailure;
+		}
 
 		@Override
 		public String name() {
@@ -157,6 +199,9 @@ class HeadlessFacadeTest {
 
 		@Override
 		public void open(final WindowConfig config, final RenderApi api, final WindowListener listener) {
+			if (this.openFailure != null) {
+				throw this.openFailure;
+			}
 			this.headless.open(config, RenderApi.NONE, listener);
 		}
 
@@ -167,6 +212,9 @@ class HeadlessFacadeTest {
 
 		@Override
 		public int run(final FrameDriver driver) {
+			if (this.runFailure != null) {
+				throw this.runFailure;
+			}
 			return this.headless.run(driver);
 		}
 

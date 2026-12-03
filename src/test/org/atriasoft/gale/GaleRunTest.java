@@ -5,12 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.atriasoft.gale.context.Backends;
+import org.atriasoft.gale.test.FacadeModeGuard;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * {@link Gale#run} never returns silently when no window can be made: a {@code main} that ignores the result must end with
  * a failure.
  */
+@ExtendWith(FacadeModeGuard.class)
 class GaleRunTest {
 	private static void restore(final String key, final String value) {
 		if (value == null) {
