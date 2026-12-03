@@ -194,9 +194,19 @@ class FacadeModeTest {
 		assertEquals(List.of(), wrong);
 	}
 
+	/** The entries of GlInterop that reach OpenGL: under the null backend they refuse, before any call. */
+	private static final List<String> GL_INTEROP_ON_OPENGL = List.of("adoptProgram", "vertexArray", "uploadForFacade", "uploadBufferForFacade", "wrap",
+			"currentTarget");
+
+	/** Tell if an entry of GlInterop calls OpenGL: the ones above, and glName(texture, sampler) which sets sampler parameters. */
+	private static boolean callsOpenGl(final Method method) {
+		return FacadeModeTest.GL_INTEROP_ON_OPENGL.contains(method.getName()) || method.getName().equals("glName") && method.getParameterCount() == 2;
+	}
+
 	@Test
-	void underTheNullBackendEveryEntryOfTheFacadeRunsWithoutOpenGl() {
-		final List<Method> entries = FacadeModeTest.entries(OpenGL.class);
+	void underTheNullBackendEveryEntryOfTheFacadeAndOfGlInteropRunsWithoutOpenGl() {
+		final List<Method> entries = new ArrayList<>(FacadeModeTest.entries(OpenGL.class));
+		entries.addAll(FacadeModeTest.entries(GlInterop.class));
 		final List<String> failed = new ArrayList<>();
 		FacadeMode.set(RenderApi.NONE);
 		for (final Method method : entries) {
@@ -204,10 +214,24 @@ class FacadeModeTest {
 			// last line of the log names the culprit
 			System.err.println("FacadeModeTest null run: " + method);
 			System.err.flush();
+			final boolean interop = method.getDeclaringClass() == GlInterop.class;
 			try {
 				method.invoke(null, FacadeModeTest.arguments(method));
+				if (interop && FacadeModeTest.callsOpenGl(method)) {
+					failed.add(method + ": no refusal under the null backend");
+				}
 			} catch (final InvocationTargetException e) {
-				failed.add(method + ": " + e.getCause());
+				// the other entries of GlInterop need an object of a device, which a test of the null backend does not have
+				final boolean refused = e.getCause() instanceof IllegalStateException && e.getCause().getMessage().contains("null backend");
+				if (!interop) {
+					failed.add(method + ": " + e.getCause());
+				} else if (FacadeModeTest.callsOpenGl(method)) {
+					if (!refused) {
+						failed.add(method + ": " + e.getCause());
+					}
+				} else if (!(e.getCause() instanceof NullPointerException)) {
+					failed.add(method + ": " + e.getCause());
+				}
 			} catch (final IllegalAccessException e) {
 				failed.add(method + ": " + e);
 			}
