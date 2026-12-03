@@ -781,7 +781,7 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 | **R2.1** types et backend null (gale) | paquet `render` : énumérations, records, interfaces, `UniformData` (std140), modèle de réflexion, validation commune ; `render.nil.NullDevice` | tests unitaires : clés de pipeline, offsets std140 (vec3, struct `Light[8]`, `mat4` en colonnes), erreurs de validation sur `NullDevice` ; scènes inchangées |
 | **R2.2** chaîne de shaders (début de R3) | `ShaderBuild` (glslc, spirv-cross, réflexion, `glSlot`, GLSL GL), includes déplacés d'ege, lint des shaders hérités, `gale:view_scene.glsl` ; ege délègue `ShaderAssembler` | tests du lecteur de réflexion sur des JSON de référence (sans outil dans `mvn test`) ; build de gale avec l'outil ; `ShaderAssemblerTest` d'ege. **Fait (2026-12-03)**, détails en §5.2 |
 | **R2.3** backend GL : objets | `GlDevice` : buffers DSA, textures (cube, mips), samplers, programmes natifs et hérités, VAO par disposition, pipelines ; `GlState` devient `GlStateCache` du périphérique, la façade passe par lui | `GlStateTest` étendu ; scènes à 0 px (le suivi a déménagé). **Fait (2026-12-03)**, détails ci-dessous |
-| **R2.4** backend GL : frames et commandes | `Frame` et `beginFrame` (2 frames en vol, anneau persistant + fences), encodeurs, cache de FBO, load/store/résolution, effacement de rectangle, états dynamiques, `glClipControl` et samplers dans l'état appliqué, restauration à la fermeture, relecture, `GlInterop` ; appli `test/apicheck` (qui pilote ses frames elle-même) + `tools/render-api-check.sh` | allocateur d'anneau (pur) ; vérif API : la grille par la façade = par l'API, dont un dessin de façade dans une passe de l'API ; scènes |
+| **R2.4** backend GL : frames et commandes | `Frame` et `beginFrame` (2 frames en vol, anneau persistant + fences), encodeurs, cache de FBO, load/store/résolution, effacement de rectangle, états dynamiques, `glClipControl` et samplers dans l'état appliqué, restauration à la fermeture, relecture, `GlInterop` ; appli `test/apicheck` (qui pilote ses frames elle-même) + `tools/render-api-check.sh` | allocateur d'anneau (pur) ; vérif API : la grille par la façade = par l'API, dont un dessin de façade dans une passe de l'API ; scènes. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.5** la frame dans gale, destruction différée | `GaleContext` passe par `beginFrame`/`close`, `destroyLater`, `ResourceManager.cleanUp` par lui, `FrameCapture` par `captureWindow` | `ResourceLifecycleTest` sur `NullDevice` (détruit après 2 frames, `release()` d'un autre thread) ; scènes |
 | **R2.6** ressources sur l'API (3 commits : textures, buffers/VAO, programmes) | `ResourceTexture2`/`File`/`CubeMap` → `GpuTexture` (RGB → RGBA8) ; `ResourceVirtualArrayObject`/`BufferObject`, `VertexArray` → `GpuBuffer` + `VertexLayout` ; `ResourceProgram` → `ShaderProgram` hérité ; `getRendererId()` & co `@Deprecated` par `GlInterop` | scènes à 0 px après chaque commit ; tests de cycle de vie |
 | **R2.7** fenêtre séparée | `WindowBackend`, `RenderBackendProvider`, `ServiceLoader`, `AwtWindow` + `GlAwtSurface`, `HeadlessWindow`, `Gale.run` par la fabrique, `-Dgale.backend`, `-Dgale.window` | test sans écran (null + headless, 3 frames de l'appli `apicheck` en mode API) ; scènes ; eMapFactory démarré à la main |
@@ -877,6 +877,55 @@ programme natif `sample/litShadow`, un programme hérité (`simple3D`), les push
 `bindUniformRange`, `clipControl(true, …)` du cache, jamais par un appel GL direct. (3) Ordre au dessin : programme (donc `apply`), puis `writePushConstants`/`writeDrawUniforms` du
 programme *courant* à chaque dessin (leur mémoire est par programme). (4) `GlDevice.vertexArray(...)` rend le VAO d'une disposition et de ses tampons (le lier par le cache).
 (5) Un `GlDevice` doit être construit sur le fil GL, contexte courant (`GL.createCapabilities()` fait), et refuse GL < 4.5.
+
+**R2.4, faits (2026-12-03).** Frames, encodeurs, passes et `GlInterop` dans `render.gl` ; vérifiés par `tools/render-api-check.sh` (ci-dessous)
+et `tools/gl-device-check.sh` (une vérification par sujet, dont `GlInterop`).
+
+- **Frames** : `beginFrame` attend la fence de la frame `n - 2` (`FrameFences`, pure : pas de 1 s, `DeviceLostException` après 10 s), avance
+  `lastBegun`, supprime ce qui a été retiré deux frames plus tôt et ouvre la région de la frame dans l'anneau ; `GlFrame.close` sert les captures
+  (`readWindow`, framebuffer 0, lignes du haut en bas), rend l'état à la façade, puis pose la fence (`frameEnded`). La fenêtre (taille lue dans
+  `GL_VIEWPORT` à la construction, échantillons, format de profondeur) change par `setWindowSize`, refusé frame ouverte.
+- **Anneau** (`GlRing` + `RingAllocator`, pur) : un buffer persistant cohérent (`MAP_WRITE | PERSISTENT | COHERENT`), une région de 4 Mo par
+  frame en vol, allocation à pointeur alignée (16 o pour sommets et index, `uniformOffsetAlignment` pour les blocs). **Épuisement** : la région
+  double (par 4 Ko) jusqu'à 256 Mo, l'ancien buffer est retiré (supprimé deux frames plus tard) ; au-delà, `RenderException` « exhausted », jamais
+  de coupe silencieuse. La mémoire mappée vit dans une `Arena.ofShared()` fermée à la suppression : une tranche périmée lève au lieu d'écrire
+  dans un buffer mort.
+- **Passes** (`GlRenderPass`) : framebuffers en cache par attachements (`FramebufferKey` : nom, renderbuffer, couche, niveau ; `GlFramebuffers`,
+  retirés quand un attachement part) ; `CLEAR` par `glClearNamedFramebuffer*` sur la zone, `DONT_CARE` par `glInvalidateNamedFramebufferSubData` ;
+  à la fin, résolution MSAA couleur et profondeur par blit `NEAREST` de la zone, puis invalidation des `StoreOp.DONT_CARE`. Viewport, scissor (test
+  actif dans toute passe) et constante de blend sont dynamiques, posés par différence ; `clearColor`/`clearDepth` d'un rectangle. Un dessin :
+  `cache.apply(pipeline)`, `clipControl(true)`, sets (bloc d'anneau par `RingBlockCache` puis `bindUniformRange`, bloc statique, textures et
+  samplers sur `16 × set + binding`), set 2 hérité et push constants par `glProgramUniform*` du programme courant.
+- **Encodeur** : copies (`glCopyNamedBufferSubData`, `glCopyImageSubData`), blit, mipmaps, relecture (prête à l'appel en GL : `glGetTextureSubImage`,
+  ou `glReadPixels` d'un renderbuffer par son framebuffer ; lignes du haut en bas), groupes de debug.
+- **Rendre l'état à la façade** — écart avec §4, *instantané à la première écriture* et non à `beginPass` : la première écriture de l'API après la
+  façade copie son suivi, ses drapeaux appliqués, ses cubes, son masque couleur et sa largeur de ligne (`GlStateCache.touch`) ;
+  `restoreForFacade` remet clip [-1, 1], culling `BACK`/`CCW`, équations `ADD`, samplers 0, VAO 0, clamp 0, masque, ligne, cubes, puis le diff du
+  suivi (profondeur, mode et offset de polygone, facteurs de blend, textures 2D, unité active) et les drapeaux appliqués. Appelé par
+  `OpenGL.handBack()` au début des 35 entrées de la façade qui écrivent ou dessinent (un booléen quand l'API n'a rien écrit : rien ne change pour
+  un appelant qui ne l'utilise pas), à la fermeture d'une passe (après avoir remis framebuffers, viewport, scissor et programme d'avant la passe)
+  et d'une frame. L'instantané est exact : la façade ne peut rien changer entre lui et la restauration sans passer par `handBack`.
+- **Autres écarts** : un VAO **par disposition** (`GlVertexInput`, tampons liés dedans par différence) au lieu de `VaoKey`, dont la clé changeait à
+  chaque dessin avec l'offset de l'anneau ; `forgetApiState()` ne compte plus comme écriture de l'API ; les textures cube et tableau de l'API sont
+  suivies par le cache, les 2D par le suivi de la façade ; une texture de la fenêtre ou d'un `GlInterop.Target` porte son framebuffer (une passe le
+  lie tel quel, et refuse de le mêler à des textures du périphérique) ; le clamp du depth bias est une capacité (`depthBiasClamp` : GL 4.6 ou
+  `ARB_polygon_offset_clamp`, `glPolygonOffsetClamp`), l'anisotropie aussi (`maxAnisotropy`, 16 au plus) ; la compatibilité des sets est mémorisée
+  par pipeline dans `PassRules` plutôt que d'internaliser les dispositions.
+- **`GlInterop`** : `glName(texture)` et `glName(texture, sampler)` (la texture reçoit les paramètres du sampler), `glName(buffer)`,
+  `wrap(device, name, desc)` (la façade la supprime ; le périphérique n'en lâche que ses framebuffers), `currentTarget(device)`.
+- **Vérif API** : `RenderApiCheck` (`src/test/.../test/apicheck`, shaders hérités dans `data/apicheck`) dessine 10 cellules de 64 px par la façade
+  puis par l'API, et exige 0 px d'écart : anneau et index avec sommet de base, blend constant, depth bias, fil de fer, scissor et effacement d'un
+  rectangle, résolution MSAA couleur et profondeur, passe de profondeur seule lue en `sampler2DShadow`, dessin de façade dans une passe de l'API,
+  `sample/litShadow` natif (textures 2D, cube, tableau, 12 ombres), relecture. La façade redessine sa grille après deux frames de l'API avec des
+  états posés une seule fois, et l'API laisse exprès d'autres valeurs (fonction et masque de profondeur, offset, ligne) : un état non rendu se
+  voit. Deux mutations (diff du suivi non rendu, `handBack` vide) la font échouer. La moitié façade est propre à GL : sous Vulkan (R6), comparer
+  la moitié API au `api.rgba` d'un passage GL.
+
+**Ce que R2.5 doit savoir** : (1) `GaleContext` ouvre `device.beginFrame()` et la ferme après tous les dessins de la frame, façade comprise (la
+fermeture rend l'état et pose la fence) ; `setWindowSize` avant `beginFrame` quand la fenêtre change. (2) La destruction différée n'avance qu'avec
+les frames. (3) `captureWindow` donne des lignes du haut en bas, alors que `FrameCapture.toImage` attend celles de `glReadPixels` : convertir.
+(4) Le périphérique doit utiliser `GlStateCache.shared()` (le défaut de `new GlDevice()`), celui de la façade. (5) Une frame fermée par une
+exception rend quand même l'état ; une passe restée ouverte est refermée par la frame.
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.

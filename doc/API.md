@@ -253,6 +253,15 @@ factors of the alpha channel apart (`getBlendSourceAlpha()`; `glBlendFunc` sets 
 them, and a restore then calls `glBlendFuncSeparate`). The facade also tells the cache of its `glColorMask`, `glLineWidth`,
 `glPixelStorei` and `glBindVertexArray` (`OpenGL.bindVertexArray`) calls, so that the API knows what to write.
 
+**Hand-back after the API.** When the render API (`render.gl.GlDevice`) writes a state after the facade drew, the cache first takes a
+snapshot of what the facade had (`GlStateCache.isApiTouched()` becomes true). Every facade entry point that writes a state or draws
+(35 of them: binds, blend, depth, flags, viewport, scissor, clear, `programUse`, `updateAllFlags`, `readPixels`...) starts with
+`OpenGL.handBack()`, which gives that snapshot back when the API wrote since (`GlStateCache.restoreForFacade()`: clip control
+[-1, 1], culling back/CCW, blend equation ADD, no sampler, VAO 0, colour mask, line width, cube textures, the tracker's diff, the
+applied flags). When the API is not used, it is one boolean test. A closing pass or frame of the API gives the state back too. Inside
+an open pass of the API, the facade may draw but not bind another framebuffer (`bindFramebuffer`, `bindDrawFramebuffer`,
+`bindReadFramebuffer` throw `IllegalStateException`). Objects cross between the two through `render.gl.GlInterop` only.
+
 ### Framebuffers, textures, programs (enums)
 
 ```java
