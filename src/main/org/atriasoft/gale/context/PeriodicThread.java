@@ -3,7 +3,6 @@ package org.atriasoft.gale.context;
 import java.time.Clock;
 
 import org.atriasoft.etk.ThreadAbstract;
-import org.atriasoft.gale.GaleApplication;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,13 +39,13 @@ public class PeriodicThread extends ThreadAbstract {
 		final Clock clock = Clock.systemUTC();
 		final long time = System.nanoTime();
 		
-		///synchronized (this.context) {
 		this.context.processEventsAsync(clock, time);
-		// call all the application for periodic request (the application manage multiple instance )...
-		final GaleApplication appl = this.context.getApplication();
-		//LOGGER.trace("Call application : " + appl);
-		if (appl != null) {
-			appl.onPeriod(clock, time);
+		// the periodic calls of the application, under the lock the GUI thread lays out and draws with
+		try {
+			this.context.processPeriodicAsync(clock, time);
+		} catch (final InterruptedException e) {
+			// threadStop() interrupts the wait to end the thread: not an error.
+			Thread.currentThread().interrupt();
 		}
 		//LOGGER.trace("----------------------------- [ END ] -----------------------------------");
 	}

@@ -959,6 +959,27 @@ public abstract class GaleContext {
 	}
 
 	/**
+	 * Give the time to the application ({@link GaleApplication#onPeriod}) under the lock of the events and of the
+	 * drawing: the GUI thread lays out and draws the widgets under this lock, a periodic call that changes them (a
+	 * popup pushed, a text set) must not run at the same time. It waits for the lock, a busy GUI does not starve
+	 * the timers; {@link PeriodicThread#threadStop()} interrupts the wait.
+	 * @param clock Clock of the call.
+	 * @param time Time of the call (ns).
+	 * @throws InterruptedException when the periodic thread is stopped while it waits for the lock.
+	 */
+	public void processPeriodicAsync(final Clock clock, final long time) throws InterruptedException {
+		this.msgSystemAsyncLock.lockInterruptibly();
+		try {
+			final GaleApplication appl = this.application;
+			if (appl != null) {
+				appl.onPeriod(clock, time);
+			}
+		} finally {
+			this.msgSystemAsyncLock.unlock();
+		}
+	}
+
+	/**
 	 * Process event in the GUI thread ==> prevent dead lock on the global GUI interface
 	 */
 	protected void processEventsGui() {
