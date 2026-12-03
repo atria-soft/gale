@@ -84,7 +84,7 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | `etk` | Core utilities (Uri, Color, Vector2f/3f, Matrix4f, Dimension) |
 | `egami` | Image data types + ImageIO load/store (ToolImage) |
 | `esvg` | SVG rendering (EsvgDocument) for texture loading |
-| `LWJGL` | Native OpenGL, AWT integration |
+| `LWJGL` | Native OpenGL, AWT integration (modules `lwjgl`, `lwjgl-opengl`, `lwjgl-jawt` pinned to the core version, `lwjgl3-awt`; no glfw, openal, stb, assimp) |
 | `jackson-databind` | Reflection files of the shader build (`render.shader`) |
 | `SLF4J` | Logging |
 
