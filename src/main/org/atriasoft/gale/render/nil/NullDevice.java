@@ -217,7 +217,8 @@ public final class NullDevice implements RenderDevice {
 	/**
 	 * A program: the reflection given by {@link #registerProgram}, else the one of the build outputs of a native program
 	 * ({@code X.refl.json}, read and checked as the OpenGL device does), else none (a legacy program, whose reflection only
-	 * a GL context can give, has nothing to bind).
+	 * a GL context can give, has nothing to bind; but a {@code #version 450} source with no outputs is refused, as the OpenGL
+	 * device does: the shader build did not run).
 	 * @throws org.atriasoft.gale.render.RenderException when the build outputs of a native program are missing, stale or
 	 *         do not link, or when only one stage is native
 	 */
@@ -226,9 +227,20 @@ public final class NullDevice implements RenderDevice {
 		requireUsable("loadProgram");
 		ProgramReflection reflection = this.knownPrograms.get(vertex + "|" + fragment);
 		if (reflection == null) {
-			reflection = NativeOutputs.isNative(vertex, fragment) ? NativeOutputs.program(vertex, fragment) : ProgramReflection.EMPTY;
+			if (NativeOutputs.isNative(vertex, fragment)) {
+				reflection = NativeOutputs.program(vertex, fragment);
+			} else {
+				// legacy by its outputs: refused as the OpenGL device does when the sources are native (the build did not run)
+				NativeOutputs.rejectUnbuilt(vertex + " + " + fragment, sourceOf(vertex), sourceOf(fragment));
+				reflection = ProgramReflection.EMPTY;
+			}
 		}
 		return track(new NullProgram(this, vertex + " + " + fragment, reflection));
+	}
+
+	/** The text of a shader, null when there is none (a program of a test whose files do not exist is not refused for it). */
+	private static String sourceOf(final Uri stage) {
+		return stage.exist() ? Uri.getAllDataString(stage) : null;
 	}
 
 	@Override

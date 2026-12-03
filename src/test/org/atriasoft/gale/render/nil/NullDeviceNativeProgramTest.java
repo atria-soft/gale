@@ -169,9 +169,21 @@ class NullDeviceNativeProgramTest {
 	}
 
 	@Test
-	void aLegacyProgramHasNoReflectionUnderTheNullBackend() throws IOException {
+	void aNativeSourceWithoutBuildOutputsIsRefusedAsTheOpenGlDeviceDoes() throws IOException {
 		Files.delete(this.folder.resolve("tiny.vert.spv"));
 		Files.delete(this.folder.resolve("tiny.frag.spv"));
-		assertEquals(ProgramReflection.EMPTY, this.device.loadProgram(this.vertex, this.fragment).reflection());
+		final RenderException refused = assertThrows(RenderException.class, () -> this.device.loadProgram(this.vertex, this.fragment));
+		assertTrue(refused.getMessage().contains("a native (#version 450) shader has no build outputs"), refused.getMessage());
+		assertTrue(refused.getMessage().contains("run the shader build"), refused.getMessage());
+	}
+
+	@Test
+	void aLegacyProgramHasNoReflectionUnderTheNullBackend() throws IOException {
+		final Path legacyVertex = this.folder.resolve("old.vert");
+		final Path legacyFragment = this.folder.resolve("old.frag");
+		Files.writeString(legacyVertex, "#version 330 core\nvoid main() { gl_Position = vec4(0.0); }\n");
+		Files.writeString(legacyFragment, "void main() { gl_FragColor = vec4(1.0); }\n");
+		assertEquals(ProgramReflection.EMPTY,
+				this.device.loadProgram(new Uri("FILE", legacyVertex.toString()), new Uri("FILE", legacyFragment.toString())).reflection());
 	}
 }

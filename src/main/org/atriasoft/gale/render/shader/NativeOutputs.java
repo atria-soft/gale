@@ -42,6 +42,22 @@ public final class NativeOutputs {
 	}
 
 	/**
+	 * Refuse a program that is not native by its outputs but is by its sources: a {@code #version 450} stage with no
+	 * {@code X.spv} next to it is a native shader whose build did not run, and no backend takes it for a legacy one.
+	 * The OpenGL and the null device both go through here, with the same message.
+	 * @param label the program, for the message
+	 * @param vertexSource the text of the vertex stage, null when it cannot be read
+	 * @param fragmentSource the text of the fragment stage, null when it cannot be read
+	 * @throws RenderException when one of the stages is native
+	 */
+	public static void rejectUnbuilt(final String label, final String vertexSource, final String fragmentSource) {
+		if (vertexSource != null && ShaderSources.isNative(vertexSource) || fragmentSource != null && ShaderSources.isNative(fragmentSource)) {
+			throw new RenderException(label, "a native (#version 450) shader has no build outputs (X.spv, X.refl.json, X.gl) next to it: run the"
+					+ " shader build (mvn compile)", "");
+		}
+	}
+
+	/**
 	 * The text of a build output.
 	 * @param stage the source of the stage
 	 * @param suffix the suffix of the output

@@ -18,7 +18,6 @@ import org.atriasoft.gale.render.UniformType;
 import org.atriasoft.gale.render.gl.BlockLeaves.Leaf;
 import org.atriasoft.gale.render.shader.NativeOutputs;
 import org.atriasoft.gale.render.shader.ShaderIncludes;
-import org.atriasoft.gale.render.shader.ShaderSources;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL20C;
@@ -202,10 +201,7 @@ final class GlProgram extends GlObject implements ShaderProgram {
 		final String label = vertex + " + " + fragment;
 		final String vertexSource = ShaderIncludes.assemble(vertex);
 		final String fragmentSource = ShaderIncludes.assemble(fragment);
-		if (ShaderSources.isNative(vertexSource) || ShaderSources.isNative(fragmentSource)) {
-			throw new RenderException(label, "a native (#version 450) shader has no build outputs (X.spv, X.refl.json, X.gl) next to it: run the"
-					+ " shader build (mvn compile)", "");
-		}
+		NativeOutputs.rejectUnbuilt(label, vertexSource, fragmentSource);
 		final int vertexShader = compile(label + " (vertex)", GL20C.GL_VERTEX_SHADER, vertexSource);
 		final int fragmentShader;
 		try {

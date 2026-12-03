@@ -1182,8 +1182,14 @@ du premier coup (puis de nouveau sous `-Dgale.glDebug=true` et `MESA_DEBUG=1`).
   frame (`range` : vue principale + insets). Sous un autre périphérique (`NullDevice`) la passe va dans `frame.window()`. Les objets
   naissent au premier dessin sur le périphérique de la frame, renaissent s'il change, partent par `destroyLater` (le programme emmène
   son pipeline ; ceux d'un périphérique abandonné, déjà marqués détruits, sont sautés).
-- **Effets de bord retirés** : l'ancien `render` appliquait les drapeaux en attente (`updateAllFlags`) et remettait `blendFuncAuto` ;
-  le nouveau ne change rien de l'état de la façade. 0 px dans les 5 scènes : aucun appelant ne s'en servait (le labo n'est pas couvert).
+- **Effets de bord** (revu après la relecture) : l'ancien `render` appliquait les drapeaux en attente (`updateAllFlags`) et remettait
+  `blendFuncAuto` ; la première version du nouveau ne le faisait plus, si bien qu'une fonction de mélange laissée par un dessin précédent
+  survivait aux frames où le ciel passait. `SkyRenderer` les refait donc après la passe sous OpenGL (rien sous un autre moteur : la
+  façade n'y fait rien). 0 px dans les 5 scènes : aucun appelant ne s'en servait (le labo n'est pas couvert).
+- **Corrections de relecture** : `SkyRenderer.ready` ne désigne le périphérique qu'après une construction complète, attrape toute
+  `RuntimeException` (un `IllegalArgumentException` d'un `pipeline` ou d'un `createBuffer` ne s'échappe plus), rend les objets à moitié
+  construits, journalise une fois et ne dessine rien (au lieu d'un NPE à chaque frame). `NullDevice.loadProgram` refuse, comme `GlProgram`,
+  une source `#version 450` sans sortie (message commun, `NativeOutputs.rejectUnbuilt`) au lieu de lui donner une réflexion vide.
 - **Construction** : le pom de dementia copie l'exécution `shader-build` de gale (§5.2) ; construire dementia exige désormais `glslc`
   et `spirv-cross`. `NullDevice.loadProgram` lit les `.refl.json` d'un programme natif (après `registerProgram`, qui garde la main), avec
   les contrôles du `GlDevice` (un seul étage natif, sorties périmées, édition de liens), communs dans `render.shader.NativeOutputs`.
@@ -1205,7 +1211,7 @@ le ciel devrait recevoir un `RenderPassEncoder` plutôt qu'ouvrir la sienne. (4)
 le ciel ne saura où dessiner qu'une fois les passes de la scène sur l'API (pilote 3 : `SceneTarget` + `FogRenderer`). (5) Un programme
 qui n'a que le set 2 est l'appelant le plus simple : `UniformData.forBinding(2, …)` + `setDrawUniforms`, et `set(ref, Color)` écrit le
 `vec3` d'un membre `vec3`. (6) `mvn test` de dementia exige les sorties du ciel : avec `-Dexec.skip=true` sur un `target` propre, `SkyRendererTest`
-échouerait (pas de `sky.vert.spv`, non essayé) ; un test sous `NullDevice` résout ses URI comme le jeu (`Uri.setApplication`). (7) Les images ne couvrent pas le
+échoue (pas de `sky.vert.spv` : le `NullDevice` refuse la source native, « run the shader build ») ; un test sous `NullDevice` résout ses URI comme le jeu (`Uri.setApplication`). (7) Les images ne couvrent pas le
 labo (`LabView` dessine le même ciel, même schéma que la scène).
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
