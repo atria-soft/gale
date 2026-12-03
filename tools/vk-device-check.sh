@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The Vulkan device check (doc/RENDER_VULKAN.md section 9): VkDeviceSmoke (test sources) makes an instance, chooses the
+# device, prints its capabilities, makes a raw VulkanDevice, clears a 64x64 RGBA8 image by vkCmdBeginRendering, copies it
+# to a host buffer and compares the bytes; it requires 0 validation message, then checks that the layer reports a missing
+# barrier (a control). Needs a build of the module with its test classes (mvn -o test-compile). Run it under `lourd -c`.
+#
+# Never on a real GPU (V6): only lavapipe is loaded (VK_DRIVER_FILES: the NVIDIA driver is not even opened), the implicit
+# layers are off (NVIDIA ships some), the device asked for is a CPU one, and the check refuses any other unless
+# GALE_VK_ALLOW_GPU=1. No X server: no window, no surface. Runs twice: with -Dgale.debug=true (validation layer with its
+# synchronization validation, messenger, names), then without (no layer, the vkCmd* functions linked as critical).
+# Exit status 0 when all passed, 1 when one failed, 2 for a missing package.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+[ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
+LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
+[ -f "$LAVAPIPE" ] || { echo "vk-device-check: $LAVAPIPE is missing (package vulkan-swrast)" >&2; exit 2; }
+[ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] \
+	|| { echo "vk-device-check: the validation layer is missing (package vulkan-validation-layers)" >&2; exit 2; }
+[ -d target/test-classes/org/atriasoft/gale/render/vk ] || { echo "vk-device-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
+OUT=${OUTDIR:-target/vk-device-check}
+mkdir -p "$OUT"
+if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
+	/usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
+		|| { echo "vk-device-check: the classpath could not be written" >&2; exit 2; }
+fi
+unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
+export VK_DRIVER_FILES="$LAVAPIPE"
+export VK_LOADER_LAYERS_DISABLE='~implicit~'
+export VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true
+export LP_NUM_THREADS=${LP_NUM_THREADS:-4}
+STATUS=0
+# Twice: under debug (validation, messenger), then without (no layer, the vkCmd* functions linked as critical).
+for DEBUG in true false; do
+	echo "=== -Dgale.debug=$DEBUG"
+	timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.debug=$DEBUG -Dgale.vk.device=cpu --enable-native-access=ALL-UNNAMED \
+		-cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.vk.VkDeviceSmoke > "$OUT/debug-$DEBUG.log" 2>&1
+	RUN=$?
+	cat "$OUT/debug-$DEBUG.log"
+	[ "$RUN" -eq 0 ] || STATUS=1
+done
+exit "$STATUS"

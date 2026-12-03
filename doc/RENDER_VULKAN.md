@@ -532,6 +532,59 @@ Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est en
 - **Script et arbre de travail** : `render-api-check.sh` et `refresh-shader-fixtures.sh` font `. ../.island/manifest/java-home.sh` : depuis
   un `git worktree` sous `gale/.claude/worktrees/`, il faut un lien `.island` dans `worktrees/` (non commis).
 
+**R6.1, faits (2026-12-04).** Deux commits dans gale : le générateur et les liaisons, puis l'instance, le périphérique et la
+vérification. GL n'est pas touché.
+
+- **Générateur** : `VkRegistry` (lecture de `vk.xml` par le DOM, API `vulkan` seule) et `VkBindgen` (sélection, dispositions,
+  émission, programme C), ≈ 1 600 lignes dans `src/test/.../render/vk/gen` (estimé ≈ 600). `tools/vk-bindings.sh` les compile
+  par `javac`, sans Maven : l'outil tourne même quand les liaisons commises ne compilent plus. `tools/vk-subset.txt` : les 105
+  fonctions du §1.1, 7 structures chaînées ou de rappel (`Vulkan12/13Features`, `Vulkan12Properties`, `MemoryBudgetPropertiesEXT`,
+  `SemaphoreTypeCreateInfo`, `PipelineRenderingCreateInfo`, `DebugUtilsMessengerCallbackDataEXT`), 6 extensions (`surface`,
+  `swapchain`, `debug_utils`, `memory_budget`, `headless_surface`, `portability_enumeration`).
+- **Sortie** (`render.vk.ffi`, `vk.xml` 1.4.363) : 110 fichiers, **14 624 lignes** — écart avec les 6-8 k estimées : ≈ 9 lignes
+  par membre (commentaire du type C, lecteur, écrivain) et une javadoc par fonction (types C des paramètres). 106 structures, 876
+  membres, 843 constantes, contre-vérifiés par `cc` sur les en-têtes du paquet : **0 écart** (tailles, alignements, décalages,
+  valeurs, `VK_HEADER_VERSION`).
+- **Choix de génération** (précisions du §1.5) : structures `returnedonly` en lecture seule (sauf `sType`, `pNext`) ; `char[N]` lu en
+  `String`, `uint8_t[N]` en tranche, autres tableaux par index (`Objects.checkIndex`) ; énumérations : valeurs du cœur 1.0-1.4 et des
+  extensions listées, sans alias ; `VkStructureType` réduit aux structures générées ; constantes d'API : celles que le cœur ou une
+  extension listée demande (`vk.xml` en a de provisoires, AMDX, absentes de `vulkan.h`). Tables : fonctions du cœur ≤ 1.3 exigées
+  (`RenderException` qui les nomme), d'extension facultatives (`hasVkX()`, appel absent : `RenderException`).
+- **Écart au §1.4** : les fonctions de périphérique d'une extension d'**instance** (`vkSetDebugUtilsObjectNameEXT`,
+  `vkCmd{Begin,End}DebugUtilsLabelEXT`) sont prises par `vkGetInstanceProcAddr(instance)` (trampoline du chargeur), pas par
+  `vkGetDeviceProcAddr`, qui ne les doit pas.
+- **Fraîcheur** (§1.3, élargie) : `VkBindingsFreshTest` compare l'empreinte (sans `vk.xml`) **et**, quand le `vk.xml` installé a la
+  version des liaisons, régénère tout en mémoire et compare à l'octet (sinon ce test est sauté, risque 9). Vérifié en négatif :
+  une ligne de la liste ajoutée fait échouer les deux tests.
+- **`render.vk`** (FFM seul) : `VulkanLoader` (`libvulkan.so.1`, `vulkan-1.dll`, `libvulkan.1.dylib` puis MoltenVK),
+  `VulkanInstance` (1.3, `debug_utils` et `portability_enumeration` quand offertes, couche et messager sous `-Dgale.debug=true`,
+  description des GPU en `GpuInfo`), `GpuChoice` / `GpuType` / `GpuFeature` (purs, `GpuChoiceTest`), `VulkanDevice` (fonctionnalités
+  exigées et optionnelles présentes, `VK_EXT_memory_budget` si offerte, `VK_KHR_swapchain` avec une surface, file, pool
+  `TRANSIENT`, timeline ; attente par pas de `FrameFences.WAIT_STEP_NANOS`, `DeviceLostException` après 10 s), `VkScratch` (§1.5,
+  fait dès R6.1), `VkErrors`, `VkDebugMessenger`.
+- **Messager** : avertissements et erreurs journalisés avec la pile Java (elle nomme l'appel : `VulkanInstance.create` →
+  `vkCreateInstance`), messages d'information de la couche en `debug`, ceux du chargeur (≈ 110 lignes à la création) en `trace`.
+  `-Dgale.vk.validationFatal=true` : `raiseIfFatal(appel)` lève la première erreur au retour de l'appel ; `VulkanDevice` l'appelle
+  après `vkCreateDevice`, `vkCreateSemaphore` et `vkQueueSubmit2`, R6.2 doit l'appeler après chaque création.
+- **Cliquets** : `RenderApiLwjglRatchetTest` couvre bien `render.vk` (et `ffi`), vert ; `BackendSeamRatchetTest` ajouté (§1.7).
+- **`vk-device-check.sh`** (`lourd -c`) : instance, choix, capacités, `VulkanDevice`, image 64² RGBA8 effacée en `CLEAR` par
+  `vkCmdBeginRendering` puis un rectangle par `vkCmdClearAttachments`, copiée vers un buffer hôte : **octets exacts** (51,102,153,255
+  et 255,0,51,102) ; timeline à 1 ; **0 message** de validation, synchronisation comprise (la couche l'annonce :
+  `CURRENT-VALIDATION-ENABLED … Synchronization`, vérifié) ; **témoin** : deux copies dans un même buffer sans barrière →
+  `SYNC-HAZARD-WRITE-AFTER-WRITE` rapporté (le nom de l'objet y figure) ; 0 message à la destruction. Puis un second passage sans
+  debug (aucune couche, `vkCmd*` liées en critique). **Ajout à V6** : ce poste a des couches **implicites** NVIDIA
+  (`VK_LAYER_NV_optimus` → `libGLX_nvidia.so.0`, `VK_LAYER_NV_present` → `libnvidia-present.so`), Steam et Mesa : le script pose
+  `VK_LOADER_LAYERS_DISABLE=~implicit~` en plus de `VK_DRIVER_FILES` ; le chargeur le dit par 7 avertissements, que la vérification
+  seule met de côté.
+- **Ce que lavapipe a montré** (Mesa 26.3.1, LLVM 23.1.5, Vulkan 1.4.363, type CPU) : `VK_EXT_headless_surface` offerte par
+  l'instance ; `VK_KHR_depth_stencil_resolve` avec `supportedDepthResolveModes` = `SAMPLE_ZERO` seul (donc `depthResolves` =
+  `ANY`, `SAMPLE_ZERO`, sans `MIN`/`MAX`) ; *timeline*, rendu dynamique, *synchronization2* ; `shaderSampledImageArrayDynamicIndexing`
+  oui (le « à vérifier en R6.1 » du §3.2) ; `fillModeNonSolid`, `wideLines`, `depthBiasClamp`, `samplerAnisotropy` (16) ;
+  RGBA8, BGRA8, `X8_D24_UNORM_PACK32` et `D32_SFLOAT` aux usages voulus ; `maxVertexOutputComponents` 128 ;
+  `maxPushConstantsSize` 256 (gale en déclare 128) ; 8 sets ; `maxUniformBufferRange` 65536, alignement 16 ;
+  `framebufferColor/DepthSampleCounts` = 1, 4 et **8** (le §3.4 disait 4 : `maxSamples` vaudra 8) ; une famille de files
+  (graphique, calcul, transfert, *sparse* ; 2 files) ; un tas `DEVICE_LOCAL` de 31 Gio (la mémoire du poste) ; `VK_EXT_memory_budget`.
+
 ## 10. Risques
 
 1. **Synchronisation fausse et invisible** : lavapipe exécute en série, une barrière manquante y passe souvent. Contre :
