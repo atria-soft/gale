@@ -5,6 +5,7 @@ import java.awt.Dimension;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -17,6 +18,11 @@ import javax.swing.SwingUtilities;
 import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.Gale;
+import org.atriasoft.gale.backend3d.OpenGL;
+import org.atriasoft.gale.backend3d.OpenGL.Usage;
+import org.atriasoft.gale.backend3d.VertexArray;
+import org.atriasoft.gale.context.GaleContext;
+import org.atriasoft.gale.context.GaleContextTest;
 import org.atriasoft.gale.render.BindingKind;
 import org.atriasoft.gale.render.BindingLayout;
 import org.atriasoft.gale.render.BlendState;
@@ -62,6 +68,7 @@ import org.atriasoft.gale.render.VertexAttribute;
 import org.atriasoft.gale.render.VertexBinding;
 import org.atriasoft.gale.render.VertexFormat;
 import org.atriasoft.gale.render.VertexLayout;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
@@ -450,6 +457,40 @@ public final class GlDeviceSmoke {
 				device.collectRetired(2);
 				if (device.liveObjectCount() != before - 1 || device.pendingDestroyCount() != 0) {
 					throw new IllegalStateException("not deleted: " + before + " -> " + device.liveObjectCount());
+				}
+			});
+			check("VertexArray: follows the device of a rebuilt context, sends its static content again, in place for a stream", () -> {
+				final GaleContextTest context = new GaleContextTest();
+				try (GlDevice first = new GlDevice(new GlStateCache()); GlDevice second = new GlDevice(new GlStateCache())) {
+					context.setRenderDevice(first);
+					final VertexArray array = VertexArray.create(12, VertexArray.Attribute.floats(0, 3, 0));
+					final FloatBuffer data = BufferUtils.createFloatBuffer(9);
+					data.put(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }).flip();
+					array.upload(data, Usage.staticDraw);
+					final GpuBuffer before = array.getVertexBuffer();
+					final int arrayBefore = array.getVertexArrayId();
+					require(before != null && array.getBufferId() == GlInterop.glName(before), "the cached name is the buffer's");
+					// the context is rebuilt: the device is abandoned, the next one is the context's
+					first.abandon();
+					context.setRenderDevice(second);
+					array.bind();
+					VertexArray.unbind();
+					final GpuBuffer after = array.getVertexBuffer();
+					require(after != null && after != before && !after.isDestroyed(), "the static content is sent again on the new device");
+					require(array.getBufferId() == GlInterop.glName(after), "the cached name follows the new buffer");
+					require(GL30C.glIsVertexArray(array.getVertexArrayId()) && array.getVertexArrayId() != arrayBefore, "a new vertex array");
+					// a stream goes in place once its buffer has headroom
+					array.upload(data, Usage.streamDraw);
+					final GpuBuffer streamed = array.getVertexBuffer();
+					data.rewind();
+					array.upload(data, Usage.streamDraw);
+					require(array.getVertexBuffer() == streamed && streamed.desc().size() == 64, "an upload that fits is written in place");
+					// no device at all: nothing is uploaded nor drawn, nothing is thrown
+					second.abandon();
+					array.upload(data, Usage.streamDraw);
+					array.drawArrays(OpenGL.RenderMode.TRIANGLE, 0, 3);
+					array.destroy();
+					GaleContext.setContext(null);
 				}
 			});
 			frameChecks(device, arena);

@@ -21,6 +21,8 @@ import org.atriasoft.gale.render.VertexFormat;
 import org.atriasoft.gale.render.VertexLayout;
 import org.atriasoft.gale.render.gl.GlDevice;
 import org.atriasoft.gale.render.gl.GlInterop;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A vertex array with one interleaved vertex buffer (and optionally an index buffer) whose layout the caller
@@ -55,6 +57,8 @@ import org.atriasoft.gale.render.gl.GlInterop;
  */
 @SuppressWarnings("deprecation")
 public final class VertexArray {
+	private static final Logger LOGGER = LoggerFactory.getLogger(VertexArray.class);
+
 	/** The type of the components of an attribute in the buffer. */
 	public enum AttributeType {
 		FLOAT(Float.BYTES),
@@ -226,7 +230,10 @@ public final class VertexArray {
 	}
 
 	/**
-	 * Create the vertex array, without buffer until the first {@link #upload}.
+	 * Create the vertex array on the render device of the context, without buffer until the first {@link #upload}. It follows
+	 * the device of the context: when the context is rebuilt (a new device after a lost one), it makes its vertex array again
+	 * on the new device and sends again what was uploaded with a {@code staticDraw} or {@code dynamicDraw} usage (a copy of
+	 * it is kept for that); what a {@code streamDraw} upload held is the caller's to send again, and nothing is drawn until it is.
 	 * @param strideBytes size of a vertex in bytes
 	 * @param attributes the attributes of the vertex
 	 * @return the vertex array
@@ -235,12 +242,15 @@ public final class VertexArray {
 	 */
 	public static VertexArray create(final int strideBytes, final Attribute... attributes) {
 		final GaleContext context = GaleContext.getContext();
-		return VertexArray.create(context == null ? null : context.getRenderDevice(), strideBytes, attributes);
+		final VertexArray array = VertexArray.create(context == null ? null : context.getRenderDevice(), strideBytes, attributes);
+		array.followsContext = true;
+		return array;
 	}
 
 	/**
 	 * Create the vertex array on a given device (an application that makes its device itself, as the API check does),
-	 * without buffer until the first {@link #upload}.
+	 * without buffer until the first {@link #upload}. It stays on that device: once it is abandoned or closed, nothing is
+	 * uploaded nor drawn any more.
 	 * @param device the OpenGL render device
 	 * @param strideBytes size of a vertex in bytes
 	 * @param attributes the attributes of the vertex
@@ -259,8 +269,17 @@ public final class VertexArray {
 
 	private final int strideBytes;
 	private final VertexLayout layout;
-	private final GlDevice device;
-	private GlInterop.FacadeVertexArray vertexArray;
+	/** The device that made the buffers and the vertex array; the one of the context when {@link #followsContext}. */
+	private GlDevice device;
+	/** Whether it moves to the device of the context when that one changes. */
+	private boolean followsContext = false;
+	/** What a {@code staticDraw} or {@code dynamicDraw} upload sent, to send it again on a new device. */
+	private MemorySegment vertexCopy = null;
+	private Usage vertexUsage = Usage.staticDraw;
+	private MemorySegment indexCopy = null;
+	private Usage indexUsage = Usage.staticDraw;
+	private boolean lostLogged = false;
+	private volatile GlInterop.FacadeVertexArray vertexArray;
 	/** The OpenGL name of {@link #vertexArray}, -1 once destroyed. */
 	private volatile int vertexArrayName;
 	private GpuBuffer vertexBuffer = null;
@@ -348,7 +367,17 @@ public final class VertexArray {
 	 */
 	public synchronized void upload(final FloatBuffer data, final Usage usage) {
 		this.checkNotDestroyed();
-		final GpuBuffer next = buffer(this.vertexBuffer, "VertexArray.vertices", MemorySegment.ofBuffer(data), BufferUsage.VERTEX, usage);
+		if (!ready()) {
+			return;
+		}
+		final MemorySegment content = MemorySegment.ofBuffer(data);
+		this.vertexCopy = usage == Usage.streamDraw ? null : copy(content);
+		this.vertexUsage = usage;
+		sendVertices(content, usage);
+	}
+
+	private void sendVertices(final MemorySegment content, final Usage usage) {
+		final GpuBuffer next = buffer(this.vertexBuffer, "VertexArray.vertices", content, BufferUsage.VERTEX, usage);
 		if (next != this.vertexBuffer) {
 			this.vertexArray.vertexBuffer(0, next);
 			giveBack(this.vertexBuffer);
@@ -367,13 +396,89 @@ public final class VertexArray {
 	 */
 	public synchronized void setIndices(final IntBuffer data, final Usage usage) {
 		this.checkNotDestroyed();
-		final GpuBuffer next = buffer(this.indexBuffer, "VertexArray.indices", MemorySegment.ofBuffer(data), BufferUsage.INDEX, usage);
+		if (!ready()) {
+			return;
+		}
+		final MemorySegment content = MemorySegment.ofBuffer(data);
+		this.indexCopy = usage == Usage.streamDraw ? null : copy(content);
+		this.indexUsage = usage;
+		sendIndices(content, usage);
+	}
+
+	private void sendIndices(final MemorySegment content, final Usage usage) {
+		final GpuBuffer next = buffer(this.indexBuffer, "VertexArray.indices", content, BufferUsage.INDEX, usage);
 		if (next != this.indexBuffer) {
 			this.vertexArray.indexBuffer(next);
 			giveBack(this.indexBuffer);
 			this.indexBuffer = next;
 		}
 		OpenGL.bindVertexArray(0);
+	}
+
+	/** A copy of {@code content} on the heap, null for an empty one. */
+	private static MemorySegment copy(final MemorySegment content) {
+		if (content.byteSize() == 0) {
+			return null;
+		}
+		final MemorySegment copy = MemorySegment.ofArray(new byte[(int) content.byteSize()]);
+		copy.copyFrom(content);
+		return copy;
+	}
+
+	/**
+	 * Tell if the vertex array can be used, after moving it to the device of the context when that one changed (the context
+	 * was rebuilt, see {@link #create(int, Attribute...)}). False when its device is abandoned or closed and no other takes over:
+	 * nothing is uploaded nor drawn then.
+	 */
+	private boolean ready() {
+		if (this.followsContext) {
+			final GaleContext context = GaleContext.getContext();
+			final RenderDevice current = context == null ? null : context.getRenderDevice();
+			if (current != this.device && current instanceof final GlDevice glDevice) {
+				switchTo(glDevice);
+			}
+		}
+		final GlInterop.FacadeVertexArray array = this.vertexArray;
+		if (array == null) {
+			return false;
+		}
+		if (array.isDestroyed()) {
+			if (!this.lostLogged) {
+				this.lostLogged = true;
+				LOGGER.warn("VertexArray: its render device is gone (lost or rebuilt context), nothing is drawn until the context has a new one");
+			}
+			return false;
+		}
+		return true;
+	}
+
+	/** Make the vertex array again on the device of a rebuilt context, and send again the content that was kept. */
+	private synchronized void switchTo(final GlDevice newDevice) {
+		if (this.vertexArray == null) {
+			return; // destroyed meanwhile
+		}
+		final GlInterop.FacadeVertexArray fresh = GlInterop.vertexArray(newDevice, this.layout, true, "VertexArray");
+		// what the old device still holds goes back to it (what an abandoned device took is marked destroyed: skipped)
+		giveBack(this.vertexBuffer);
+		giveBack(this.indexBuffer);
+		if (!this.vertexArray.isDestroyed()) {
+			this.device.destroyLater(this.vertexArray);
+		}
+		this.device = newDevice;
+		this.vertexArray = fresh;
+		this.vertexArrayName = fresh.glName();
+		this.vertexBuffer = null;
+		this.vertexBufferName = 0;
+		this.indexBuffer = null;
+		this.lostLogged = false;
+		if (this.vertexCopy != null) {
+			sendVertices(this.vertexCopy, this.vertexUsage);
+		}
+		if (this.indexCopy != null) {
+			sendIndices(this.indexCopy, this.indexUsage);
+		}
+		OpenGL.bindVertexArray(0);
+		OpenGL.unbindBuffer();
 	}
 
 	/**
@@ -408,7 +513,7 @@ public final class VertexArray {
 	 */
 	public void bind() {
 		this.checkNotDestroyed();
-		OpenGL.bindVertexArray(this.vertexArrayName);
+		OpenGL.bindVertexArray(ready() ? this.vertexArrayName : 0);
 	}
 
 	/** Bind no vertex array. */
@@ -424,10 +529,11 @@ public final class VertexArray {
 	 * @param count number of vertices
 	 */
 	public void drawArrays(final RenderMode mode, final int first, final int count) {
-		final int name = this.vertexArrayName;
-		if (name == -1) {
+		// nothing without a vertex buffer: a vertex array with attributes and nothing behind them may crash a driver
+		if (this.vertexArrayName == -1 || !ready() || this.vertexBuffer == null) {
 			return;
 		}
+		final int name = this.vertexArrayName;
 		OpenGL.bindVertexArray(name);
 		OpenGL.drawArrays(mode, first, count);
 		OpenGL.bindVertexArray(0);
@@ -441,10 +547,10 @@ public final class VertexArray {
 	 * @param count number of indices
 	 */
 	public void drawElements(final RenderMode mode, final int firstIndex, final int count) {
-		final int name = this.vertexArrayName;
-		if (name == -1) {
+		if (this.vertexArrayName == -1 || !ready() || this.vertexBuffer == null || this.indexBuffer == null) {
 			return;
 		}
+		final int name = this.vertexArrayName;
 		OpenGL.bindVertexArray(name);
 		OpenGL.drawElements(mode, count, firstIndex);
 		OpenGL.bindVertexArray(0);
@@ -468,5 +574,7 @@ public final class VertexArray {
 		this.vertexBuffer = null;
 		this.vertexBufferName = 0;
 		this.indexBuffer = null;
+		this.vertexCopy = null;
+		this.indexCopy = null;
 	}
 }
