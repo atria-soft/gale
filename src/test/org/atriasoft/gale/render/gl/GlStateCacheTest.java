@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
 
 import org.atriasoft.gale.backend3d.BlendFactor;
 import org.atriasoft.gale.backend3d.CompareFunc;
@@ -177,6 +178,21 @@ class GlStateCacheTest {
 		@Override
 		public void packAlignment(final int alignment) {
 			this.calls.add("pack=" + alignment);
+		}
+
+		@Override
+		public void stencilFunc(final int func, final int reference, final int mask) {
+			this.calls.add("stencilFunc=" + func + "," + reference + "," + mask);
+		}
+
+		@Override
+		public void stencilOp(final int stencilFail, final int depthFail, final int depthPass) {
+			this.calls.add("stencilOp=" + stencilFail + "," + depthFail + "," + depthPass);
+		}
+
+		@Override
+		public void stencilMask(final int mask) {
+			this.calls.add("stencilMask=" + mask);
 		}
 	}
 
@@ -446,6 +462,62 @@ class GlStateCacheTest {
 		assertEquals(7, cache.colorMask());
 		cache.vertexArrayDeleted(4);
 		assertEquals(0, cache.vertexArray());
+	}
+
+	@Test
+	void theDrawsOfTheApiForceWhatThePipelinesDoNotModelAndTheFacadeGetsItBack() {
+		final GlStateCache cache = new GlStateCache();
+		final Recorder recorder = new Recorder();
+		// the facade has the stencil test and alpha-to-coverage on, a stencil of its own, another unpack alignment
+		cache.flagStates().get(Flag.flag_stencilTest).current = true;
+		cache.flagStates().get(Flag.flag_sampleAlphaToCoverage).current = true;
+		cache.flagStates().get(Flag.flag_depthClamp).current = true;
+		cache.stencilFuncSet(0x0202, 3, 0x0F);
+		cache.stencilOpSet(0x1E01, 0x1E00, 0x1E02);
+		cache.stencilMaskSet(0x0F);
+		cache.unpackAlignmentSet(8);
+		cache.apply(gl(4, CullMode.BACK, DepthState.LESS_WRITE, BlendState.OPAQUE, DepthBias.NONE), recorder);
+		for (final String expected : List.of("flag_stencilTest=false", "flag_sampleAlphaToCoverage=false", "flag_depthClamp=false",
+				"stencilFunc=519,0,-1", "stencilOp=7680,7680,7680", "stencilMask=-1")) {
+			assertTrue(recorder.calls.contains(expected), expected + " in " + recorder.calls);
+		}
+		assertFalse(cache.flagStates().get(Flag.flag_stencilTest).current);
+		cache.unpackAlignment(1, recorder);
+		recorder.calls.clear();
+		cache.apply(gl(4, CullMode.BACK, DepthState.LESS_WRITE, BlendState.OPAQUE, DepthBias.NONE), recorder);
+		assertEquals(List.of(), recorder.calls, "forced once, written once");
+		cache.restoreForFacade(recorder);
+		for (final String expected : List.of("flag_stencilTest=true", "flag_sampleAlphaToCoverage=true", "flag_depthClamp=true",
+				"stencilFunc=514,3,15", "stencilOp=7681,7680,7682", "stencilMask=15", "unpack=8")) {
+			assertTrue(recorder.calls.contains(expected), expected + " in " + recorder.calls);
+		}
+		assertTrue(cache.flagStates().get(Flag.flag_stencilTest).current);
+		assertEquals(8, cache.unpackAlignment());
+	}
+
+	@Test
+	void aPixelAlignmentOfTheApiIsGivenBackAsTheFacadesOrTheDefault() {
+		final GlStateCache cache = new GlStateCache();
+		final Recorder recorder = new Recorder();
+		cache.packAlignment(1, recorder);
+		cache.unpackAlignment(1, recorder);
+		assertTrue(cache.isApiTouched(), "an alignment written is a write of the API");
+		recorder.calls.clear();
+		cache.restoreForFacade(recorder);
+		assertTrue(recorder.calls.contains("pack=4") && recorder.calls.contains("unpack=4"), recorder.calls.toString());
+		assertEquals(4, cache.unpackAlignment());
+	}
+
+	@Test
+	void aTextureDeletedIsToldToTheListeners() {
+		final GlStateCache cache = new GlStateCache();
+		final List<Integer> names = new ArrayList<>();
+		final IntConsumer listener = names::add;
+		cache.addTextureDeletedListener(listener);
+		cache.textureDeleted(12);
+		cache.removeTextureDeletedListener(listener);
+		cache.textureDeleted(13);
+		assertEquals(List.of(12), names);
 	}
 
 	@Test

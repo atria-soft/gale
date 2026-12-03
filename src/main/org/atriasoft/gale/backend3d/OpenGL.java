@@ -461,7 +461,9 @@ public class OpenGL {
 	 * @param mask Mask that is ANDed with both the reference value and the stored stencil value
 	 */
 	public static void stencilFunc(final int func, final int ref, final int mask) {
+		OpenGL.handBack();
 		GL11.glStencilFunc(func, ref, mask);
+		OpenGL.CACHE.stencilFuncSet(func, ref, mask);
 		OpenGL.checkGlError("glStencilFunc");
 	}
 
@@ -472,7 +474,9 @@ public class OpenGL {
 	 * @param dppass Action when both stencil and depth test pass
 	 */
 	public static void stencilOp(final int sfail, final int dpfail, final int dppass) {
+		OpenGL.handBack();
 		GL11.glStencilOp(sfail, dpfail, dppass);
+		OpenGL.CACHE.stencilOpSet(sfail, dpfail, dppass);
 		OpenGL.checkGlError("glStencilOp");
 	}
 
@@ -481,7 +485,9 @@ public class OpenGL {
 	 * @param mask Bit mask to enable and disable writing of individual bits in the stencil planes
 	 */
 	public static void stencilMask(final int mask) {
+		OpenGL.handBack();
 		GL11.glStencilMask(mask);
+		OpenGL.CACHE.stencilMaskSet(mask);
 		OpenGL.checkGlError("glStencilMask");
 	}
 

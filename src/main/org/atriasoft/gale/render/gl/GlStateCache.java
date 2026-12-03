@@ -248,7 +248,42 @@ public final class GlStateCache {
 		 * @param alignment 1, 2, 4 or 8
 		 */
 		void packAlignment(int alignment);
+
+		/**
+		 * glStencilFunc (both faces).
+		 * @param func the GL comparison function
+		 * @param reference the reference value
+		 * @param mask the mask ANDed with the reference and the stored value
+		 */
+		void stencilFunc(int func, int reference, int mask);
+
+		/**
+		 * glStencilOp (both faces).
+		 * @param stencilFail GL action when the stencil test fails
+		 * @param depthFail GL action when the stencil test passes and the depth test fails
+		 * @param depthPass GL action when both pass
+		 */
+		void stencilOp(int stencilFail, int depthFail, int depthPass);
+
+		/**
+		 * glStencilMask (both faces).
+		 * @param mask the bits that can be written
+		 */
+		void stencilMask(int mask);
 	}
+
+	/** GL_ALWAYS, GL_KEEP and the full mask: the stencil state of the draws of the API (the OpenGL defaults too). */
+	private static final int STENCIL_ALWAYS = 0x0207;
+	private static final int STENCIL_KEEP = 0x1E00;
+	private static final int STENCIL_FULL = 0xFFFFFFFF;
+	private static final int STENCIL_VALUES = 7;
+	/** The stencil values of a draw of the API: always passes, keeps, writes every bit. */
+	private static final int[] API_STENCIL = { GlStateCache.STENCIL_ALWAYS, 0, GlStateCache.STENCIL_FULL, GlStateCache.STENCIL_KEEP,
+			GlStateCache.STENCIL_KEEP, GlStateCache.STENCIL_KEEP, GlStateCache.STENCIL_FULL };
+	/** The flags the pipelines do not model: every draw of the API has them off, the facade's values come back with the hand-back. */
+	private static final Flag[] FORCED_OFF = { Flag.flag_stencilTest, Flag.flag_framebufferSRGB, Flag.flag_sampleAlphaToCoverage,
+			Flag.flag_sampleCoverage, Flag.flag_depthClamp, Flag.flag_primitiveRestart, Flag.flag_primitiveRestartFixedIndex,
+			Flag.flag_colorLogigOP, Flag.flag_clipDistanceI };
 
 	/** GL_TEXTURE_2D, GL_TEXTURE_2D_ARRAY, GL_TEXTURE_CUBE_MAP: the targets {@link #bindTexture} tells apart. */
 	public static final int TARGET_2D = 0x0DE1;
@@ -271,6 +306,9 @@ public final class GlStateCache {
 	private int vertexArray = -1;
 	private int unpackAlignment = -1;
 	private int packAlignment = -1;
+	/** func, reference, value mask, stencil fail, depth fail, depth pass, write mask: what OpenGL has when {@link #stencilKnown}. */
+	private final int[] stencil = new int[GlStateCache.STENCIL_VALUES];
+	private boolean stencilKnown;
 	private final int[] sampler = new int[GlStateCache.UNITS];
 	private final int[] blockBuffer = new int[GlStateCache.BLOCK_POINTS];
 	private final long[] blockOffset = new long[GlStateCache.BLOCK_POINTS];
@@ -288,6 +326,9 @@ public final class GlStateCache {
 	private final int[] facadeCube = new int[GlStateCache.UNITS];
 	private int facadeColorMask;
 	private float facadeLineWidth;
+	private int facadeUnpackAlignment;
+	private int facadePackAlignment;
+	private final int[] facadeStencil = new int[GlStateCache.STENCIL_VALUES];
 	private final FacadeSink facadeSink = new FacadeSink();
 	private Writer sinkWriter;
 
@@ -485,6 +526,7 @@ public final class GlStateCache {
 		this.vertexArray = -1;
 		this.unpackAlignment = -1;
 		this.packAlignment = -1;
+		this.stencilKnown = false;
 		Arrays.fill(this.sampler, -1);
 		Arrays.fill(this.blockBuffer, -1);
 		Arrays.fill(this.blockOffset, -1L);
@@ -508,6 +550,10 @@ public final class GlStateCache {
 		System.arraycopy(this.textureCube, 0, this.facadeCube, 0, GlStateCache.UNITS);
 		this.facadeColorMask = this.colorMask;
 		this.facadeLineWidth = this.lineWidth;
+		this.facadeUnpackAlignment = this.unpackAlignment < 0 ? 4 : this.unpackAlignment;
+		this.facadePackAlignment = this.packAlignment < 0 ? 4 : this.packAlignment;
+		// a context nobody set a stencil state on has the OpenGL defaults, which are the values of the API
+		System.arraycopy(this.stencilKnown ? this.stencil : GlStateCache.API_STENCIL, 0, this.facadeStencil, 0, GlStateCache.STENCIL_VALUES);
 		this.apiTouched = true;
 	}
 
@@ -525,6 +571,11 @@ public final class GlStateCache {
 			writer.useProgram(state.program());
 			this.tracker.setProgram(state.program());
 		}
+		// what the pipelines do not model is off, whatever the facade left on
+		for (final Flag flag : GlStateCache.FORCED_OFF) {
+			setFlag(flag, false, writer);
+		}
+		stencil(GlStateCache.API_STENCIL, writer);
 		// culling
 		final boolean cull = state.cullMode() != CullMode.NONE;
 		setFlag(Flag.flag_cullFace, cull, writer);
@@ -586,6 +637,66 @@ public final class GlStateCache {
 					(state.colorMaskBits() & 8) != 0);
 			this.colorMask = state.colorMaskBits();
 		}
+	}
+
+	/** Write the stencil values that differ from what OpenGL has (all of them when unknown). */
+	private void stencil(final int[] wanted, final Writer writer) {
+		final boolean unknown = !this.stencilKnown;
+		final int[] have = this.stencil;
+		if (unknown || have[0] != wanted[0] || have[1] != wanted[1] || have[2] != wanted[2]) {
+			writer.stencilFunc(wanted[0], wanted[1], wanted[2]);
+		}
+		if (unknown || have[3] != wanted[3] || have[4] != wanted[4] || have[5] != wanted[5]) {
+			writer.stencilOp(wanted[3], wanted[4], wanted[5]);
+		}
+		if (unknown || have[6] != wanted[6]) {
+			writer.stencilMask(wanted[6]);
+		}
+		System.arraycopy(wanted, 0, have, 0, GlStateCache.STENCIL_VALUES);
+		this.stencilKnown = true;
+	}
+
+	/** The stencil state the facade just set is the one OpenGL has: a context never written has the defaults for the rest. */
+	private void stencilFacade() {
+		if (!this.stencilKnown) {
+			System.arraycopy(GlStateCache.API_STENCIL, 0, this.stencil, 0, GlStateCache.STENCIL_VALUES);
+			this.stencilKnown = true;
+		}
+	}
+
+	/**
+	 * Record a stencil function the facade just set.
+	 * @param func the GL comparison function
+	 * @param reference the reference value
+	 * @param mask the value mask
+	 */
+	public void stencilFuncSet(final int func, final int reference, final int mask) {
+		stencilFacade();
+		this.stencil[0] = func;
+		this.stencil[1] = reference;
+		this.stencil[2] = mask;
+	}
+
+	/**
+	 * Record the stencil actions the facade just set.
+	 * @param stencilFail GL action when the stencil test fails
+	 * @param depthFail GL action when the depth test fails
+	 * @param depthPass GL action when both pass
+	 */
+	public void stencilOpSet(final int stencilFail, final int depthFail, final int depthPass) {
+		stencilFacade();
+		this.stencil[3] = stencilFail;
+		this.stencil[4] = depthFail;
+		this.stencil[5] = depthPass;
+	}
+
+	/**
+	 * Record the stencil write mask the facade just set.
+	 * @param mask the bits that can be written
+	 */
+	public void stencilMaskSet(final int mask) {
+		stencilFacade();
+		this.stencil[6] = mask;
 	}
 
 	private void setFlag(final Flag flag, final boolean enabled, final Writer writer) {
@@ -826,6 +937,22 @@ public final class GlStateCache {
 	}
 
 	/**
+	 * Be told of every texture name deleted through {@link #textureDeleted}, the facade's deletions included.
+	 * @param listener called with the name, on the thread that owns the context
+	 */
+	public void addTextureDeletedListener(final IntConsumer listener) {
+		this.textureListeners.add(Objects.requireNonNull(listener, "listener"));
+	}
+
+	/**
+	 * Stop telling a listener.
+	 * @param listener the one added
+	 */
+	public void removeTextureDeletedListener(final IntConsumer listener) {
+		this.textureListeners.remove(listener);
+	}
+
+	/**
 	 * Record a cube texture the facade just bound on its active unit.
 	 * @param texture the texture, 0 for none
 	 */
@@ -840,6 +967,7 @@ public final class GlStateCache {
 	 */
 	public void unpackAlignment(final int alignment, final Writer writer) {
 		if (this.unpackAlignment != alignment) {
+			touch();
 			writer.unpackAlignment(alignment);
 			this.unpackAlignment = alignment;
 		}
@@ -852,6 +980,7 @@ public final class GlStateCache {
 	 */
 	public void packAlignment(final int alignment, final Writer writer) {
 		if (this.packAlignment != alignment) {
+			touch();
 			writer.packAlignment(alignment);
 			this.packAlignment = alignment;
 		}
@@ -904,6 +1033,11 @@ public final class GlStateCache {
 			writer.lineWidth(width);
 			this.lineWidth = width;
 		}
+		unpackAlignment(this.facadeUnpackAlignment, writer);
+		packAlignment(this.facadePackAlignment, writer);
+		if (this.stencilKnown) {
+			stencil(this.facadeStencil, writer);
+		}
 		for (int unit = 0; unit < GlStateCache.UNITS; unit++) {
 			if (this.facadeCube[unit] >= 0 && this.textureCube[unit] != this.facadeCube[unit]) {
 				writer.bindTextureTarget(unit, GlStateCache.TARGET_CUBE, this.facadeCube[unit], this.tracker.getActiveTexture());
@@ -933,22 +1067,6 @@ public final class GlStateCache {
 	 */
 	public void colorMaskSet(final boolean red, final boolean green, final boolean blue, final boolean alpha) {
 		this.colorMask = GlPipelineState.maskBits(red, green, blue, alpha);
-	}
-
-	/**
-	 * Be told of every texture name deleted through {@link #textureDeleted}, the facade's deletions included.
-	 * @param listener called with the name, on the thread that owns the context
-	 */
-	public void addTextureDeletedListener(final IntConsumer listener) {
-		this.textureListeners.add(Objects.requireNonNull(listener, "listener"));
-	}
-
-	/**
-	 * Stop telling a listener.
-	 * @param listener the one added
-	 */
-	public void removeTextureDeletedListener(final IntConsumer listener) {
-		this.textureListeners.remove(listener);
 	}
 
 	/**

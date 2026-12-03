@@ -13,7 +13,9 @@ import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL31C;
+import org.lwjgl.opengl.GL32C;
 import org.lwjgl.opengl.GL33C;
+import org.lwjgl.opengl.GL43C;
 import org.lwjgl.opengl.GL45C;
 import org.lwjgl.opengl.GL46C;
 
@@ -40,12 +42,31 @@ final class GlWriter implements GlStateCache.Writer {
 			case flag_polygonOffsetLine -> GL11C.GL_POLYGON_OFFSET_LINE;
 			case flag_polygonOffsetPoint -> GL11C.GL_POLYGON_OFFSET_POINT;
 			case flag_scissorTest -> GL11C.GL_SCISSOR_TEST;
+			case flag_stencilTest -> GL11C.GL_STENCIL_TEST;
+			case flag_framebufferSRGB -> GL30C.GL_FRAMEBUFFER_SRGB;
+			case flag_sampleAlphaToCoverage -> GL13C.GL_SAMPLE_ALPHA_TO_COVERAGE;
+			case flag_sampleCoverage -> GL13C.GL_SAMPLE_COVERAGE;
+			case flag_depthClamp -> GL32C.GL_DEPTH_CLAMP;
+			case flag_primitiveRestart -> GL31C.GL_PRIMITIVE_RESTART;
+			case flag_primitiveRestartFixedIndex -> GL43C.GL_PRIMITIVE_RESTART_FIXED_INDEX;
+			case flag_colorLogigOP -> GL11C.GL_COLOR_LOGIC_OP;
 			default -> throw new IllegalArgumentException("the render API does not set the flag " + flag);
 		};
 	}
 
 	@Override
 	public void flag(final Flag flag, final boolean enabled) {
+		if (flag == Flag.flag_clipDistanceI) {
+			// the one flag stands for the eight user clip distances
+			for (int i = 0; i < 8; i++) {
+				if (enabled) {
+					GL11C.glEnable(GL30C.GL_CLIP_DISTANCE0 + i);
+				} else {
+					GL11C.glDisable(GL30C.GL_CLIP_DISTANCE0 + i);
+				}
+			}
+			return;
+		}
 		if (enabled) {
 			GL11C.glEnable(capability(flag));
 		} else {
@@ -207,5 +228,20 @@ final class GlWriter implements GlStateCache.Writer {
 	@Override
 	public void packAlignment(final int alignment) {
 		GL11C.glPixelStorei(GL11C.GL_PACK_ALIGNMENT, alignment);
+	}
+
+	@Override
+	public void stencilFunc(final int func, final int reference, final int mask) {
+		GL11C.glStencilFunc(func, reference, mask);
+	}
+
+	@Override
+	public void stencilOp(final int stencilFail, final int depthFail, final int depthPass) {
+		GL11C.glStencilOp(stencilFail, depthFail, depthPass);
+	}
+
+	@Override
+	public void stencilMask(final int mask) {
+		GL11C.glStencilMask(mask);
 	}
 }

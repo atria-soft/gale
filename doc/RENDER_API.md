@@ -899,9 +899,13 @@ et `tools/gl-device-check.sh` (une vérification par sujet, dont `GlInterop`).
 - **Encodeur** : copies (`glCopyNamedBufferSubData`, `glCopyImageSubData`), blit, mipmaps, relecture (prête à l'appel en GL : `glGetTextureSubImage`,
   ou `glReadPixels` d'un renderbuffer par son framebuffer ; lignes du haut en bas), groupes de debug.
 - **Rendre l'état à la façade** — écart avec §4, *instantané à la première écriture* et non à `beginPass` : la première écriture de l'API après la
-  façade copie son suivi, ses drapeaux appliqués, ses cubes, son masque couleur et sa largeur de ligne (`GlStateCache.touch`) ;
-  `restoreForFacade` remet clip [-1, 1], culling `BACK`/`CCW`, équations `ADD`, samplers 0, VAO 0, clamp 0, masque, ligne, cubes, puis le diff du
-  suivi (profondeur, mode et offset de polygone, facteurs de blend, textures 2D, unité active) et les drapeaux appliqués. Appelé par
+  façade copie son suivi, ses drapeaux appliqués, ses cubes, son masque couleur, sa largeur de ligne, ses alignements de pixels et son état de
+  stencil (`GlStateCache.touch`) ; chaque dessin de l'API **force** ce que les pipelines ne modélisent pas : drapeaux stencil, sRGB du framebuffer,
+  alpha-to-coverage, couverture d'échantillons, depth clamp, primitive restart (les deux), opération logique et distances de clip à faux, stencil
+  `ALWAYS`/`KEEP`/masque d'écriture plein. `restoreForFacade` remet clip [-1, 1], culling `BACK`/`CCW`, équations `ADD`, samplers 0, VAO 0, clamp 0, masque,
+  ligne, alignements (4 par défaut), stencil, cubes, puis le diff du suivi (profondeur, mode et offset de polygone, facteurs de blend, textures 2D,
+  unité active) et les drapeaux appliqués. Les clears de profondeur de l'API n'écrivent que la profondeur (`glClearNamedFramebufferfv`), même sur
+  `DEPTH24_STENCIL8` : l'API n'a pas de clear de stencil. Appelé par
   `OpenGL.handBack()` au début des 35 entrées de la façade qui écrivent ou dessinent (un booléen quand l'API n'a rien écrit : rien ne change pour
   un appelant qui ne l'utilise pas), à la fermeture d'une passe (après avoir remis framebuffers, viewport, scissor et programme d'avant la passe)
   et d'une frame. L'instantané est exact : la façade ne peut rien changer entre lui et la restauration sans passer par `handBack`.
