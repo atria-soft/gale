@@ -1459,7 +1459,7 @@ aucune erreur GL, aucun « changed without the facade telling it ». Points (a) 
 - **Non vérifié** : le labo (hors images ; compilé, même schéma que la scène) ; Vulkan (non construit) ; le chemin MSAA
   des insets (leurs cibles prennent les échantillons de la fenêtre).
 
-**Ce que le pilote 4 et R4 doivent savoir** : (1) **Une vue = une passe** tenue par son propriétaire : les dessinateurs de l'API
+**Ce que le pilote 4 et R4 doivent savoir** : (1) **Une vue = une passe** tenue par son propriétaire (depuis la relecture du pilote 4, une seule classe : `ege.render.ViewPass`) : les dessinateurs de l'API
 d'abord (`ViewPass.encoder()`), puis `handToFacade()` et la façade dedans ; un dessin de l'API après `handToFacade()` reste
 possible (le suivi rend l'état à l'entrée suivante de la façade) mais sans le `blendFuncAuto` + `updateAllFlags` de la vue.
 (2) **Chaque passage API → façade coûte une restitution** : une vue sous brouillard en a deux ; passer la surcouche (traits,
@@ -1512,6 +1512,21 @@ d'ege au lieu d'une copie), `ca04c95`. Aucun commit de gale : l'API avait tout (
   `GlInterop.` 1 → **2** (`currentTarget` dans `ViewPass`, comme dementia) ; `GlInterop.` 0 aux éditeurs.
 - **Non vérifié** : la sélection d'un objet en vue fil de fer (`EnginePostProcess` sur une passe suspendue : aucun objet sur la
   carte de démarrage ; la suspension est couverte par `ViewPassTest`) ; le dialogue de rendu (pas cliqué) ; Vulkan.
+- **Après relecture (2026-12-04)** : ege `dca583d` (un programme de fil de fer qui a un autre set que le 2 est refusé à la
+  construction, signalé une fois, jamais dessiné : avant, `PassRules` levait à chaque dessin), `81feb9b` (le test relit caméra,
+  projection en [0, 1] et transformée de chaque tronçon), `deb4402` ; dementia `83000cd7` ; eMapFactory `565ef56`, ZeroK `6c3e22d`
+  (le dialogue de rendu ne recharge plus le sol qu'une fois, avec le nouveau mode ; pas cliqué).
+- **Une seule passe de vue** : `ege.render.ViewPass` est maintenant celle d'ege, de dementia et des deux éditeurs (dementia a perdu
+  sa copie). Elle reprend tout ce que dementia avait : couleur d'effacement, `offScreen`, `handToFacade`, `afterPass`,
+  `clearFacadeView`, `open(rect, clear)`, `suspend`. Ses règles : l'effacement ne vaut que pour la première passe, une passe
+  reprise après `suspend()` charge ce qui est là ; `suspend()` lève sur une vue hors écran qui résout (échantillons en
+  `DONT_CARE`) ; à la fermeture d'une passe où l'API a dessiné, la façade reçoit `blendFuncAuto` + `updateAllFlags` (0 px aux
+  éditeurs). Le seul `GlInterop.currentTarget` hors gale est dans cette classe.
+- **Cliquets, final** : ege `OpenGL.` **166** (les 8 usages de la passe de dementia y sont venus), `GlInterop.` **2** ; dementia
+  `OpenGL.` 165 → **157**, `GlInterop.` 1 → **0** ; éditeurs 2 / 0. Total `GlInterop.` : 2, comme avant le pilote 4. 6 scènes à
+  0 px ; éditeurs aux 4 vues à 0 px contre les captures du pilote, aucune erreur GL.
+- **Choix ouvert** : les objets posés restent pleins en WIREFRAME (recommandé : ils se lisent mieux) ; les tracer en lignes
+  blanches éclairées par un renderer de lignes dans `EngineRender` coûterait ½ à 1 jour, aux couleurs de leur palette 1 à 2 jours.
 
 **Ce que R4 doit savoir après le pilote 4** : (1) **Pas de passe de vue dans gale** : dementia et ege ont chacun leur
 `ViewPass` (même schéma) ; une passe « sur la cible de la façade » dans `gale.render` retirerait les deux `currentTarget`.
