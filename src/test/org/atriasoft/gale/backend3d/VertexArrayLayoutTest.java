@@ -51,7 +51,7 @@ class VertexArrayLayoutTest {
 	@Test
 	void unnormalizedIntegersAreIntegerAttributes() {
 		assertTrue(Attribute.integers(2, 1, AttributeType.INT, 0).isInteger());
-		assertTrue(Attribute.integers(2, 4, AttributeType.UNSIGNED_INT, 4).isInteger());
+		assertTrue(Attribute.integers(2, 1, AttributeType.UNSIGNED_INT, 4).isInteger());
 		assertFalse(new Attribute(2, 1, AttributeType.INT, true, 0).isInteger());
 		assertFalse(Attribute.floats(0, 3, 0).isInteger());
 		assertFalse(new Attribute(1, 4, AttributeType.UNSIGNED_BYTE, false, 0).isInteger());
@@ -92,5 +92,21 @@ class VertexArrayLayoutTest {
 		assertThrows(IllegalArgumentException.class, () -> VertexArray.layout(8, new Attribute(0, 2, AttributeType.SHORT, true, 0)));
 		assertThrows(IllegalArgumentException.class, () -> VertexArray.layout(4, new Attribute(0, 4, AttributeType.UNSIGNED_BYTE, false, 0)));
 		assertThrows(IllegalArgumentException.class, () -> VertexArray.layout(8, Attribute.integers(0, 2, AttributeType.UNSIGNED_INT, 0)));
+	}
+
+	@Test
+	void theCheckAndTheLayoutRefuseTheSameAttributes() {
+		final Attribute[] unsupported = { new Attribute(0, 2, AttributeType.SHORT, true, 0), new Attribute(0, 4, AttributeType.UNSIGNED_BYTE, false, 0),
+				new Attribute(0, 1, AttributeType.INT, true, 0), new Attribute(0, 1, AttributeType.BYTE, false, 0),
+				new Attribute(0, 2, AttributeType.UNSIGNED_INT, false, 0) };
+		for (final Attribute attribute : unsupported) {
+			assertThrows(IllegalArgumentException.class, () -> VertexArray.validate(16, attribute), attribute.toString());
+			assertThrows(IllegalArgumentException.class, () -> VertexArray.layout(16, attribute), attribute.toString());
+		}
+		// an integer attribute with two unsigned integers is refused at once, with its reason
+		final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+				() -> Attribute.integers(0, 2, AttributeType.UNSIGNED_INT, 0));
+		assertTrue(refused.getMessage().contains("unsigned integer"));
+		assertDoesNotThrow(() -> VertexArray.validate(16, Attribute.integers(0, 4, AttributeType.INT, 0)));
 	}
 }

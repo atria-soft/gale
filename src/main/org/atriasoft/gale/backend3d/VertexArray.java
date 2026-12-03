@@ -102,7 +102,8 @@ public final class VertexArray {
 		/**
 		 * An attribute of integers that the shader reads as integers.
 		 * @param location the location in the shader
-		 * @param components number of integers, 1 to 4
+		 * @param components number of integers, 1 to 4 (1 only for {@link AttributeType#UNSIGNED_INT}: the render API has
+		 *        no format for two to four of them)
 		 * @param type {@link AttributeType#INT} or {@link AttributeType#UNSIGNED_INT}
 		 * @param offsetBytes offset of the attribute in the vertex, in bytes
 		 * @return the attribute
@@ -110,6 +111,9 @@ public final class VertexArray {
 		public static Attribute integers(final int location, final int components, final AttributeType type, final int offsetBytes) {
 			if (type != AttributeType.INT && type != AttributeType.UNSIGNED_INT) {
 				throw new IllegalArgumentException("an integer attribute is an INT or an UNSIGNED_INT: " + type);
+			}
+			if (type == AttributeType.UNSIGNED_INT && components != 1) {
+				throw new IllegalArgumentException("the render API has only one unsigned integer per attribute (UINT), not " + components);
 			}
 			return new Attribute(location, components, type, false, offsetBytes);
 		}
@@ -132,8 +136,8 @@ public final class VertexArray {
 	 * Check a layout without touching OpenGL.
 	 * @param strideBytes size of a vertex in bytes
 	 * @param attributes the attributes
-	 * @throws IllegalArgumentException if an attribute is out of range, does not fit in the vertex, or two share a
-	 *         location
+	 * @throws IllegalArgumentException if an attribute is out of range, does not fit in the vertex, two share a
+	 *         location, or the render API has no vertex format for one (the same as {@link #layout})
 	 */
 	static void validate(final int strideBytes, final Attribute... attributes) {
 		if (strideBytes <= 0) {
@@ -144,6 +148,8 @@ public final class VertexArray {
 		}
 		for (int i = 0; i < attributes.length; i++) {
 			final Attribute attribute = attributes[i];
+			// refused here what layout() refuses, so that one check says it all
+			VertexArray.format(attribute);
 			if (attribute.location() < 0) {
 				throw new IllegalArgumentException("negative location: " + attribute);
 			}
@@ -167,8 +173,9 @@ public final class VertexArray {
 	 * @param strideBytes size of a vertex in bytes
 	 * @param attributes the attributes of the vertex
 	 * @return the layout
-	 * @throws IllegalArgumentException if the layout is wrong (see {@link #validate}) or an attribute has no
-	 *         {@link VertexFormat}: floats 1 to 4, 4 normalized unsigned bytes, integers 1 to 4, one unsigned integer
+	 * @throws IllegalArgumentException if the layout is wrong (see {@link #validate}, which refuses the same attributes)
+	 *         or an attribute has no {@link VertexFormat}: only floats 1 to 4, 4 normalized unsigned bytes, integers 1 to 4
+	 *         and one unsigned integer are supported (not a short or a byte, not an integer read as a float)
 	 */
 	public static VertexLayout layout(final int strideBytes, final Attribute... attributes) {
 		VertexArray.validate(strideBytes, attributes);
@@ -212,7 +219,9 @@ public final class VertexArray {
 		default:
 			break;
 		}
-		throw new IllegalArgumentException("the render API has no vertex format for " + attribute);
+		throw new IllegalArgumentException("the render API has no vertex format for " + attribute
+				+ ": it has floats (1 to 4), 4 normalized unsigned bytes, integers (1 to 4) and one unsigned integer;"
+				+ " a short, a byte or an integer read as a float is not one of them");
 	}
 
 	/**
