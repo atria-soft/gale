@@ -19,6 +19,7 @@ import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.backend3d.OpenGL;
+import org.atriasoft.gale.backend3d.OpenGL.Flag;
 import org.atriasoft.gale.backend3d.OpenGL.Usage;
 import org.atriasoft.gale.backend3d.VertexArray;
 import org.atriasoft.gale.context.GaleContext;
@@ -610,6 +611,17 @@ public final class GlDeviceSmoke {
 			require(target.viewport().equals(new PixelRect(2, 1, 12, 6)), "its viewport " + target.viewport());
 			require(target.color().texture().desc().format() == TextureFormat.RGBA8
 					&& target.depth().texture().desc().format() == TextureFormat.DEPTH24, "its formats");
+			// the facade's scissor: its test as asked for, its box; clip() keeps the box inside the attachments, or is all of them
+			final boolean scissorBefore = device.cache().tracker().isEnabled(Flag.flag_scissorTest);
+			device.cache().tracker().setScissor(-3, 2, 10, 20);
+			device.cache().tracker().setFlag(Flag.flag_scissorTest, false);
+			final GlInterop.Target unclipped = GlInterop.currentTarget(device);
+			require(!unclipped.scissorTest() && unclipped.scissor().equals(new PixelRect(-3, 2, 10, 20))
+					&& unclipped.clip().equals(new PixelRect(0, 0, 16, 8)), "the scissor box off: " + unclipped.clip());
+			device.cache().tracker().setFlag(Flag.flag_scissorTest, true);
+			final GlInterop.Target clipped = GlInterop.currentTarget(device);
+			require(clipped.scissorTest() && clipped.clip().equals(new PixelRect(0, 2, 7, 6)), "the scissor box on: " + clipped.clip());
+			device.cache().tracker().setFlag(Flag.flag_scissorTest, scissorBefore);
 			final GpuTexture own = device.createTexture(new TextureDesc("own", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 16, 8, 1, 1, 1,
 					EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED)));
 			try (Frame frame = device.beginFrame()) {

@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import org.atriasoft.gale.backend3d.FacadeMode;
 import org.atriasoft.gale.backend3d.GlState;
+import org.atriasoft.gale.backend3d.OpenGL.Flag;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
@@ -54,10 +55,27 @@ public final class GlInterop {
 	 * @param height height of its attachments
 	 * @param samples samples of its attachments
 	 * @param viewport the viewport the facade set, the whole framebuffer when it set none
+	 * @param scissorTest whether the facade's next draw clips to its scissor box (the flag asked for, which its draws apply)
+	 * @param scissor the scissor box the facade set, null when it set none (OpenGL's default box)
 	 * @param color its colour attachment (a view for a pass in {@code LOAD}/{@code STORE}), null when none
 	 * @param depth its depth attachment, null when none
 	 */
-	public record Target(int framebuffer, int width, int height, int samples, PixelRect viewport, TextureView color, TextureView depth) {
+	public record Target(int framebuffer, int width, int height, int samples, PixelRect viewport, boolean scissorTest, PixelRect scissor,
+			TextureView color, TextureView depth) {
+		/**
+		 * The scissor box a pass of the API gives its draws to clip them as a draw of the facade would be: the facade's box
+		 * when its scissor test is on, the whole framebuffer otherwise (or when the box was never set), kept inside the
+		 * attachments, as the box of a pass must be.
+		 * @return the box; its width or its height is 0 when the facade would draw no pixel
+		 */
+		public PixelRect clip() {
+			final boolean boxed = this.scissorTest && this.scissor != null;
+			final int x0 = boxed ? Math.max(0, this.scissor.x()) : 0;
+			final int y0 = boxed ? Math.max(0, this.scissor.y()) : 0;
+			final int x1 = boxed ? Math.min(this.width, this.scissor.x() + this.scissor.width()) : this.width;
+			final int y1 = boxed ? Math.min(this.height, this.scissor.y() + this.scissor.height()) : this.height;
+			return new PixelRect(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+		}
 	}
 
 	/**
@@ -363,9 +381,9 @@ public final class GlInterop {
 	/**
 	 * The framebuffer the facade bound, for a pass of the API in {@code LOAD}/{@code STORE} (a migrated caller, the sky,
 	 * draws into the framebuffer the scene bound). Its views belong to that framebuffer: a pass binds it, and refuses to mix
-	 * them with textures of the device.
+	 * them with textures of the device. The framebuffer, the viewport and the scissor come from the state tracker.
 	 * @param device the device
-	 * @return the framebuffer, its size, samples, viewport and views
+	 * @return the framebuffer, its size, samples, viewport, scissor and views
 	 */
 	public static Target currentTarget(final GlDevice device) {
 		GlInterop.requireOpenGl();
@@ -373,11 +391,14 @@ public final class GlInterop {
 		final GlState tracker = device.cache().tracker();
 		final int framebuffer = tracker.getDrawFramebuffer();
 		final org.atriasoft.gale.backend3d.PixelRect set = tracker.getViewport();
+		final org.atriasoft.gale.backend3d.PixelRect box = tracker.getScissor();
+		final boolean scissorTest = tracker.isEnabled(Flag.flag_scissorTest);
+		final PixelRect scissor = box == null ? null : new PixelRect(box.x(), box.y(), box.width(), box.height());
 		if (framebuffer == 0) {
 			final WindowTarget window = device.window();
 			final PixelRect viewport = set == null ? new PixelRect(0, 0, window.width(), window.height())
 					: new PixelRect(set.x(), set.y(), set.width(), set.height());
-			return new Target(0, window.width(), window.height(), window.samples(), viewport, window.color(), window.depth());
+			return new Target(0, window.width(), window.height(), window.samples(), viewport, scissorTest, scissor, window.color(), window.depth());
 		}
 		final TextureView color = attachment(device, framebuffer, GL30C.GL_COLOR_ATTACHMENT0, TextureUsage.COLOR_TARGET);
 		final TextureView depth = attachment(device, framebuffer, GL30C.GL_DEPTH_ATTACHMENT, TextureUsage.DEPTH_TARGET);
@@ -388,7 +409,7 @@ public final class GlInterop {
 		final TextureDesc desc = any.texture().desc();
 		final PixelRect viewport = set == null ? new PixelRect(0, 0, desc.width(), desc.height())
 				: new PixelRect(set.x(), set.y(), set.width(), set.height());
-		return new Target(framebuffer, desc.width(), desc.height(), desc.samples(), viewport, color, depth);
+		return new Target(framebuffer, desc.width(), desc.height(), desc.samples(), viewport, scissorTest, scissor, color, depth);
 	}
 
 	private static TextureView attachment(final GlDevice device, final int framebuffer, final int point, final TextureUsage usage) {
