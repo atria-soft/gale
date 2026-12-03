@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -313,9 +312,7 @@ public final class ShaderLint {
 
 	private static boolean glslangAvailable() {
 		try {
-			final Process process = new ProcessBuilder("glslangValidator", "--version").redirectErrorStream(true).start();
-			process.getInputStream().readAllBytes();
-			process.waitFor(30, TimeUnit.SECONDS);
+			ToolProcess.run(List.of("glslangValidator", "--version"), null, 30);
 			return true;
 		} catch (final IOException e) {
 			return false;
@@ -332,17 +329,16 @@ public final class ShaderLint {
 			try {
 				final Path file = directory.resolve(fileName);
 				Files.writeString(file, assembled, StandardCharsets.UTF_8);
-				final Process process = new ProcessBuilder("glslangValidator", "-V", "--target-env", "vulkan1.3", "-R", "--amb", "--aml", "--sdub",
-						"DrawUniforms", "2", "0", "--rsb", "1", "-S", stage.extension(), "-o", directory.resolve("out.spv").toString(),
-						file.toString()).directory(directory.toFile()).redirectErrorStream(true).start();
-				final String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-				if (!process.waitFor(60, TimeUnit.SECONDS)) {
-					process.destroyForcibly();
-					return "glslangValidator timed out";
+				final ToolProcess.Result result = ToolProcess.run(List.of("glslangValidator", "-V", "--target-env", "vulkan1.3", "-R", "--amb", "--aml",
+						"--sdub", "DrawUniforms", "2", "0", "--rsb", "1", "-S", stage.extension(), "-o", directory.resolve("out.spv").toString(),
+						file.toString()), directory, 60);
+				if (result.timedOut()) {
+					return "glslangValidator timed out after 60 s";
 				}
-				if (process.exitValue() == 0) {
+				if (result.exit() == 0) {
 					return null;
 				}
+				final String output = result.output();
 				for (final String line : output.split("\n")) {
 					if (line.startsWith("ERROR:") && !line.contains("compilation errors")) {
 						return line.replace(directory.toString() + "/", "").strip();

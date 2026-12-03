@@ -6,12 +6,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 /**
  * The two command-line tools of the shader build: {@code glslc} (GLSL to SPIR-V) and {@code spirv-cross} (reflection
  * and GLSL for the GL backend). Found on the PATH, or by the system properties {@code gale.glslc} and
- * {@code gale.spirvcross}.
+ * {@code gale.spirvcross} (the pom forwards the Maven properties of the same names to the forked JVM, so
+ * {@code mvn -Dgale.glslc=/opt/shaderc/bin/glslc ...} works). Every run has a time limit that really applies.
  */
 public final class ShaderTools {
 	private static final long TIMEOUT_SECONDS = 120;
@@ -42,8 +42,9 @@ public final class ShaderTools {
 		final List<String> missing = missing();
 		if (!missing.isEmpty()) {
 			throw new IllegalStateException("The native shaders need the shader tools of the build, missing: " + String.join("; ", missing)
-					+ ". Install them (Arch: pacman -S shaderc spirv-cross; Debian/Ubuntu: apt install glslc spirv-cross) or point the system properties"
-					+ " gale.glslc and gale.spirvcross at them. Only a module that has native (#version 450) shaders needs them.");
+					+ ". Install them (Arch: pacman -S shaderc spirv-cross; Debian/Ubuntu: apt install glslc spirv-cross), or point mvn -Dgale.glslc=PATH"
+					+ " -Dgale.spirvcross=PATH (system properties of the same names when ShaderBuild runs by hand) at them, or skip the shader build with"
+					+ " mvn -Dexec.skip=true (the native shaders then have no build outputs). Only a module that has native (#version 450) shaders needs them.");
 		}
 		return new ShaderTools(command("gale.glslc", "glslc"), command("gale.spirvcross", "spirv-cross"));
 	}
@@ -66,15 +67,35 @@ public final class ShaderTools {
 
 	private static boolean startable(final String executable, final String argument) {
 		try {
-			final Process process = new ProcessBuilder(executable, argument).redirectErrorStream(true).start();
-			process.getInputStream().readAllBytes();
-			process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+			ToolProcess.run(List.of(executable, argument), null, TIMEOUT_SECONDS);
 			return true;
 		} catch (final IOException e) {
 			return false;
 		} catch (final InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return false;
+		}
+	}
+
+	/**
+	 * What the two tools say of their version, one line each: part of the fingerprint of the build outputs, so that
+	 * a new compiler rebuilds them.
+	 *
+	 * @return the version lines of glslc and spirv-cross
+	 */
+	public String versions() {
+		return "glslc: " + version(this.glslc) + "\nspirv-cross: " + version(this.spirvCross);
+	}
+
+	private static String version(final String executable) {
+		try {
+			final ToolProcess.Result result = ToolProcess.run(List.of(executable, "--version"), null, TIMEOUT_SECONDS);
+			return result.timedOut() ? "timeout" : result.output().strip().replace('\n', ' ');
+		} catch (final IOException e) {
+			return "missing";
+		} catch (final InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return "interrupted";
 		}
 	}
 
@@ -124,24 +145,20 @@ public final class ShaderTools {
 	}
 
 	private static void run(final List<String> command, final String tool) {
-		final String output;
-		final int exit;
+		final ToolProcess.Result result;
 		try {
-			final Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-			output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-			if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-				process.destroyForcibly();
-				throw new IllegalStateException(tool + " did not finish in " + TIMEOUT_SECONDS + " s: " + String.join(" ", command));
-			}
-			exit = process.exitValue();
+			result = ToolProcess.run(command, null, TIMEOUT_SECONDS);
 		} catch (final IOException e) {
 			throw new IllegalStateException("cannot run " + tool + ": " + e.getMessage(), e);
 		} catch (final InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new IllegalStateException(tool + " was interrupted", e);
 		}
-		if (exit != 0) {
-			throw new IllegalStateException(tool + " failed (exit " + exit + "): " + String.join(" ", command) + "\n" + output.strip());
+		if (result.timedOut()) {
+			throw new IllegalStateException(tool + " did not finish in " + TIMEOUT_SECONDS + " s and was killed: " + String.join(" ", command));
+		}
+		if (result.exit() != 0) {
+			throw new IllegalStateException(tool + " failed (exit " + result.exit() + "): " + String.join(" ", command) + "\n" + result.output().strip());
 		}
 	}
 }
