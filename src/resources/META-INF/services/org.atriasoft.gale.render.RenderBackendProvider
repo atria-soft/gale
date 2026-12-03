@@ -1,1 +1,2 @@
 org.atriasoft.gale.render.gl.GlBackendProvider
+org.atriasoft.gale.render.nil.NullBackendProvider

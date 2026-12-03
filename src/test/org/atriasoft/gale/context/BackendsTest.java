@@ -1,0 +1,96 @@
+package org.atriasoft.gale.context;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.atriasoft.gale.render.RenderBackendProvider;
+import org.atriasoft.gale.window.WindowBackendProvider;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The choice of the render backend and of the window (RENDER_API.md section 6): the providers declared in META-INF/services,
+ * the defaults, and the refusals with the names available. Nothing is opened.
+ */
+class BackendsTest {
+	private static List<String> backendNames() {
+		final List<String> names = new ArrayList<>();
+		for (final RenderBackendProvider backend : Backends.renderBackends()) {
+			names.add(backend.name());
+		}
+		return names;
+	}
+
+	private static List<String> windowNames() {
+		final List<String> names = new ArrayList<>();
+		for (final WindowBackendProvider window : Backends.windowBackends()) {
+			names.add(window.name());
+		}
+		return names;
+	}
+
+	private static Backends.Selection select(final String backend, final String window) {
+		return Backends.select(backend, window, Backends.renderBackends(), Backends.windowBackends());
+	}
+
+	private static String refusal(final String backend, final String window) {
+		return assertThrows(IllegalArgumentException.class, () -> BackendsTest.select(backend, window)).getMessage();
+	}
+
+	@Test
+	void theProvidersOfGaleAreFoundByServiceLoaderHighestPriorityFirst() {
+		assertEquals(List.of("gl", "null"), BackendsTest.backendNames());
+		assertEquals(List.of("awt", "headless"), BackendsTest.windowNames());
+	}
+
+	@Test
+	void openGlInTheAwtWindowByDefault() {
+		final Backends.Selection selection = BackendsTest.select(null, " ");
+		assertEquals("gl", selection.backend().name());
+		assertEquals("awt", selection.window().name());
+	}
+
+	@Test
+	void theNullBackendTakesTheHeadlessWindow() {
+		final Backends.Selection selection = BackendsTest.select(" Null ", null);
+		assertEquals("null", selection.backend().name());
+		assertEquals("headless", selection.window().name());
+		assertEquals("headless", BackendsTest.select("null", "HEADLESS").window().name());
+	}
+
+	@Test
+	void anUnknownBackendIsRefusedWithTheNamesAvailable() {
+		final String message = BackendsTest.refusal("vulkan", null);
+		assertTrue(message.contains("'vulkan'") && message.contains("-Dgale.backend") && message.contains("gl, null"), message);
+	}
+
+	@Test
+	void anUnknownWindowIsRefusedWithTheNamesAvailable() {
+		final String message = BackendsTest.refusal(null, "sdl3");
+		assertTrue(message.contains("'sdl3'") && message.contains("-Dgale.window") && message.contains("awt, headless"), message);
+	}
+
+	@Test
+	void aWindowThatCannotShowTheApiOfTheBackendIsRefused() {
+		final String headlessGl = BackendsTest.refusal("gl", "headless");
+		assertTrue(headlessGl.contains("OPENGL") && headlessGl.contains("windows for it awt"), headlessGl);
+		final String awtNull = BackendsTest.refusal("null", "awt");
+		assertTrue(awtNull.contains("NONE") && awtNull.contains("windows for it headless"), awtNull);
+	}
+
+	@Test
+	void theNullBackendIsNeverChosenByDefault() {
+		final List<RenderBackendProvider> nullOnly = new ArrayList<>();
+		for (final RenderBackendProvider backend : Backends.renderBackends()) {
+			if (backend.name().equals("null")) {
+				nullOnly.add(backend);
+			}
+		}
+		final String message = assertThrows(IllegalArgumentException.class,
+				() -> Backends.select(null, null, nullOnly, Backends.windowBackends())).getMessage();
+		assertTrue(message.contains("-Dgale.backend=null"), message);
+	}
+}

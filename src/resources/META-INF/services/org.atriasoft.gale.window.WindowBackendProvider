@@ -1,1 +1,2 @@
 org.atriasoft.gale.window.awt.AwtWindowProvider
+org.atriasoft.gale.window.headless.HeadlessWindowProvider
