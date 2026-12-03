@@ -168,8 +168,8 @@ final class DeviceObjects {
 
 	/**
 	 * The bytes {@code OpenGL.bufferData} sends for the data of a facade resource.
-	 * @param data a float[], int[], Vector2f[], Vector3f[] or Color[]
-	 * @return the content, null for another type (journaled)
+	 * @param data a float[], int[], Vector2f[], Vector3f[] or Color[]; null is an empty stream
+	 * @return the content, null for no data (silently) or another type (journaled)
 	 */
 	static MemorySegment content(final Object data) {
 		if (data instanceof final float[] floats) {
@@ -205,7 +205,9 @@ final class DeviceObjects {
 			}
 			return MemorySegment.ofArray(out);
 		}
-		Resource.LOGGER.error("Not managed VBO model: {}", data == null ? "null" : data.getClass().getCanonicalName());
+		if (data != null) {
+			Resource.LOGGER.error("Not managed VBO model: {}", data.getClass().getCanonicalName());
+		}
 		return null;
 	}
 

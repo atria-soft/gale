@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 
 import javax.imageio.ImageIO;
@@ -32,6 +33,11 @@ import org.atriasoft.gale.render.nil.NullDevice;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * The resources of gale make their objects with the render device of the context (lot R2.6), here a {@link NullDevice}
@@ -320,5 +326,32 @@ class ResourceDeviceObjectsTest {
 		frames(device, 2);
 		assertTrue(program.isReleased());
 		assertNull(program.getShaderProgram());
+	}
+
+	@Test
+	void aNullStreamIsAnEmptyStreamWithoutAnyLog() {
+		final Logger logger = (Logger) LoggerFactory.getLogger(Resource.class);
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			final NullDevice device = withDevice();
+			assertNull(DeviceObjects.content(null));
+			assertNull(DeviceObjects.buffer(device, "none", null, BufferUsage.VERTEX, false), "no data, no buffer");
+			final ResourceVirtualBufferObject vbo = ResourceVirtualBufferObject.create(2);
+			vbo.setVboData(0, new float[] { 1, 2, 3 });
+			vbo.flush();
+			final ResourceVirtualArrayObject vao = ResourceVirtualArrayObject.create(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, null, new int[] { 0, 1, 2 });
+			vao.flush();
+			this.manager.updateContext();
+			assertNull(vbo.getBuffer(1));
+			assertNull(vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_NORMALS));
+			assertEquals(0, appender.list.size(), "a null stream is silent: " + appender.list);
+			final MemorySegment unsupported = DeviceObjects.content("not a stream");
+			assertNull(unsupported);
+			assertEquals(1, appender.list.size(), "a type that is not supported is still reported");
+		} finally {
+			logger.detachAppender(appender);
+		}
 	}
 }
