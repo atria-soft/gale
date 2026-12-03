@@ -109,20 +109,61 @@ final class DeviceObjects {
 	}
 
 	/**
-	 * A STATIC buffer of the device holding the data of a facade resource, as {@code OpenGL.bufferData} sent it: floats
-	 * (a {@code Vector2f} gives x, y; a {@code Vector3f} x, y, z; a {@code Color} r, g, b, a) or the bits of integers.
+	 * A buffer of the device holding the data of a facade resource, as {@code OpenGL.bufferData} sent it: floats (a
+	 * {@code Vector2f} gives x, y; a {@code Vector3f} x, y, z; a {@code Color} r, g, b, a) or the bits of integers. STATIC,
+	 * of the size of the data; on the OpenGL device with {@code updatable}, a DYNAMIC buffer with headroom that
+	 * {@link #update} fills again in place.
 	 * @param device the device
 	 * @param label name for the debug tools
 	 * @param data a float[], int[], Vector2f[], Vector3f[] or Color[]
 	 * @param usage what the buffer is for
+	 * @param updatable true when the content is going to change: the buffer is made to be updated in place (OpenGL device only)
 	 * @return the buffer, null when the data is empty or of another type (journaled)
 	 */
-	static GpuBuffer staticBuffer(final RenderDevice device, final String label, final Object data, final BufferUsage usage) {
-		final MemorySegment content = DeviceObjects.content(data);
+	static GpuBuffer buffer(final RenderDevice device, final String label, final Object data, final BufferUsage usage, final boolean updatable) {
+		return DeviceObjects.buffer(device, label, DeviceObjects.content(data), usage, updatable);
+	}
+
+	/**
+	 * A buffer of the device holding {@code content} (see {@link #buffer(RenderDevice, String, Object, BufferUsage, boolean)}).
+	 * @param device the device
+	 * @param label name for the debug tools
+	 * @param content the bytes, null for none
+	 * @param usage what the buffer is for
+	 * @param updatable true when the content is going to change (OpenGL device only)
+	 * @return the buffer, null when the content is empty
+	 */
+	static GpuBuffer buffer(final RenderDevice device, final String label, final MemorySegment content, final BufferUsage usage,
+			final boolean updatable) {
 		if (content == null || content.byteSize() == 0) {
 			return null;
 		}
+		if (updatable && isGl(device)) {
+			return device.createBuffer(new BufferDesc(label, GlInterop.capacityFor(content.byteSize()), EnumSet.of(usage), BufferUpdate.DYNAMIC),
+					content);
+		}
 		return device.createBuffer(new BufferDesc(label, content.byteSize(), EnumSet.of(usage), BufferUpdate.STATIC), content);
+	}
+
+	/**
+	 * Tell if {@code content} can replace the content of {@code current} in place: on the OpenGL device, a buffer made
+	 * updatable and big enough (then {@link #update}: no new buffer, as {@code glBufferSubData}).
+	 * @param device the device
+	 * @param current the buffer held, null for none
+	 * @param content the new content, null for none
+	 * @return true when {@link #update} can be used
+	 */
+	static boolean fitsInPlace(final RenderDevice device, final GpuBuffer current, final MemorySegment content) {
+		return content != null && content.byteSize() > 0 && isGl(device) && GlInterop.fitsInPlace(current, content.byteSize());
+	}
+
+	/**
+	 * Replace the content of a buffer that {@link #fitsInPlace}.
+	 * @param buffer the buffer
+	 * @param content the new content
+	 */
+	static void update(final GpuBuffer buffer, final MemorySegment content) {
+		GlInterop.uploadBufferForFacade(buffer, content);
 	}
 
 	/**

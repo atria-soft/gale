@@ -5,6 +5,7 @@
  */
 package org.atriasoft.gale.resource;
 
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 
 import org.atriasoft.etk.Color;
@@ -19,9 +20,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * ResourceVirtualBufferObject is a specific resources for opengl, this load the data directly in the graphic card ad keep these inside:
- * one STATIC buffer of the render device per slot, made again at each update of the slots that have data (as
- * {@code glBufferData} gave new storage); the buffers replaced, and all of them when the resource is released, go back to
- * the device once the frames in flight are over. The facade reads them by their OpenGL names ({@link #getOpenGlId(int)}).
+ * one buffer of the render device per slot: STATIC at the first update, then (OpenGL device) DYNAMIC with headroom, written
+ * in place by the updates that fit ({@code glBufferSubData}) and made again by those that do not; the buffers replaced,
+ * and all of them when the resource is released, go back to the device once the frames in flight are over. The facade reads them by their OpenGL names ({@link #getOpenGlId(int)}).
  */
 public class ResourceVirtualBufferObject extends Resource {
 	static final Logger LOGGER = LoggerFactory.getLogger(ResourceVirtualBufferObject.class);
@@ -218,16 +219,33 @@ public class ResourceVirtualBufferObject extends Resource {
 			removeContext();
 		}
 		// every new buffer is made before any slot is replaced: a failure gives the new ones back and keeps the old ones
+		final MemorySegment[] content = new MemorySegment[this.buffers.length];
 		final GpuBuffer[] next = new GpuBuffer[this.buffers.length];
+		final boolean[] inPlace = new boolean[this.buffers.length];
 		try {
 			for (int iii = 0; iii < this.buffers.length; iii++) {
-				if (this.buffer[iii] != null) {
-					next[iii] = DeviceObjects.staticBuffer(device, getName() + "." + iii, this.buffer[iii], BufferUsage.VERTEX);
+				if (this.buffer[iii] == null) {
+					continue;
+				}
+				content[iii] = DeviceObjects.content(this.buffer[iii]);
+				if (DeviceObjects.fitsInPlace(device, this.buffers[iii], content[iii])) {
+					// a slot that was updated once is made to be updated again: the new content goes in the old buffer
+					inPlace[iii] = true;
+					next[iii] = this.buffers[iii];
+				} else {
+					next[iii] = DeviceObjects.buffer(device, getName() + "." + iii, content[iii], BufferUsage.VERTEX, this.buffers[iii] != null);
+				}
+			}
+			for (int iii = 0; iii < this.buffers.length; iii++) {
+				if (inPlace[iii]) {
+					DeviceObjects.update(this.buffers[iii], content[iii]);
 				}
 			}
 		} catch (final RuntimeException | Error e) {
-			for (final GpuBuffer made : next) {
-				DeviceObjects.destroy(device, made);
+			for (int iii = 0; iii < this.buffers.length; iii++) {
+				if (!inPlace[iii]) {
+					DeviceObjects.destroy(device, next[iii]);
+				}
 			}
 			throw e;
 		}
@@ -241,7 +259,9 @@ public class ResourceVirtualBufferObject extends Resource {
 			this.buffers[iii] = next[iii];
 			this.vbo[iii] = DeviceObjects.glName(device, this.buffers[iii]);
 			LOGGER.trace("VBO    : add [{}]={} OGl_Id={}", getId(), this.buffer[iii].getClass().getCanonicalName(), this.vbo[iii]);
-			DeviceObjects.destroy(device, previous);
+			if (!inPlace[iii]) {
+				DeviceObjects.destroy(device, previous);
+			}
 		}
 		if (DeviceObjects.isGl(device)) {
 			OpenGL.unbindBuffer();

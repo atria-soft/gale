@@ -1,5 +1,6 @@
 package org.atriasoft.gale.resource;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.Arrays;
@@ -24,9 +25,11 @@ import org.slf4j.LoggerFactory;
 /**
  * A mesh of up to four separate streams (position, texture coordinate, normal, colour: {@link VertexLayout#SEPARATE_STREAMS})
  * and indices, in buffers of the render device of the context, drawn through the facade with a vertex array of the OpenGL
- * device ({@code GlInterop.vertexArray}). Each update sends new STATIC buffers (as {@code glBufferData} gave new storage);
- * the buffers they replace, and everything when the resource is released, go back to the device once the frames in flight
- * are over.
+ * device ({@code GlInterop.vertexArray}). The first update sends STATIC buffers of the size of the data; the next ones (and
+ * every one of a dynamic array) make DYNAMIC buffers with headroom (the next power of two), which an update that fits is
+ * written into in place ({@code glBufferSubData}, the driver keeps what a submitted draw still reads) rather than
+ * made again; one that does not fit makes a new buffer. The buffers an update replaces, and everything when the resource
+ * is released, go back to the device once the frames in flight are over.
  */
 @SuppressWarnings("deprecation")
 public class ResourceVirtualArrayObject extends Resource {
@@ -253,48 +256,64 @@ public class ResourceVirtualArrayObject extends Resource {
 		if (this.objectsDevice != null && this.objectsDevice != device) {
 			removeContext();
 		}
-		final Object[] data = { this.positions, this.textureCoordinates, this.normals, this.colors };
+		// the streams by location, then the indices
+		final MemorySegment[] content = { DeviceObjects.content(this.positions), DeviceObjects.content(this.textureCoordinates),
+				DeviceObjects.content(this.normals), DeviceObjects.content(this.colors), DeviceObjects.content(this.indices) };
+		final GpuBuffer[] held = { this.streams[0], this.streams[1], this.streams[2], this.streams[3], this.indexBuffer };
+		final GpuBuffer[] next = new GpuBuffer[held.length];
+		final boolean[] inPlace = new boolean[held.length];
 		// every new buffer is made before anything is replaced: a failure gives the new ones back and keeps the old ones
-		final GpuBuffer[] next = new GpuBuffer[this.streams.length];
-		GpuBuffer nextIndices = null;
 		GlInterop.FacadeVertexArray nextVertexArray = this.vertexArray;
 		try {
-			for (int location = 0; location < data.length; location++) {
-				next[location] = data[location] == null ? null
-						: DeviceObjects.staticBuffer(device, getName() + "." + STREAM_NAMES[location], data[location], BufferUsage.VERTEX);
+			for (int slot = 0; slot < held.length; slot++) {
+				if (DeviceObjects.fitsInPlace(device, held[slot], content[slot])) {
+					// a buffer that was updated once is made to be updated again: the new content goes in the old buffer
+					inPlace[slot] = true;
+					next[slot] = held[slot];
+				} else {
+					next[slot] = DeviceObjects.buffer(device, getName() + "." + (slot < STREAM_NAMES.length ? STREAM_NAMES[slot] : "indices"),
+							content[slot], slot < STREAM_NAMES.length ? BufferUsage.VERTEX : BufferUsage.INDEX, this.dynamic || held[slot] != null);
+				}
 			}
-			nextIndices = this.indices == null ? null
-					: DeviceObjects.staticBuffer(device, getName() + ".indices", this.indices, BufferUsage.INDEX);
 			if (DeviceObjects.isGl(device) && nextVertexArray == null) {
 				nextVertexArray = DeviceObjects.vertexArray(device, VertexLayout.SEPARATE_STREAMS, false, getName());
 			}
-		} catch (final RuntimeException | Error e) {
-			for (final GpuBuffer buffer : next) {
-				DeviceObjects.destroy(device, buffer);
+			for (int slot = 0; slot < held.length; slot++) {
+				if (inPlace[slot]) {
+					DeviceObjects.update(held[slot], content[slot]);
+				}
 			}
-			DeviceObjects.destroy(device, nextIndices);
+		} catch (final RuntimeException | Error e) {
+			for (int slot = 0; slot < held.length; slot++) {
+				if (!inPlace[slot]) {
+					DeviceObjects.destroy(device, next[slot]);
+				}
+			}
 			if (nextVertexArray != this.vertexArray) {
 				DeviceObjects.destroy(device, nextVertexArray);
 			}
 			throw e;
 		}
-		final GpuBuffer[] previous = this.streams.clone();
-		final GpuBuffer previousIndices = this.indexBuffer;
 		this.objectsDevice = device;
-		System.arraycopy(next, 0, this.streams, 0, next.length);
-		this.indexBuffer = nextIndices;
+		System.arraycopy(next, 0, this.streams, 0, this.streams.length);
+		this.indexBuffer = next[STREAM_NAMES.length];
 		if (nextVertexArray != null) {
 			this.vertexArray = nextVertexArray;
 			this.vaoID = nextVertexArray.glName();
 			for (int location = 0; location < this.streams.length; location++) {
-				this.vertexArray.vertexBuffer(location, this.streams[location]);
+				if (!inPlace[location]) {
+					this.vertexArray.vertexBuffer(location, this.streams[location]);
+				}
 			}
-			this.vertexArray.indexBuffer(this.indexBuffer);
+			if (!inPlace[STREAM_NAMES.length]) {
+				this.vertexArray.indexBuffer(this.indexBuffer);
+			}
 		}
-		for (final GpuBuffer buffer : previous) {
-			DeviceObjects.destroy(device, buffer);
+		for (int slot = 0; slot < held.length; slot++) {
+			if (!inPlace[slot]) {
+				DeviceObjects.destroy(device, held[slot]);
+			}
 		}
-		DeviceObjects.destroy(device, previousIndices);
 		if (DeviceObjects.isGl(device)) {
 			OpenGL.bindVertexArray(0);
 			OpenGL.unbindBuffer();

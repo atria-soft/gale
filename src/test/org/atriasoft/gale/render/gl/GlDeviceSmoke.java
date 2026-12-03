@@ -380,6 +380,19 @@ public final class GlDeviceSmoke {
 				device.destroyLater(staticBuffer);
 				device.destroyLater(heap);
 			});
+			check("GlInterop: a DYNAMIC buffer with headroom updated in place twice in a frame, read back", () -> {
+				final GpuBuffer buffer = device.createBuffer(
+						new BufferDesc("inplace", GlInterop.capacityFor(48), EnumSet.of(BufferUsage.VERTEX), BufferUpdate.DYNAMIC),
+						floats(arena, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12));
+				require(buffer.desc().size() == 64, "no headroom: " + buffer.desc().size());
+				require(GlInterop.fitsInPlace(buffer, 64) && !GlInterop.fitsInPlace(buffer, 65), "the fit is wrong");
+				GlInterop.uploadBufferForFacade(buffer, floats(arena, 13, 14, 15, 16));
+				GlInterop.uploadBufferForFacade(buffer, floats(arena, 21, 22, 23));
+				final float[] back = new float[5];
+				GL45C.glGetNamedBufferSubData(GlInterop.glName(buffer), 0L, back);
+				require(back[0] == 21 && back[2] == 23 && back[3] == 16 && back[4] == 5, "the content is not the one written in place");
+				device.destroyLater(buffer);
+			});
 			check("textures: 2D with mips, array, cube, R32F, depth, renderbuffer", () -> {
 				final EnumSet<TextureUsage> sampled = EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST);
 				final GpuTexture twoD = device.createTexture(new TextureDesc("2d", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 64, 64, 1, 0, 1, sampled));

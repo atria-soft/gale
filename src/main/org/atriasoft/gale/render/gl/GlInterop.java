@@ -5,6 +5,7 @@ import java.util.EnumSet;
 import java.util.Objects;
 
 import org.atriasoft.gale.backend3d.GlState;
+import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
@@ -35,6 +36,7 @@ import org.lwjgl.opengl.GL45C;
  * texture gets the parameters of a sampler, since the facade has none;</li>
  * <li>{@link #wrap}: the API samples a texture made by the facade;</li>
  * <li>{@link #uploadForFacade}: a resource of the facade changes the texture it made on the device the facade's way;</li>
+ * <li>{@link #uploadBufferForFacade}: a resource of the facade updates a buffer it made on the device in place;</li>
  * <li>{@link #vertexArray}: the facade draws buffers made by the API through a vertex array of its own;</li>
  * <li>{@link #adoptProgram}: a program the facade linked becomes an object of the device, which deletes it;</li>
  * <li>{@link #currentTarget}: a migrated caller called by legacy code draws into the framebuffer the facade bound.</li>
@@ -244,6 +246,55 @@ public final class GlInterop {
 			if (realign) {
 				GL11C.glPixelStorei(GL11C.GL_UNPACK_ALIGNMENT, alignment);
 			}
+		}
+	}
+
+	/**
+	 * The size a buffer made to be updated in place gets for {@code bytes} of data: the next power of two (at least 64), so
+	 * that an update that grows a little still fits.
+	 * @param bytes size of the data
+	 * @return the size of the buffer, at least {@code bytes}
+	 */
+	public static long capacityFor(final long bytes) {
+		if (bytes <= 64) {
+			return 64;
+		}
+		final long power = Long.highestOneBit(bytes - 1) << 1;
+		return power > 0 ? power : bytes;
+	}
+
+	/**
+	 * Tell if {@link #uploadBufferForFacade} can replace the content of a buffer with {@code bytes} bytes: it is a DYNAMIC
+	 * buffer (made for updates), alive, and big enough.
+	 * @param buffer the buffer, null for none
+	 * @param bytes size of the new content
+	 * @return true when the content can be updated in place
+	 */
+	public static boolean fitsInPlace(final GpuBuffer buffer, final long bytes) {
+		return buffer != null && !buffer.isDestroyed() && buffer.desc().update() == BufferUpdate.DYNAMIC && bytes <= buffer.desc().size();
+	}
+
+	/**
+	 * Replace the start of a DYNAMIC buffer the way the facade does ({@code glBufferSubData}): at once, any number of times
+	 * in a frame, the driver keeps what a draw already submitted reading the old content. The upload rule of the API (once
+	 * per frame, never after a draw, RENDER_API.md section 2.2) is not checked: it is for the buffers the facade's resources
+	 * ({@code VertexArray}, {@code ResourceVirtualArrayObject}...) make on the device and update between their facade draws,
+	 * until their callers move to the API (R4). The array buffer binding of the facade is left as it was.
+	 * @param buffer a DYNAMIC buffer of a {@link GlDevice}, not the ring
+	 * @param data the new content, from the start of the buffer, at most its size
+	 */
+	public static void uploadBufferForFacade(final GpuBuffer buffer, final MemorySegment data) {
+		Objects.requireNonNull(data, "data");
+		final int name = GlInterop.glName(buffer);
+		if (buffer.desc().update() != BufferUpdate.DYNAMIC || ((GlBuffer) buffer).isRing()) {
+			throw new IllegalArgumentException("GlInterop.uploadBufferForFacade: '" + buffer.label() + "' is not a DYNAMIC buffer made for updates");
+		}
+		if (data.byteSize() > buffer.desc().size()) {
+			throw new IllegalArgumentException("GlInterop.uploadBufferForFacade: " + data.byteSize() + " bytes go past '" + buffer.label() + "' ("
+					+ buffer.desc().size() + ")");
+		}
+		if (data.byteSize() > 0) {
+			GlDevice.withAddress(data, address -> GL45C.nglNamedBufferSubData(name, 0L, data.byteSize(), address));
 		}
 	}
 

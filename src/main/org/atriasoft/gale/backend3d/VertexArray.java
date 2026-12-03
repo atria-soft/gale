@@ -31,9 +31,10 @@ import org.atriasoft.gale.render.gl.GlInterop;
  * Its buffers are buffers of the render device of the context and its layout a {@link VertexLayout} of the render API
  * (one binding, the attributes at their locations, see {@link #layout}): an attribute the API has no vertex format for
  * is refused. The facade draws it through a vertex array of the OpenGL device ({@code GlInterop.vertexArray}), so it
- * needs that device. Each {@link #upload} or {@link #setIndices} is a new buffer, as {@code glBufferData} gave new
- * storage; the buffer it replaces, and everything at {@link #destroy()}, goes back to the device once the frames in
- * flight are over.
+ * needs that device. A buffer is made for updates ({@code Usage.streamDraw} or {@code dynamicDraw}, or once it is
+ * uploaded again) as a DYNAMIC buffer with headroom, which an {@link #upload} or {@link #setIndices} that fits is written into
+ * in place ({@code glBufferSubData}), a new buffer being made only when the data grows past it; the buffer it replaces, and
+ * everything at {@link #destroy()}, goes back to the device once the frames in flight are over.
  * <p>
  * It is not a managed resource: the owner gives it back with {@link #destroy()}, from any thread. Every other method
  * but {@link #validate}, {@link #layout} and the getters must be called on the render thread (the thread of the OpenGL
@@ -337,43 +338,62 @@ public final class VertexArray {
 	}
 
 	/**
-	 * Replace the content of the vertex buffer: a new buffer of the device, the old one goes back to it.
+	 * Replace the content of the vertex buffer. A buffer made for updates ({@code Usage.streamDraw} or {@code dynamicDraw}, or
+	 * an upload after the first) that the data fits in is written in place ({@code glBufferSubData}: the driver keeps what a
+	 * submitted draw still reads); otherwise a new buffer of the device is made, with headroom (the next power of two) when
+	 * it is made for updates, and the old one goes back to the device.
 	 * @param data the vertices (from its position to its limit), a direct buffer in the native order
-	 * @param usage how often the content changes (a hint the buffers of the device do not need: each upload is a new buffer)
+	 * @param usage how often the content changes: {@code staticDraw} makes a buffer of the size of the data
 	 * @throws IllegalStateException if the vertex array was destroyed
 	 */
 	public synchronized void upload(final FloatBuffer data, final Usage usage) {
 		this.checkNotDestroyed();
-		final GpuBuffer next = buffer("VertexArray.vertices", MemorySegment.ofBuffer(data), BufferUsage.VERTEX);
-		this.vertexArray.vertexBuffer(0, next);
-		giveBack(this.vertexBuffer);
-		this.vertexBuffer = next;
-		this.vertexBufferName = next == null ? 0 : GlInterop.glName(next);
+		final GpuBuffer next = buffer(this.vertexBuffer, "VertexArray.vertices", MemorySegment.ofBuffer(data), BufferUsage.VERTEX, usage);
+		if (next != this.vertexBuffer) {
+			this.vertexArray.vertexBuffer(0, next);
+			giveBack(this.vertexBuffer);
+			this.vertexBuffer = next;
+			this.vertexBufferName = next == null ? 0 : GlInterop.glName(next);
+		}
 		// the state the upload through the facade left: no array buffer bound
 		OpenGL.unbindBuffer();
 	}
 
 	/**
-	 * Replace the content of the index buffer: a new buffer of the device, the old one goes back to it.
+	 * Replace the content of the index buffer, as {@link #upload} does for the vertices.
 	 * @param data the indices, a direct buffer
-	 * @param usage how often the content changes (a hint the buffers of the device do not need)
+	 * @param usage how often the content changes: {@code staticDraw} makes a buffer of the size of the data
 	 * @throws IllegalStateException if the vertex array was destroyed
 	 */
 	public synchronized void setIndices(final IntBuffer data, final Usage usage) {
 		this.checkNotDestroyed();
-		final GpuBuffer next = buffer("VertexArray.indices", MemorySegment.ofBuffer(data), BufferUsage.INDEX);
-		this.vertexArray.indexBuffer(next);
-		giveBack(this.indexBuffer);
-		this.indexBuffer = next;
+		final GpuBuffer next = buffer(this.indexBuffer, "VertexArray.indices", MemorySegment.ofBuffer(data), BufferUsage.INDEX, usage);
+		if (next != this.indexBuffer) {
+			this.vertexArray.indexBuffer(next);
+			giveBack(this.indexBuffer);
+			this.indexBuffer = next;
+		}
 		OpenGL.bindVertexArray(0);
 	}
 
-	/** A buffer of the device holding {@code content}, null when it is empty. */
-	private GpuBuffer buffer(final String label, final MemorySegment content, final BufferUsage usage) {
-		if (content.byteSize() == 0) {
+	/**
+	 * The buffer holding {@code content}: {@code current} written in place when it is made for updates and big enough, else a new
+	 * buffer (null when the content is empty).
+	 */
+	private GpuBuffer buffer(final GpuBuffer current, final String label, final MemorySegment content, final BufferUsage bufferUsage,
+			final Usage usage) {
+		final long bytes = content.byteSize();
+		if (bytes == 0) {
 			return null;
 		}
-		return this.device.createBuffer(new BufferDesc(label, content.byteSize(), EnumSet.of(usage), BufferUpdate.STATIC), content);
+		if (GlInterop.fitsInPlace(current, bytes)) {
+			GlInterop.uploadBufferForFacade(current, content);
+			return current;
+		}
+		if (usage != Usage.staticDraw || current != null) {
+			return this.device.createBuffer(new BufferDesc(label, GlInterop.capacityFor(bytes), EnumSet.of(bufferUsage), BufferUpdate.DYNAMIC), content);
+		}
+		return this.device.createBuffer(new BufferDesc(label, bytes, EnumSet.of(bufferUsage), BufferUpdate.STATIC), content);
 	}
 
 	private void giveBack(final GpuBuffer buffer) {
