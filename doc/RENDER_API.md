@@ -1406,14 +1406,21 @@ brouillard), `7205d9e1` (doc), `c784bcee` (un sample sans résolution de profond
 REF_MAX_PIXELS=0`)** avant, après le commit de comportement et à la fin ; de nouveau sous `-Dgale.glDebug=true` + `MESA_DEBUG=1` :
 aucune erreur GL, aucun « changed without the facade telling it ». Points (a) à (e) du pilote 3 ci-dessus : faits.
 
-- **Cibles** : `SceneTarget` tient deux `RenderTarget` : `sceneTarget.msaa` (RGBA8 + DEPTH24, N échantillons : attachements
+- **Cibles** : `SceneTarget` tient deux `RenderTarget` : `sceneTarget.msaa` (RGBA8 + DEPTH24, ou DEPTH32F sur un périphérique qui n'a pas DEPTH24 : lu dans `depthFormats()`, le brouillard ne lit que `.r` ; N échantillons : attachements
   seuls, renderbuffers en GL) quand la fenêtre en a plus d'un, et `sceneTarget` (1 échantillon : `SAMPLED` + `TRANSFER`), que la
   passe de vue remplit par `resolveTo` (couleur, et profondeur en `DepthResolve.ANY` : le blit `NEAREST` d'avant). N = min(fenêtre
   de la frame, `maxSamples`, plafond du réglage) ; sans résolution `ANY` (capacité `depthResolves`), 1. Refaites à une nouvelle
   taille ou sur un autre périphérique, les anciennes par `destroyLater` ; un compteur `generation` dit aux sets qui les
-  échantillonnent de se refaire. **Les images de référence ne voient que le chemin à 1 échantillon** (la fenêtre Xvfb n'a pas de
-  multisample) : le chemin MSAA a été vérifié par une expérience temporaire, 4 échantillons forcés dans l'ancien code et dans le
-  nouveau, `night_fog`, `village_day`, `range` à 0 px entre eux.
+  échantillonnent de se refaire. La fenêtre Xvfb n'a pas de multisample : **les cinq images de référence ne voient que le chemin à 1
+  échantillon**, le chemin MSAA l'est par la scène `night_fog_msaa` (suite au pilote 3 : `--capture-samples=N` ou les échantillons
+  de la scène font prendre à la cible de la vue principale la fenêtre pour une de N échantillons ; les insets gardent ceux de la
+  fenêtre). Avant de l'enregistrer : le code de `e401b02f^` (4 échantillons forcés dans son `SceneTarget`) et le courant dessinent
+  `night_fog` à **0 px** l'un de l'autre, octet pour octet, deux fois chacun (llvmpipe est déterministe en MSAA) ; l'expérience
+  du pilote 3 avait aussi `village_day` et `range` à 0 px.
+  Revue du pilote 3 : la profondeur vient des capacités (ci-dessus), un échec de la construction du brouillard après le chargement
+  de son programme se rejoue avec la copie `fogCopy.frag` (une ligne d'erreur), la cible ne détruit pas des textures déjà
+  détruites, l'avertissement « profondeur non résolue » est donné une fois par périphérique, et la passe de vue ne stocke plus
+  (`DONT_CARE`, invalidation sous GL) les attachements multisample qu'elle résout (0 px).
 - **Passe de vue** : `SceneTarget.openPass(couleur)` = `ViewPass.offScreen` : toute la cible en viewport et scissor, `CLEAR`
   (l'horizon, profondeur 1) à l'ouverture, résolution à la fermeture. La vue entière y est : le ciel par l'API, `handToFacade()`,
   puis `env.render`, obstacles et passe monde du combat par la façade **dans** la passe (rien n'y lie de framebuffer ; les ombres
@@ -1445,8 +1452,8 @@ aucune erreur GL, aucun « changed without the facade telling it ». Points (a) 
   (échoue sans le correctif : 1 restitution, scissor faux) ; `gl-device-check.sh` et `render-api-check.sh` passent.
 - **Cliquets** : dementia `OpenGL.` 227 → **165** ; `GlInterop.` reste **1** (`currentTarget` : la fenêtre est le framebuffer
   qu'ewol lie par la façade, où vont les vues sans brouillard, les insets et le brouillard) ; gale inchangé.
-- **Non vérifié** : le labo (hors images ; compilé, même schéma que la scène) ; le chemin MSAA en permanence (seulement
-  l'expérience ci-dessus) ; Vulkan (non construit).
+- **Non vérifié** : le labo (hors images ; compilé, même schéma que la scène) ; Vulkan (non construit) ; le chemin MSAA
+  des insets (leurs cibles prennent les échantillons de la fenêtre).
 
 **Ce que le pilote 4 et R4 doivent savoir** : (1) **Une vue = une passe** tenue par son propriétaire : les dessinateurs de l'API
 d'abord (`ViewPass.encoder()`), puis `handToFacade()` et la façade dedans ; un dessin de l'API après `handToFacade()` reste
@@ -1459,8 +1466,7 @@ GL l'a, le `NullDevice` tout, un backend Vulkan devra le déclarer (`VK_KHR_dept
 perd son antialiasing sous brouillard. (5) **[-1, 1] → [0, 1]** : le jour où toute la scène dessine par l'API en ZO, la
 reconstruction du brouillard (`depth * 2 - 1`) et la projection passée changent ensemble. (6) **`GlInterop.currentTarget`**
 reste le seul pont de dementia tant qu'ewol dessine ses widgets dans le framebuffer de la façade ; il part quand la fenêtre de la
-frame porte les passes d'ewol. (7) **Une scène de référence à fenêtre multisample** (ou une option de capture qui force les
-échantillons de la cible) couvrirait le chemin MSAA en permanence. (8) Pour le pilote 4 (fil de fer d'eMapFactory) : rien de
+frame porte les passes d'ewol. (7) *Fait* : `night_fog_msaa` couvre le chemin MSAA de la cible de la vue principale en permanence. (8) Pour le pilote 4 (fil de fer d'eMapFactory) : rien de
 spécifique, sinon le schéma de passe ci-dessus si sa vue migre.
 
 ## 9. Questions
