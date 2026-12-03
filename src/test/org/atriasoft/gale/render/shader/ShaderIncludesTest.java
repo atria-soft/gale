@@ -9,6 +9,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.atriasoft.etk.Uri;
@@ -40,6 +43,41 @@ class ShaderIncludesTest {
 			return "";
 		});
 		assertEquals("gale:view_scene.glsl;shadow/csm.glsl;", seen.toString());
+	}
+
+	@Test
+	void anIncludeWithoutLibraryIsReadInTheLibraryOfTheIncludingFile() {
+		final Map<String, String> files = new HashMap<>();
+		files.put("gale:view.glsl", "#include \"inner.glsl\"\n#include \"ege:csm.glsl\"\n#include \"after.glsl\"\n");
+		files.put("gale:inner.glsl", "float galeInner;\n");
+		files.put("gale:after.glsl", "float galeAfter;\n");
+		files.put("ege:csm.glsl", "#include \"cascade.glsl\"\n");
+		files.put("ege:cascade.glsl", "float egeCascade;\n");
+		files.put("dementia:own.glsl", "float dementiaOwn;\n#include \"gale:view.glsl\"\n");
+		final List<String> asked = new ArrayList<>();
+		final String out = ShaderIncludes.expand("#version 450\n#include \"own.glsl\"\n", "dementia", name -> {
+			asked.add(name);
+			return files.get(name);
+		});
+		assertEquals(List.of("dementia:own.glsl", "gale:view.glsl", "gale:inner.glsl", "ege:csm.glsl", "ege:cascade.glsl", "gale:after.glsl"), asked);
+		assertTrue(out.contains("float dementiaOwn;") && out.contains("float galeInner;") && out.contains("float egeCascade;") && out.contains("float galeAfter;"), out);
+	}
+
+	@Test
+	void withoutADefaultLibraryTheNamesStayAsWrittenUntilAFileNamesItsLibrary() {
+		final Map<String, String> files = Map.of("shadow/csm.glsl", "#include \"sub.glsl\"\n", "sub.glsl", "float sub;\n");
+		final List<String> asked = new ArrayList<>();
+		ShaderIncludes.expand("#include \"shadow/csm.glsl\"\n", name -> {
+			asked.add(name);
+			return files.get(name);
+		});
+		assertEquals(List.of("shadow/csm.glsl", "sub.glsl"), asked, "ege's expand(source, resolver) keeps resolving what it was given");
+	}
+
+	@Test
+	void aCycleAcrossLibrariesIsRefused() {
+		final Map<String, String> files = Map.of("a:x.glsl", "#include \"b:y.glsl\"\n", "b:y.glsl", "#include \"a:x.glsl\"\n");
+		assertThrows(IllegalArgumentException.class, () -> ShaderIncludes.expand("#include \"a:x.glsl\"\n", "a", files::get));
 	}
 
 	@Test

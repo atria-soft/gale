@@ -18,10 +18,13 @@ import org.atriasoft.gale.resource.ShaderText;
  * <p>
  * A line {@code #include "gale:view_scene.glsl"} of a shader is replaced by the text of the file
  * {@code Uri("DATA", "view_scene.glsl", "gale")}, before the shader is compiled. A name without {@code lib:}
- * ({@code #include "shadow/csm.glsl"}) is read in a default library: the one a caller names, else the library of
- * the shader's own Uri. The included text goes where the directive stood, so a {@code #version} line stays first,
- * between {@code #line 1} and {@code #line N+1} directives so that a compile error points at the real line of the
- * real source. Nothing is written to disk: {@link #assemble(Uri)} gives the assembled text (cached per source Uri
+ * ({@code #include "shadow/csm.glsl"}) is read in the library of the file that includes it: for the shader itself
+ * the default library a caller names, else the library of the shader's own Uri; for an included file the library
+ * it was read from (so {@code gale:a.glsl} that includes {@code "b.glsl"} gets {@code gale:b.glsl}). The included
+ * text goes where the directive stood, so a {@code #version} line stays first, between {@code #line 1} and
+ * {@code #line N+1} directives so that a compile error points at the real line of the real source. The directives
+ * carry no file name ({@code #line 1 "file"} needs {@code GL_GOOGLE_cpp_style_line_directive}, which the drivers
+ * of the legacy GL path do not all have, and the text must be the same for the build and for the loader). Nothing is written to disk: {@link #assemble(Uri)} gives the assembled text (cached per source Uri
  * and default library until {@link #invalidate()}), {@link #shader(Uri, ShaderType)} a {@link ShaderText} that
  * assembles again at each reload of the resource (live edits of the shader or of an included file show up) and
  * {@link #program(Uri, Uri)} the program. {@link #expand} is the pure part, also used by the build tool of the
@@ -49,10 +52,26 @@ public final class ShaderIncludes {
 	 * @throws IllegalArgumentException on a directive that is malformed, a file not found, or a cycle
 	 */
 	public static String expand(final String source, final Function<String, String> resolver) {
-		return expand(source, resolver, new ArrayList<>());
+		return expand(source, null, resolver, new ArrayList<>());
 	}
 
-	private static String expand(final String source, final Function<String, String> resolver,
+	/**
+	 * Replace the {@code #include "name"} lines of {@code source}, recursively, qualifying each name without
+	 * {@code lib:} with the library of the file that holds the directive.
+	 *
+	 * @param source the shader text
+	 * @param library the library {@code source} belongs to, {@code null} when unknown (the names are then given to
+	 *        the resolver as written, as long as no included file names a library)
+	 * @param resolver gives the text of an included file by its name, {@code lib:path} when the library is known
+	 *        (written in the directive or inherited), as written otherwise; {@code null} when it does not exist
+	 * @return the text without any directive
+	 * @throws IllegalArgumentException on a directive that is malformed, a file not found, or a cycle
+	 */
+	public static String expand(final String source, final String library, final Function<String, String> resolver) {
+		return expand(source, library, resolver, new ArrayList<>());
+	}
+
+	private static String expand(final String source, final String library, final Function<String, String> resolver,
 			final List<String> stack) {
 		if (!source.contains(INCLUDE)) {
 			return source;
@@ -64,11 +83,13 @@ public final class ShaderIncludes {
 			final String line = lines[index];
 			final boolean startsInComment = inComment;
 			inComment = endsInComment(line, inComment);
-			final String name = startsInComment ? null : includeName(line);
-			if (name == null) {
+			final String written = startsInComment ? null : includeName(line);
+			if (written == null) {
 				out.add(line);
 				continue;
 			}
+			final String[] parts = splitName(written, library);
+			final String name = parts[0] == null ? parts[1] : parts[0] + ":" + parts[1];
 			if (stack.contains(name) || stack.size() >= MAX_DEPTH) {
 				throw new IllegalArgumentException("include cycle or too deep: " + stack + " -> " + name);
 			}
@@ -77,7 +98,7 @@ public final class ShaderIncludes {
 				throw new IllegalArgumentException("include not found: " + name);
 			}
 			stack.add(name);
-			String expanded = expand(text, resolver, stack);
+			String expanded = expand(text, parts[0], resolver, stack);
 			stack.remove(stack.size() - 1);
 			if (expanded.endsWith("\n")) {
 				expanded = expanded.substring(0, expanded.length() - 1);
@@ -212,7 +233,7 @@ public final class ShaderIncludes {
 		}
 		final String text;
 		try {
-			text = expand(source, uriResolver(defaultLibrary));
+			text = expand(source, defaultLibrary, uriResolver(defaultLibrary));
 		} catch (final IllegalArgumentException e) {
 			throw new IllegalArgumentException("Cannot assemble the shader " + uri + ": " + e.getMessage(), e);
 		}
