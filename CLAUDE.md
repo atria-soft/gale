@@ -68,7 +68,13 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | `doc/RUNTIME.md` | Thread safety, render loop, frame rate control, URI system, GLSL shader conventions (attributes, uniforms) |
 | `doc/EXAMPLES.md` | Complete rendering example |
 | `doc/RENDER_BACKENDS.md` | Plan (2026-12-02) for a modular renderer: GL inventory of every module, target API, lots R0-R7 towards OpenGL + Vulkan + null backends |
-| `doc/RENDER_API.md` | Design of lot R2 (accepted 2026-12-02; R2.1 done: packages render, render.nil): the backend-neutral API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames), GL/Vulkan mapping, coexistence with the facade, shader build chain, window split, R2 lots |
+| `doc/RENDER_API.md` | Design of lot R2 (accepted 2026-12-02; R2.1 done: packages render, render.nil; R2.2 done: render.shader, the native shader build chain, section 5.2): the backend-neutral API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames), GL/Vulkan mapping, coexistence with the facade, shader build chain, window split, R2 lots |
+
+| `doc/SHADER_LINT.md` | Generated (`tools/shader-lint.sh`): what each legacy shader of the checkout needs to become native, ported mechanically or with care |
+
+## Native shaders (`#version 450`)
+
+`org.atriasoft.gale.render.shader.ShaderBuild` (run by the `shader-build` execution of the pom, phase `prepare-package`, so `mvn test` does not need the tools) turns `X.vert` / `X.frag` that start with `#version 450` into `X.vert.spv`, `X.vert.refl.json` and `X.vert.gl` in `target/classes`, next to the source (nothing is committed). It needs `glslc` (`shaderc`) and `spirv-cross`, only when a module has native shaders. `#include "lib:path"` (`gale:view_scene.glsl` is the shared set 0 of the 3D modules). Reflection tests read committed fixtures: after changing `sample/litShadow.*`, an include it uses or the reflection format, run `tools/refresh-shader-fixtures.sh`. Legacy shaders (any other version) are untouched by the build.
 
 ## Dependencies
 
@@ -78,6 +84,7 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | `egami` | Image data types + ImageIO load/store (ToolImage) |
 | `esvg` | SVG rendering (EsvgDocument) for texture loading |
 | `LWJGL` | Native OpenGL, AWT integration |
+| `jackson-databind` | Reflection files of the shader build (`render.shader`) |
 | `SLF4J` | Logging |
 
 ## Common Pitfalls

@@ -323,9 +323,10 @@ Règles :
 - **Un set ne survit pas à ses textures et buffers** : pas de cascade de destruction (contrairement aux pipelines, que le
   périphérique possède) ; `bindSet` et chaque dessin exigent vivants tous les membres du set (textures, buffers de
   blocs). Le propriétaire d'une cible redimensionnée refait ses sets (`RenderTarget.generation()`).
-- Emplacements GL, calculés au build et écrits dans la réflexion : **unité de texture = 16 × set + rang** (un tableau
-  prend `count` unités), **point de bloc = 8 × set + rang**. Stables d'un programme à l'autre : lier un set en GL ne
-  dépend pas du programme courant.
+- Emplacements GL, calculés au build et écrits dans la réflexion : **unité de texture = 16 × set + binding** (un tableau
+  de `n` textures prend `n` unités à partir de là), **point de bloc = 8 × set + binding** (le « rang » de la conception
+  initiale dépendait des bindings utilisés, donc de l'étage : voir §5.2, R2.2). Stables d'un programme à l'autre : lier un
+  set en GL ne dépend pas du programme courant.
 
 ```java
 /** The resources bound to one set; made once (material) or when a target is resized. */
@@ -577,7 +578,7 @@ layout(location = 0) out vec4 out_Color;
 ### 5.2 L'étape de build
 
 `org.atriasoft.gale.render.shader.ShaderBuild` (Java, dans gale), lancé par `exec-maven-plugin` (`exec`, phase
-`process-classes`, `java -Xmx256m`, classpath du module : les includes d'ege sont trouvés depuis eMapRender et
+`prepare-package` (initialement `process-classes`, voir les faits plus bas), `java -Xmx256m`, classpath du module : les includes d'ege sont trouvés depuis eMapRender et
 dementia). Pour chaque étage natif `X.vert` :
 
 1. expansion des includes (avec `#line "fichier"`), puis `glslc -fshader-stage=vert --target-env=vulkan1.3 -O0`
@@ -596,6 +597,49 @@ commande d'installation dans le message (question Q4).
 
 Le programme est l'union des deux étages : sets fusionnés (même binding dans les deux étages = même type exigé),
 push constants communes, sorties du vertex et entrées du fragment comparées par emplacement au chargement.
+
+**R2.2, faits (2026-12-03).** `org.atriasoft.gale.render.shader` : `ShaderBuild`, `SpirvCrossReflection` (lecteur du JSON brut
+de spirv-cross), `ReflectionJson` (le fichier `.refl.json`, lecture et écriture), `ProgramLinker` (deux étages → `ProgramReflection`,
+à l'usage des backends), `ShaderRules`, `SpirvBindings`, `ShaderIncludes` (déplacé d'ege), `ViewScene` (le set 0 côté Java), `ShaderLint`.
+Ce que spirv-cross a montré en vrai, et le choix fait :
+
+- **Sorties** : `X.vert.spv`, `X.vert.refl.json`, `X.vert.gl`, à côté du source sous le même chemin (`target/classes`, rien de commis) ;
+  une empreinte (source assemblé + version du format) rend l'étape incrémentale. Un étage `.vert` et un `.frag` de même nom sont liés
+  (`ProgramLinker`) au build : varyings, sets et push constants doivent s'accorder. Les `shaders.pairs` des autres paires viennent avec R4.
+- **Réflexion** : `spirv-cross X.spv --reflect` (le fichier d'abord, l'option ensuite). Il ne donne **aucune taille de structure**, une
+  `block_size` qui s'arrête à la fin du dernier membre (non arrondie), et **aucune taille pour les push constants** ; les noms de blocs sont ceux
+  du source (`View`, `Draw`), les push constants ont le nom de leur type (`Push`). Le lecteur calcule la taille d'une structure selon le
+  packing (std140 pour les blocs : arrondie à 16, `Light` = 80 et non 72 ; std430 pour les push constants : arrondie à l'alignement le plus
+  grand) et celle d'un bloc (fin de son dernier membre, au moins `block_size`) : le `BlockLayout` réfléchi est `equals` à celui du
+  `builder`. Un tableau de structures dont la foulée n'est pas cette taille est refusé (un autre packing a été déclaré). Refusés aussi, avec le
+  nom fautif : SSBO, images, textures et samplers séparés, samplers entiers, matrices `row_major`, tableaux de tableaux ou de blocs, types hors
+  `UniformType`, `in`/`out` sans `layout(location)`. Tout ce qui est déclaré est réfléchi, utilisé ou non (`-O0` garde les déclarations) : le
+  `View` et `in_shadowMap` apparaissent dans le vertex shader qui n'échantillonne pas les cartes.
+- **Emplacements GL** : *écart avec §2.7*. Le rang parmi les bindings **utilisés** dépend de l'étage (un étage ne rapporte que ce qu'il
+  déclare) et du programme, ce qui casse « lier un set ne dépend pas du programme courant ». Les emplacements sont donc une fonction du set et
+  du binding seuls : **point de bloc = 8 × set + binding** (binding < 8), **unité de texture = 16 × set + binding**, un tableau de `n`
+  textures prend les unités `binding` à `binding + n − 1` (le binding suivant du set les laisse libres, vérifié à l'édition de liens :
+  `ProgramLinker`). `in_shadowMap` (set 0, binding 1, 12 cartes) occupe les unités 1 à 12 ; set 1 : 16 + binding ; `Draw` : point 16.
+- **SPIR-V pour GL** : les `Binding` sont remplacés par les emplacements et les `DescriptorSet` mis à 0 (`SpirvBindings`, une réécriture de
+  mots du module), puis `spirv-cross --version 450 --no-es`. Les blocs sont émis `layout(binding = N, std140) uniform View { … } _NN;` (nom de bloc
+  = nom du source, donc `glGetUniformBlockIndex("Draw")` marche) ; les samplers `layout(binding = N) uniform sampler2D in_textureBase;`.
+- **Push constants en GL** : spirv-cross les écrit en `struct Push {…}; uniform Push _87;`, un nom différent à chaque étage (`_34`, `_87`)
+  alors que GL les lierait comme deux uniforms distincts. L'outil renomme l'instance en **`gale_push`** dans les deux étages : le backend GL
+  pose `glProgramUniform*` sur `gale_push.in_colors`, `gale_push.in_weights[1]` (nom du membre de la réflexion, préfixé), les matrices en
+  colonnes. Les valeurs de `UniformData` (std430) sont dépaquetées membre par membre par le backend (R2.3).
+- **Phase Maven** : l'exécution `shader-build` (exec-maven-plugin 3.6.3, `exec` + `java -Xmx256m`) est liée à **`prepare-package`**, pas à
+  `process-classes` : `mvn test` ne demande ainsi ni `glslc` ni `spirv-cross`, que seul `mvn package/install` exige, et seulement d'un module qui a
+  des shaders natifs (sans eux l'outil sort aussitôt). Un module qui voudrait les sorties dans ses tests lie l'exécution à `process-classes`.
+  Le classpath est celui du module : les includes `lib:chemin` sont cherchés dans ses sources puis sur le classpath
+  (`resources/<lib>/data/<chemin>`). `--default-library` donne la bibliothèque d'un include sans `lib:` (celle du shader sinon ; ege passe `ege`).
+- **`gale:view_scene.glsl`** déclare le set 0 (bloc `View` : `in_matrixProjection`, `in_matrixView`, `in_lightSpaceMatrix[12]`, `in_cascadeSplits[4]`,
+  `in_shadowCasterCount`, `in_cascadeCount`, `in_pcfHalfKernel`, 972 o, plus `in_shadowMap[12]` binding 1). `ViewScene` en est le double Java ;
+  le build refuse un set 0 qui s'en écarte. Ce que les modules ajoutent à la vue (soleils, brouillard) se décidera avec leur portage (R4).
+- **Échantillon** : `gale/data/sample/litShadow.vert/.frag` (set 0 + set 1 : 2D, tableau 2D et cube + bloc statique + set 2 : `Light[8]` + push
+  constants std430) ; sa réflexion réelle est committée en fixture de test (`src/test/resources/.../sample`, `tools/refresh-shader-fixtures.sh`).
+- `SetLayout` refuse désormais un `RING_BLOCK` à un binding autre que 0.
+- **Lint** (`ShaderLint`, `tools/shader-lint.sh`, `doc/SHADER_LINT.md` en anglais, engendré) : 102 shaders hérités classés « mécanique » ou « à soigner »,
+  avec la compilation Vulkan telle quelle par glslang ; n'échoue jamais le build.
 
 ### 5.3 Les shaders hérités dans le build
 
@@ -711,7 +755,7 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 | Lot | Contenu | Testé par |
 |---|---|---|
 | **R2.1** types et backend null (gale) | paquet `render` : énumérations, records, interfaces, `UniformData` (std140), modèle de réflexion, validation commune ; `render.nil.NullDevice` | tests unitaires : clés de pipeline, offsets std140 (vec3, struct `Light[8]`, `mat4` en colonnes), erreurs de validation sur `NullDevice` ; scènes inchangées |
-| **R2.2** chaîne de shaders (début de R3) | `ShaderBuild` (glslc, spirv-cross, réflexion, `glSlot`, GLSL GL), includes déplacés d'ege, lint des shaders hérités, `gale:view_scene.glsl` ; ege délègue `ShaderAssembler` | tests du lecteur de réflexion sur des JSON de référence (sans outil dans `mvn test`) ; build de gale avec l'outil ; `ShaderAssemblerTest` d'ege |
+| **R2.2** chaîne de shaders (début de R3) | `ShaderBuild` (glslc, spirv-cross, réflexion, `glSlot`, GLSL GL), includes déplacés d'ege, lint des shaders hérités, `gale:view_scene.glsl` ; ege délègue `ShaderAssembler` | tests du lecteur de réflexion sur des JSON de référence (sans outil dans `mvn test`) ; build de gale avec l'outil ; `ShaderAssemblerTest` d'ege. **Fait (2026-12-03)**, détails en §5.2 |
 | **R2.3** backend GL : objets | `GlDevice` : buffers DSA, textures (cube, mips), samplers, programmes natifs et hérités, VAO par disposition, pipelines ; `GlState` devient `GlStateCache` du périphérique, la façade passe par lui | `GlStateTest` étendu ; scènes à 0 px (le suivi a déménagé) |
 | **R2.4** backend GL : frames et commandes | `Frame` et `beginFrame` (2 frames en vol, anneau persistant + fences), encodeurs, cache de FBO, load/store/résolution, effacement de rectangle, états dynamiques, `glClipControl` et samplers dans l'état appliqué, restauration à la fermeture, relecture, `GlInterop` ; appli `test/apicheck` (qui pilote ses frames elle-même) + `tools/render-api-check.sh` | allocateur d'anneau (pur) ; vérif API : la grille par la façade = par l'API, dont un dessin de façade dans une passe de l'API ; scènes |
 | **R2.5** la frame dans gale, destruction différée | `GaleContext` passe par `beginFrame`/`close`, `destroyLater`, `ResourceManager.cleanUp` par lui, `FrameCapture` par `captureWindow` | `ResourceLifecycleTest` sur `NullDevice` (détruit après 2 frames, `release()` d'un autre thread) ; scènes |
