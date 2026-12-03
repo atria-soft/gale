@@ -9,12 +9,28 @@ import org.slf4j.LoggerFactory;
 /**
  * The deletions a device runs for what it does not own ({@link RenderDevice#deferDestruction(Runnable)}), the same for every
  * backend: each one waits for the frames in flight of the frame that was the last begun when it was given. Any thread adds,
- * the render thread runs; nothing is locked.
+ * the render thread runs; nothing is locked. {@link #clear()} may come from another thread while the render thread runs.
  */
 public final class DeferredDeletions {
 	private static final Logger LOGGER = LoggerFactory.getLogger(DeferredDeletions.class);
 
-	private record Deferred(Runnable deletion, long frame) {
+	/** A queued deletion; compared by identity, so that {@link ConcurrentLinkedQueue#remove(Object)} takes exactly this entry. */
+	private static final class Deferred {
+		private final Runnable deletion;
+		private final long frame;
+
+		Deferred(final Runnable deletion, final long frame) {
+			this.deletion = deletion;
+			this.frame = frame;
+		}
+
+		Runnable deletion() {
+			return this.deletion;
+		}
+
+		long frame() {
+			return this.frame;
+		}
 	}
 
 	private final ConcurrentLinkedQueue<Deferred> queue = new ConcurrentLinkedQueue<>();
@@ -39,9 +55,11 @@ public final class DeferredDeletions {
 	public void runDue(final long frameIndex, final int framesInFlight) {
 		Deferred head = this.queue.peek();
 		while (head != null && head.frame() + framesInFlight <= frameIndex) {
-			// only the render thread takes from the queue: the head is still the one peeked
-			this.queue.poll();
-			DeferredDeletions.run(head.deletion());
+			// a clear() from another thread (the device closes off the render thread) may have taken the head since the peek:
+			// the entry is run only by whoever removes it, so it never runs twice and no other entry is taken in its place
+			if (this.queue.remove(head)) {
+				DeferredDeletions.run(head.deletion());
+			}
 			head = this.queue.peek();
 		}
 	}
