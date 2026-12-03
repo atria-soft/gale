@@ -114,11 +114,6 @@ public final class RenderRules {
 	}
 
 	/**
-	 * Check a pipeline state: its program, the vertex inputs it reads and what the device supports.
-	 * @param caps limits of the device
-	 * @param state the state
-	 */
-	/**
 	 * Check a sampler against the device: the anisotropy is at most what the device filters (1 without anisotropic
 	 * filtering); a caller asks for {@code min(wanted, caps.maxAnisotropy())}.
 	 * @param caps the device
@@ -131,6 +126,11 @@ public final class RenderRules {
 		}
 	}
 
+	/**
+	 * Check a pipeline state: its program, the vertex inputs it reads and what the device supports.
+	 * @param caps limits of the device
+	 * @param state the state
+	 */
 	public static void checkPipeline(final DeviceCapabilities caps, final PipelineState state) {
 		requireAlive(state.program(), "pipeline program");
 		final RasterState raster = state.raster();
