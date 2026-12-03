@@ -1,8 +1,8 @@
 # Gale - Graphic Abstraction Layer for Ewol
 
-Gale is the low-level windowing and OpenGL rendering layer used by Ewol. It provides application lifecycle management, input event handling, OpenGL wrappers, and a resource management system for GPU objects (shaders, textures, buffers).
+Gale is the low-level windowing and rendering layer used by Ewol. It provides application lifecycle management, input event handling, a backend-neutral render API (OpenGL and null backends today, Vulkan planned) with the deprecated `OpenGL` wrapper beside it, a native shader build chain, and a resource management system for GPU objects (shaders, textures, buffers).
 
-**Backends:** a window (`-Dgale.window`: `awt`, `headless`) and a render backend (`-Dgale.backend`: `gl` through LWJGL, `null`), found by `ServiceLoader` and chosen at `Gale.run` (AWT + OpenGL by default; doc/RUNTIME.md).
+**Backends:** a window (`-Dgale.window`: `awt`, `headless`) and a render backend (`-Dgale.backend`: `gl` through LWJGL, `null`), found by `ServiceLoader` and chosen at `Gale.run` (AWT + OpenGL by default; doc/RUNTIME.md). New code draws through the render API (`org.atriasoft.gale.render`: device, frames, passes; `context.getRenderDevice()` / `getFrame()`); the `OpenGL` facade is deprecated, does nothing under `null` and throws under Vulkan (doc/API.md).
 
 ## Quick Start
 
@@ -65,13 +65,12 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | File | Content |
 |------|---------|
 | `doc/ARCHITECTURE.md` | Architecture tree, key packages, source file structure |
-| `doc/API.md` | Application lifecycle (closing, render and input callbacks, window methods), input system (KeyKeyboard, KeyStatus, KeyType, KeySpecial), OpenGL wrapper (deprecated; what it does under the null backend and under Vulkan; clear, viewport, matrix stack, flags, drawing, shader/program/buffer/texture operations, thread safety) |
+| `doc/API.md` | Application lifecycle (closing, render and input callbacks, window methods), the render API in short (device, frames, passes, `GlInterop`), input system (KeyKeyboard, KeyStatus, KeyType, KeySpecial), OpenGL wrapper (deprecated; what it does under the null backend and under Vulkan; clear, viewport, matrix stack, flags, drawing, shader/program/buffer/texture operations, thread safety) |
 | `doc/RESOURCES.md` | Resource system and lifecycle (`create()`/`keep()`/`release()`), ResourceShader, Program, Texture2, TextureFile, VAO, VBO, Colored3DObject |
-| `doc/RUNTIME.md` | Thread safety, startup (choice of the window and of the render backend), render loop, frame rate control, URI system, GLSL shader conventions (attributes, uniforms) |
+| `doc/RUNTIME.md` | Thread safety, startup (choice of the window and of the render backend), render loop, frame rate control, URI system, GLSL shader conventions (native and legacy dialects, attributes, uniforms), checks and ratchets |
 | `doc/EXAMPLES.md` | Complete rendering example |
-| `doc/RENDER_BACKENDS.md` | Plan (2026-12-02) for a modular renderer: GL inventory of every module, target API, lots R0-R7 towards OpenGL + Vulkan + null backends |
-| `doc/RENDER_API.md` | Design of lot R2 (accepted 2026-12-02; R2.1 done: packages render, render.nil; R2.2 done: render.shader, the native shader build chain, section 5.2; R2.3 done: render.gl, the GL device objects; R2.4 done: frames, passes, draws, the hand-back to the facade, `GlInterop`; R2.5 done: `GaleContext` drives the frames of the device, released resources cleaned up through `RenderDevice.deferDestruction`, the capture through `captureWindow`; R2.6 done: gale's resources hold textures, buffers, vertex arrays and adopted programs of the device through `resource.DeviceObjects` and `GlInterop`, the device is required, the application stops below OpenGL 4.5; R2.7 done: the window apart from the renderer, `window` (`WindowBackend`, `AwtWindow`, `HeadlessWindow`), `RenderBackendProvider` (`gl`, `null`), both found by `ServiceLoader` and chosen by `-Dgale.backend`/`-Dgale.window`, `Gale.run` through `context.WindowContext`; R2.8 done: the facade `OpenGL` is `@Deprecated`, does nothing under the null backend and throws under Vulkan (`backend3d.FacadeMode`), a `FacadeRatchetTest` per module counts `OpenGL.` and `GlInterop.`; R2.9 done: dementia's sky draws through the API, `NullDevice` reads the reflection of native programs (`render.shader.NativeOutputs`); R4 pre-pilot done: `GlInterop.Target` carries the facade's scissor, `currentTarget` reads the tracker and keeps the views of the facade's framebuffers (`ForeignTargets`), `GlStateCache.handBackCount()`, the pass belongs to the view (dementia `ViewPass`), what pilot 3 still needs): the backend-neutral API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames), GL/Vulkan mapping, coexistence with the facade, shader build chain, window split, R2 lots |
-
+| `doc/RENDER_BACKENDS.md` | Plan (2026-12-02) for a modular renderer: GL inventory of every module, target API, lots R0-R7 towards OpenGL + Vulkan + null backends (R0-R2 done) |
+| `doc/RENDER_API.md` | Lot R2 (done 2026-12-03): the backend-neutral render API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames, deferred destruction), its GL and null backends, the deprecated facade beside it (shared state, hand-back, `GlInterop`), the shader build chain, the window split, and the facts of each lot (R2.1-R2.10, R4 pre-pilot) with what pilot 3 needs. French |
 | `doc/SHADER_LINT.md` | Generated (`tools/shader-lint.sh`): what each legacy shader of the checkout needs to become native, ported mechanically or with care |
 
 ## Native shaders (`#version 450`)

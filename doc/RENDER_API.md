@@ -788,7 +788,7 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 | **R2.7** fenêtre séparée | `WindowBackend`, `RenderBackendProvider`, `ServiceLoader`, `AwtWindow` + `GlAwtSurface`, `HeadlessWindow`, `Gale.run` par la fabrique, `-Dgale.backend`, `-Dgale.window` | test sans écran (null + headless, 3 frames de l'appli `apicheck` en mode API) ; scènes ; eMapFactory démarré à la main. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.8** façade amincie | `OpenGL` `@Deprecated`, branchée sur `GlDevice`, lève sous Vulkan, ne fait rien sous null, refuse un changement de framebuffer dans une passe ; cliquets `OpenGL.` et `GlInterop.` dans les 7 modules (ewol : après sa refonte) | cliquets ; `FacadeModeTest`, `HeadlessFacadeTest` (une appli sur la façade, null + headless) ; scènes. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.9** premier appelant réel (dementia) | `SkyRenderer` (143 lignes) : `sky.vert/frag` natifs, set 0 de 12 uniforms, `GlInterop.currentTarget()` | `village_day` et `night_fog` à 0 px, plus les 3 autres. **Fait (2026-12-03)**, détails ci-dessous (écart : bloc `Draw` du set 2, pas de set 0) |
-| **R2.10** doc | `API.md`, `RESOURCES.md`, `RUNTIME.md`, note « fait » dans `RENDER_BACKENDS.md` | relecture |
+| **R2.10** doc | `API.md`, `RESOURCES.md`, `RUNTIME.md`, note « fait » dans `RENDER_BACKENDS.md` | relecture. **Fait (2026-12-03)**, détails ci-dessous : **R2 est fini** |
 
 **R2.1, faits (2026-12-02).** Les paquets `render` et `render.nil` existent ; ce que la conception laissait ouvert, tranché au plus simple :
 
@@ -1245,12 +1245,35 @@ de `Target`), `b68bb6e` (cache de `currentTarget`) ; dementia `c5dac7ae` (le cie
   `GlStateCache.handBackCount()`, restitutions par frame dans la capture) : `village_day` 1, `night_fog` 1, `menu` 0, `range` 3,
   `range_impacts` 3, **avant comme après** : c'est le plancher (une par vue suivie de dessins de la façade) ; ce qui change, c'est qu'un
   deuxième dessinateur migré dans la même vue n'en ajoute plus. Cliquets dementia inchangés (`OpenGL.` 231, `GlInterop.` 1 : les
-  appels ont suivi la passe du ciel vers `ViewPass`), gale inchangés (188 / 21).
+  appels ont suivi la passe du ciel vers `ViewPass`; 227 depuis la relecture ci-dessous), gale inchangés (188 / 21).
 - **(4) Hors GL** : la couture est `ViewPass.open(x, y, w, h, couleur)` : sans façade (null aujourd'hui, Vulkan plus tard), la passe va
   dans `frame.window()` au rectangle de la vue (viewport ; la même boîte coupée à la fenêtre pour scissor et `area`), en `CLEAR` à la
   couleur de la vue et profondeur 1, ouverte tout de suite (l'effacement est celui de la vue) ; `ViewPass.onTarget(device, frame,
   couleur, profondeur, w, h, rect, couleur)` prend n'importe quelle cible de l'API (`ViewPassTest`, `NullDevice`). Rien dans gale :
   la cible de fenêtre existe (`Frame.window()`), et il n'y a pas d'autre « cible courante » à donner sans façade.
+
+**Relecture du pré-pilote, faits (2026-12-03).** gale `4e82ac4`, `8432fd2`, `132dbab` ; dementia `6b3717a7`, `4dfa9b68`, `a3d59937`.
+
+- **Restitution avant les crochets d'attachement** : `glFramebufferTexture2D`, `glFramebufferRenderbuffer`, `glBindRenderbuffer`,
+  `glRenderbufferStorage`, `glTexImage2D` (3 formes) et `glTexSubImage2D` (2) appellent `handBack()` en tête, comme les autres entrées :
+  après un dessin de l'API, la texture liée à l'unité de la façade était celle de l'API et l'image partait chez elle. `GlDeviceSmoke`
+  (`tools/gl-device-check.sh`) le fixe : après une passe et une écriture de l'API, chacune de ces entrées rend l'état (`isApiTouched()`
+  faux) et le suivi (framebuffer, unité, texture 2D, renderbuffer) égale celui d'OpenGL ; sans les crochets, le test échoue.
+  Restent sans `handBack` les `texParameter*` et réglages de texture de la façade (hors du lot).
+- **Le scissor de l'effacement** — *choix* : `clip()` donne le drapeau *demandé* (ce que le prochain dessin de la façade applique),
+  alors que `OpenGL.clear` efface sous le drapeau *appliqué* (le dernier dessin). Faire dire à `clip()` le drapeau appliqué aurait fait
+  dessiner la passe là où les dessins de la façade ne dessinent pas ; l'effacement de la vue appelle donc `updateAllFlags()` avant
+  (`ViewPass.clearFacadeView`, que la scène et le labo appellent : plafond de dementia 231 → 227) : l'effacement,
+  les dessins et la passe coupent pareil. 5 scènes à 0 px (`REF_FUZZ=0 REF_MAX_PIXELS=0`) : aucune ne pose de scissor, donc le gain n'est pas
+  couvert par les images.
+- **`ViewPass` sans GL** : la couture `ViewPass.FacadeSide` (où la façade dessine la vue, et ce qui finit la passe) laisse tourner la
+  branche OpenGL sur un `NullDevice` (`ViewPassTest`) : lecture paresseuse et unique, fermeture de la passe **avant** `blendFuncAuto` puis
+  `updateAllFlags`, rien de remis si la passe n'a jamais commencé (vue inutilisée ou sans pixel), `currentTarget` qui lève (la vue est
+  vide ensuite au lieu de commencer une passe sur une couleur nulle). L'avertissement « vue hors frame » revient dès qu'une frame est
+  revue (il était unique par JVM). `LabView` suit la scène (même ouverture, pas de brouillard) : rien de spécifique, non couvert par les images.
+- **Vues gardées d'un framebuffer** : une texture supprimée par la façade (ou par le périphérique) fait relire tout framebuffer qui la
+  tient, lié ou non (`attachmentChanged`) ; le trou était un renderbuffer libéré par le périphérique (`GlDevice.attachmentReleased`),
+  maintenant dit au cache. Cliquets inchangés pour gale (188 / 21).
 
 **Ce qui reste au pilote 3** (`SceneTarget` + `FogRenderer`) : (a) `SceneTarget` sur des textures de l'API (`RenderTarget` : couleur
 MSAA `COLOR_TARGET` `resolveTo` la texture couleur, profondeur `resolveTo` la profondeur en `ANY`), et la scène ouvre sa `ViewPass` dessus
@@ -1262,6 +1285,13 @@ des sets (la couleur et la profondeur résolues échantillonnées) dans une pass
 brouillard (scène ou inset) va dans la fenêtre à son rectangle, sans brouillard ; sous Vulkan la scène ne tourne de toute façon pas
 (la façade lève au premier `OpenGL.clear`). Non vérifié : le labo (hors images, même schéma que la scène, compilé et non dessiné) ;
 Vulkan (non construit).
+
+**R2.10, faits (2026-12-03).** `API.md` (une section « Render API » : périphérique, frames, passes, destruction différée, shaders natifs,
+backends, `GlInterop` ; l'effacement sous les drapeaux appliqués ; la restitution des entrées d'attachement ; la capture par la frame),
+`RESOURCES.md` (les deux files de nettoyage, la perte de contexte, les programmes hérités adoptés et les natifs), `RUNTIME.md` (échec du
+périphérique, `FacadeMode`, `-Dgale.glDebug`, la fermeture de la frame, les deux dialectes GLSL et `shader-check`, les vérifications et
+cliquets), la note « fait » de R2 dans `RENDER_BACKENDS.md` (ce qui existe, les écarts, de quoi partent R3 à R7), `gale/CLAUDE.md`
+(backends, ligne de ce document). Les documents d'ewol ne sont pas touchés.
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.

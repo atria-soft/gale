@@ -25,8 +25,8 @@ it at its first paint): objects of the device are made from the first `onDraw` o
 Closing the window calls `onKillDemand` on the GUI thread; its default answer is `exit(0)`
 (`GaleContext.stop(code)`). At its next loop the window stops the periodic thread, calls
 `onPause`, `onStop` and `onDestroy` **on the GUI thread with the OpenGL context current**
-(release your resources there: their OpenGL objects are deleted at once), closes the render
-device and the resource manager, then the AWT window disposes itself and ends the process with
+(release your resources there: the device cleans up what is released as it closes, right after),
+closes the render device and the resource manager, then the AWT window disposes itself and ends the process with
 the exit code (the headless window returns it from `Gale.run`). Override
 `onKillDemand` to ask a confirmation; call `exit(code)` to end the application from code
 (never `System.exit`, which skips `onDestroy`).
@@ -91,6 +91,39 @@ Values: `mouse`, `finger`, `stylet`
 
 Tracks modifier keys state. Convenience methods: `getShift()`, `getCtrl()`, `getAlt()`, `getMeta()`, `getAltGr()`, `getCapsLock()`, `getNumLock()`, `getInsert()`.
 
+## Render API
+
+What new code draws with: `org.atriasoft.gale.render` (design, rules, status of each lot: `doc/RENDER_API.md`; R2 is done, the
+callers move to it in R4). It is the model of Vulkan in Java, with OpenGL (`render.gl`) and a null backend (`render.nil`) behind it;
+no LWJGL type is in it.
+
+- **Device**: `context.getRenderDevice()` is a `RenderDevice`, which makes buffers, textures, samplers, programs (`loadProgram`),
+  immutable pipelines (cached by their description), resource sets, and uploads. It is required: below OpenGL 4.5 (or 32 combined
+  texture units) the application logs the reason and stops at startup. It is made each time the surface gets a context, before the
+  first `updateContext`, so `onCreate` may run without it: make your objects from the first `onDraw`.
+- **Frames**: `context.getFrame()` is the `Frame` gale opens for each frame it draws (null outside `onDraw`): begun before the
+  resources update, closed after `onDraw`, the capture and the flush, so the draws of the facade are inside it. Two frames are in
+  flight (a fence per frame; a GPU that does not finish one in 10 s is a `DeviceLostException`, which stops the application). A
+  frame gives the encoder (`frame.encoder()`: passes, copies, blits, read-back), the transient ring (`transientVertices`,
+  `transientIndices`, `transientUniforms`) and the window as a target (`frame.window()`).
+- **Passes**: `beginPass(RenderPassDesc)` returns a `RenderPassEncoder` (pipeline, viewport, scissor, resource sets, push constants,
+  draws). One pass at a time; the facade may draw inside it but not bind another framebuffer. Misuse throws
+  `IllegalStateException` / `IllegalArgumentException` / `RenderException` from checks shared by every backend.
+- **Deferred destruction**: `device.destroyLater(object)` gives an object back; the device deletes it once the frames in flight that
+  may still use it are over (two frames later). `device.deferDestruction(Runnable)` does the same for raw names. A frame gale skips
+  (nothing to redraw) advances nothing. The resources of gale use both (`doc/RESOURCES.md`).
+- **Shaders**: a `#version 450` shader is native (sets 0 and 1 as bindings, set 2 as the per-draw block, push constants); gale
+  builds it into SPIR-V, a reflection and the GLSL of the GL backend (`gale/CLAUDE.md`, "Native shaders"; conventions in
+  `RUNTIME.md#glsl-shader-conventions`). Any other shader is legacy: OpenGL compiles its source as before, and a pipeline may use it.
+- **Backends**: `gl` (`GlDevice`) and `null` (`NullDevice`: draws nothing, counts passes and draws, reads the reflection of native
+  programs, so an application runs in `mvn test` with `-Dgale.backend=null`). The window is apart (`-Dgale.window`): see
+  `RUNTIME.md`.
+- **With the facade**: both write the same tracked state and interleave in a frame (hand-back, below). The bridge is
+  `render.gl.GlInterop` (deprecated, ratcheted like the facade): `glName` (the OpenGL name of an object of the device, for the facade;
+  a texture gets the parameters of a sampler), `wrap` (a texture of the facade, for the API to sample), `currentTarget` (the
+  framebuffer the facade bound, as a target: `Target` carries its size, samples, viewport, the facade's scissor test and box, `clip()`,
+  and the views for a `LOAD`/`STORE` pass), `adoptProgram`, `vertexArray`, `uploadForFacade` / `uploadBufferForFacade`.
+
 ## OpenGL Wrapper
 
 The `OpenGL` class (`org.atriasoft.gale.backend3d.OpenGL`) is a **static utility class** that wraps all LWJGL OpenGL calls. All methods are static.
@@ -117,6 +150,10 @@ OpenGL.clear(OpenGL.ClearFlag.clearFlag_depthBuffer);        // Clear depth buff
 ```
 
 **ClearFlag values:** `clearFlag_colorBuffer`, `clearFlag_depthBuffer`, `clearFlag_stencilBuffer`
+
+`clear` runs under the flags **applied** (what OpenGL has), not the ones asked for: a scissor test asked for with `enable` is
+applied by the next draw or by `updateAllFlags()`. Call `updateAllFlags()` before a clear that must be clipped by it, so that the
+clear clips as the draws and a pass of the API (`GlInterop.Target.clip()`) do (dementia: `ViewPass.clearFacadeView`).
 
 ### Viewport
 
@@ -278,8 +315,9 @@ them, and a restore then calls `glBlendFuncSeparate`). The facade also tells the
 `glPixelStorei` and `glBindVertexArray` (`OpenGL.bindVertexArray`) calls, so that the API knows what to write.
 
 **Hand-back after the API.** When the render API (`render.gl.GlDevice`) writes a state after the facade drew, the cache first takes a
-snapshot of what the facade had (`GlStateCache.isApiTouched()` becomes true). Every facade entry point that writes a state or draws
-(35 of them: binds, blend, depth, flags, viewport, scissor, clear, `programUse`, `updateAllFlags`, `readPixels`...) starts with
+snapshot of what the facade had (`GlStateCache.isApiTouched()` becomes true). Every facade entry point that writes a state, draws or
+acts on a bound object (binds, blend, depth, flags, viewport, scissor, clear, `programUse`, `updateAllFlags`, `readPixels`, and the
+framebuffer attachments, renderbuffer storage and texture images, which go to what is bound) starts with
 `OpenGL.handBack()`, which gives that snapshot back when the API wrote since (`GlStateCache.restoreForFacade()`: clip control
 [-1, 1], culling back/CCW, blend equation ADD, no sampler, VAO 0, colour mask, line width, cube textures, the tracker's diff, the
 applied flags). When the API is not used, it is one boolean test. A closing pass or frame of the API gives the state back too. Inside
@@ -342,9 +380,10 @@ FrameCapture.request(Path.of("/tmp/frame.png"));
 FrameCapture.request(image -> ...);
 ```
 
-`GaleContext` calls `FrameCapture.processPending(width, height)` after the flush of a drawn frame and before the
-buffers are swapped; without a request nothing is read. `FrameCapture.toImage(rgba, w, h)` is the pure conversion
-(rows flipped to top-down, RGBA bytes packed as ARGB), tested without a context. Used by the reference images of
+`GaleContext` calls `FrameCapture.processPending(Frame)` after the flush of a drawn frame, before the frame closes and the
+buffers are swapped: the capture is `Frame.captureWindow` of the render device (top-down rows), so it works the same on the null
+device (a black image); without a request nothing is read. `FrameCapture.toImage(...)` is the pure conversion to ARGB, tested
+without a context. Used by the reference images of
 the renderer migration (`doc/RENDER_BACKENDS.md`, lot R0).
 
 ### Thread Safety

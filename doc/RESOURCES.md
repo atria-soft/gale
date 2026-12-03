@@ -52,7 +52,25 @@ buffer with headroom while the data fits (a new buffer, a power of two bigger, w
 names (`getRendererId()`, `getGLID()`, `getOpenGlId()`, `getVertexArrayId()`, `getBufferId()`) are
 still there for the facade, deprecated: the objects of the API come from `getTexture()`,
 `getStreamBuffer()`/`getIndexBuffer()`, `getBuffer()`, `getVertexBuffer()` and `getShaderProgram()`.
-`ResourceTexture`, `ResourceShader` and `ResourceColored3DObject` keep raw GL names. The manager logs (DEBUG) the number of living
+`ResourceTexture`, `ResourceShader` and `ResourceColored3DObject` keep raw GL names.
+
+Which way a resource is cleaned up depends on what it holds. An object of the device goes through two queues: `release()` at 0
+queues the resource (`deferDestruction`, run on the render thread two frames later), then its `cleanUp()` gives the objects back
+(`destroyLater`, two more frames): the cost accepted so that every `cleanUp()` stays on the render thread. Raw names (the
+resources that still have them, and the resources of ewol, ege, eMapRender and loader3d until R4) keep the first queue only. When
+the context is lost, `removeContext()` gives the objects back through `destroyLater` (any thread) and `removeContextToLate()` forgets
+them (the abandoned device marked them destroyed). In a unit test, give the manager a `NullDevice` (`ResourceManager.setRenderDevice`)
+and drive the frames yourself: textures, buffers and vertex arrays are made on it and `ResourceLifecycleTest` shows the counts.
+
+**Programs.** `ResourceProgram` is the legacy path: the facade compiles and links the GLSL (400 core) source and binds the
+attributes by name, then the device **adopts** the linked program (`GlInterop.adoptProgram`): its reflection is read (free uniforms
+become the `Draw` block, the samplers set 1) and nothing is changed in it, so its samplers keep the units the facade gave and a
+pipeline refuses it. A **native** program (`#version 450`, built by the shader build, `RenderDevice.loadProgram(vertex, fragment)`)
+is not a `Resource`: the caller owns it and gives it back with `destroyLater` (its pipelines go with it); gale/CLAUDE.md,
+"Native shaders", and `doc/RENDER_API.md` section 5 say how it is built and checked. A native program whose build outputs are older
+than its source (a stale `target/classes`) is refused with a message that says to run the build again.
+
+The manager logs (DEBUG) the number of living
 resources when it changes: a number that grows after each level/match is a missing `release()`.
 
 ### ResourceShader

@@ -27,7 +27,19 @@ the `META-INF/services` files says so), so a `main` that ignores the result stil
 position and monitor the application asked (`GaleApplication.setSize` & co before `Gale.run`); the AWT window asks the
 backend for its canvas (`window.awt.AwtSurfaceFactory`: `render.gl.GlAwtSurface`, the `AWTGLCanvas`, 4 samples, no vsync).
 The render device is made each time the surface gets a context (`FrameDriver.surfaceCreated`, before the first
-`updateContext` of the resources); below OpenGL 4.5 the application stops without drawing.
+`updateContext` of the resources); below OpenGL 4.5 (or with fewer than 32 combined texture units) the application logs the
+reason, with the OpenGL version and engine found, stops with code 1 and draws nothing in the meantime. A context that is lost (a
+canvas removed and added again) makes the old device abandoned (no OpenGL call) before a new one is made.
+
+The backend also sets the mode of the deprecated facade (`backend3d.FacadeMode`): under `gl` the facade calls OpenGL, under `null`
+it calls nothing but tracks what it is told, under any other API it throws (`doc/API.md#opengl-wrapper`). A test that drives a
+`GaleContext` or a `WindowContext` by hand and sets the mode puts it back at the end: `@ExtendWith(FacadeModeGuard.class)`
+(`org.atriasoft.gale.test`).
+
+`-Dgale.glDebug=true` (or a debug context) turns on the checks of the OpenGL device that cost a synchronisation of the driver:
+the OpenGL errors left by the facade are drained before each creation and the creation is checked, objects get a label
+(`glObjectLabel`), and the facade's framebuffer views are read again at each `GlInterop.currentTarget` and compared with the kept
+ones. A release run does none of it.
 
 ### Render Loop
 
@@ -56,6 +68,11 @@ The `operatingSystemDraw()` call internally:
 6. Flushes OpenGL, asks the frame for a capture if one is pending (`FrameCapture`), closes the frame (after every draw)
 7. Cleans removed resources
 8. Unlocks OpenGL context
+
+The frame of the device (`GaleContext.getFrame()`) is closed after every draw, the facade's included (try-with-resources): an exception
+of `onDraw` still gives the facade its state back and sets the fence. `beginFrame` waits for the frame two before it (fence); it
+runs under the message lock like `updateContext` did. The deferred destruction (`RenderDevice.destroyLater`, `deferDestruction`)
+advances with the frames begun, never with the time.
 
 A frame that draws nothing (no redraw needed) opens no frame of the device: the deferred clean-ups advance with the frames
 drawn only, so a skipped frame frees nothing (an idle application keeps what it released until its next redraw).
@@ -91,7 +108,19 @@ The "gale" URI library is automatically registered by `Gale.init()`.
 
 ## GLSL Shader Conventions
 
-Shaders use GLSL version 400 core with GL_ES compatibility guards:
+Two dialects, told apart by the first line of the file.
+
+**Native** (`#version 450`): written for the render API, built into SPIR-V, a reflection (`.refl.json`) and the GLSL of the GL
+backend by the shader build (gale/CLAUDE.md, "Native shaders"; `doc/RENDER_API.md` section 5). Resources are declared by frequency:
+set 0 = the view (`#include "gale:view_scene.glsl"`: block `View` and `in_shadowMap[12]`), set 1 = the material (textures, a static
+block), set 2 = the block of the draw (`layout(set = 2, binding = 0) uniform Draw`, in the transient ring), `layout(push_constant)`
+(128 bytes at most) for what changes per draw. Every varying has a `location`. A module that has native shaders also runs
+`shader-check` (bound to `validate`, before the compilation), which stops the build with the missing tool when `glslc` or `spirv-cross` is absent.
+
+**Legacy** (anything else): compiled from its source by OpenGL as always, which is what the rest of this section describes. A
+pipeline of the API may use one (OpenGL only): its free uniforms form the `Draw` block, its samplers set 1.
+
+Legacy shaders use GLSL version 400 core with GL_ES compatibility guards:
 
 ```glsl
 #version 400 core
@@ -120,3 +149,16 @@ uniform mat4 in_matrixView;                         // View/camera matrix
 uniform vec4 in_colors;                             // Uniform color
 ```
 
+## Checks and ratchets
+
+| What | Where | Needs |
+|---|---|---|
+| `tools/gl-device-check.sh` | one object of each kind on a real `GlDevice`, the facade hand-back, `GlInterop`, the passes (`GlDeviceSmoke`) | `mvn -o test-compile`, Xvfb + Mesa llvmpipe, `glslc`, `spirv-cross` |
+| `tools/render-api-check.sh` | a grid of draws through the facade and through the API: 0 px of difference, twice | the same |
+| `HeadlessApiCheckTest`, `HeadlessFacadeTest` | an application on the API, or on the facade, under `null` + `headless`, in `mvn test` | nothing |
+| `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none in `render` (outside `render.gl`), `window` or `context` | nothing |
+| `FacadeRatchetTest` (one per module) | the uses of `OpenGL.` and `GlInterop.` in `src/main` may only go down; a count below the ceiling asks to lower it; a static import of either class fails | nothing |
+| `tools/shader-lint.sh`, `tools/refresh-shader-fixtures.sh` | the lint report of the legacy shaders (`doc/SHADER_LINT.md`); the committed reflection fixtures | the shader tools |
+
+The reference images of the game (`dementia/tools/reference-images.sh compare`, 5 scenes, `REF_MAX_PIXELS=0 REF_FUZZ=0`) are the
+net under any change of the renderer. The scripts start their own Xvfb (`-displayfd`) and never use an existing display.

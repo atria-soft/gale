@@ -194,6 +194,28 @@ Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
 
 > **Conception détaillée : `doc/RENDER_API.md`** (2026-12-02, à relire avant tout code ; questions Q1-Q5 en §9).
 
+> **Fait le 2026-12-03** (lots R2.1 à R2.10 de `RENDER_API.md` §8, avec la chaîne de shaders de R3 ; les 5 scènes de référence
+> sont restées à 0 pixel d'écart après chaque lot). **Ce qui existe** : `render` (l'API : périphérique, buffers, textures,
+> samplers, pipelines immuables, sets 0/1/2 + push constants, frames, passes, encodeurs, destruction différée, validation commune),
+> `render.gl` (`GlDevice`, `GlStateCache` partagé avec la façade, anneau persistant, `GlInterop`), `render.nil` (`NullDevice`, qui
+> lit la réflexion des programmes natifs), `render.shader` (`ShaderBuild`, `ShaderCheck` : `glslc` + `spirv-cross`, sorties dans
+> `target/`), `window` (`WindowBackend`, `awt`, `headless`) et `context.WindowContext`, le tout trouvé par `ServiceLoader` et choisi
+> par `-Dgale.backend` / `-Dgale.window` ; les ressources de gale sont des enveloppes sur les objets du périphérique (requis :
+> OpenGL 4.5) ; la façade `OpenGL` est `@Deprecated`, ne fait rien sous null, lève sous Vulkan, et ses usages sont comptés par un
+> `FacadeRatchetTest` dans 7 modules ; `tools/gl-device-check.sh` et `tools/render-api-check.sh` vérifient le backend GL. Premier
+> appelant réel : le ciel de dementia (R2.9), puis la passe d'une vue (`ViewPass`, « R4 pré-pilote »).
+> **Écarts avec la liste ci-dessous** : la façade n'est **pas réécrite par-dessus l'API** (Q1 : elle reste à côté, amincie, et les deux
+> écrivent un seul suivi d'état, avec une restitution à la façade, `RENDER_API.md` §4) ; `CommandEncoder` est devenu `Frame` +
+> `RenderPassEncoder` ; le set 2 (bloc par dessin) s'ajoute à la convention ; la profondeur [0, 1] se bascule par dessin
+> (`glClipControl` dans l'état appliqué), pas par un commit global ; `ContextLWJGLAWT` est supprimé ; `GlSurface` / `VulkanSurface`
+> attendent S1 et R6 (`RenderSurface` à la place).
+> **De quoi partent R3 à R7** : R3 n'est plus un lot, il reste le **portage des shaders** avec leurs appelants (lint : `SHADER_LINT.md`).
+> R4 part des pilotes de `RENDER_API.md` §8 (ege ombres, ewol `CompositingDrawing`, dementia `SceneTarget` + `FogRenderer`, eMapFactory
+> fil de fer) ; les plafonds des cliquets ne font que baisser, et le cliquet LWJGL de `render` / `window` / `context` tient la couture
+> pour R5 (modules : `render.gl` est déjà le seul paquet de `render` à toucher LWJGL). R6 remplit le contrat (`RenderApi.VULKAN`,
+> capacités, `RenderSurface`, la profondeur [0, 1] de l'API, les push constants et sets déjà conformes à Vulkan) et se compare
+> au `api.rgba` d'un passage GL. R7 ajoute un `RenderBackendProvider` et un `WindowBackendProvider`.
+
 - Créer `org.atriasoft.gale.render` (§2.1) et son implémentation GL `org.atriasoft.gale.render.gl`.
 - Introduire `TextureFormat`, `VertexLayout`, `PipelineState`, `RenderPassDesc`, `CommandEncoder`, les handles
   objets. Les `Resource*` existants deviennent des enveloppes sur ces handles (leurs `getRendererId()` sont
