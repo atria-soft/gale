@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.awt.image.BufferedImage;
 
+import org.atriasoft.gale.render.PixelData;
+import org.atriasoft.gale.render.TextureFormat;
 import org.junit.jupiter.api.Test;
 
 /** The pure part of the frame capture: what glReadPixels returns becomes a top-down ARGB image. */
@@ -24,6 +26,28 @@ class FrameCaptureTest {
 		assertEquals(0xFFFFFFFF, image.getRGB(1, 0));
 		assertEquals(0xFFFF0000, image.getRGB(0, 1));
 		assertEquals(0x8000FF00, image.getRGB(1, 1));
+	}
+
+	@Test
+	void pixelsOfTheDeviceAreTopDownAlready() {
+		// 2x2 as Frame.captureWindow gives it: the top row first.
+		final byte[] rgba = {
+				// top-left blue, top-right white
+				0, 0, (byte) 255, (byte) 255, (byte) 255, (byte) 255, (byte) 255, (byte) 255,
+				// bottom-left red, bottom-right green (half transparent)
+				(byte) 255, 0, 0, (byte) 255, 0, (byte) 255, 0, (byte) 128 };
+		final BufferedImage image = FrameCapture.toImage(new PixelData(2, 2, TextureFormat.RGBA8, rgba));
+		assertEquals(BufferedImage.TYPE_INT_ARGB, image.getType());
+		assertEquals(0xFF0000FF, image.getRGB(0, 0));
+		assertEquals(0xFFFFFFFF, image.getRGB(1, 0));
+		assertEquals(0xFFFF0000, image.getRGB(0, 1));
+		assertEquals(0x8000FF00, image.getRGB(1, 1));
+	}
+
+	@Test
+	void pixelsOfTheDeviceMustBeRgba8() {
+		assertThrows(IllegalArgumentException.class,
+				() -> FrameCapture.toImage(new PixelData(1, 1, TextureFormat.BGRA8, new byte[] { 0, 0, 0, 0 })));
 	}
 
 	@Test

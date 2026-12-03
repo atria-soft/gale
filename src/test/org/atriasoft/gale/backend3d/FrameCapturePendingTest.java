@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.nil.NullDevice;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -58,6 +60,27 @@ class FrameCapturePendingTest {
 		FrameCapture.processPending(this::read);
 		assertEquals(1, this.readings.get());
 		assertEquals(2, got.size());
+	}
+
+	@Test
+	void aFrameOfTheDeviceServesTheRequestWhenItCloses() {
+		final NullDevice device = new NullDevice();
+		final List<BufferedImage> got = new ArrayList<>();
+		FrameCapture.request(got::add);
+		try (Frame frame = device.beginFrame()) {
+			FrameCapture.processPending(frame);
+			assertTrue(got.isEmpty(), "read when the frame closes, after its last draw");
+		}
+		assertEquals(1, got.size());
+		assertEquals(NullDevice.DEFAULT_WIDTH, got.get(0).getWidth());
+		assertEquals(NullDevice.DEFAULT_HEIGHT, got.get(0).getHeight());
+		assertEquals(0xFF000000, got.get(0).getRGB(0, 0), "the null device reads back opaque black");
+		assertFalse(FrameCapture.isPending());
+		// The next frame serves nothing more.
+		try (Frame frame = device.beginFrame()) {
+			FrameCapture.processPending(frame);
+		}
+		assertEquals(1, got.size());
 	}
 
 	@Test

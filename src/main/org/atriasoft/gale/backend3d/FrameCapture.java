@@ -11,6 +11,9 @@ import java.util.function.Supplier;
 
 import javax.imageio.ImageIO;
 
+import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.PixelData;
+import org.atriasoft.gale.render.TextureFormat;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -18,12 +21,14 @@ import org.slf4j.LoggerFactory;
  * Capture of a rendered frame, for the reference images of the renderer.
  * <p>
  * An application asks from any thread ({@link #request(Path)} or {@link #request(Consumer)}); the render loop of
- * gale calls {@link #processPending(int, int)} on the GL thread at the end of a frame, once what the application
- * draws is flushed and before the buffers are swapped: the next frame drawn is the one captured. The request is
- * served once (several requests of the same frame all get that frame); a frame that is not drawn (nothing asked a
- * redraw) serves nothing, the request waits for the next one.
+ * gale serves it on the GL thread at the end of a frame, once what the application draws is flushed and before the
+ * buffers are swapped: through the frame of the render device ({@link #processPending(Frame)}, read when the frame
+ * closes), or through the facade without a device ({@link #processPending(int, int)}). The next frame drawn is the
+ * one captured. The request is served once (several requests of the same frame all get that frame); a frame that is
+ * not drawn (nothing asked a redraw) serves nothing, the request waits for the next one.
  * <p>
- * The pure part, {@link #toImage(byte[], int, int)}, is tested without any OpenGL context.
+ * The pure part, {@link #toImage(byte[], int, int)} and {@link #toImage(PixelData)}, is tested without any OpenGL
+ * context.
  */
 public final class FrameCapture {
 
@@ -82,6 +87,19 @@ public final class FrameCapture {
 	}
 
 	/**
+	 * Serve the pending requests with the window of {@code frame}, read when it closes: after every draw of the frame
+	 * (the facade's included), before the buffers are swapped. Called by the render loop of gale on the render thread,
+	 * the frame open; asks nothing (and reads nothing) when no request waits.
+	 * @param frame the frame being drawn
+	 */
+	public static void processPending(final Frame frame) {
+		if (PENDING.isEmpty()) {
+			return;
+		}
+		frame.captureWindow(pixels -> processPending(() -> toImage(pixels)));
+	}
+
+	/**
 	 * Serve the pending requests with the image {@code reader} gives: one reading for all of them, none (the reader
 	 * is not called) when nothing waits. A consumer that fails is logged and does not stop the others.
 	 * @param reader reads the frame being displayed
@@ -111,6 +129,23 @@ public final class FrameCapture {
 	 * @return the image, {@link BufferedImage#TYPE_INT_ARGB}
 	 */
 	public static BufferedImage toImage(final byte[] rgba, final int width, final int height) {
+		return toImage(rgba, width, height, true);
+	}
+
+	/**
+	 * Convert what {@link Frame#captureWindow} gives (rows from the top of the window to the bottom, RGBA8) into an
+	 * image, packed as ARGB.
+	 * @param pixels the window, RGBA8
+	 * @return the image, {@link BufferedImage#TYPE_INT_ARGB}
+	 */
+	public static BufferedImage toImage(final PixelData pixels) {
+		if (pixels.format() != TextureFormat.RGBA8) {
+			throw new IllegalArgumentException("Expected RGBA8 pixels, got " + pixels.format());
+		}
+		return toImage(pixels.data(), pixels.width(), pixels.height(), false);
+	}
+
+	private static BufferedImage toImage(final byte[] rgba, final int width, final int height, final boolean bottomUp) {
 		if (rgba.length != width * height * 4) {
 			throw new IllegalArgumentException("Expected " + width * height * 4 + " bytes for " + width + "x" + height
 					+ ", got " + rgba.length);
@@ -118,7 +153,7 @@ public final class FrameCapture {
 		final BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
 		final int[] argb = new int[width];
 		for (int row = 0; row < height; row++) {
-			final int source = (height - 1 - row) * width * 4;
+			final int source = (bottomUp ? height - 1 - row : row) * width * 4;
 			for (int column = 0; column < width; column++) {
 				final int at = source + column * 4;
 				argb[column] = (rgba[at + 3] & 0xFF) << 24 | (rgba[at] & 0xFF) << 16 | (rgba[at + 1] & 0xFF) << 8
