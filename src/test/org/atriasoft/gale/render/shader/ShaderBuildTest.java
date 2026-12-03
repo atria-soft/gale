@@ -273,7 +273,7 @@ class ShaderBuildTest {
 			assertEquals(SampleFixtures.text("litShadow." + stage.extension() + ".refl.json"), read(out.resolve(base + ".refl.json")),
 					base + ".refl.json differs from the committed fixture: run tools/refresh-shader-fixtures.sh");
 		}
-		for (final String stage : CHECK_STAGES) {
+		for (final String stage : ShaderBuildTest.CHECK_STAGES) {
 			final String name = "resources/gale/data/apicheck/native/" + stage;
 			assertEquals(SampleFixtures.checkText(stage), read(out.resolve(name + ".refl.json")),
 					name + ".refl.json differs from the committed fixture: run tools/refresh-shader-fixtures.sh");

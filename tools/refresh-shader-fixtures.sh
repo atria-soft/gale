@@ -14,9 +14,9 @@ fixtures=src/test/resources/org/atriasoft/gale/render/shader/sample
 work=target/shader-fixtures
 built=$work/out/resources/gale/data/sample
 # the sample is a test resource, not part of the main jar: build it by hand into target/shader-fixtures
-if command -v lourd > /dev/null; then lourd mvn -q -o compile -DskipTests; else mvn -q -o compile -DskipTests; fi
+if command -v lourd > /dev/null; then lourd mvn -q -o compile -DskipTests; else MAVEN_OPTS="-Xmx2g" /usr/bin/mvn -q -o compile -DskipTests; fi
 if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
-	mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test
+	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test
 fi
 rm -rf "$work"
 "$JAVA_HOME/bin/java" -Xmx256m -cp "target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.shader.ShaderBuild \
@@ -29,6 +29,10 @@ done
 # the native twins of the render API check: only the reflection file the build writes
 check_fixtures=src/test/resources/org/atriasoft/gale/render/shader/apicheck
 check_built=$work/out/resources/gale/data/apicheck/native
+if ! ls "$check_built"/*.refl.json > /dev/null 2>&1; then
+	echo "refresh-shader-fixtures: no *.refl.json in $check_built, the build of the native twins produced nothing; fixtures left untouched" >&2
+	exit 1
+fi
 rm -rf "$check_fixtures"
 mkdir -p "$check_fixtures"
 cp "$check_built"/*.refl.json "$check_fixtures/"

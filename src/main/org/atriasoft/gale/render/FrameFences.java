@@ -11,16 +11,16 @@ import java.util.Objects;
  * A wait that lasts more than {@link #LOST_AFTER_NANOS} is a lost device: {@link DeviceLostException}.
  */
 public final class FrameFences {
-	/** Where the fences come from. */
+	/** Where the fences come from: a fence marks the commands sent so far (on GL, glFenceSync, glClientWaitSync, glDeleteSync). */
 	public interface Source {
 		/**
-		 * Put a fence after the commands sent so far (glFenceSync).
+		 * Put a fence after the commands sent so far (GL: glFenceSync).
 		 * @return the fence, not 0
 		 */
 		long insert();
 
 		/**
-		 * Wait for a fence (glClientWaitSync, the commands flushed).
+		 * Wait for a fence, the commands submitted (GL: glClientWaitSync with the flush).
 		 * @param fence the fence
 		 * @param timeoutNanos the longest wait
 		 * @return true once the fence is signalled, false when the time ran out
@@ -28,7 +28,7 @@ public final class FrameFences {
 		boolean await(long fence, long timeoutNanos);
 
 		/**
-		 * Forget a fence (glDeleteSync).
+		 * Forget a fence (GL: glDeleteSync).
 		 * @param fence the fence
 		 */
 		void delete(long fence);

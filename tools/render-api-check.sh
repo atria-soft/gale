@@ -2,8 +2,8 @@
 # Draws the same grid of features through the facade and through the render API on the OpenGL device
 # (test/apicheck/RenderApiCheck) and requires the two pictures to be equal to the pixel, twice: in its own virtual X server
 # (Xvfb) with the software OpenGL of Mesa (llvmpipe), like gl-device-check.sh. Needs a build of the module with its test
-# classes (mvn -o test-compile), glslc and spirv-cross (the native sample shader is built into $OUT/shaders). The pictures
-# of each run go to $OUT/run1 and $OUT/run2 (facade.png, api.png, diff-*.png when they differ). Then the API mode
+# classes (mvn -o test-compile), glslc and spirv-cross (the sample shader and the six native twins of the check programs
+# are built into $OUT/shaders). The pictures of each run go to $OUT/run1 and $OUT/run2 (facade.png, api.png, diff-*.png when they differ). Then the API mode
 # (ApiCheckRun: Gale.run on the same OpenGL, the native twins of the programs, the window read by captureWindow) runs
 # twice, into $OUT/mode1 and $OUT/mode2 (api-mode.rgba, api-mode.png), and its picture must equal the api.rgba of the first
 # run outside cell 7 (the draw of the facade, which a Vulkan device has not), to the pixel. Exit status 0 when all
@@ -22,7 +22,7 @@ rm -rf "$OUT/shaders" "$OUT/run1" "$OUT/run2" "$OUT/mode1" "$OUT/mode2"
 "$JAVA_HOME/bin/java" -Xmx256m \
 	-cp "target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.shader.ShaderBuild \
 	--sources src/test/resources --out "$OUT/shaders" --work "$OUT/shader-work" \
-	|| { echo "render-api-check: the sample shader could not be built (needs glslc and spirv-cross)" >&2; exit 2; }
+	|| { echo "render-api-check: the sample shader and the native twins could not be built (needs glslc and spirv-cross)" >&2; exit 2; }
 DISPLAY_FILE=$(mktemp)
 Xvfb -displayfd 3 -screen 0 "1280x720x24" -ac +extension GLX +render -noreset 3> "$DISPLAY_FILE" 2> "$OUT/xvfb.log" &
 XVFB_PID=$!

@@ -1066,6 +1066,9 @@ public final class RenderApiCheck {
 			}
 
 			void set(final String name, final float... values) {
+				if (this.draw == null) {
+					throw new IllegalStateException("the program has no Draw block (set 2), so it has no uniform " + name);
+				}
 				this.draw.set(RenderApiCheck.require(this.program, name), values);
 			}
 
