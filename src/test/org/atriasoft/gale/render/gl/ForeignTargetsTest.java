@@ -93,4 +93,28 @@ class ForeignTargetsTest {
 		assertEquals(32, changed.color().texture().desc().width());
 		assertSame(changed, targets.get(7, reader, false));
 	}
+
+	@Test
+	void aTextureOrARenderbufferDeletedLeavesNoViewInAFramebufferThatIsNotBound() {
+		// wired as a device does: the cache tells the facade's changes, the targets listen
+		final GlStateCache cache = new GlStateCache();
+		final ForeignTargets targets = new ForeignTargets();
+		cache.addFramebufferListener(targets);
+		final Reader reader = new Reader();
+		final ForeignTargets.Attachments first = targets.get(7, reader, false);
+		targets.get(8, reader, false);
+		assertEquals(0, cache.tracker().getDrawFramebuffer(), "neither framebuffer is bound");
+		// the depth texture 6, attached to the framebuffers 7 and 8 and bound by none, is deleted (its name may be reused)
+		cache.textureDeleted(6);
+		assertEquals(0, targets.size(), "every framebuffer that holds it is read again");
+		assertNotSame(first, targets.get(7, reader, false));
+		// the renderbuffer 5 too, deleted by the facade or released by the device
+		cache.renderbufferDeleted(5);
+		assertEquals(0, targets.size());
+		// a name that is not attached leaves the others alone
+		targets.get(7, reader, false);
+		cache.textureDeleted(5);
+		cache.renderbufferDeleted(6);
+		assertEquals(1, targets.size());
+	}
 }

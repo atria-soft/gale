@@ -906,6 +906,10 @@ public final class GlDevice implements RenderDevice {
 	 * @param texture the attachment
 	 */
 	void attachmentReleased(final GlTexture texture) {
+		if (texture.isRenderbuffer()) {
+			// the views the facade's framebuffers kept of it (it may have attached it) and the renderbuffer it has bound are forgotten too
+			this.cache.renderbufferDeleted(texture.name());
+		}
 		this.framebuffers.attachmentDeleted(texture.name(), texture.isRenderbuffer());
 	}
 
