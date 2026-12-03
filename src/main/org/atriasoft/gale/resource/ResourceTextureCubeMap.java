@@ -112,8 +112,9 @@ public class ResourceTextureCubeMap extends Resource {
 			try {
 				sent = updateContext();
 			} catch (final RuntimeException ex) {
-				LOGGER.error("Cannot send the cube map '{}' to the graphic card", getName(), ex);
-				sent = true;
+				// left queued: the next update of the manager sends it again (which logs a second failure and stops there)
+				LOGGER.error("Cannot send the cube map '{}' to the graphic card, it is sent again at the next update", getName(), ex);
+				sent = false;
 			}
 		}
 		if (!sent) {
