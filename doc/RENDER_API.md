@@ -1193,12 +1193,13 @@ du premier coup (puis de nouveau sous `-Dgale.glDebug=true` et `MESA_DEBUG=1`).
 - **Construction** : le pom de dementia copie l'exécution `shader-build` de gale (§5.2) ; construire dementia exige désormais `glslc`
   et `spirv-cross`. `NullDevice.loadProgram` lit les `.refl.json` d'un programme natif (après `registerProgram`, qui garde la main), avec
   les contrôles du `GlDevice` (un seul étage natif, sorties périmées, édition de liens), communs dans `render.shader.NativeOutputs`.
-- **Cliquets de dementia** : `OpenGL.` 241 → 229 (les 12 appels de l'ancien ciel), `GlInterop.` 0 → 1 (le `currentTarget` du ciel).
+- **Cliquets de dementia** : `OpenGL.` 241 → 229 (les 12 appels de l'ancien ciel) puis 231 (`blendFuncAuto` et `updateAllFlags` refaits après la passe), `GlInterop.` 0 → 1 (le `currentTarget` du ciel).
 - **Erreurs GL** (capture `-Dgale.glDebug=true` + `MESA_DEBUG=1`) : aucune du ciel. Seule `GL_INVALID_VALUE in glDrawArrays` paraît,
   **antérieure** : le `Spacer` d'ewol dessine un `CompositingDrawing` vide (`renderArrays`, `vertexCount` = -1), 21 fois dans le menu de
   `village_day`, avant comme après R2.9 (sonde sur la pile, comptes égaux). Mesa n'imprime une erreur que si le drapeau est libre : les
   `glGetError` de `drainErrors` avant les 4 créations du ciel en font imprimer une de plus (3 → 4), sans erreur de plus. À corriger dans
-  ewol (hors de ce lot).
+  ewol (hors de ce lot). **Corrigé** par ewol `187f27e` (pas de `glDrawArrays` pour une couche sans sommet) : la même capture du menu, avec ewol 187f27e installé, ne
+  compte plus aucun `GL_INVALID_VALUE` (0 au lieu de 21).
 
 **Ce que R2.10 / R4 doit savoir** : (1) `GlInterop.Target` n'a pas de scissor : le ciel prend son viewport (les appelants n'ont qu'un
 scissor égal au viewport, ou coupé) ; un appelant dont le scissor de la façade est plus petit que son viewport demande que `Target` le
