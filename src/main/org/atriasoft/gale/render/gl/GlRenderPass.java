@@ -82,13 +82,19 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.savedProgram = tracker.getProgram();
 		this.cache.beginPass();
 		final GlWriter writer = GlWriter.INSTANCE;
-		this.cache.bindDrawFramebuffer(this.framebuffer, writer);
-		this.cache.bindReadFramebuffer(this.framebuffer, writer);
-		this.viewport = this.area;
-		this.scissor = this.area;
-		this.cache.viewport(this.area.x(), this.area.y(), this.area.width(), this.area.height(), writer);
-		this.cache.scissor(this.area.x(), this.area.y(), this.area.width(), this.area.height(), writer);
-		load();
+		// what the opening writes is the pass's own, given back when it closes: the facade is not handed anything back for it
+		this.cache.beginOwnWrites();
+		try {
+			this.cache.bindDrawFramebuffer(this.framebuffer, writer);
+			this.cache.bindReadFramebuffer(this.framebuffer, writer);
+			this.viewport = this.area;
+			this.scissor = this.area;
+			this.cache.viewport(this.area.x(), this.area.y(), this.area.width(), this.area.height(), writer);
+			this.cache.scissor(this.area.x(), this.area.y(), this.area.width(), this.area.height(), writer);
+			load();
+		} finally {
+			this.cache.endOwnWrites();
+		}
 	}
 
 	/** The framebuffer the device does not own a pass draws into (the window, GlInterop.currentTarget), -1 for none. */
@@ -189,29 +195,52 @@ final class GlRenderPass implements RenderPassEncoder {
 				this.area.height());
 	}
 
-	/** A clear writes what the rectangle covers, whatever the pipeline: scissor on the rectangle, every channel. */
+	/**
+	 * A clear writes what the rectangle covers, whatever the pipeline: scissor on the rectangle, every channel. The scissor
+	 * test and the colour mask are the facade's: they are set back to their value right after the clear (the box is the
+	 * pass's).
+	 */
 	private void clearColorAttachment(final PixelRect rect, final int index, final Color color) {
 		final GlWriter writer = GlWriter.INSTANCE;
-		this.cache.flag(Flag.flag_scissorTest, true, writer);
-		this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), writer);
-		this.cache.colorMask(15, writer);
-		this.clearValue[0] = color.r();
-		this.clearValue[1] = color.g();
-		this.clearValue[2] = color.b();
-		this.clearValue[3] = color.a();
-		GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_COLOR, this.framebuffer == 0 ? 0 : index, this.clearValue);
+		final boolean scissorTest = this.cache.isFlagApplied(Flag.flag_scissorTest);
+		final int colorMask = this.cache.colorMaskBits();
+		this.cache.beginOwnWrites();
+		try {
+			this.cache.flag(Flag.flag_scissorTest, true, writer);
+			this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), writer);
+			this.cache.colorMask(15, writer);
+			this.clearValue[0] = color.r();
+			this.clearValue[1] = color.g();
+			this.clearValue[2] = color.b();
+			this.clearValue[3] = color.a();
+			GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_COLOR, this.framebuffer == 0 ? 0 : index, this.clearValue);
+			this.cache.flag(Flag.flag_scissorTest, scissorTest, writer);
+			// nothing set the mask: OpenGL has every channel, which the clear just wrote too
+			this.cache.colorMask(colorMask < 0 ? 15 : colorMask, writer);
+		} finally {
+			this.cache.endOwnWrites();
+		}
 	}
 
 	private void clearDepthAttachment(final PixelRect rect, final float depth) {
 		final GlWriter writer = GlWriter.INSTANCE;
-		this.cache.flag(Flag.flag_scissorTest, true, writer);
-		this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), writer);
-		// GL skips a depth clear when the depth mask is off
-		this.cache.depthMask(true, writer);
-		// depth only, also on a depth-stencil attachment: a combined clear would clear the stencil too, under a write mask
-		// the pass does not own (the API has no stencil clear)
-		this.clearValue[0] = depth;
-		GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_DEPTH, 0, this.clearValue);
+		final boolean scissorTest = this.cache.isFlagApplied(Flag.flag_scissorTest);
+		final boolean depthMask = this.cache.tracker().isDepthMask();
+		this.cache.beginOwnWrites();
+		try {
+			this.cache.flag(Flag.flag_scissorTest, true, writer);
+			this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), writer);
+			// GL skips a depth clear when the depth mask is off
+			this.cache.depthMask(true, writer);
+			// depth only, also on a depth-stencil attachment: a combined clear would clear the stencil too, under a write mask
+			// the pass does not own (the API has no stencil clear)
+			this.clearValue[0] = depth;
+			GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_DEPTH, 0, this.clearValue);
+			this.cache.flag(Flag.flag_scissorTest, scissorTest, writer);
+			this.cache.depthMask(depthMask, writer);
+		} finally {
+			this.cache.endOwnWrites();
+		}
 	}
 
 	@Override
@@ -268,15 +297,20 @@ final class GlRenderPass implements RenderPassEncoder {
 	public void setViewport(final PixelRect rect) {
 		this.rules.setViewport(rect);
 		this.viewport = rect;
-		// set now: a facade draw inside the pass draws with it too
-		this.cache.viewport(rect.x(), rect.y(), rect.width(), rect.height(), GlWriter.INSTANCE);
+		// set now: a facade draw inside the pass draws with it too; the pass's own, given back when it closes
+		this.cache.beginOwnWrites();
+		try {
+			this.cache.viewport(rect.x(), rect.y(), rect.width(), rect.height(), GlWriter.INSTANCE);
+		} finally {
+			this.cache.endOwnWrites();
+		}
 	}
 
 	@Override
 	public void setScissor(final PixelRect rect) {
 		this.rules.setScissor(rect);
 		this.scissor = rect;
-		this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), GlWriter.INSTANCE);
+		restoreScissor();
 	}
 
 	@Override
@@ -293,14 +327,24 @@ final class GlRenderPass implements RenderPassEncoder {
 	public void clearColor(final PixelRect rect, final int attachment, final Color color) {
 		this.rules.clearColor(rect, attachment, color);
 		clearColorAttachment(rect, attachment, color);
-		this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), GlWriter.INSTANCE);
+		restoreScissor();
 	}
 
 	@Override
 	public void clearDepth(final PixelRect rect, final float depth) {
 		this.rules.clearDepth(rect, depth);
 		clearDepthAttachment(rect, depth);
-		this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), GlWriter.INSTANCE);
+		restoreScissor();
+	}
+
+	/** The scissor box of the pass again, after a clear of a rectangle. */
+	private void restoreScissor() {
+		this.cache.beginOwnWrites();
+		try {
+			this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), GlWriter.INSTANCE);
+		} finally {
+			this.cache.endOwnWrites();
+		}
 	}
 
 	@Override
@@ -460,17 +504,24 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.ended = true;
 		final GlWriter writer = GlWriter.INSTANCE;
 		try {
-			this.cache.bindDrawFramebuffer(this.savedDraw, writer);
-			this.cache.bindReadFramebuffer(this.savedRead, writer);
-			if (this.savedViewport != null) {
-				this.cache.viewport(this.savedViewport.x(), this.savedViewport.y(), this.savedViewport.width(), this.savedViewport.height(),
-						writer);
-			}
-			if (this.savedScissor != null) {
-				this.cache.scissor(this.savedScissor.x(), this.savedScissor.y(), this.savedScissor.width(), this.savedScissor.height(), writer);
-			}
-			if (this.savedProgram > 0) {
-				this.cache.useProgram(this.savedProgram, writer);
+			// the framebuffers, viewport, scissor box and program are the pass's: the facade has them back, not handed back
+			this.cache.beginOwnWrites();
+			try {
+				this.cache.bindDrawFramebuffer(this.savedDraw, writer);
+				this.cache.bindReadFramebuffer(this.savedRead, writer);
+				if (this.savedViewport != null) {
+					this.cache.viewport(this.savedViewport.x(), this.savedViewport.y(), this.savedViewport.width(), this.savedViewport.height(),
+							writer);
+				}
+				if (this.savedScissor != null) {
+					this.cache.scissor(this.savedScissor.x(), this.savedScissor.y(), this.savedScissor.width(), this.savedScissor.height(),
+							writer);
+				}
+				if (this.savedProgram > 0) {
+					this.cache.useProgram(this.savedProgram, writer);
+				}
+			} finally {
+				this.cache.endOwnWrites();
 			}
 			this.cache.restoreForFacade(writer);
 		} finally {

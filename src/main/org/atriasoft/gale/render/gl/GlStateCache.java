@@ -337,6 +337,8 @@ public final class GlStateCache {
 	/** The cube texture of each unit (the facade reports its own), -1 unknown. */
 	private final int[] textureCube = new int[GlStateCache.UNITS];
 	private boolean passOpen;
+	/** Depth of the writes a pass makes of what it gives back itself ({@link #beginOwnWrites}). */
+	private int ownWrites;
 	/** The devices that keep objects keyed by a texture name (their framebuffers). */
 	private final List<IntConsumer> textureListeners = new CopyOnWriteArrayList<>();
 	/** The devices that keep views of the facade's framebuffers ({@link GlInterop#currentTarget}). */
@@ -529,6 +531,42 @@ public final class GlStateCache {
 	}
 
 	/**
+	 * From now on, the writes do not count as writes of the API: no snapshot of the facade's state is taken for them, so
+	 * the facade is not handed anything back for them. For a pass, for what it gives back itself: its framebuffers, its
+	 * viewport, its scissor box and its program (which a hand-back never touches), and the scissor test, the colour mask
+	 * and the depth mask a clear forces and the pass sets back to their value right after it. Anything else written
+	 * between {@link #beginOwnWrites} and {@link #endOwnWrites} would be lost to the facade: keep these brackets around
+	 * code that gives everything back. Calls nest.
+	 */
+	public void beginOwnWrites() {
+		this.ownWrites++;
+	}
+
+	/** The writes are the API's again ({@link #beginOwnWrites}). */
+	public void endOwnWrites() {
+		if (this.ownWrites > 0) {
+			this.ownWrites--;
+		}
+	}
+
+	/**
+	 * Tell if a flag is applied, by the facade or by the API.
+	 * @param flag the flag
+	 * @return what OpenGL has
+	 */
+	public boolean isFlagApplied(final Flag flag) {
+		return this.flagStates.get(flag).current;
+	}
+
+	/**
+	 * The colour mask as far as the cache knows.
+	 * @return bit 0 red, 1 green, 2 blue, 3 alpha; -1 when nothing set it (OpenGL has every channel then)
+	 */
+	public int colorMaskBits() {
+		return this.colorMask;
+	}
+
+	/**
 	 * Tell if a pass of the API is open (RENDER_API.md section 4: the facade refuses to bind another framebuffer then).
 	 * @return true inside a pass
 	 */
@@ -565,7 +603,7 @@ public final class GlStateCache {
 	 * {@link #restoreForFacade} gives back.
 	 */
 	private void touch() {
-		if (this.apiTouched) {
+		if (this.apiTouched || this.ownWrites > 0) {
 			return;
 		}
 		this.tracker.copyTo(this.facadeState);

@@ -362,6 +362,37 @@ class GlStateCacheTest {
 	}
 
 	@Test
+	void whatAPassGivesBackItselfIsNotAWriteOfTheApi() {
+		final GlStateCache cache = new GlStateCache();
+		final Recorder recorder = new Recorder();
+		cache.beginOwnWrites();
+		cache.bindDrawFramebuffer(5, recorder);
+		cache.viewport(0, 0, 64, 64, recorder);
+		cache.scissor(0, 0, 64, 64, recorder);
+		cache.useProgram(7, recorder);
+		cache.endOwnWrites();
+		assertFalse(cache.isApiTouched(), "the pass's framebuffer, viewport, scissor box and program: it gives them back itself");
+		assertEquals(5, cache.tracker().getDrawFramebuffer(), "but they are written, and tracked");
+		cache.restoreForFacade(recorder);
+		assertEquals(0, cache.handBackCount(), "nothing to hand back");
+		// outside the brackets the writes count again
+		cache.viewport(0, 0, 32, 32, recorder);
+		assertTrue(cache.isApiTouched());
+		cache.restoreForFacade(recorder);
+		assertEquals(1, cache.handBackCount());
+		// brackets nest, and an unbalanced end is harmless
+		cache.beginOwnWrites();
+		cache.beginOwnWrites();
+		cache.endOwnWrites();
+		cache.scissor(1, 1, 2, 2, recorder);
+		assertFalse(cache.isApiTouched(), "still inside the outer bracket");
+		cache.endOwnWrites();
+		cache.endOwnWrites();
+		cache.scissor(3, 3, 2, 2, recorder);
+		assertTrue(cache.isApiTouched());
+	}
+
+	@Test
 	void theFacadeGetsBackWhatItHadWhenTheApiFirstWrote() {
 		final GlStateCache cache = new GlStateCache();
 		final Recorder recorder = new Recorder();

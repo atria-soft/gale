@@ -5,6 +5,7 @@ import java.awt.Dimension;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -592,6 +593,43 @@ public final class GlDeviceSmoke {
 				}
 			}
 			require(device.framebuffers().size() < made, "the framebuffers of a deleted attachment must go");
+		});
+		check("passes: a pass the facade alone draws in is no hand-back, and its clear gives the facade's masks and scissor test back", () -> {
+			try (GlDevice fresh = new GlDevice(new GlStateCache())) {
+				final GlStateCache cache = fresh.cache();
+				final GpuTexture map = fresh.createTexture(new TextureDesc("map", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 64, 64, 1, 1, 1,
+						EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED)));
+				GL11C.glViewport(5, 6, 700, 300);
+				GL11C.glScissor(9, 10, 600, 200);
+				// what the facade asked for: no write of the depth buffer, no write of alpha, no scissor test
+				GL11C.glDepthMask(false);
+				cache.tracker().setDepthMask(false);
+				GL11C.glColorMask(true, true, true, false);
+				cache.colorMaskSet(true, true, true, false);
+				GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
+				final int[] box = new int[4];
+				for (int round = 0; round < 2; round++) {
+					try (Frame frame = fresh.beginFrame()) {
+						try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("map", List.of(),
+								new DepthAttachment(TextureView.of(map), LoadOp.CLEAR, StoreOp.STORE, 1f, null, null), null))) {
+							GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+							require(box[2] == 64 && box[3] == 64, "the pass draws with the viewport of the map " + Arrays.toString(box));
+							require(!cache.isApiTouched(), "the opening of a pass is not a write of the API (round " + round + ")");
+							require(!GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST), "the clear gave the scissor test back");
+							require(!GL11C.glGetBoolean(GL11C.GL_DEPTH_WRITEMASK), "the clear gave the depth mask back");
+							final ByteBuffer colors = ByteBuffer.allocateDirect(4);
+							GL11C.glGetBooleanv(GL11C.GL_COLOR_WRITEMASK, colors);
+							require(colors.get(0) != 0 && colors.get(1) != 0 && colors.get(2) != 0 && colors.get(3) == 0,
+									"the colour mask is the facade's");
+						}
+						require(!cache.isApiTouched(), "the close of a pass nobody drew in is not a write of the API");
+					}
+				}
+				require(cache.handBackCount() == 0, "no hand-back for passes the facade alone draws in: " + cache.handBackCount());
+				GL11C.glDepthMask(true);
+				GL11C.glColorMask(true, true, true, true);
+				fresh.destroyLater(map);
+			}
 		});
 		check("facade: the attachment and storage entries get the facade's state back after the API wrote, the tracker follows OpenGL", () -> {
 			// the facade works on the shared cache: a device that takes it is the one whose tracker the facade writes
