@@ -784,7 +784,7 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 | **R2.4** backend GL : frames et commandes | `Frame` et `beginFrame` (2 frames en vol, anneau persistant + fences), encodeurs, cache de FBO, load/store/résolution, effacement de rectangle, états dynamiques, `glClipControl` et samplers dans l'état appliqué, restauration à la fermeture, relecture, `GlInterop` ; appli `test/apicheck` (qui pilote ses frames elle-même) + `tools/render-api-check.sh` | allocateur d'anneau (pur) ; vérif API : la grille par la façade = par l'API, dont un dessin de façade dans une passe de l'API ; scènes. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.5** la frame dans gale, destruction différée | `GaleContext` passe par `beginFrame`/`close`, `destroyLater`, `ResourceManager.cleanUp` par lui, `FrameCapture` par `captureWindow` | `ResourceLifecycleTest` sur `NullDevice` (détruit après 2 frames, `release()` d'un autre thread) ; scènes. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.6** ressources sur l'API (3 commits : textures, buffers/VAO, programmes) | `ResourceTexture2`/`File`/`CubeMap` → `GpuTexture` (RGB → RGBA8) ; `ResourceVirtualArrayObject`/`BufferObject`, `VertexArray` → `GpuBuffer` + `VertexLayout` ; `ResourceProgram` → `ShaderProgram` hérité ; `getRendererId()` & co `@Deprecated` par `GlInterop` | scènes à 0 px après chaque commit ; tests de cycle de vie. **Fait (2026-12-03)**, détails ci-dessous |
-| **R2.7** fenêtre séparée | `WindowBackend`, `RenderBackendProvider`, `ServiceLoader`, `AwtWindow` + `GlAwtSurface`, `HeadlessWindow`, `Gale.run` par la fabrique, `-Dgale.backend`, `-Dgale.window` | test sans écran (null + headless, 3 frames de l'appli `apicheck` en mode API) ; scènes ; eMapFactory démarré à la main |
+| **R2.7** fenêtre séparée | `WindowBackend`, `RenderBackendProvider`, `ServiceLoader`, `AwtWindow` + `GlAwtSurface`, `HeadlessWindow`, `Gale.run` par la fabrique, `-Dgale.backend`, `-Dgale.window` | test sans écran (null + headless, 3 frames de l'appli `apicheck` en mode API) ; scènes ; eMapFactory démarré à la main. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.8** façade amincie | `OpenGL` `@Deprecated`, branchée sur `GlDevice`, lève sous Vulkan, ne fait rien sous null, refuse un changement de framebuffer dans une passe ; cliquets `OpenGL.` et `GlInterop.` dans les 7 modules | cliquets ; scènes |
 | **R2.9** premier appelant réel (dementia) | `SkyRenderer` (143 lignes) : `sky.vert/frag` natifs, set 0 de 12 uniforms, `GlInterop.currentTarget()` | `village_day` et `night_fog` à 0 px, plus les 3 autres |
 | **R2.10** doc | `API.md`, `RESOURCES.md`, `RUNTIME.md`, note « fait » dans `RENDER_BACKENDS.md` | relecture |
@@ -1034,6 +1034,66 @@ encore GL (ne pas lancer l'`updateContext` d'un programme réel sans contexte). 
 maillage `streamDraw`/`dynamicDraw` quand il tient ; `LitMeshRenderer` envoie à chaque dessin : sa place est l'anneau
 (`transientVertices`) en R4, pas dans `VertexArray`, car le même `Usage.streamDraw` y sert aussi à des maillages gardés plusieurs frames. (5) Une fenêtre qui n'a pas pu faire son périphérique ne doit appeler ni le dessin de l'application ni `updateContext` : `ContextLWJGLAWT.paintGL` s'arrête là (`noRenderDevice`), `stop(1)` n'agissant qu'à la boucle suivante.
 (6) `VertexArray.create(stride, …)` relit `GaleContext.getRenderDevice()` à chaque envoi et dessin : un backend qui change de périphérique doit passer par `setRenderDevice` (après `abandon()` de l'ancien).
+
+**R2.7, faits (2026-12-03).** Vérifiés par `HeadlessApiCheckTest` (null + headless, 3 frames de l'appli `apicheck` en mode API
+par `Gale.run`), `HeadlessWindowTest`, `BackendsTest`, `RenderApiLwjglRatchetTest` (étendu à `window` et `context`),
+`tools/gl-device-check.sh`, `tools/render-api-check.sh`, les 5 scènes à 0 px (fuzz 0) et eMapFactory démarré sous Xvfb (sa capture
+après 20 s égale au pixel celle du gale d'avant R2.7).
+
+- **Paquets** : `render.RenderApi` (`OPENGL`, `VULKAN`, `NONE`), `render.RenderBackendProvider` ; `window` (`WindowBackend`,
+  `WindowBackendProvider`, `WindowConfig`, `WindowListener`, `FrameDriver`, `RenderSurface`, `SurfaceListener`), `window.awt`
+  (`AwtWindow`, `AwtWindowProvider`, `AwtSurface`, `AwtSurfaceFactory`, `TypedCharacters` déménagé), `window.headless`
+  (`HeadlessWindow`, `HeadlessWindowProvider`) ; `render.gl.GlBackendProvider`, `render.gl.GlAwtSurface` (+ `GlAwtSurfaceFactory`) ;
+  `render.nil.NullBackendProvider` ; `context.WindowContext`, `context.Backends`. `ContextLWJGLAWT` est supprimé (aucun module ne le
+  nommait). Aucun `org.lwjgl` dans `window`, `context` ni `render` hors `render.gl` (cliquet, sources et classes).
+- **Découverte et choix** : trois services dans `src/resources/META-INF/services` (`RenderBackendProvider` : `gl`, `null` ;
+  `WindowBackendProvider` : `awt`, `headless` ; `window.awt.AwtSurfaceFactory` : le canvas GL) ; gale n'a pas de `module-info`.
+  `ServiceLoader.load(X.class, X.class.getClassLoader())`. `Backends.select()` : `-Dgale.backend`, sinon la priorité la plus haute
+  qui dessine (jamais `null`) ; puis `-Dgale.window`, sinon la priorité la plus haute qui montre l'API du backend (`awt` pour `gl`,
+  `headless` pour `null` : AWT n'a pas de surface `NONE`) ; noms en minuscules, espaces ignorés. Nom inconnu, ou fenêtre qui ne
+  montre pas l'API (`headless` + `gl`, `awt` + `null`) : `IllegalArgumentException` avec les noms disponibles, journalisée par
+  `Gale.run` qui rend -1 (son contrat d'avant), avant tout démarrage (ni contexte global, ni thread périodique).
+- **Écarts avec §6** :
+  - `GaleContext` reste abstraite, inchangée pour ses sous-classes (ewol, `GaleContextTest`) : c'est `WindowContext extends GaleContext`
+    qui possède la fenêtre et le backend ; ses `*ThreadGUI`, `isGrabPointerEvents` et `getMonitors` délèguent à la fenêtre.
+  - `WindowBackend` : `open(config, api, listener)`, `surface()`, `int run(FrameDriver)` (le code de sortie quand la boucle tourne sur
+    l'appelant, 0 pour AWT qui finit le processus), `setTitle`, `setSize(Vector2f)`, `setPosition`, `setMonitor`, `setFullScreen`,
+    `grabPointer`, `isPointerGrabbed`, `monitors`, `close` : ce qu'AWT faisait. Ni `setCursor` (AWT ne l'avait pas, `GaleContext`
+    journalise toujours « NOT implemented »), ni `framebufferSize` (la taille arrive par `WindowListener.resized`).
+  - `GlSurface` et `VulkanSurface` attendent S1 et R6 : sur AWT le canvas possède son contexte, `getProcAddress` et `createSurface`
+    n'y servent pas. À la place, `RenderSurface` (`api`, `isValid`, `runWithContext`) et, côté AWT, `AwtSurface` (`component`, `render`).
+    Le rappel de frame est un `SurfaceListener` (`surfaceCreated`, `boolean drawFrame`) donné à la création du canvas, et non
+    `runFrame(Runnable)` : le canvas n'échange ses tampons que si la frame a dessiné, comme avant.
+  - Pas de repli « un backend échoue → le suivant » : le périphérique GL naît dans `initGL`, au premier `render()` du canvas, bien
+    après le choix, et son échec arrête l'application (règle R2.6). Le repli de R6 (Vulkan → GL) se fera avant d'ouvrir la fenêtre,
+    une autre API voulant une autre surface.
+- **Le périphérique** : `FrameDriver.surfaceCreated()` (dans `initGL` pour GL, au début de `run` en headless) abandonne celui d'un
+  contexte mort (`operatingSystemOpenGlContextDestroy`), puis `backend.create(window)` ; `GlBackendProvider` ajoute au message de la
+  `RenderException` la version et le moteur GL. En échec : `noRenderDevice`, journal, `stop(1)` ; `canDraw()` faux, la fenêtre ne
+  dessine plus rien, ni le redimensionnement, jusqu'à l'arrêt. Sous AWT `onCreate` tourne avant le premier `initGL` (comme avant) :
+  un appelant de l'API fait ses objets au premier `onDraw` (`ApiCheckApplication`).
+- **La façade sous un autre backend** : `GaleContext.usesFacade()` (vrai par défaut ; `WindowContext` : API `OPENGL`) coupe les deux
+  appels de gale lui-même (l'effacement avant `RUNNING`, `flushFacade`). Le reste de la façade appelle toujours GL.
+- **Headless** : la boucle tourne sur le fil de `Gale.run` (fil GUI et de rendu ; le `NullDevice` s'y lie) : `surfaceCreated`, puis
+  événements, frame, événements, une attente d'une frame si rien n'a été dessiné, jusqu'à `stop` ; une exception de frame finit
+  l'application (-1) ; puis `shutdown` (périphérique fermé sur son fil) et `Gale.run` rend le code, sans `System.exit`. La taille
+  demandée est annoncée à l'ouverture (`resized`), donc donnée au périphérique dès la première frame.
+- **`apicheck`** : `Scene` et `ApiGrid` prennent un `RenderDevice` ; `ApiGrid.record(frame, …)` enregistre la grille dans une frame
+  ouverte par un autre (gale) ; `ApiCheckApplication` est le mode API (cellule 7 sans le dessin de la façade, relecture lue à la
+  frame suivante). Sur null, `ApiCheckReflections` donne les réflexions : les héritées comme `LegacyReflection` les ferait,
+  `litShadow` depuis les fixtures commises. `render-api-check.sh` dessine comme avant (0 px, deux passages identiques).
+- **Petits écarts** : `setFullScreenThreadGUI` ne republie plus `setFullScreen` (l'ancien code se reposait dans la file ; le plein
+  écran d'AWT reste ce qu'il était : `setUndecorated` sur une fenêtre affichée lève toujours) ; les journaux viennent de
+  `WindowContext` et `AwtWindow` ; le `println("Hello JOGL !")` est parti.
+
+**Ce que R2.8 doit savoir** : (1) sous `-Dgale.backend=null`, une application qui touche la façade (`OpenGL.*`, `ResourceProgram`,
+`ResourceShader`, ewol, dementia) lève faute de contexte GL : « ne fait rien sous null » est ce qui rendra headless les vraies
+applications ; `GaleContext.usesFacade()` est l'endroit où gale le sait déjà (à garder pour son `flush`, ou à remplacer par la façade
+elle-même). (2) Sous null, `loadProgram` rend une réflexion vide hors `registerProgram` : le test la donne par l'application
+(`ApiCheckApplication(frames, prepare)`) ; une vraie application sous null aura besoin que `NullDevice` lise les `.refl.json` des sorties
+de build. (3) `RenderApiLwjglRatchetTest` couvre `render` (hors `gl`), `window` et `context` : le cliquet de la façade amincie peut s'y
+ajouter. (4) L'API courante se lit par `((WindowContext) GaleContext.getContext()).getRenderBackend().api()` : c'est ce que la façade
+regardera pour lever sous Vulkan et ne rien faire sous null (les contextes des tests, `GaleContextTest`, ne sont pas des `WindowContext`).
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.

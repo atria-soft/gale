@@ -2,7 +2,7 @@
 
 Gale is the low-level windowing and OpenGL rendering layer used by Ewol. It provides application lifecycle management, input event handling, OpenGL wrappers, and a resource management system for GPU objects (shaders, textures, buffers).
 
-**Backend:** LWJGL (Lightweight Java Game Library) with AWT integration.
+**Backends:** a window (`-Dgale.window`: `awt`, `headless`) and a render backend (`-Dgale.backend`: `gl` through LWJGL, `null`), found by `ServiceLoader` and chosen at `Gale.run` (AWT + OpenGL by default; doc/RUNTIME.md).
 
 ## Quick Start
 
@@ -67,10 +67,10 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | `doc/ARCHITECTURE.md` | Architecture tree, key packages, source file structure |
 | `doc/API.md` | Application lifecycle (closing, render and input callbacks, window methods), input system (KeyKeyboard, KeyStatus, KeyType, KeySpecial), OpenGL wrapper (clear, viewport, matrix stack, flags, drawing, shader/program/buffer/texture operations, thread safety) |
 | `doc/RESOURCES.md` | Resource system and lifecycle (`create()`/`keep()`/`release()`), ResourceShader, Program, Texture2, TextureFile, VAO, VBO, Colored3DObject |
-| `doc/RUNTIME.md` | Thread safety, render loop, frame rate control, URI system, GLSL shader conventions (attributes, uniforms) |
+| `doc/RUNTIME.md` | Thread safety, startup (choice of the window and of the render backend), render loop, frame rate control, URI system, GLSL shader conventions (attributes, uniforms) |
 | `doc/EXAMPLES.md` | Complete rendering example |
 | `doc/RENDER_BACKENDS.md` | Plan (2026-12-02) for a modular renderer: GL inventory of every module, target API, lots R0-R7 towards OpenGL + Vulkan + null backends |
-| `doc/RENDER_API.md` | Design of lot R2 (accepted 2026-12-02; R2.1 done: packages render, render.nil; R2.2 done: render.shader, the native shader build chain, section 5.2; R2.3 done: render.gl, the GL device objects; R2.4 done: frames, passes, draws, the hand-back to the facade, `GlInterop`; R2.5 done: `GaleContext` drives the frames of the device, released resources cleaned up through `RenderDevice.deferDestruction`, the capture through `captureWindow`; R2.6 done: gale's resources hold textures, buffers, vertex arrays and adopted programs of the device through `resource.DeviceObjects` and `GlInterop`, the device is required, the application stops below OpenGL 4.5): the backend-neutral API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames), GL/Vulkan mapping, coexistence with the facade, shader build chain, window split, R2 lots |
+| `doc/RENDER_API.md` | Design of lot R2 (accepted 2026-12-02; R2.1 done: packages render, render.nil; R2.2 done: render.shader, the native shader build chain, section 5.2; R2.3 done: render.gl, the GL device objects; R2.4 done: frames, passes, draws, the hand-back to the facade, `GlInterop`; R2.5 done: `GaleContext` drives the frames of the device, released resources cleaned up through `RenderDevice.deferDestruction`, the capture through `captureWindow`; R2.6 done: gale's resources hold textures, buffers, vertex arrays and adopted programs of the device through `resource.DeviceObjects` and `GlInterop`, the device is required, the application stops below OpenGL 4.5; R2.7 done: the window apart from the renderer, `window` (`WindowBackend`, `AwtWindow`, `HeadlessWindow`), `RenderBackendProvider` (`gl`, `null`), both found by `ServiceLoader` and chosen by `-Dgale.backend`/`-Dgale.window`, `Gale.run` through `context.WindowContext`): the backend-neutral API (device, buffers, textures, pipelines, sets 0/1/2 + push constants, passes, frames), GL/Vulkan mapping, coexistence with the facade, shader build chain, window split, R2 lots |
 
 | `doc/SHADER_LINT.md` | Generated (`tools/shader-lint.sh`): what each legacy shader of the checkout needs to become native, ported mechanically or with care |
 

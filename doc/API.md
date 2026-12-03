@@ -12,13 +12,22 @@
 | `onDestroy` | Application is being destroyed - clean up resources here |
 | `onKillDemand` | System requested application exit |
 
+### Starting the application
+
+`Gale.run(application, args)` opens the window and the render backend that `-Dgale.window` and `-Dgale.backend` choose
+(AWT and OpenGL by default; `-Dgale.backend=null` runs without a screen in a headless window): see
+`RUNTIME.md#startup-the-window-and-the-render-backend`. Size, position and monitor set on the application before
+`Gale.run` are those of the window when it opens. `onCreate` may run before the render device exists (the AWT window makes
+it at its first paint): objects of the device are made from the first `onDraw` on (`context.getRenderDevice()`).
+
 ### Closing the application
 
 Closing the window calls `onKillDemand` on the GUI thread; its default answer is `exit(0)`
-(`GaleContext.stop(code)`). At its next loop the backend stops the periodic thread, calls
+(`GaleContext.stop(code)`). At its next loop the window stops the periodic thread, calls
 `onPause`, `onStop` and `onDestroy` **on the GUI thread with the OpenGL context current**
-(release your resources there: their OpenGL objects are deleted at once), closes the resource
-manager, disposes the window and ends the process with the exit code. Override
+(release your resources there: their OpenGL objects are deleted at once), closes the render
+device and the resource manager, then the AWT window disposes itself and ends the process with
+the exit code (the headless window returns it from `Gale.run`). Override
 `onKillDemand` to ask a confirmation; call `exit(code)` to end the application from code
 (never `System.exit`, which skips `onDestroy`).
 

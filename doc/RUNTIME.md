@@ -10,14 +10,39 @@ context.postActionToGui(() -> { /* runs on GUI thread */ });
 context.postActionAsync(() -> { /* runs asynchronously */ });
 ```
 
+### Startup: the window and the render backend
+
+`Gale.run(application, args)` makes a `context.WindowContext` (`Backends.select()`): a render backend
+(`render.RenderBackendProvider`) and a window (`window.WindowBackendProvider`), both found by `ServiceLoader` in
+`META-INF/services` and chosen by system properties:
+
+| Property | Values | Default |
+|---|---|---|
+| `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`), `null` (`render.nil.NullDevice`, draws nothing) | `gl`: the highest priority that draws, never `null` |
+| `-Dgale.window` | `awt` (`window.awt.AwtWindow`), `headless` (`window.headless.HeadlessWindow`) | the highest priority that shows the API of the backend: `awt` for `gl`, `headless` for `null` |
+
+An unknown name, or a window that cannot show the backend (`headless` with `gl`, `awt` with `null`), is refused before
+anything starts: `Gale.run` logs the reason with the names available and returns -1. The window opens with the size,
+position and monitor the application asked (`GaleApplication.setSize` & co before `Gale.run`); the AWT window asks the
+backend for its canvas (`window.awt.AwtSurfaceFactory`: `render.gl.GlAwtSurface`, the `AWTGLCanvas`, 4 samples, no vsync).
+The render device is made each time the surface gets a context (`FrameDriver.surfaceCreated`, before the first
+`updateContext` of the resources); below OpenGL 4.5 the application stops without drawing.
+
 ### Render Loop
 
-The main loop (`ContextLWJGLAWT.run()`) uses a frame-rate-limited event loop:
+The loop belongs to the window (`WindowBackend.run(FrameDriver)`). The AWT window (`AwtWindow.run()`) runs a
+frame-rate-limited event loop on the Swing EDT, one frame per `invokeLater`, and returns at once (it ends the process with
+the exit code at the end):
 
 1. **Process events** — drain all pending GUI events (`processEventsGui()`)
-2. **Render** — `canvas.render()` triggers `paintGL()` which calls `operatingSystemDraw(false)` (only draws if `needRedraw` flag is set) and `swapBuffers()`
+2. **Render** — `surface.render()` (the canvas' `paintGL()`) reports a new size of the canvas, then calls `operatingSystemDraw(false)` (only draws if `needRedraw` flag is set) and `swapBuffers()` when it drew
 3. **Process post-render events** — handle events that arrived during rendering
 4. **Sleep** — wait for remaining frame budget to maintain target FPS
+
+The headless window runs the same steps on the thread that called `Gale.run` (no pacing while the application asks a
+redraw, a wait of one frame time otherwise) until the application stops; then `Gale.run` returns its exit code without
+ending the process. With `-Dgale.backend=null` an application runs in `mvn test` (`HeadlessApiCheckTest`), as long as it
+makes no call to the facade (`OpenGL`): gale itself makes none under a render API other than OpenGL.
 
 The `operatingSystemDraw()` call internally:
 1. Processes async message queue

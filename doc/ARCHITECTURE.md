@@ -1,9 +1,11 @@
 ## Architecture
 
 ```
-Gale (entry point)
+Gale (entry point: Gale.run → WindowContext, chosen by -Dgale.backend / -Dgale.window)
  └─ GaleContext (abstract context, render loop, resource management)
-     ├─ ContextLWJGLAWT (concrete backend implementation)
+     ├─ WindowContext (a WindowBackend + a RenderBackendProvider, found by ServiceLoader)
+     │   ├─ window.awt.AwtWindow (JFrame, input, EDT loop) + render.gl.GlAwtSurface (AWTGLCanvas)
+     │   └─ window.headless.HeadlessWindow (no screen, loop on the caller) + render.nil (NullDevice)
      ├─ ResourceManager (GPU resource lifecycle)
      ├─ MessageSystem (thread-safe async/GUI message queue)
      └─ PeriodicThread (periodic callback timer)
@@ -18,7 +20,9 @@ Gale (entry point)
 | Package | Description |
 |---------|-------------|
 | `org.atriasoft.gale` | Entry point (`Gale`), application base (`GaleApplication`), enums |
-| `org.atriasoft.gale.context` | Context management (`GaleContext`), backend implementations |
+| `org.atriasoft.gale.context` | Context management (`GaleContext`, `WindowContext`), choice of the backends (`Backends`) |
+| `org.atriasoft.gale.window` | Window systems: `WindowBackend` and its provider, `awt` (`AwtWindow`), `headless` (`HeadlessWindow`) |
+| `org.atriasoft.gale.render` | Backend-neutral render API (`RenderDevice`, `RenderBackendProvider`); `render.gl` OpenGL, `render.nil` null |
 | `org.atriasoft.gale.backend3d` | OpenGL wrapper (`OpenGL` static class) |
 | `org.atriasoft.gale.resource` | GPU resource management (textures, shaders, programs, VBOs, VAOs) |
 | `org.atriasoft.gale.key` | Input event types (keyboard, mouse, pointer) |
@@ -37,8 +41,11 @@ gale/
 │   │   └── OpenGL.java            # Static OpenGL wrapper (all GL calls)
 │   ├── context/
 │   │   ├── GaleContext.java        # Abstract context (render loop, resources)
-│   │   └── LWJG_AWT/
-│   │       └── ContextLWJGLAWT.java # LWJGL+AWT backend implementation
+│   │   ├── WindowContext.java      # Context of Gale.run: a window + a render backend
+│   │   └── Backends.java           # -Dgale.backend / -Dgale.window, ServiceLoader
+│   ├── window/                     # WindowBackend, FrameDriver, WindowListener, RenderSurface
+│   │   ├── awt/AwtWindow.java      # JFrame, input listeners, EDT loop (canvas from AwtSurfaceFactory)
+│   │   └── headless/HeadlessWindow.java # No screen: loop on the calling thread
 │   ├── key/
 │   │   ├── KeyKeyboard.java        # Keyboard key enum
 │   │   ├── KeyStatus.java          # Input event status enum
