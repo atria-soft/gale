@@ -164,8 +164,8 @@ public class ContextLWJGLAWT extends GaleContext
 
 	/**
 	 * The render device of the canvas, made in its context on the GUI thread, which draws every frame (the render
-	 * thread). A context older than OpenGL 4.5 has none: the facade draws alone and the resources are cleaned up as
-	 * before the device.
+	 * thread). A context older than OpenGL 4.5 has none: the textures, buffers and programs of the resources of gale
+	 * are objects of the device, so the application stops at once with the reason, rather than draw without them.
 	 * <p>
 	 * The canvas initializes again each time it is added to a window anew (lwjgl3-awt disposes its context when it is
 	 * removed): the device of the dead context is abandoned first, as a lost context, so that its listener is removed
@@ -178,7 +178,9 @@ public class ContextLWJGLAWT extends GaleContext
 		try {
 			setRenderDevice(new GlDevice());
 		} catch (final RenderException ex) {
-			LOGGER.error("No render device on this OpenGL context, the facade draws alone: {}", ex.getMessage());
+			// the resources of gale are objects of the device (RENDER_API.md, R2.6): without one nothing they hold is drawn
+			LOGGER.error("No render device on this OpenGL context, the application stops (gale needs OpenGL 4.5): {}", ex.getMessage());
+			stop(1);
 		}
 	}
 

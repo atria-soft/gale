@@ -6,15 +6,34 @@
 package org.atriasoft.gale.resource;
 
 import java.awt.image.BufferedImage;
+import java.lang.foreign.MemorySegment;
+import java.util.EnumSet;
 
 import org.atriasoft.etk.Tools;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.gale.TextureFilter;
 import org.atriasoft.gale.backend3d.OpenGL;
+import org.atriasoft.gale.render.BorderColor;
+import org.atriasoft.gale.render.Filter;
+import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.MipFilter;
+import org.atriasoft.gale.render.RenderDevice;
+import org.atriasoft.gale.render.SamplerDesc;
+import org.atriasoft.gale.render.TextureDesc;
+import org.atriasoft.gale.render.TextureFormat;
+import org.atriasoft.gale.render.TextureKind;
+import org.atriasoft.gale.render.TextureRegion;
+import org.atriasoft.gale.render.TextureUsage;
+import org.atriasoft.gale.render.Wrap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * A 2D texture made from an image: an RGBA8 {@link GpuTexture} of the render device of the context (an image without alpha
+ * is widened, alpha 1), sent at the next update after {@link #flush()} and given back through the deferred destruction of
+ * the device. Its callers draw through the facade: {@link #bindForRendering(int)} binds it by its OpenGL name.
+ */
 public class ResourceTexture2 extends Resource {
 	static final Logger LOGGER = LoggerFactory.getLogger(ResourceTexture2.class);
 
@@ -132,11 +151,7 @@ public class ResourceTexture2 extends Resource {
 	private final TextureColorMode dataColorSpace = TextureColorMode.rgba;
 	// Filter apply at the image when rendering it
 	protected TextureFilter filter = TextureFilter.LINEAR;
-	// ! Last loaded size in the system openGL
-	protected Vector2i lastSize = new Vector2i(1, 1);
-	protected int lastSizeObject = 0;
-	protected int lastTypeObject = 0;
-	// internal state of the openGl system.
+	// the image was sent to the texture of the device
 	protected boolean loaded = false;
 	// ! some image are not square == > we need to sqared it to prevent some openGl
 	// api error the the displayable size is not all the time 0.0 . 1.0
@@ -145,7 +160,12 @@ public class ResourceTexture2 extends Resource {
 	// repeat mode of the image (repeat the image if out of range [0..1])
 	protected boolean repeat = false;
 
-	protected int texId = -1; // !< openGl textureID.
+	/** The OpenGL name of {@link #texture}, for the facade; -1 without one. */
+	protected int texId = -1;
+	/** The texture of the device, null until the first update (or after the context was lost). */
+	private volatile GpuTexture texture = null;
+	/** The device that made {@link #texture}, the one it goes back to. */
+	private RenderDevice textureDevice = null;
 
 	public ResourceTexture2() {}
 
@@ -198,30 +218,57 @@ public class ResourceTexture2 extends Resource {
 		return new Vector2i(this.data.getWidth(), this.data.getHeight());
 	}
 
+	/**
+	 * The OpenGL name of the texture, for the facade.
+	 * @return the name, -1 until the image was sent
+	 * @deprecated the texture is an object of the render API ({@link #getTexture()}); code that still needs its OpenGL
+	 *             name takes it from {@code GlInterop.glName(GpuTexture)}, which goes with the facade at the end of R4.
+	 */
+	@Deprecated
 	public int getRendererId() {
 		return this.texId;
+	}
+
+	/**
+	 * The texture of the render device that holds the image.
+	 * @return the texture, null until the image was sent (or after the context was lost, until it is sent again)
+	 */
+	public GpuTexture getTexture() {
+		return this.texture;
 	}
 
 	public Vector2i getUsableSize() {
 		return this.realImageSize;
 	}
 
+	/** Give the texture back to its device (destroyed once the frames in flight are over). */
 	@Override
 	public synchronized void removeContext() {
-		if (this.loaded) {
-			// Request remove texture ...
+		if (this.texture != null) {
 			LOGGER.debug("TEXTURE: Rm [{}] texId={}", getId(), this.texId);
-			final int oldTexture = this.texId;
-			this.texId = -1;
-			this.loaded = false;
-			runOnGlThread(() -> OpenGL.glDeleteTextures(oldTexture));
+			DeviceObjects.destroy(this.textureDevice, this.texture);
 		}
+		forgetTexture();
 	}
 
+	/** The context is lost: its device abandoned the texture, nothing to give back. */
 	@Override
 	public synchronized void removeContextToLate() {
+		forgetTexture();
+	}
+
+	private void forgetTexture() {
+		this.texture = null;
+		this.textureDevice = null;
 		this.loaded = false;
 		this.texId = -1;
+	}
+
+	/** How the facade samples the texture: {@link #setFilterMode} and {@link #setRepeat}, no mipmaps. */
+	private SamplerDesc samplerDesc() {
+		final Filter filter = this.filter == TextureFilter.LINEAR ? Filter.LINEAR : Filter.NEAREST;
+		final Wrap wrap = this.repeat ? Wrap.REPEAT : Wrap.CLAMP_TO_EDGE;
+		return new SamplerDesc(filter, filter, MipFilter.NONE, wrap, wrap, wrap, BorderColor.TRANSPARENT_BLACK, null, 1f);
 	}
 
 	/**
@@ -270,71 +317,45 @@ public class ResourceTexture2 extends Resource {
 		}
 	}
 
+	/**
+	 * Send the image to the texture of the device, made (again) when there is none, when its size changed or when the
+	 * device changed; the filter and the repeat mode are taken when it is made. Without a device the image waits for one.
+	 * On OpenGL the state the facade's upload used to leave stays: unit 0 active, this texture bound on it.
+	 * @return false when there is no device yet: sent at a later update
+	 */
 	@Override
 	public synchronized boolean updateContext() {
 		if (isReleased()) {
 			return true;
 		}
-		LOGGER.trace("updateContext [START]");
-		final boolean hasAlpha = this.data.getColorModel().hasAlpha();
-		final int typeObject = hasAlpha ? OpenGL.GL_RGBA : OpenGL.GL_RGB;
-		final int sizeObject = OpenGL.GL_UNSIGNED_BYTE;
+		final RenderDevice device = DeviceObjects.device();
+		if (device == null) {
+			LOGGER.trace("TEXTURE: [{}] waits for a render device", getId());
+			return false;
+		}
 		final int width = this.data.getWidth();
 		final int height = this.data.getHeight();
-		final Vector2i currentSize = new Vector2i(width, height);
-		if (this.loaded) {
-			if (this.lastTypeObject != typeObject || this.lastSizeObject != sizeObject
-					|| !this.lastSize.equals(currentSize)) {
-				LOGGER.trace("TEXTURE: Rm [{}] texId={}", getId(), this.texId);
-				OpenGL.glDeleteTextures(this.texId);
-				this.loaded = false;
-			}
+		final GpuTexture current = this.texture;
+		if (current != null && (this.textureDevice != device || current.isDestroyed() || current.desc().width() != width
+				|| current.desc().height() != height)) {
+			removeContext();
 		}
-		if (!this.loaded) {
-			// Request a new texture at openGl :
-			this.texId = OpenGL.glGenTextures();
-			this.lastSize = currentSize;
-			this.lastTypeObject = typeObject;
-			this.lastSizeObject = sizeObject;
+		if (this.texture == null) {
+			final GpuTexture made = device.createTexture(new TextureDesc(getName(), TextureKind.TEXTURE_2D, TextureFormat.RGBA8, width,
+					height, 1, 1, 1, EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST)));
+			this.texture = made;
+			this.textureDevice = device;
+			this.texId = DeviceObjects.glName(device, made, samplerDesc());
 			LOGGER.trace("TEXTURE: add [{}]={}x{} OGlId={}", getId(), width, height, this.texId);
 		} else {
 			LOGGER.trace("TEXTURE: update [{}]={}x{} OGlId={}", getId(), width, height, this.texId);
 		}
-		// in all case we set the texture properties :
-		// Force texture unit 0 to avoid binding on wrong unit
-		OpenGL.forceActiveTexture(0);
-		OpenGL.bindTexture2D(this.texId);
-
-		if (!this.loaded) {
-			if (!this.repeat) {
-				OpenGL.setTexture2DWrapClampToEdge();
-			} else {
-				OpenGL.setTexture2DWrapRepeat();
-			}
-			if (this.filter == TextureFilter.LINEAR) {
-				OpenGL.setTexture2DFilterLinear();
-			} else {
-				OpenGL.setTexture2DFilterNearest();
-			}
+		DeviceObjects.upload(device, this.texture, new TextureRegion(0, 0, width, height, 0, 0),
+				MemorySegment.ofArray(extractRawBytesRGBA(this.data)));
+		if (DeviceObjects.isGl(device)) {
+			OpenGL.forceActiveTexture(0);
+			OpenGL.bindTexture2D(this.texId);
 		}
-		final byte[] raw = extractRawBytes(this.data);
-		if (!this.loaded) {
-			OpenGL.glTexImage2D(0, // Level
-					typeObject, // Format internal
-					width, height, 0, // Border
-					typeObject, // format
-					sizeObject, // type
-					raw);
-
-		} else {
-			OpenGL.glTexSubImage2D(0, // Level
-					0, // x offset
-					0, // y offset
-					width, height, typeObject, // format
-					sizeObject, // type
-					raw);
-		}
-		// now the data is loaded
 		this.loaded = true;
 		return true;
 	}

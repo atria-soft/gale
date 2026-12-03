@@ -1,5 +1,6 @@
 package org.atriasoft.gale.render.gl;
 
+import java.lang.foreign.MemorySegment;
 import java.util.EnumSet;
 import java.util.Objects;
 
@@ -12,6 +13,7 @@ import org.atriasoft.gale.render.SamplerDesc;
 import org.atriasoft.gale.render.TextureDesc;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
+import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
 import org.atriasoft.gale.render.TextureView;
 import org.atriasoft.gale.render.WindowTarget;
@@ -28,6 +30,7 @@ import org.lwjgl.opengl.GL45C;
  * <li>{@link #glName(GpuTexture, SamplerDesc)}: a legacy receiver samples a texture made by the API (a shadow map); the
  * texture gets the parameters of a sampler, since the facade has none;</li>
  * <li>{@link #wrap}: the API samples a texture made by the facade;</li>
+ * <li>{@link #uploadForFacade}: a resource of the facade changes the texture it made on the device the facade's way;</li>
  * <li>{@link #currentTarget}: a migrated caller called by legacy code draws into the framebuffer the facade bound.</li>
  * </ul>
  */
@@ -101,6 +104,57 @@ public final class GlInterop {
 			}
 		});
 		return name;
+	}
+
+	/**
+	 * Replace a region of a texture of the API the way the facade does ({@code glTexSubImage2D}): at once, seen by the
+	 * next draw, any number of times in a frame. The upload rule of the API (RENDER_API.md section 2.2, which keeps GL and
+	 * Vulkan drawing the same) is not checked: it is for the textures the facade's resources ({@code ResourceTexture2}...)
+	 * make on the device and change between their facade draws, until their callers move to the API (R4). The state of
+	 * the facade is left as it was (the unpack alignment is put back when a row needs another one).
+	 * @param texture a texture of a {@link GlDevice} (not a renderbuffer, not the window)
+	 * @param region the texels written, rows tightly packed, row 0 first, in the format of the texture
+	 * @param pixels the pixels, at least the size of the region
+	 */
+	public static void uploadForFacade(final GpuTexture texture, final TextureRegion region, final MemorySegment pixels) {
+		Objects.requireNonNull(region, "region");
+		Objects.requireNonNull(pixels, "pixels");
+		final int name = GlInterop.glName(texture);
+		final GlTexture own = (GlTexture) texture;
+		final TextureDesc desc = own.desc();
+		if (region.mipLevel() < 0 || region.mipLevel() >= desc.levelCount() || region.layer() < 0 || region.layer() >= desc.layers()
+				|| region.x() < 0 || region.y() < 0 || region.width() <= 0 || region.height() <= 0
+				|| region.x() + region.width() > desc.levelWidth(region.mipLevel())
+				|| region.y() + region.height() > desc.levelHeight(region.mipLevel())) {
+			throw new IllegalArgumentException("GlInterop.uploadForFacade: the region " + region + " is out of '" + desc.label() + "'");
+		}
+		final long rowBytes = (long) region.width() * desc.format().bytesPerPixel();
+		if (pixels.byteSize() < rowBytes * region.height()) {
+			throw new IllegalArgumentException("GlInterop.uploadForFacade: " + pixels.byteSize() + " bytes for a region of "
+					+ rowBytes * region.height());
+		}
+		final GlFormats.PixelFormat format = GlFormats.pixelFormat(desc.format());
+		final GlStateCache cache = own.owner().cache();
+		// the alignment in force (OpenGL's 4 when nobody set one) fits a row of 4-byte pixels; another row gets 1, then it goes back
+		final int alignment = cache.unpackAlignment() < 0 ? 4 : cache.unpackAlignment();
+		final boolean realign = rowBytes % alignment != 0;
+		if (realign) {
+			GL11C.glPixelStorei(GL11C.GL_UNPACK_ALIGNMENT, 1);
+		}
+		try {
+			GlDevice.withAddress(pixels, address -> {
+				switch (desc.kind()) {
+				case TEXTURE_2D -> GL45C.nglTextureSubImage2D(name, region.mipLevel(), region.x(), region.y(), region.width(), region.height(),
+						format.format(), format.type(), address);
+				case TEXTURE_2D_ARRAY, CUBE -> GL45C.nglTextureSubImage3D(name, region.mipLevel(), region.x(), region.y(), region.layer(),
+						region.width(), region.height(), 1, format.format(), format.type(), address);
+				}
+			});
+		} finally {
+			if (realign) {
+				GL11C.glPixelStorei(GL11C.GL_UNPACK_ALIGNMENT, alignment);
+			}
+		}
 	}
 
 	/**

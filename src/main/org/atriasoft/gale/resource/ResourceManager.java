@@ -108,6 +108,15 @@ public class ResourceManager {
 	}
 
 	/**
+	 * The render device the resources make their objects with (textures, buffers, programs of the render API), the one
+	 * the context gave; any thread.
+	 * @return the device, null when the context has none (no OpenGL context yet, a test, or the application closing)
+	 */
+	public RenderDevice getRenderDevice() {
+		return this.device;
+	}
+
+	/**
 	 * Queue the clean-up of a retired resource on {@code frames}; a closed device refuses it, and the resource takes the way
 	 * it had without a device.
 	 */

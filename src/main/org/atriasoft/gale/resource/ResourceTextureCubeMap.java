@@ -3,39 +3,34 @@ package org.atriasoft.gale.resource;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
+import java.util.EnumSet;
 
 import javax.imageio.ImageIO;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.backend3d.OpenGL;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL13;
+import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.RenderDevice;
+import org.atriasoft.gale.render.SamplerDesc;
+import org.atriasoft.gale.render.TextureDesc;
+import org.atriasoft.gale.render.TextureFormat;
+import org.atriasoft.gale.render.TextureKind;
+import org.atriasoft.gale.render.TextureRegion;
+import org.atriasoft.gale.render.TextureUsage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * OpenGL cubemap texture resource.
+ * Cube map texture resource.
  * <p>
- * Loads 6 face images (right, left, top, bottom, front, back) and uploads
- * them as a single {@code GL_TEXTURE_CUBE_MAP}. Follows the same lifecycle
- * pattern as {@link ResourceTexture2}.
+ * Loads 6 face images (right, left, top, bottom, front, back) and sends them to one
+ * {@link TextureKind#CUBE} texture of the render device (RGBA8, the layers in the order +X, -X, +Y, -Y, +Z, -Z, linear
+ * and clamped to the edge). Follows the same lifecycle pattern as {@link ResourceTexture2}.
  */
 public class ResourceTextureCubeMap extends Resource {
 	private static final Logger LOGGER = LoggerFactory.getLogger(ResourceTextureCubeMap.class);
-
-	/**
-	 * The 6 cubemap face targets in OpenGL order:
-	 * +X, -X, +Y, -Y, +Z, -Z
-	 */
-	private static final int[] CUBE_MAP_FACES = {
-		GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_X, // right
-		GL13.GL_TEXTURE_CUBE_MAP_NEGATIVE_X, // left
-		GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_Y, // top
-		GL13.GL_TEXTURE_CUBE_MAP_NEGATIVE_Y, // bottom
-		GL13.GL_TEXTURE_CUBE_MAP_POSITIVE_Z, // front
-		GL13.GL_TEXTURE_CUBE_MAP_NEGATIVE_Z  // back
-	};
 
 	/**
 	 * Create a cubemap texture from 6 face image URIs.
@@ -67,6 +62,10 @@ public class ResourceTextureCubeMap extends Resource {
 	private final BufferedImage[] faceImages = new BufferedImage[6];
 	private int texId = -1;
 	private boolean loaded = false;
+	/** The cube of the device, null until the faces were sent (or after the context was lost). */
+	private volatile GpuTexture texture = null;
+	/** The device that made {@link #texture}, the one it goes back to. */
+	private RenderDevice textureDevice = null;
 
 	private ResourceTextureCubeMap(
 			final String name,
@@ -107,10 +106,17 @@ public class ResourceTextureCubeMap extends Resource {
 				LOGGER.error("Failed to load cubemap face: {}", this.faceUris[i], ex);
 			}
 		}
-		// Upload to GPU: synchronous if GL context available, deferred otherwise
+		// Upload to GPU: synchronous if GL context available, deferred otherwise (or until there is a device)
+		boolean sent = false;
 		if (OpenGL.hasContext()) {
-			updateContext();
-		} else {
+			try {
+				sent = updateContext();
+			} catch (final RuntimeException ex) {
+				LOGGER.error("Cannot send the cube map '{}' to the graphic card", getName(), ex);
+				sent = true;
+			}
+		}
+		if (!sent) {
 			Resource.getManager().update(this);
 		}
 	}
@@ -137,63 +143,98 @@ public class ResourceTextureCubeMap extends Resource {
 
 	/**
 	 * Get the OpenGL texture ID.
-	 * @return OpenGL texture name
+	 * @return OpenGL texture name, -1 until the faces were sent
+	 * @deprecated the cube is an object of the render API ({@link #getTexture()}); code that still needs its OpenGL name
+	 *             takes it from {@code GlInterop.glName(GpuTexture)}, which goes with the facade at the end of R4.
 	 */
+	@Deprecated
 	public int getRendererId() {
 		return this.texId;
 	}
 
+	/**
+	 * The cube texture of the render device.
+	 * @return the texture, null until the faces were sent (or after the context was lost, until they are sent again)
+	 */
+	public GpuTexture getTexture() {
+		return this.texture;
+	}
+
+	/**
+	 * Send the faces to a cube of the device, made again each time (the size of the first face that loaded). Without a
+	 * device the faces wait for one. On OpenGL the state the facade's upload used to leave stays: unit 0 active, the cube
+	 * bound on it.
+	 * @return false when there is no device yet: sent at a later update
+	 */
 	@Override
 	public synchronized boolean updateContext() {
 		if (isReleased()) {
 			return true;
 		}
-		LOGGER.trace("CubeMap updateContext [START]");
-		if (this.loaded) {
-			OpenGL.glDeleteTextures(this.texId);
-			this.loaded = false;
+		final RenderDevice device = DeviceObjects.device();
+		if (device == null) {
+			LOGGER.trace("CubeMap [{}] waits for a render device", getId());
+			return false;
 		}
-		this.texId = OpenGL.glGenTextures();
-		OpenGL.forceActiveTexture(0);
-		OpenGL.bindTextureCubeMap(this.texId);
+		LOGGER.trace("CubeMap updateContext [START]");
+		removeContext();
+		int size = -1;
+		for (final BufferedImage face : this.faceImages) {
+			if (face != null) {
+				size = face.getWidth();
+				break;
+			}
+		}
+		if (size <= 0) {
+			LOGGER.error("CubeMap '{}': no face could be loaded, nothing to send", getName());
+			return true;
+		}
+		final GpuTexture made = device.createTexture(new TextureDesc(getName(), TextureKind.CUBE, TextureFormat.RGBA8, size, size, 6, 1, 1,
+				EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST)));
+		this.texture = made;
+		this.textureDevice = device;
+		this.texId = DeviceObjects.glName(device, made, SamplerDesc.LINEAR_CLAMP);
 		for (int i = 0; i < 6; i++) {
-			if (this.faceImages[i] == null) {
+			final BufferedImage img = this.faceImages[i];
+			if (img == null) {
 				LOGGER.error("CubeMap face {} is null, skipping", i);
 				continue;
 			}
-			final BufferedImage img = this.faceImages[i];
-			final byte[] raw = ResourceTexture2.extractRawBytesRGBA(img);
-			OpenGL.glTexImage2DCubeMapFace(
-					CUBE_MAP_FACES[i],
-					0,
-					OpenGL.GL_RGBA,
-					img.getWidth(),
-					img.getHeight(),
-					0,
-					OpenGL.GL_RGBA,
-					GL11.GL_UNSIGNED_BYTE,
-					raw);
+			if (img.getWidth() != size || img.getHeight() != size) {
+				LOGGER.error("CubeMap face {} is {}x{}, not {}x{} as the others: skipping", i, img.getWidth(), img.getHeight(), size, size);
+				continue;
+			}
+			DeviceObjects.upload(device, made, new TextureRegion(0, 0, size, size, 0, i),
+					MemorySegment.ofArray(ResourceTexture2.extractRawBytesRGBA(img)));
 		}
-		OpenGL.setTextureCubeMapFilterLinear();
-		OpenGL.setTextureCubeMapWrapClampToEdge();
+		if (DeviceObjects.isGl(device)) {
+			OpenGL.forceActiveTexture(0);
+			OpenGL.bindTextureCubeMap(this.texId);
+		}
 		this.loaded = true;
 		LOGGER.debug("CubeMap loaded: texId={}", this.texId);
 		return true;
 	}
 
+	/** Give the cube back to its device (destroyed once the frames in flight are over). */
 	@Override
 	public synchronized void removeContext() {
-		if (this.loaded) {
+		if (this.texture != null) {
 			LOGGER.debug("CubeMap: Rm [{}] texId={}", getId(), this.texId);
-			final int oldTexture = this.texId;
-			this.texId = -1;
-			this.loaded = false;
-			runOnGlThread(() -> OpenGL.glDeleteTextures(oldTexture));
+			DeviceObjects.destroy(this.textureDevice, this.texture);
 		}
+		forgetTexture();
 	}
 
+	/** The context is lost: its device abandoned the cube, nothing to give back. */
 	@Override
 	public synchronized void removeContextToLate() {
+		forgetTexture();
+	}
+
+	private void forgetTexture() {
+		this.texture = null;
+		this.textureDevice = null;
 		this.loaded = false;
 		this.texId = -1;
 	}

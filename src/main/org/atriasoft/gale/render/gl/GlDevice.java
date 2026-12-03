@@ -341,7 +341,7 @@ public final class GlDevice implements RenderDevice {
 	 * Run something on the address of native memory holding the data: a native segment is used where it is, a heap one
 	 * is copied first.
 	 */
-	private static void withAddress(final MemorySegment data, final LongConsumer use) {
+	static void withAddress(final MemorySegment data, final LongConsumer use) {
 		if (!data.scope().isAlive()) {
 			throw new IllegalStateException("the memory segment of the data is closed (its arena was closed before the upload)");
 		}
