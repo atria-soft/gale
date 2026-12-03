@@ -73,6 +73,8 @@ import org.lwjgl.opengl.GL45C;
 public final class GlDevice implements RenderDevice {
 	/** Frames recorded while the GPU works (RENDER_API.md section 2.10): two, in GL too. */
 	static final int FRAMES_IN_FLIGHT = 2;
+	/** Vertex arrays kept, one per vertex layout (the cap the old vertex array cache had): past it, a RenderException. */
+	static final int MAX_VERTEX_INPUTS = 2048;
 	/** Region of the ring for one frame, before it grows. */
 	static final long RING_REGION_BYTES = 4L << 20;
 	private static final int TEXTURE_MAX_ANISOTROPY = 0x84FE;
@@ -478,6 +480,10 @@ public final class GlDevice implements RenderDevice {
 		requireUsable("vertexInput");
 		GlVertexInput input = this.vertexInputs.get(layout);
 		if (input == null) {
+			if (this.vertexInputs.size() >= GlDevice.MAX_VERTEX_INPUTS) {
+				throw new RenderException("vertexInput", "more than " + GlDevice.MAX_VERTEX_INPUTS
+						+ " distinct vertex layouts: a layout is shared by every pipeline that reads the same attributes, something makes one per object", "");
+			}
 			input = new GlVertexInput(layout);
 			this.vertexInputs.put(layout, input);
 		}

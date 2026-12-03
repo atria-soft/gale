@@ -910,7 +910,7 @@ et `tools/gl-device-check.sh` (une vérification par sujet, dont `GlInterop`).
   un appelant qui ne l'utilise pas), à la fermeture d'une passe (après avoir remis framebuffers, viewport, scissor et programme d'avant la passe)
   et d'une frame. L'instantané est exact : la façade ne peut rien changer entre lui et la restauration sans passer par `handBack`.
 - **Autres écarts** : un VAO **par disposition** (`GlVertexInput`, tampons liés dedans par différence) au lieu de `VaoKey`, dont la clé changeait à
-  chaque dessin avec l'offset de l'anneau ; `forgetApiState()` ne compte plus comme écriture de l'API ; les textures cube et tableau de l'API sont
+  chaque dessin avec l'offset de l'anneau, plafonné à 2048 dispositions (`RenderException` au-delà, sans éviction) ; `forgetApiState()` ne compte plus comme écriture de l'API ; les textures cube et tableau de l'API sont
   suivies par le cache, les 2D par le suivi de la façade ; une texture de la fenêtre ou d'un `GlInterop.Target` porte son framebuffer (une passe le
   lie tel quel, et refuse de le mêler à des textures du périphérique) ; le clamp du depth bias est une capacité (`depthBiasClamp` : GL 4.6 ou
   `ARB_polygon_offset_clamp`, `glPolygonOffsetClamp`), l'anisotropie aussi (`maxAnisotropy`, 16 au plus) ; la compatibilité des sets est mémorisée
