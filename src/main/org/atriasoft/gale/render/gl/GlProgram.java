@@ -16,13 +16,9 @@ import org.atriasoft.gale.render.UniformData;
 import org.atriasoft.gale.render.UniformRef;
 import org.atriasoft.gale.render.UniformType;
 import org.atriasoft.gale.render.gl.BlockLeaves.Leaf;
-import org.atriasoft.gale.render.shader.ProgramLinker;
-import org.atriasoft.gale.render.shader.ReflectionJson;
-import org.atriasoft.gale.render.shader.ShaderBuild;
+import org.atriasoft.gale.render.shader.NativeOutputs;
 import org.atriasoft.gale.render.shader.ShaderIncludes;
 import org.atriasoft.gale.render.shader.ShaderSources;
-import org.atriasoft.gale.render.shader.ShaderStage;
-import org.atriasoft.gale.render.shader.StageReflection;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL20C;
@@ -158,61 +154,16 @@ final class GlProgram extends GlObject implements ShaderProgram {
 	 * @throws RenderException when the stages do not link, the build outputs are stale or only one stage is native
 	 */
 	static GlProgram load(final GlDevice owner, final Uri vertex, final Uri fragment) {
-		final boolean nativeVertex = sibling(vertex, ".spv").exist();
-		final boolean nativeFragment = sibling(fragment, ".spv").exist();
-		if (nativeVertex != nativeFragment) {
-			throw new RenderException(vertex + " + " + fragment, "one stage is native (has " + (nativeVertex ? vertex : fragment)
-					+ ".spv) and the other is not: both stages of a program are in the same dialect", "");
-		}
-		return nativeVertex ? loadNative(owner, vertex, fragment) : loadLegacy(owner, vertex, fragment);
-	}
-
-	private static Uri sibling(final Uri uri, final String suffix) {
-		return uri.withPath(uri.getPath() + suffix);
-	}
-
-	private static String read(final Uri uri, final String what) {
-		if (!uri.exist()) {
-			throw new RenderException(uri.toString(), what + " not found", "");
-		}
-		return Uri.getAllDataString(uri);
-	}
-
-	private static StageReflection stage(final Uri source, final ShaderStage expected) {
-		final String label = source.toString();
-		final StageReflection reflection;
-		try {
-			reflection = ReflectionJson.read(read(sibling(source, ".refl.json"), "the reflection file"));
-		} catch (final IllegalArgumentException e) {
-			throw new RenderException(label, "the reflection file is unreadable: " + e.getMessage(), "");
-		}
-		if (reflection.stage() != expected) {
-			throw new RenderException(label, "its reflection says " + reflection.stage() + ", expected " + expected, "");
-		}
-		// The outputs of the build are written at the compile phase: an edited shader or include on a stale target/classes
-		// would run the old GLSL without a word. The hash of the source the outputs were made from says it.
-		final String current = ShaderBuild.sourceHash(ShaderIncludes.assemble(source));
-		if (!current.equals(reflection.sourceHash())) {
-			throw new RenderException(label, "the build outputs of this shader are stale (the source or an include changed since the shader"
-					+ " build ran): run the shader build again (mvn compile, or org.atriasoft.gale.render.shader.ShaderBuild)", "");
-		}
-		return reflection;
+		return NativeOutputs.isNative(vertex, fragment) ? loadNative(owner, vertex, fragment) : loadLegacy(owner, vertex, fragment);
 	}
 
 	private static GlProgram loadNative(final GlDevice owner, final Uri vertex, final Uri fragment) {
 		final String label = vertex + " + " + fragment;
-		final StageReflection vertexReflection = stage(vertex, ShaderStage.VERTEX);
-		final StageReflection fragmentReflection = stage(fragment, ShaderStage.FRAGMENT);
-		final ProgramReflection reflection;
-		try {
-			reflection = ProgramLinker.link(vertexReflection, fragmentReflection);
-		} catch (final IllegalArgumentException e) {
-			throw new RenderException(label, e.getMessage(), "");
-		}
-		final int vertexShader = compile(label + " (vertex)", GL20C.GL_VERTEX_SHADER, read(sibling(vertex, ".gl"), "the GL source"));
+		final ProgramReflection reflection = NativeOutputs.program(vertex, fragment);
+		final int vertexShader = compile(label + " (vertex)", GL20C.GL_VERTEX_SHADER, NativeOutputs.read(vertex, ".gl", "the GL source"));
 		final int fragmentShader;
 		try {
-			fragmentShader = compile(label + " (fragment)", GL20C.GL_FRAGMENT_SHADER, read(sibling(fragment, ".gl"), "the GL source"));
+			fragmentShader = compile(label + " (fragment)", GL20C.GL_FRAGMENT_SHADER, NativeOutputs.read(fragment, ".gl", "the GL source"));
 		} catch (final RuntimeException e) {
 			GL20C.glDeleteShader(vertexShader);
 			throw e;

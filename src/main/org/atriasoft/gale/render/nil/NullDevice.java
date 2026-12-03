@@ -40,6 +40,7 @@ import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
 import org.atriasoft.gale.render.UploadTracker;
 import org.atriasoft.gale.render.WindowTarget;
+import org.atriasoft.gale.render.shader.NativeOutputs;
 
 /**
  * The device of the tests: accepts everything the common validation accepts, draws nothing, reads back black, and
@@ -192,8 +193,8 @@ public final class NullDevice implements RenderDevice {
 	}
 
 	/**
-	 * Tell what a program is made of: {@link #loadProgram} of these two URIs then returns this reflection (a program
-	 * the device was not told about has nothing to bind).
+	 * Tell what a program is made of: {@link #loadProgram} of these two URIs then returns this reflection, whatever the
+	 * build outputs next to them say.
 	 * @param vertex the vertex stage
 	 * @param fragment the fragment stage
 	 * @param reflection what the build would say about the program
@@ -213,11 +214,21 @@ public final class NullDevice implements RenderDevice {
 		return track(new NullProgram(this, label, Objects.requireNonNull(reflection, "reflection")));
 	}
 
+	/**
+	 * A program: the reflection given by {@link #registerProgram}, else the one of the build outputs of a native program
+	 * ({@code X.refl.json}, read and checked as the OpenGL device does), else none (a legacy program, whose reflection only
+	 * a GL context can give, has nothing to bind).
+	 * @throws org.atriasoft.gale.render.RenderException when the build outputs of a native program are missing, stale or
+	 *         do not link, or when only one stage is native
+	 */
 	@Override
 	public ShaderProgram loadProgram(final Uri vertex, final Uri fragment) {
 		requireUsable("loadProgram");
-		final ProgramReflection reflection = this.knownPrograms.getOrDefault(vertex + "|" + fragment, ProgramReflection.EMPTY);
-		return track(new NullProgram(this, fragment.toString(), reflection));
+		ProgramReflection reflection = this.knownPrograms.get(vertex + "|" + fragment);
+		if (reflection == null) {
+			reflection = NativeOutputs.isNative(vertex, fragment) ? NativeOutputs.program(vertex, fragment) : ProgramReflection.EMPTY;
+		}
+		return track(new NullProgram(this, vertex + " + " + fragment, reflection));
 	}
 
 	@Override
