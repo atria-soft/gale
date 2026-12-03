@@ -271,8 +271,10 @@ class FacadeModeTest {
 			assertThrows(IllegalStateException.class, () -> OpenGL.bindFramebuffer(6));
 			assertThrows(IllegalStateException.class, () -> OpenGL.bindDrawFramebuffer(0));
 			assertThrows(IllegalStateException.class, () -> OpenGL.bindReadFramebuffer(6));
+			assertThrows(IllegalStateException.class, () -> OpenGL.glDeleteFramebuffers(5), "deleting it would bind the framebuffer 0");
 			OpenGL.bindFramebuffer(5);
 			OpenGL.bindDrawFramebuffer(5);
+			OpenGL.glDeleteFramebuffers(6);
 			assertEquals(5, OpenGL.currentFramebuffer());
 		} finally {
 			cache.endPass();

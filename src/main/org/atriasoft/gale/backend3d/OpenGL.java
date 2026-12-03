@@ -49,7 +49,7 @@ import org.slf4j.LoggerFactory;
  * backend; under the null backend it calls nothing but still tracks what it is told, and its queries give sane defaults (names
  * that are never 0, a complete framebuffer, a linked program, active locations, a blank image), so that an application built on
  * it runs headless; under any other API (Vulkan) every entry throws {@link IllegalStateException}. Inside a pass of the render
- * API, binding another framebuffer than the pass's is refused.
+ * API, binding another framebuffer than the pass's, or deleting the pass's, is refused.
  */
 public class OpenGL {
 	static final Logger LOGGER = LoggerFactory.getLogger(OpenGL.class);
@@ -667,7 +667,12 @@ public class OpenGL {
 	}
 
 	public static void glDeleteFramebuffers(final int framebuffer) {
-		if (FacadeMode.callsGl()) {
+		final boolean gl = FacadeMode.callsGl();
+		if (OpenGL.CACHE.isPassOpen() && framebuffer != 0 && framebuffer == OpenGL.STATE.getDrawFramebuffer()) {
+			// OpenGL would bind the framebuffer 0 in its place: a framebuffer change inside the pass
+			throw new IllegalStateException("glDeleteFramebuffers(" + framebuffer + "): a pass of the render API is open on it");
+		}
+		if (gl) {
 			GL30.glDeleteFramebuffers(framebuffer);
 		}
 		OpenGL.STATE.framebufferDeleted(framebuffer);
