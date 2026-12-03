@@ -57,7 +57,7 @@ public class MyAppApplication extends GaleApplication {
 
 Maven module of the multi-module project (see the root `CLAUDE.md` for the build order and commit format):
 `. .island/manifest/java-home.sh && /usr/bin/mvn install -DskipTests`.
-`tools/gl-device-check.sh` (after `mvn -o test-compile`) makes a `render.gl.GlDevice` on a real context under Xvfb + llvmpipe and one object of each kind.
+`tools/gl-device-check.sh` (after `mvn -o test-compile`) makes a `render.gl.GlDevice` on a real context under Xvfb + llvmpipe and one object of each kind; it builds the native sample shader (a test resource) into `target/gl-device-check/shaders` first, so it needs `glslc` and `spirv-cross`.
 
 ## Where to find what (`doc/`, read on demand: `cs PATTERN doc/`)
 
@@ -75,7 +75,7 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 
 ## Native shaders (`#version 450`)
 
-`org.atriasoft.gale.render.shader.ShaderBuild` (run by the `shader-build` execution of the pom, phase `prepare-package`, so `mvn test` does not need the tools) turns `X.vert` / `X.frag` that start with `#version 450` into `X.vert.spv`, `X.vert.refl.json` and `X.vert.gl` in `target/classes`, next to the source (nothing is committed). It needs `glslc` (`shaderc`) and `spirv-cross`, only when a module has native shaders. `#include "lib:path"` (`gale:view_scene.glsl` is the shared set 0 of the 3D modules). Reflection tests read committed fixtures: after changing `sample/litShadow.*`, an include it uses or the reflection format, run `tools/refresh-shader-fixtures.sh`. Legacy shaders (any other version) are untouched by the build.
+`org.atriasoft.gale.render.shader.ShaderBuild` (run by the `shader-build` execution of the pom, phase `compile` after the compiler, so `mvn compile exec:java`, `mvn test` and later phases find the outputs) turns `X.vert` / `X.frag` that start with `#version 450` into `X.vert.spv`, `X.vert.refl.json` and `X.vert.gl` (plus an `X.vert.chain` fingerprint of the tools and rules) in `target/classes`, next to the source (nothing is committed); outputs of deleted shaders are removed. It needs `glslc` (`shaderc`) and `spirv-cross` (`mvn -Dgale.glslc=PATH -Dgale.spirvcross=PATH`, or `-Dexec.skip=true` to skip the step), only when the module's main resources have native shaders: gale's own sample is a test resource, so gale's jar needs no tool. `#include "lib:path"` (`gale:view_scene.glsl` is the shared set 0 of the 3D modules). Reflection tests read committed fixtures: after changing `src/test/resources/.../sample/litShadow.*`, an include it uses or the reflection format, run `tools/refresh-shader-fixtures.sh`. Legacy shaders (any other version) are untouched by the build.
 
 ## Dependencies
 

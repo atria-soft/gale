@@ -578,10 +578,10 @@ layout(location = 0) out vec4 out_Color;
 ### 5.2 L'étape de build
 
 `org.atriasoft.gale.render.shader.ShaderBuild` (Java, dans gale), lancé par `exec-maven-plugin` (`exec`, phase
-`prepare-package` (initialement `process-classes`, voir les faits plus bas), `java -Xmx256m`, classpath du module : les includes d'ege sont trouvés depuis eMapRender et
+`compile` (derrière le compilateur, voir les faits plus bas), `java -Xmx256m`, classpath du module : les includes d'ege sont trouvés depuis eMapRender et
 dementia). Pour chaque étage natif `X.vert` :
 
-1. expansion des includes (avec `#line "fichier"`), puis `glslc -fshader-stage=vert --target-env=vulkan1.3 -O0`
+1. expansion des includes (avec des `#line N`, sans nom de fichier : voir les faits plus bas), puis `glslc -fshader-stage=vert --target-env=vulkan1.3 -O0`
    → `X.vert.spv` (`-O0` : même arithmétique que le source, pour les images au pixel) ;
 2. `spirv-cross --reflect` → réflexion normalisée `X.vert.refl.json` (§2.5), avec les `glSlot` ;
 3. copie du SPIR-V dont les `Binding` sont remplacés par les `glSlot`, puis `spirv-cross --version 450 --no-es`
@@ -627,16 +627,40 @@ Ce que spirv-cross a montré en vrai, et le choix fait :
   alors que GL les lierait comme deux uniforms distincts. L'outil renomme l'instance en **`gale_push`** dans les deux étages : le backend GL
   pose `glProgramUniform*` sur `gale_push.in_colors`, `gale_push.in_weights[1]` (nom du membre de la réflexion, préfixé), les matrices en
   colonnes. Les valeurs de `UniformData` (std430) sont dépaquetées membre par membre par le backend (R2.3).
-- **Phase Maven** : l'exécution `shader-build` (exec-maven-plugin 3.6.3, `exec` + `java -Xmx256m`) est liée à **`prepare-package`**, pas à
-  `process-classes` : `mvn test` ne demande ainsi ni `glslc` ni `spirv-cross`, que seul `mvn package/install` exige, et seulement d'un module qui a
-  des shaders natifs (sans eux l'outil sort aussitôt). Un module qui voudrait les sorties dans ses tests lie l'exécution à `process-classes`.
-  Le classpath est celui du module : les includes `lib:chemin` sont cherchés dans ses sources puis sur le classpath
-  (`resources/<lib>/data/<chemin>`). `--default-library` donne la bibliothèque d'un include sans `lib:` (celle du shader sinon ; ege passe `ege`).
+- **Phase Maven** (révisé le 2026-12-03) : l'exécution `shader-build` (exec-maven-plugin 3.6.3, `exec` + `java -Xmx256m`) est liée à **`compile`**, déclarée
+  après le compilateur dans le pom (les plugins d'une phase s'exécutent dans l'ordre du pom) : `mvn compile exec:java`, `mvn test` (le classpath de
+  test) et toute phase suivante trouvent les sorties, ce que `prepare-package` ne donnait pas (sorties périmées ou absentes sous `target/classes`).
+  `mvn test` ne *demande* pourtant ni `glslc` ni `spirv-cross` : l'outil sort aussitôt, sans les chercher, quand les ressources principales du module
+  n'ont aucun shader natif. C'est pourquoi l'échantillon de gale (`sample/litShadow.*`) est une **ressource de test**
+  (`src/test/resources/resources/gale/data/sample`) : le jar de gale n'a aucun shader natif et s'installe, `init-maven-repo.sh` compris, sur une
+  machine sans les outils. Un module qui a des shaders natifs les exige à chaque build ; sans eux, `mvn -Dexec.skip=true` saute l'étape (les shaders
+  natifs n'ont alors pas de sorties) ; le message d'erreur le dit. Les outils se désignent par `-Dgale.glslc=CHEMIN -Dgale.spirvcross=CHEMIN` (le
+  pom les transmet à la JVM lancée, avec `glslc` et `spirv-cross` par défaut). L'outil supprime les sorties d'un shader supprimé, renommé ou redevenu
+  hérité, et celles d'un étage qui échoue (elles feraient tourner son ancien code). Le classpath est celui du module : les includes `lib:chemin` sont
+  cherchés dans ses sources puis sur le classpath (`resources/<lib>/data/<chemin>`). `--default-library` donne la bibliothèque d'un include sans
+  `lib:` (celle du shader sinon ; ege passe `ege`).
+- **À jour** (révisé le 2026-12-03) : un étage a quatre sorties (`.spv`, `.refl.json`, `.gl`, `.chain`). Il est conservé quand l'empreinte du source
+  assemblé (`ShaderBuild.sourceHash`, celle que le chargeur GL recalcule pour détecter des sorties périmées) **et** l'empreinte de la chaîne
+  (`.chain` : `CHAIN_VERSION` à incrémenter à la main quand le schéma des emplacements, le renommage des push constants, la normalisation du
+  lecteur ou les règles changent, plus les constantes de `GlSlots`, `gale_push` et les lignes `--version` de `glslc` et de `spirv-cross`) sont celles
+  du moment. Un étage à jour repasse quand même par `ShaderRules` (des règles qui changent le refusent sans reconstruire).
+- **Includes** (révisé le 2026-12-03) : un include sans `lib:` se lit dans la bibliothèque du fichier qui l'inclut (le shader : celle de son `Uri` ou la
+  bibliothèque par défaut donnée par l'appelant ; un fichier inclus : celle d'où il vient), pas dans celle du shader. `"shadow/csm.glsl"` d'un shader
+  d'ege reste donc dans ege (`ShaderAssembler` passe `ege`). `#line` : numéro seul, **pas de nom de fichier** (écart avec le plan initial :
+  `#line N "fichier"` demande `GL_GOOGLE_cpp_style_line_directive`, que `glslc` accepte mais que tous les pilotes du chemin hérité n'ont pas, et le texte
+  doit être le même pour l'outil et pour le chargeur qui en compare l'empreinte).
+- **Push constants en GL, précision** : l'outil ne renomme que la déclaration (`uniform Push NAME;`) et les usages `NAME.membre` ; un membre qui porte
+  le nom de l'instance (`uniform Push { mat4 pc; } pc;`) est refusé avec un message qui le dit.
+- **Pour R4 (décomptes des textures)** : à `-O0` toute ressource déclarée est réfléchie, utilisée ou non. Un étage qui inclut `view_scene.glsl`
+  compte donc déjà les 12 `in_shadowMap` du set 0, soit 12 des 16 textures par étage : il ne reste que **4 textures de set 1**. Les shaders
+  du terrain et des matériaux devront les compter avant leur portage. Et `in_shadowMap[cascade]` est un indexage **dynamique** d'un tableau de
+  samplers : Vulkan l'exige derrière la capacité `shaderSampledImageArrayDynamicIndexing` (à vérifier dans les capacités du périphérique en R6,
+  sinon dérouler en `switch`).
 - **`gale:view_scene.glsl`** déclare le set 0 (bloc `View` : `in_matrixProjection`, `in_matrixView`, `in_lightSpaceMatrix[12]`, `in_cascadeSplits[4]`,
   `in_shadowCasterCount`, `in_cascadeCount`, `in_pcfHalfKernel`, 972 o, plus `in_shadowMap[12]` binding 1). `ViewScene` en est le double Java ;
   le build refuse un set 0 qui s'en écarte. Ce que les modules ajoutent à la vue (soleils, brouillard) se décidera avec leur portage (R4).
-- **Échantillon** : `gale/data/sample/litShadow.vert/.frag` (set 0 + set 1 : 2D, tableau 2D et cube + bloc statique + set 2 : `Light[8]` + push
-  constants std430) ; sa réflexion réelle est committée en fixture de test (`src/test/resources/.../sample`, `tools/refresh-shader-fixtures.sh`).
+- **Échantillon** : `gale/data/sample/litShadow.vert/.frag`, en ressources de test (set 0 + set 1 : 2D, tableau 2D et cube + bloc statique + set 2 : `Light[8]` + push
+  constants std430) ; sa réflexion réelle est committée en fixture de test (`src/test/resources/.../sample`, `tools/refresh-shader-fixtures.sh` ; `tools/gl-device-check.sh` le construit lui-même dans `target/gl-device-check/shaders`).
 - `SetLayout` refuse désormais un `RING_BLOCK` à un binding autre que 0.
 - **Lint** (`ShaderLint`, `tools/shader-lint.sh`, `doc/SHADER_LINT.md` en anglais, engendré) : 102 shaders hérités classés « mécanique » ou « à soigner »,
   avec la compilation Vulkan telle quelle par glslang ; n'échoue jamais le build.
