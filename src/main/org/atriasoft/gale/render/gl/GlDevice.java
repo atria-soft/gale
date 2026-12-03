@@ -1,0 +1,440 @@
+package org.atriasoft.gale.render.gl;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.LongConsumer;
+
+import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.render.BufferDesc;
+import org.atriasoft.gale.render.BufferUpdate;
+import org.atriasoft.gale.render.DepthResolve;
+import org.atriasoft.gale.render.DeviceCapabilities;
+import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.GpuBuffer;
+import org.atriasoft.gale.render.GpuObject;
+import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.Pipeline;
+import org.atriasoft.gale.render.PipelineState;
+import org.atriasoft.gale.render.RenderDevice;
+import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.render.RenderRules;
+import org.atriasoft.gale.render.RenderThreadGuard;
+import org.atriasoft.gale.render.ResourceBinding;
+import org.atriasoft.gale.render.ResourceSet;
+import org.atriasoft.gale.render.Sampler;
+import org.atriasoft.gale.render.SamplerDesc;
+import org.atriasoft.gale.render.SetLayout;
+import org.atriasoft.gale.render.ShaderProgram;
+import org.atriasoft.gale.render.TextureDesc;
+import org.atriasoft.gale.render.TextureFormat;
+import org.atriasoft.gale.render.TextureRegion;
+import org.atriasoft.gale.render.UploadTracker;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL12C;
+import org.lwjgl.opengl.GL13C;
+import org.lwjgl.opengl.GL14C;
+import org.lwjgl.opengl.GL15C;
+import org.lwjgl.opengl.GL20C;
+import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL31C;
+import org.lwjgl.opengl.GL33C;
+import org.lwjgl.opengl.GL43C;
+import org.lwjgl.opengl.GL45C;
+
+/**
+ * The OpenGL 4.5 backend of the render API (RENDER_API.md sections 2 and 3). Lot R2.3: the objects (buffers, textures,
+ * samplers, programs, pipelines, resource sets) and their creation; frames, encoders and draws are lot R2.4.
+ * <p>
+ * Everything runs on the render thread, the thread that makes the device, whose OpenGL context is current (checked,
+ * {@link IllegalStateException}), except {@link #capabilities()} and {@link #destroyLater(GpuObject)}. Objects are made
+ * with direct state access: creating or filling one never touches a binding point of the facade. The device writes
+ * state only through its {@link GlStateCache}, the one the facade shares.
+ */
+public final class GlDevice implements RenderDevice {
+	/** Frames recorded while the GPU works (RENDER_API.md section 2.10): two, in GL too. */
+	static final int FRAMES_IN_FLIGHT = 2;
+	private static final int TEXTURE_MAX_ANISOTROPY = 0x84FE;
+	private static final int MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF;
+
+	private record Retired(GlObject object, long frame) {
+	}
+
+	private final GlStateCache cache;
+	private final DeviceCapabilities caps;
+	private final boolean anisotropy;
+	private final Thread renderThread = Thread.currentThread();
+	private final RenderThreadGuard guard = new RenderThreadGuard(this.renderThread);
+	private final UploadTracker uploads = new UploadTracker();
+	private final Set<GlObject> live = ConcurrentHashMap.newKeySet();
+	private final ConcurrentLinkedQueue<Retired> retired = new ConcurrentLinkedQueue<>();
+	private final Map<SamplerDesc, GlSampler> samplers = new ConcurrentHashMap<>();
+	private final Object lifecycleLock = new Object();
+	private volatile long lastBegun;
+	private volatile boolean closed;
+
+	/**
+	 * A device on the context current on this thread, which becomes the render thread. Uses the cache the facade writes through.
+	 * @throws RenderException when the context is older than OpenGL 4.5
+	 */
+	public GlDevice() {
+		this(GlStateCache.shared());
+	}
+
+	/**
+	 * A device on the context current on this thread, which becomes the render thread.
+	 * @param cache the state cache the device writes through (the facade's, {@link GlStateCache#shared()}, unless a test says otherwise)
+	 * @throws RenderException when the context is older than OpenGL 4.5, or has too few texture units
+	 */
+	public GlDevice(final GlStateCache cache) {
+		this.cache = Objects.requireNonNull(cache, "cache");
+		if (!GL.getCapabilities().OpenGL45) {
+			throw new RenderException("device", "OpenGL 4.5 is needed (direct state access), the context is "
+					+ GL11C.glGetString(GL11C.GL_VERSION), "");
+		}
+		final int combinedUnits = GL11C.glGetInteger(GL20C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+		if (combinedUnits < 32) {
+			throw new RenderException("device", "the slot scheme needs 32 texture units, the context has " + combinedUnits, "");
+		}
+		this.anisotropy = GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
+		this.caps = queryCapabilities();
+		// a new context: what the API alone touches is unknown, the first draw writes what it needs
+		this.cache.forgetApiState();
+	}
+
+	private static DeviceCapabilities queryCapabilities() {
+		final float[] lineRange = new float[2];
+		GL11C.glGetFloatv(GL12C.GL_ALIASED_LINE_WIDTH_RANGE, lineRange);
+		final Set<TextureFormat> color = EnumSet.noneOf(TextureFormat.class);
+		final Set<TextureFormat> depth = EnumSet.noneOf(TextureFormat.class);
+		for (final TextureFormat format : TextureFormat.values()) {
+			(format.isDepth() ? depth : color).add(format);
+		}
+		return new DeviceCapabilities("gl", GL11C.glGetString(GL11C.GL_VERSION), GL11C.glGetString(GL11C.GL_RENDERER),
+				GlDevice.FRAMES_IN_FLIGHT, GL11C.glGetInteger(GL11C.GL_MAX_TEXTURE_SIZE), GL30C.glGetInteger(GL30C.GL_MAX_SAMPLES), 128,
+				GL11C.glGetInteger(GL31C.GL_MAX_UNIFORM_BLOCK_SIZE), GL11C.glGetInteger(GL31C.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT),
+				Math.min(16, GL11C.glGetInteger(GL20C.GL_MAX_TEXTURE_IMAGE_UNITS)), true, lineRange[1] > 1f, color, depth,
+				EnumSet.of(DepthResolve.ANY));
+	}
+
+	/**
+	 * The state cache the device writes through.
+	 * @return the cache
+	 */
+	public GlStateCache stateCache() {
+		return this.cache;
+	}
+
+	RenderThreadGuard guard() {
+		return this.guard;
+	}
+
+	UploadTracker uploads() {
+		return this.uploads;
+	}
+
+	@Override
+	public DeviceCapabilities capabilities() {
+		return this.caps;
+	}
+
+	private void requireUsable(final String operation) {
+		this.guard.require(operation);
+		if (this.closed) {
+			throw new IllegalStateException(operation + ": the device is closed");
+		}
+	}
+
+	/**
+	 * Refuse an object that is not one of this device (or null).
+	 * @param object the object
+	 * @param what what it is used for, for the message
+	 */
+	void owned(final GpuObject object, final String what) {
+		if (!(object instanceof final GlObject own) || own.owner() != this) {
+			throw new IllegalArgumentException(what + ": " + object + " does not belong to this device");
+		}
+	}
+
+	private <T extends GlObject> T track(final T object) {
+		this.live.add(object);
+		return object;
+	}
+
+	/** Raise a RenderException for an OpenGL error left by a creation call (out of memory...). */
+	private static void checkCreation(final String label) {
+		final int error = GL11C.glGetError();
+		if (error != GL11C.GL_NO_ERROR) {
+			throw new RenderException(label, "OpenGL error 0x" + Integer.toHexString(error) + " while creating the object", "");
+		}
+	}
+
+	private static void objectLabel(final int identifier, final int name, final String label) {
+		GL43C.glObjectLabel(identifier, name, label);
+	}
+
+	/**
+	 * Run something on the address of native memory holding the data: a native segment is used where it is, a heap one
+	 * is copied first.
+	 */
+	private static void withAddress(final MemorySegment data, final LongConsumer use) {
+		if (data.isNative()) {
+			use.accept(data.address());
+			return;
+		}
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment copy = arena.allocate(Math.max(1, data.byteSize()));
+			copy.copyFrom(data);
+			use.accept(copy.address());
+		}
+	}
+
+	@Override
+	public GpuBuffer createBuffer(final BufferDesc desc, final MemorySegment initialData) {
+		requireUsable("createBuffer");
+		RenderRules.checkBuffer(this.caps, desc, initialData);
+		final int name = GL45C.glCreateBuffers();
+		final boolean dynamic = desc.update() == BufferUpdate.DYNAMIC;
+		final int flags = dynamic ? GL45C.GL_DYNAMIC_STORAGE_BIT : 0;
+		if (initialData != null && !dynamic) {
+			withAddress(initialData, address -> GL45C.nglNamedBufferStorage(name, desc.size(), address, flags));
+		} else {
+			GL45C.nglNamedBufferStorage(name, desc.size(), 0L, flags);
+			if (initialData != null && initialData.byteSize() > 0) {
+				withAddress(initialData, address -> GL45C.nglNamedBufferSubData(name, 0L, initialData.byteSize(), address));
+			}
+		}
+		try {
+			checkCreation(desc.label());
+		} catch (final RenderException e) {
+			GL15C.glDeleteBuffers(name);
+			throw e;
+		}
+		objectLabel(GL43C.GL_BUFFER, name, desc.label());
+		return track(new GlBuffer(this, desc, name));
+	}
+
+	@Override
+	public GpuTexture createTexture(final TextureDesc desc) {
+		requireUsable("createTexture");
+		RenderRules.checkTexture(this.caps, desc);
+		final GlFormats.PixelFormat format = GlFormats.pixelFormat(desc.format());
+		if (GlFormats.isRenderbuffer(desc)) {
+			final int name = GL45C.glCreateRenderbuffers();
+			if (desc.samples() > 1) {
+				GL45C.glNamedRenderbufferStorageMultisample(name, desc.samples(), format.internalFormat(), desc.width(), desc.height());
+			} else {
+				GL45C.glNamedRenderbufferStorage(name, format.internalFormat(), desc.width(), desc.height());
+			}
+			checkCreation(desc.label());
+			objectLabel(GL43C.GL_RENDERBUFFER, name, desc.label());
+			return track(new GlTexture(this, desc, name, 0, true));
+		}
+		final int target = GlFormats.target(desc.kind());
+		final int name = GL45C.glCreateTextures(target);
+		final int levels = desc.levelCount();
+		switch (desc.kind()) {
+		case TEXTURE_2D, CUBE -> GL45C.glTextureStorage2D(name, levels, format.internalFormat(), desc.width(), desc.height());
+		case TEXTURE_2D_ARRAY -> GL45C.glTextureStorage3D(name, levels, format.internalFormat(), desc.width(), desc.height(), desc.layers());
+		}
+		// a texture is complete without a sampler (the facade samples it with these parameters, and so would a draw without sampler)
+		GL45C.glTextureParameteri(name, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
+		GL45C.glTextureParameteri(name, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
+		GL45C.glTextureParameteri(name, GL11C.GL_TEXTURE_WRAP_S, GL13C.GL_CLAMP_TO_EDGE);
+		GL45C.glTextureParameteri(name, GL11C.GL_TEXTURE_WRAP_T, GL13C.GL_CLAMP_TO_EDGE);
+		try {
+			checkCreation(desc.label());
+		} catch (final RenderException e) {
+			GL11C.glDeleteTextures(name);
+			throw e;
+		}
+		objectLabel(GL11C.GL_TEXTURE, name, desc.label());
+		return track(new GlTexture(this, desc, name, target, false));
+	}
+
+	@Override
+	public Sampler sampler(final SamplerDesc desc) {
+		requireUsable("sampler");
+		return this.samplers.computeIfAbsent(desc, this::createSampler);
+	}
+
+	private GlSampler createSampler(final SamplerDesc desc) {
+		final int name = GL45C.glCreateSamplers();
+		GL33C.glSamplerParameteri(name, GL11C.GL_TEXTURE_MIN_FILTER, GlFormats.minFilter(desc.minFilter(), desc.mipFilter()));
+		GL33C.glSamplerParameteri(name, GL11C.GL_TEXTURE_MAG_FILTER, GlFormats.magFilter(desc.magFilter()));
+		GL33C.glSamplerParameteri(name, GL11C.GL_TEXTURE_WRAP_S, GlFormats.wrap(desc.wrapU()));
+		GL33C.glSamplerParameteri(name, GL11C.GL_TEXTURE_WRAP_T, GlFormats.wrap(desc.wrapV()));
+		GL33C.glSamplerParameteri(name, GL13C.GL_TEXTURE_WRAP_R, GlFormats.wrap(desc.wrapW()));
+		GL33C.glSamplerParameterfv(name, GL11C.GL_TEXTURE_BORDER_COLOR, GlFormats.borderColor(desc.border()));
+		if (desc.compare() != null) {
+			GL33C.glSamplerParameteri(name, GL14C.GL_TEXTURE_COMPARE_MODE, GL30C.GL_COMPARE_REF_TO_TEXTURE);
+			GL33C.glSamplerParameteri(name, GL14C.GL_TEXTURE_COMPARE_FUNC, GlFormats.compare(desc.compare()));
+		} else {
+			GL33C.glSamplerParameteri(name, GL14C.GL_TEXTURE_COMPARE_MODE, GL11C.GL_NONE);
+		}
+		if (this.anisotropy && desc.maxAnisotropy() > 1f) {
+			final float limit = GL11C.glGetFloat(GlDevice.MAX_TEXTURE_MAX_ANISOTROPY);
+			GL33C.glSamplerParameterf(name, GlDevice.TEXTURE_MAX_ANISOTROPY, Math.min(desc.maxAnisotropy(), limit));
+		}
+		checkCreation("sampler");
+		return new GlSampler(desc, name);
+	}
+
+	@Override
+	public ShaderProgram loadProgram(final Uri vertex, final Uri fragment) {
+		requireUsable("loadProgram");
+		throw new UnsupportedOperationException("programs: next step of lot R2.3");
+	}
+
+	@Override
+	public Pipeline pipeline(final PipelineState state, final String label) {
+		requireUsable("pipeline");
+		throw new UnsupportedOperationException("pipelines: next step of lot R2.3");
+	}
+
+	@Override
+	public ResourceSet createResourceSet(final SetLayout layout, final List<ResourceBinding> bindings) {
+		requireUsable("createResourceSet");
+		RenderRules.checkResourceSet(this.caps, layout, bindings);
+		for (final ResourceBinding binding : bindings) {
+			switch (binding) {
+			case final ResourceBinding.Textures textures -> textures.textures().forEach(texture -> owned(texture, "resource set"));
+			case final ResourceBinding.Block block -> owned(block.buffer(), "resource set");
+			case final ResourceBinding.Ring ring -> {
+			}
+			}
+		}
+		return track(new GlResourceSet(this, "set" + layout.set(), layout, bindings));
+	}
+
+	@Override
+	public void upload(final GpuBuffer target, final long offset, final MemorySegment data) {
+		requireUsable("upload");
+		owned(target, "upload");
+		RenderRules.checkBufferUpload(this.uploads, target, offset, data);
+		if (data.byteSize() > 0) {
+			withAddress(data, address -> GL45C.nglNamedBufferSubData(((GlBuffer) target).name(), offset, data.byteSize(), address));
+		}
+	}
+
+	@Override
+	public void upload(final GpuTexture target, final TextureRegion region, final MemorySegment pixels) {
+		requireUsable("upload");
+		owned(target, "upload");
+		RenderRules.checkTextureUpload(this.uploads, target, region, pixels);
+		final GlTexture texture = (GlTexture) target;
+		final TextureDesc desc = texture.desc();
+		final GlFormats.PixelFormat format = GlFormats.pixelFormat(desc.format());
+		// the pixel storage state is global and the facade sets it without a trace: each upload sets its own
+		this.cache.unpackAlignment(1, GlWriter.INSTANCE);
+		final int name = texture.name();
+		withAddress(pixels, address -> {
+			switch (desc.kind()) {
+			case TEXTURE_2D -> GL45C.nglTextureSubImage2D(name, region.mipLevel(), region.x(), region.y(), region.width(), region.height(),
+					format.format(), format.type(), address);
+			case TEXTURE_2D_ARRAY, CUBE -> GL45C.nglTextureSubImage3D(name, region.mipLevel(), region.x(), region.y(), region.layer(),
+					region.width(), region.height(), 1, format.format(), format.type(), address);
+			}
+		});
+	}
+
+	@Override
+	public Frame beginFrame() {
+		requireUsable("beginFrame");
+		throw new UnsupportedOperationException("frames: lot R2.4");
+	}
+
+	@Override
+	public void destroyLater(final GpuObject object) {
+		synchronized (this.lifecycleLock) {
+			if (this.closed) {
+				return; // release() at shutdown from another thread: everything is gone already
+			}
+			owned(object, "destroyLater");
+			final GlObject own = (GlObject) object;
+			if (!own.markDestroyed()) {
+				throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
+			}
+			this.retired.add(new Retired(own, this.lastBegun));
+		}
+	}
+
+	/**
+	 * Delete the objects whose {@code destroyLater} is {@code framesInFlight} frames old: the beginning of a frame
+	 * calls it (lot R2.4).
+	 * @param frameIndex the frame that begins
+	 */
+	void collectRetired(final long frameIndex) {
+		this.guard.require("collectRetired");
+		this.retired.removeIf(entry -> {
+			if (entry.frame() + this.caps.framesInFlight() <= frameIndex) {
+				this.live.remove(entry.object());
+				entry.object().release();
+				return true;
+			}
+			return false;
+		});
+	}
+
+	/** The frame is over: the next uploads start from scratch (lot R2.4 calls it when a frame closes). */
+	void frameEnded() {
+		this.uploads.frameEnded();
+	}
+
+	void bufferReleased(final GlBuffer buffer) {
+		this.cache.bufferDeleted(buffer.name());
+	}
+
+	void textureReleased(final GlTexture texture) {
+		this.cache.tracker().textureDeleted(texture.name());
+	}
+
+	/**
+	 * Number of objects made and not yet deleted (the ones waiting in the destruction queue included).
+	 * @return the count
+	 */
+	public int liveObjectCount() {
+		return this.live.size();
+	}
+
+	/**
+	 * Number of objects whose destroyLater was called and whose deletion waits for the frames in flight.
+	 * @return the count
+	 */
+	public int pendingDestroyCount() {
+		return this.retired.size();
+	}
+
+	@Override
+	public void close() {
+		synchronized (this.lifecycleLock) {
+			if (this.closed) {
+				return;
+			}
+			this.closed = true;
+			final boolean onRenderThread = Thread.currentThread() == this.renderThread;
+			for (final GlObject object : this.live) {
+				object.markDestroyed();
+				if (onRenderThread) {
+					object.release();
+				}
+			}
+			if (onRenderThread) {
+				for (final GlSampler sampler : this.samplers.values()) {
+					this.cache.samplerDeleted(sampler.name());
+					GL33C.glDeleteSamplers(sampler.name());
+				}
+			}
+			this.samplers.clear();
+			this.live.clear();
+			this.retired.clear();
+		}
+	}
+}

@@ -1,0 +1,143 @@
+package org.atriasoft.gale.render.gl;
+
+import org.atriasoft.gale.backend3d.BlendFactor;
+import org.atriasoft.gale.backend3d.CompareFunc;
+import org.atriasoft.gale.backend3d.OpenGL.Flag;
+import org.atriasoft.gale.backend3d.PolygonMode;
+import org.atriasoft.gale.render.BlendOp;
+import org.atriasoft.gale.render.CullMode;
+import org.atriasoft.gale.render.FrontFace;
+import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL14C;
+import org.lwjgl.opengl.GL20C;
+import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL31C;
+import org.lwjgl.opengl.GL33C;
+import org.lwjgl.opengl.GL45C;
+
+/** The OpenGL calls behind {@link GlStateCache.Writer}: what the cache says must be written is written here, nowhere else. Render thread only. */
+final class GlWriter implements GlStateCache.Writer {
+	/** The one instance: it has no state. */
+	static final GlWriter INSTANCE = new GlWriter();
+
+	private GlWriter() {
+	}
+
+	/**
+	 * The capability a flag switches, for the flags a pipeline sets.
+	 * @param flag a flag
+	 * @return the GL capability
+	 * @throws IllegalArgumentException for a flag the render API does not touch
+	 */
+	static int capability(final Flag flag) {
+		return switch (flag) {
+			case flag_blend -> GL11C.GL_BLEND;
+			case flag_cullFace -> GL11C.GL_CULL_FACE;
+			case flag_depthTest -> GL11C.GL_DEPTH_TEST;
+			case flag_polygonOffsetFill -> GL11C.GL_POLYGON_OFFSET_FILL;
+			case flag_polygonOffsetLine -> GL11C.GL_POLYGON_OFFSET_LINE;
+			case flag_polygonOffsetPoint -> GL11C.GL_POLYGON_OFFSET_POINT;
+			case flag_scissorTest -> GL11C.GL_SCISSOR_TEST;
+			default -> throw new IllegalArgumentException("the render API does not set the flag " + flag);
+		};
+	}
+
+	@Override
+	public void flag(final Flag flag, final boolean enabled) {
+		if (enabled) {
+			GL11C.glEnable(capability(flag));
+		} else {
+			GL11C.glDisable(capability(flag));
+		}
+	}
+
+	@Override
+	public void blendFunc(final BlendFactor source, final BlendFactor destination, final BlendFactor sourceAlpha,
+			final BlendFactor destinationAlpha) {
+		GL14C.glBlendFuncSeparate(source.glValue(), destination.glValue(), sourceAlpha.glValue(), destinationAlpha.glValue());
+	}
+
+	@Override
+	public void blendEquation(final BlendOp color, final BlendOp alpha) {
+		GL20C.glBlendEquationSeparate(GlFormats.blendOp(color), GlFormats.blendOp(alpha));
+	}
+
+	@Override
+	public void depthFunc(final CompareFunc func) {
+		GL11C.glDepthFunc(func.glValue());
+	}
+
+	@Override
+	public void depthMask(final boolean mask) {
+		GL11C.glDepthMask(mask);
+	}
+
+	@Override
+	public void polygonOffset(final float factor, final float units) {
+		GL11C.glPolygonOffset(factor, units);
+	}
+
+	@Override
+	public void polygonMode(final PolygonMode mode) {
+		GL11C.glPolygonMode(GL11C.GL_FRONT_AND_BACK, mode.glValue());
+	}
+
+	@Override
+	public void cullFace(final CullMode mode) {
+		GL11C.glCullFace(GlFormats.cullFace(mode));
+	}
+
+	@Override
+	public void frontFace(final FrontFace frontFace) {
+		GL11C.glFrontFace(GlFormats.frontFace(frontFace));
+	}
+
+	@Override
+	public void lineWidth(final float width) {
+		GL11C.glLineWidth(width);
+	}
+
+	@Override
+	public void colorMask(final boolean red, final boolean green, final boolean blue, final boolean alpha) {
+		GL11C.glColorMask(red, green, blue, alpha);
+	}
+
+	@Override
+	public void clipControl(final boolean zeroToOne) {
+		GL45C.glClipControl(GL45C.GL_LOWER_LEFT, zeroToOne ? GL45C.GL_ZERO_TO_ONE : GL45C.GL_NEGATIVE_ONE_TO_ONE);
+	}
+
+	@Override
+	public void useProgram(final int program) {
+		GL20C.glUseProgram(Math.max(program, 0));
+	}
+
+	@Override
+	public void bindVertexArray(final int vertexArray) {
+		GL30C.glBindVertexArray(vertexArray);
+	}
+
+	@Override
+	public void bindSampler(final int unit, final int sampler) {
+		GL33C.glBindSampler(unit, sampler);
+	}
+
+	@Override
+	public void bindUniformRange(final int point, final int buffer, final long offset, final long size) {
+		if (buffer == 0) {
+			GL30C.glBindBufferBase(GL31C.GL_UNIFORM_BUFFER, point, 0);
+		} else {
+			GL30C.glBindBufferRange(GL31C.GL_UNIFORM_BUFFER, point, buffer, offset, size);
+		}
+	}
+
+	@Override
+	public void unpackAlignment(final int alignment) {
+		GL11C.glPixelStorei(GL11C.GL_UNPACK_ALIGNMENT, alignment);
+	}
+
+	@Override
+	public void packAlignment(final int alignment) {
+		GL11C.glPixelStorei(GL11C.GL_PACK_ALIGNMENT, alignment);
+	}
+}
