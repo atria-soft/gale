@@ -272,7 +272,6 @@ public final class GlStateCache {
 		void stencilMask(int mask);
 	}
 
-	/** GL_ALWAYS, GL_KEEP and the full mask: the stencil state of the draws of the API (the OpenGL defaults too). */
 	/**
 	 * Told when the facade changes what a framebuffer is made of: the views {@link GlInterop#currentTarget} keeps of the
 	 * facade's framebuffers are read again from OpenGL after it. Render thread only.
@@ -292,6 +291,7 @@ public final class GlStateCache {
 		void attachmentChanged(int name, boolean renderbuffer);
 	}
 
+	/** GL_ALWAYS, GL_KEEP and the full mask: the stencil state of the draws of the API (the OpenGL defaults too). */
 	private static final int STENCIL_ALWAYS = 0x0207;
 	private static final int STENCIL_KEEP = 0x1E00;
 	private static final int STENCIL_FULL = 0xFFFFFFFF;
