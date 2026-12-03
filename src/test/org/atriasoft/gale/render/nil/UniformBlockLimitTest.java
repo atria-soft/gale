@@ -36,7 +36,7 @@ class UniformBlockLimitTest {
 		final DeviceCapabilities base = this.device.capabilities();
 		final DeviceCapabilities small = new DeviceCapabilities(base.backend(), base.apiVersion(), base.deviceName(), base.framesInFlight(),
 				base.maxTextureSize(), base.maxSamples(), base.maxPushConstantBytes(), 128, base.uniformOffsetAlignment(),
-				base.maxSamplersPerStage(), base.wireframe(), base.wideLines(), base.colorTargetFormats(), base.depthFormats(),
+				base.maxSamplersPerStage(), base.wireframe(), base.wideLines(), base.depthBiasClamp(), base.maxAnisotropy(), base.colorTargetFormats(), base.depthFormats(),
 				base.depthResolves());
 		final NullDevice limited = new NullDevice(small);
 		final GpuBuffer buffer = limited.createBuffer(new BufferDesc("b", 1 << 20, EnumSet.of(BufferUsage.UNIFORM),

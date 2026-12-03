@@ -102,11 +102,12 @@ public final class NullDevice implements RenderDevice {
 
 	/**
 	 * The capabilities of a null device: 2 frames in flight, 16384 textures, 8 samples, 128 bytes of push
-	 * constants, 16 KiB blocks aligned on 256, wireframe and wide lines, every format and depth resolve mode.
+	 * constants, 16 KiB blocks aligned on 256, wireframe, wide lines, depth bias clamp, anisotropy 16, every format and
+	 * depth resolve mode.
 	 * @return the capabilities
 	 */
 	public static DeviceCapabilities defaultCapabilities() {
-		return new DeviceCapabilities("null", "1.0", "null device", 2, 16384, 8, 128, 16384, 256, 16, true, true,
+		return new DeviceCapabilities("null", "1.0", "null device", 2, 16384, 8, 128, 16384, 256, 16, true, true, true, 16f,
 				EnumSet.of(TextureFormat.RGBA8, TextureFormat.RGBA8_SRGB, TextureFormat.BGRA8, TextureFormat.R8, TextureFormat.RG8,
 						TextureFormat.RGBA16F, TextureFormat.R32F),
 				EnumSet.of(TextureFormat.DEPTH24, TextureFormat.DEPTH32F, TextureFormat.DEPTH24_STENCIL8),
@@ -177,12 +178,13 @@ public final class NullDevice implements RenderDevice {
 	public GpuTexture createTexture(final TextureDesc desc) {
 		requireUsable("createTexture");
 		RenderRules.checkTexture(this.caps, desc);
-		return track(new NullTexture(this, desc));
+		return track(new NullTexture(this, desc, false));
 	}
 
 	@Override
 	public Sampler sampler(final SamplerDesc desc) {
 		requireUsable("sampler");
+		RenderRules.checkSampler(this.caps, desc);
 		return this.samplers.computeIfAbsent(desc, NullSampler::new);
 	}
 
@@ -343,9 +345,9 @@ public final class NullDevice implements RenderDevice {
 
 	private void buildWindow() {
 		final NullTexture color = track(new NullTexture(this, new TextureDesc("window.color", TextureKind.TEXTURE_2D, TextureFormat.RGBA8,
-				this.windowWidth, this.windowHeight, 1, 1, 1, EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC))));
+				this.windowWidth, this.windowHeight, 1, 1, 1, EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC)), true));
 		final NullTexture depth = track(new NullTexture(this, new TextureDesc("window.depth", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24,
-				this.windowWidth, this.windowHeight, 1, 1, 1, EnumSet.of(TextureUsage.DEPTH_TARGET))));
+				this.windowWidth, this.windowHeight, 1, 1, 1, EnumSet.of(TextureUsage.DEPTH_TARGET)), true));
 		this.window = new NullWindowTarget(color, depth, this.windowWidth, this.windowHeight);
 	}
 

@@ -14,6 +14,7 @@ import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL31C;
 import org.lwjgl.opengl.GL33C;
 import org.lwjgl.opengl.GL45C;
+import org.lwjgl.opengl.GL46C;
 
 /** The OpenGL calls behind {@link GlStateCache.Writer}: what the cache says must be written is written here, nowhere else. Render thread only. */
 final class GlWriter implements GlStateCache.Writer {
@@ -73,8 +74,12 @@ final class GlWriter implements GlStateCache.Writer {
 	}
 
 	@Override
-	public void polygonOffset(final float factor, final float units) {
-		GL11C.glPolygonOffset(factor, units);
+	public void polygonOffset(final float factor, final float units, final float clamp) {
+		if (clamp == 0f) {
+			GL11C.glPolygonOffset(factor, units);
+		} else {
+			GL46C.glPolygonOffsetClamp(factor, units, clamp);
+		}
 	}
 
 	@Override

@@ -223,6 +223,10 @@ public final class FrameRules {
 		if (desc.samples() > 1 || desc.format().isDepth()) {
 			throw new IllegalArgumentException("generateMipmaps: '" + desc.label() + "' is a depth or multisample texture");
 		}
+		if (!desc.usage().contains(TextureUsage.TRANSFER_SRC) || !desc.usage().contains(TextureUsage.TRANSFER_DST)) {
+			// Vulkan blits each level from the previous one: the image is a transfer source and target
+			throw new IllegalArgumentException("generateMipmaps: '" + desc.label() + "' must be TRANSFER_SRC and TRANSFER_DST");
+		}
 	}
 
 	/**

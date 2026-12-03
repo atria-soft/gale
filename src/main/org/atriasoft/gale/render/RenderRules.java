@@ -3,6 +3,7 @@ package org.atriasoft.gale.render;
 import java.lang.foreign.MemorySegment;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -117,6 +118,19 @@ public final class RenderRules {
 	 * @param caps limits of the device
 	 * @param state the state
 	 */
+	/**
+	 * Check a sampler against the device: the anisotropy is at most what the device filters (1 without anisotropic
+	 * filtering); a caller asks for {@code min(wanted, caps.maxAnisotropy())}.
+	 * @param caps the device
+	 * @param desc the sampler
+	 */
+	public static void checkSampler(final DeviceCapabilities caps, final SamplerDesc desc) {
+		Objects.requireNonNull(desc, "desc");
+		if (desc.maxAnisotropy() > caps.maxAnisotropy()) {
+			throw new IllegalArgumentException("sampler anisotropy " + desc.maxAnisotropy() + " is above the device limit " + caps.maxAnisotropy());
+		}
+	}
+
 	public static void checkPipeline(final DeviceCapabilities caps, final PipelineState state) {
 		requireAlive(state.program(), "pipeline program");
 		final RasterState raster = state.raster();
@@ -132,6 +146,9 @@ public final class RenderRules {
 		final DepthBias bias = raster.depthBias();
 		if (!Float.isFinite(bias.constant()) || !Float.isFinite(bias.slope()) || !Float.isFinite(bias.clamp())) {
 			throw new IllegalArgumentException("depth bias is not finite");
+		}
+		if (bias.clamp() != 0f && !caps.depthBiasClamp()) {
+			throw new RenderException(state.program().label(), "depth bias clamp " + bias.clamp() + " needs the depthBiasClamp capability", "");
 		}
 		for (final VertexInput input : state.program().reflection().inputs()) {
 			final VertexAttribute attribute = state.vertexLayout().attribute(input.location());

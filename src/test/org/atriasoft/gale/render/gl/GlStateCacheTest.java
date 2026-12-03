@@ -60,8 +60,8 @@ class GlStateCacheTest {
 		}
 
 		@Override
-		public void polygonOffset(final float factor, final float units) {
-			this.calls.add("polygonOffset=" + factor + "," + units);
+		public void polygonOffset(final float factor, final float units, final float clamp) {
+			this.calls.add("polygonOffset=" + factor + "," + units + (clamp == 0f ? "" : "," + clamp));
 		}
 
 		@Override
@@ -237,6 +237,22 @@ class GlStateCacheTest {
 		assertTrue(recorder.calls.contains("flag_polygonOffsetFill=true"));
 		assertTrue(recorder.calls.contains("polygonOffset=1.0,1.0"));
 		assertFalse(cache.flagStates().get(Flag.flag_polygonOffsetLine).current);
+	}
+
+	@Test
+	void theDepthBiasClampIsWrittenAgainAfterAFacadePolygonOffset() {
+		final GlStateCache cache = new GlStateCache();
+		final Recorder recorder = new Recorder();
+		final GlPipelineState clamped = gl(1, CullMode.NONE, DepthState.LESS_WRITE, BlendState.OPAQUE, new DepthBias(1f, 2f, 0.5f));
+		cache.apply(clamped, recorder);
+		assertTrue(recorder.calls.contains("polygonOffset=2.0,1.0,0.5"), recorder.calls.toString());
+		recorder.calls.clear();
+		cache.apply(clamped, recorder);
+		assertFalse(recorder.calls.stream().anyMatch(call -> call.startsWith("polygonOffset")));
+		// the facade's glPolygonOffset with the same factors sets the clamp back to 0
+		cache.polygonOffsetClampSet(0f);
+		cache.apply(clamped, recorder);
+		assertTrue(recorder.calls.contains("polygonOffset=2.0,1.0,0.5"), recorder.calls.toString());
 	}
 
 	@Test

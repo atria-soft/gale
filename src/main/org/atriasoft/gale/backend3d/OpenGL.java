@@ -1993,6 +1993,8 @@ public class OpenGL {
 	public static void polygonOffset(final float factor, final float units) {
 		GL11.glPolygonOffset(factor, units);
 		OpenGL.STATE.setPolygonOffset(factor, units);
+		// glPolygonOffset sets the clamp of a render API pipeline back to 0
+		OpenGL.CACHE.polygonOffsetClampSet(0f);
 		OpenGL.checkGlError("glPolygonOffset");
 	}
 

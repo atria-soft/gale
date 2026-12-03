@@ -112,12 +112,12 @@ public final class GlDevice implements RenderDevice {
 		// the same two enums in the EXT and ARB extensions, core in OpenGL 4.6
 		this.anisotropy = GL.getCapabilities().OpenGL46 || GL.getCapabilities().GL_ARB_texture_filter_anisotropic
 				|| GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
-		this.caps = queryCapabilities();
+		this.caps = queryCapabilities(this.anisotropy);
 		// a new context: what the API alone touches is unknown, the first draw writes what it needs
 		this.cache.forgetApiState();
 	}
 
-	private static DeviceCapabilities queryCapabilities() {
+	private static DeviceCapabilities queryCapabilities(final boolean anisotropy) {
 		final float[] lineRange = new float[2];
 		GL11C.glGetFloatv(GL12C.GL_ALIASED_LINE_WIDTH_RANGE, lineRange);
 		final Set<TextureFormat> color = EnumSet.noneOf(TextureFormat.class);
@@ -125,11 +125,14 @@ public final class GlDevice implements RenderDevice {
 		for (final TextureFormat format : TextureFormat.values()) {
 			(format.isDepth() ? depth : color).add(format);
 		}
+		// glPolygonOffsetClamp: core in 4.6, the same entry point in ARB_polygon_offset_clamp
+		final boolean biasClamp = GL.getCapabilities().OpenGL46 || GL.getCapabilities().GL_ARB_polygon_offset_clamp;
+		final float maxAnisotropy = anisotropy ? Math.max(1f, Math.min(16f, GL11C.glGetFloat(GlDevice.MAX_TEXTURE_MAX_ANISOTROPY))) : 1f;
 		return new DeviceCapabilities("gl", GL11C.glGetString(GL11C.GL_VERSION), GL11C.glGetString(GL11C.GL_RENDERER),
 				GlDevice.FRAMES_IN_FLIGHT, GL11C.glGetInteger(GL11C.GL_MAX_TEXTURE_SIZE), GL30C.glGetInteger(GL30C.GL_MAX_SAMPLES), 128,
 				GL11C.glGetInteger(GL31C.GL_MAX_UNIFORM_BLOCK_SIZE), GL11C.glGetInteger(GL31C.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT),
-				Math.min(16, GL11C.glGetInteger(GL20C.GL_MAX_TEXTURE_IMAGE_UNITS)), true, lineRange[1] > 1f, color, depth,
-				EnumSet.of(DepthResolve.ANY));
+				Math.min(16, GL11C.glGetInteger(GL20C.GL_MAX_TEXTURE_IMAGE_UNITS)), true, lineRange[1] > 1f, biasClamp, maxAnisotropy, color,
+				depth, EnumSet.of(DepthResolve.ANY));
 	}
 
 	/**
@@ -280,6 +283,7 @@ public final class GlDevice implements RenderDevice {
 	@Override
 	public Sampler sampler(final SamplerDesc desc) {
 		requireUsable("sampler");
+		RenderRules.checkSampler(this.caps, desc);
 		return this.samplers.computeIfAbsent(desc, this::createSampler);
 	}
 
@@ -298,8 +302,8 @@ public final class GlDevice implements RenderDevice {
 			GL33C.glSamplerParameteri(name, GL14C.GL_TEXTURE_COMPARE_MODE, GL11C.GL_NONE);
 		}
 		if (this.anisotropy && desc.maxAnisotropy() > 1f) {
-			final float limit = GL11C.glGetFloat(GlDevice.MAX_TEXTURE_MAX_ANISOTROPY);
-			GL33C.glSamplerParameterf(name, GlDevice.TEXTURE_MAX_ANISOTROPY, Math.min(desc.maxAnisotropy(), limit));
+			// at most caps.maxAnisotropy() (RenderRules.checkSampler)
+			GL33C.glSamplerParameterf(name, GlDevice.TEXTURE_MAX_ANISOTROPY, desc.maxAnisotropy());
 		}
 		checkCreation("sampler");
 		return new GlSampler(desc, name);

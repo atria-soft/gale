@@ -76,11 +76,12 @@ public final class GlStateCache {
 		void depthMask(boolean mask);
 
 		/**
-		 * glPolygonOffset.
+		 * glPolygonOffset, or glPolygonOffsetClamp when the clamp is not 0.
 		 * @param factor slope factor
 		 * @param units constant units
+		 * @param clamp largest offset, 0 for none
 		 */
-		void polygonOffset(float factor, float units);
+		void polygonOffset(float factor, float units, float clamp);
 
 		/**
 		 * glPolygonMode on both faces.
@@ -169,6 +170,8 @@ public final class GlStateCache {
 	private CullMode cullMode;
 	private FrontFace frontFace;
 	private float lineWidth = Float.NaN;
+	/** The clamp of the polygon offset: only the API sets one (a glPolygonOffset of the facade sets it back to 0). */
+	private float polygonOffsetClamp = 0f;
 	private int colorMask = -1;
 	private BlendOp blendColorOp;
 	private BlendOp blendAlphaOp;
@@ -286,9 +289,11 @@ public final class GlStateCache {
 		setFlag(Flag.flag_polygonOffsetFill, bias && state.polygonMode() == PolygonMode.FILL, writer);
 		setFlag(Flag.flag_polygonOffsetLine, bias && state.polygonMode() == PolygonMode.LINE, writer);
 		setFlag(Flag.flag_polygonOffsetPoint, bias && state.polygonMode() == PolygonMode.POINT, writer);
-		if (bias && (this.tracker.getPolygonOffsetFactor() != state.biasSlope() || this.tracker.getPolygonOffsetUnits() != state.biasConstant())) {
-			writer.polygonOffset(state.biasSlope(), state.biasConstant());
+		if (bias && (this.tracker.getPolygonOffsetFactor() != state.biasSlope() || this.tracker.getPolygonOffsetUnits() != state.biasConstant()
+				|| this.polygonOffsetClamp != state.biasClamp())) {
+			writer.polygonOffset(state.biasSlope(), state.biasConstant(), state.biasClamp());
 			this.tracker.setPolygonOffset(state.biasSlope(), state.biasConstant());
+			this.polygonOffsetClamp = state.biasClamp();
 		}
 		if (this.lineWidth != state.lineWidth()) {
 			writer.lineWidth(state.lineWidth());
@@ -464,6 +469,14 @@ public final class GlStateCache {
 	 */
 	public void colorMaskSet(final boolean red, final boolean green, final boolean blue, final boolean alpha) {
 		this.colorMask = GlPipelineState.maskBits(red, green, blue, alpha);
+	}
+
+	/**
+	 * Record the clamp of the polygon offset the facade just set (its glPolygonOffset sets it to 0).
+	 * @param clamp the clamp
+	 */
+	public void polygonOffsetClampSet(final float clamp) {
+		this.polygonOffsetClamp = clamp;
 	}
 
 	/**

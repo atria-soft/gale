@@ -388,6 +388,9 @@ class NullDeviceValidationTest {
 			assertThrows(IllegalArgumentException.class, () -> pass.clearColor(new PixelRect(0, 0, 8, 8), 0, null));
 			assertThrows(IllegalArgumentException.class, () -> pass.clearDepth(new PixelRect(0, 0, 8, 8), 1.5f));
 			assertThrows(IllegalArgumentException.class, () -> pass.setViewport(new PixelRect(0, 0, -1, 8)));
+			assertThrows(IllegalArgumentException.class, () -> pass.setViewport(new PixelRect(0, 0, 0, 8)), "Vulkan refuses an empty viewport");
+			assertThrows(IllegalArgumentException.class, () -> pass.setViewport(new PixelRect(0, 0, 8, 0)), "Vulkan refuses an empty viewport");
+			assertDoesNotThrow(() -> pass.setScissor(new PixelRect(0, 0, 0, 0)), "an empty scissor draws nothing");
 		}
 		try (Frame frame = this.device.beginFrame();
 				RenderPassEncoder pass = frame.encoder().beginPass(passOf("colorOnly", List.of(colorOf(this.fx.color)), null))) {
@@ -512,7 +515,7 @@ class NullDeviceValidationTest {
 		final DeviceCapabilities base = NullDevice.defaultCapabilities();
 		final DeviceCapabilities noD24 = new DeviceCapabilities(base.backend(), base.apiVersion(), base.deviceName(), base.framesInFlight(),
 				base.maxTextureSize(), base.maxSamples(), base.maxPushConstantBytes(), base.maxUniformBlockBytes(),
-				base.uniformOffsetAlignment(), base.maxSamplersPerStage(), false, false, base.colorTargetFormats(),
+				base.uniformOffsetAlignment(), base.maxSamplersPerStage(), false, false, false, 1f, base.colorTargetFormats(),
 				EnumSet.of(TextureFormat.DEPTH32F), EnumSet.of(DepthResolve.SAMPLE_ZERO));
 		final NullDevice limited = new NullDevice(noD24);
 		assertThrows(RenderException.class, () -> limited.createTexture(new TextureDesc("d24", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 8, 8, 1, 1, 1,
@@ -522,6 +525,12 @@ class NullDeviceValidationTest {
 		final RenderFixtureLite lite = new RenderFixtureLite(limited);
 		assertThrows(RenderException.class, () -> lite.wireframePipeline(), "no wireframe capability");
 		assertThrows(RenderException.class, () -> lite.wideLinePipeline(), "no wide lines");
+		assertThrows(RenderException.class, () -> lite.clampedBiasPipeline(), "no depth bias clamp");
+		assertDoesNotThrow(() -> new RenderFixtureLite(this.device).clampedBiasPipeline());
+		assertThrows(IllegalArgumentException.class, () -> limited.sampler(new SamplerDesc(Filter.LINEAR, Filter.LINEAR,
+				org.atriasoft.gale.render.MipFilter.LINEAR, org.atriasoft.gale.render.Wrap.REPEAT, org.atriasoft.gale.render.Wrap.REPEAT,
+				org.atriasoft.gale.render.Wrap.REPEAT, org.atriasoft.gale.render.BorderColor.TRANSPARENT_BLACK, null, 4f)),
+				"no anisotropic filtering: the caller asks min(wanted, caps.maxAnisotropy())");
 		try (Frame frame = limited.beginFrame()) {
 			final GpuTexture msaaColor = limited.createTexture(new TextureDesc("c", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 8, 8, 1, 1, 4,
 					EnumSet.of(TextureUsage.COLOR_TARGET)));
@@ -592,12 +601,34 @@ class NullDeviceValidationTest {
 	}
 
 	@Test
+	void aPassDoesNotMixTheWindowAndTexturesOfTheDevice() {
+		this.device.setWindowSize(64, 64);
+		try (Frame frame = this.device.beginFrame()) {
+			final CommandEncoder encoder = frame.encoder();
+			final TextureView windowColor = frame.window().color();
+			assertEquals(true, windowColor.texture().isWindow());
+			assertEquals(false, this.fx.color.isWindow());
+			assertThrows(IllegalArgumentException.class, () -> encoder.beginPass(new RenderPassDesc("mixed",
+					List.of(new ColorAttachment(windowColor, LoadOp.CLEAR, StoreOp.STORE, Color.BLACK, null)),
+					new DepthAttachment(TextureView.of(this.fx.depth), LoadOp.CLEAR, StoreOp.STORE, 1f, null, null), null)),
+					"the window colour with a depth texture of the device");
+			assertDoesNotThrow(() -> encoder.beginPass(new RenderPassDesc("window",
+					List.of(new ColorAttachment(windowColor, LoadOp.CLEAR, StoreOp.STORE, Color.BLACK, null)),
+					new DepthAttachment(frame.window().depth(), LoadOp.CLEAR, StoreOp.STORE, 1f, null, null), null)).close());
+		}
+	}
+
+	@Test
 	void mipmapsNeedAChain() {
 		final GpuTexture chain = this.device.createTexture(new TextureDesc("chain", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 0, 1,
-				EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST)));
+				EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST)));
+		final GpuTexture noSource = this.device.createTexture(new TextureDesc("noSource", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 0,
+				1, EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST)));
 		assertEquals(5, chain.desc().levelCount());
 		try (Frame frame = this.device.beginFrame()) {
 			assertDoesNotThrow(() -> frame.encoder().generateMipmaps(chain));
+			assertThrows(IllegalArgumentException.class, () -> frame.encoder().generateMipmaps(noSource),
+					"Vulkan blits the levels: TRANSFER_SRC and TRANSFER_DST");
 		}
 	}
 
@@ -691,6 +722,11 @@ class NullDeviceValidationTest {
 		void wireframePipeline() {
 			this.device.pipeline(state(new RasterState(CullMode.NONE,
 					FrontFace.CCW, PolygonMode.LINE, DepthBias.NONE, 1f)), "wire");
+		}
+
+		void clampedBiasPipeline() {
+			this.device.pipeline(state(new RasterState(CullMode.NONE,
+					FrontFace.CCW, PolygonMode.FILL, new DepthBias(1f, 1f, 0.01f), 1f)), "clamped");
 		}
 
 		void wideLinePipeline() {

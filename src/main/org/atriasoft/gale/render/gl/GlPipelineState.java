@@ -16,8 +16,8 @@ import org.atriasoft.gale.render.Topology;
 
 /**
  * A {@link PipelineState} translated to what OpenGL needs, once, at pipeline creation: the state {@link GlStateCache}
- * writes at the draws that use the pipeline. Pure data, no OpenGL call. The depth bias clamp has no counterpart in
- * OpenGL 4.5 core (glPolygonOffsetClamp is an extension): it is ignored.
+ * writes at the draws that use the pipeline. Pure data, no OpenGL call. A depth bias clamp other than 0 needs
+ * glPolygonOffsetClamp (OpenGL 4.6, the depthBiasClamp capability: a pipeline that asks for it elsewhere is refused).
  * @param program OpenGL program name
  * @param primitive OpenGL primitive mode (GL_TRIANGLES...)
  * @param cullMode faces culled
@@ -25,6 +25,7 @@ import org.atriasoft.gale.render.Topology;
  * @param polygonMode how the polygons are rasterized
  * @param biasConstant depth bias units (glPolygonOffset units)
  * @param biasSlope depth bias slope factor (glPolygonOffset factor)
+ * @param biasClamp largest depth bias, 0 for none (glPolygonOffsetClamp)
  * @param lineWidth line width in pixels
  * @param depthTest true to compare against the depth buffer
  * @param depthWrite true to write the depth
@@ -39,7 +40,7 @@ import org.atriasoft.gale.render.Topology;
  * @param colorMaskBits channels written: bit 0 red, 1 green, 2 blue, 3 alpha
  */
 public record GlPipelineState(int program, int primitive, CullMode cullMode, FrontFace frontFace, PolygonMode polygonMode,
-		float biasConstant, float biasSlope, float lineWidth, boolean depthTest, boolean depthWrite, CompareFunc depthFunc,
+		float biasConstant, float biasSlope, float biasClamp, float lineWidth, boolean depthTest, boolean depthWrite, CompareFunc depthFunc,
 		boolean blend, BlendFactor blendSource, BlendFactor blendDestination, BlendFactor blendSourceAlpha,
 		BlendFactor blendDestinationAlpha, BlendOp blendColorOp, BlendOp blendAlphaOp, int colorMaskBits) {
 	/**
@@ -54,7 +55,7 @@ public record GlPipelineState(int program, int primitive, CullMode cullMode, Fro
 		final DepthState depth = state.depth();
 		final BlendState blend = state.blend();
 		return new GlPipelineState(program, GlFormats.primitive(state.topology()), raster.cull(), raster.frontFace(),
-				toFacade(raster.polygonMode()), bias.constant(), bias.slope(), raster.lineWidth(), depth.test(), depth.write(),
+				toFacade(raster.polygonMode()), bias.constant(), bias.slope(), bias.clamp(), raster.lineWidth(), depth.test(), depth.write(),
 				CompareFunc.valueOf(depth.func().name()), blend.enabled(), BlendFactor.valueOf(blend.srcColor().name()),
 				BlendFactor.valueOf(blend.dstColor().name()), BlendFactor.valueOf(blend.srcAlpha().name()),
 				BlendFactor.valueOf(blend.dstAlpha().name()), blend.colorOp(), blend.alphaOp(), maskBits(blend.writeMask()));

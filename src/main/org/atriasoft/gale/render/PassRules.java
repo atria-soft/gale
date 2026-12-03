@@ -2,10 +2,8 @@ package org.atriasoft.gale.render;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -18,8 +16,8 @@ import org.atriasoft.etk.Color;
  * (pipeline, sets, push constants, vertex and index buffers, sampled attachments).
  */
 public final class PassRules {
-	private record BoundVertex(GpuBuffer buffer, long offset) {
-	}
+	/** Vertex buffer bindings of a pass (the minimum of GL and Vulkan is 16). */
+	public static final int VERTEX_BINDINGS = 16;
 
 	private record BoundIndex(GpuBuffer buffer, long offset, IndexType type) {
 	}
@@ -31,7 +29,11 @@ public final class PassRules {
 	private final Set<GpuTexture> attachments = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final ResourceSet[] sets = new ResourceSet[SetLayout.SET_COUNT];
 	private final UniformData[] ringData = new UniformData[SetLayout.SET_COUNT];
-	private final Map<Integer, BoundVertex> vertexBuffers = new HashMap<>();
+	private final GpuBuffer[] vertexBuffers = new GpuBuffer[PassRules.VERTEX_BINDINGS];
+	private final long[] vertexOffsets = new long[PassRules.VERTEX_BINDINGS];
+	/** The set layouts last found compatible, per set: the program's and the bound one (compared by identity first). */
+	private final SetLayout[] verifiedExpected = new SetLayout[SetLayout.SET_COUNT];
+	private final SetLayout[] verifiedBound = new SetLayout[SetLayout.SET_COUNT];
 	private BoundIndex index;
 	private UniformData drawBlock;
 	private UniformData pushData;
@@ -81,6 +83,7 @@ public final class PassRules {
 					+ FrameRules.MAX_COLOR_ATTACHMENTS);
 		}
 		final List<TextureView> seen = new ArrayList<>();
+		checkWindowMix(desc, pass);
 		int width = -1;
 		int height = -1;
 		int samples = -1;
@@ -124,6 +127,38 @@ public final class PassRules {
 			throw new IllegalArgumentException(pass + ": area " + area + " is outside the attachments (" + width + "x" + height + ")");
 		}
 		return new int[] { width, height };
+	}
+
+	/** A pass draws into the window (or a target the device does not own) or into textures of the device, never both. */
+	private static void checkWindowMix(final RenderPassDesc desc, final String pass) {
+		int window = 0;
+		int owned = 0;
+		for (final ColorAttachment color : desc.colors()) {
+			for (final TextureView view : new TextureView[] { color.view(), color.resolveTo() }) {
+				if (view != null) {
+					if (view.texture().isWindow()) {
+						window++;
+					} else {
+						owned++;
+					}
+				}
+			}
+		}
+		final DepthAttachment depth = desc.depth();
+		if (depth != null) {
+			for (final TextureView view : new TextureView[] { depth.view(), depth.resolveTo() }) {
+				if (view != null) {
+					if (view.texture().isWindow()) {
+						window++;
+					} else {
+						owned++;
+					}
+				}
+			}
+		}
+		if (window > 0 && owned > 0) {
+			throw new IllegalArgumentException(pass + ": the window views and textures of the device are not attached to the same pass");
+		}
 	}
 
 	private static TextureDesc checkView(final TextureView view, final TextureUsage usage, final boolean depth, final String what,
@@ -259,13 +294,14 @@ public final class PassRules {
 	}
 
 	private void bindVertex(final int binding, final GpuBuffer buffer, final long offset) {
-		if (binding < 0 || binding >= 16) {
-			throw new IllegalArgumentException("vertex binding " + binding + " is not in [0, 15]");
+		if (binding < 0 || binding >= PassRules.VERTEX_BINDINGS) {
+			throw new IllegalArgumentException("vertex binding " + binding + " is not in [0, " + (PassRules.VERTEX_BINDINGS - 1) + "]");
 		}
 		if (offset < 0 || offset > buffer.desc().size()) {
 			throw new IllegalArgumentException("vertex buffer offset " + offset + " is outside '" + buffer.label() + "'");
 		}
-		this.vertexBuffers.put(binding, new BoundVertex(buffer, offset));
+		this.vertexBuffers[binding] = buffer;
+		this.vertexOffsets[binding] = offset;
 	}
 
 	/**
@@ -394,10 +430,16 @@ public final class PassRules {
 			return;
 		}
 		final SetLayout expected = this.pipeline.state().program().reflection().set(set);
-		if (expected != null && !expected.equals(bound)) {
+		if (expected == null || this.verifiedExpected[set] == expected && this.verifiedBound[set] == bound) {
+			// the pair was compared already: a draw does not compare deep records again (decision for R2.4)
+			return;
+		}
+		if (expected != bound && !expected.equals(bound)) {
 			throw new IllegalArgumentException("set " + set + " has a layout that does not match program '"
 					+ this.pipeline.state().program().label() + "'");
 		}
+		this.verifiedExpected[set] = expected;
+		this.verifiedBound[set] = bound;
 	}
 
 	private void checkNotAttached(final ResourceSet resources) {
@@ -480,6 +522,10 @@ public final class PassRules {
 	public void setViewport(final PixelRect rect) {
 		requireOpen("setViewport");
 		checkRect(rect, "setViewport");
+		if (rect.width() == 0 || rect.height() == 0) {
+			// Vulkan refuses a viewport of width 0 (and a height of 0 without maintenance1): nothing would be drawn anyway
+			throw new IllegalArgumentException("setViewport: empty viewport " + rect);
+		}
 	}
 
 	/**
@@ -555,10 +601,11 @@ public final class PassRules {
 		}
 		checkDrawState();
 		for (final VertexBinding slot : this.pipeline.state().vertexLayout().bindings()) {
-			final BoundVertex bound = this.vertexBuffers.get(slot.binding());
-			if (!slot.perInstance() && bound.offset() + ((long) firstVertex + vertexCount) * slot.stride() > bound.buffer().desc().size()) {
+			final GpuBuffer bound = this.vertexBuffers[slot.binding()];
+			if (!slot.perInstance()
+					&& this.vertexOffsets[slot.binding()] + ((long) firstVertex + vertexCount) * slot.stride() > bound.desc().size()) {
 				throw new IllegalArgumentException("draw: vertices " + firstVertex + ".." + (firstVertex + vertexCount)
-						+ " go past the buffer '" + bound.buffer().label() + "' bound at slot " + slot.binding());
+						+ " go past the buffer '" + bound.label() + "' bound at slot " + slot.binding());
 			}
 		}
 		markDrawn(false);
@@ -617,17 +664,17 @@ public final class PassRules {
 					+ "' were never set");
 		}
 		for (final VertexBinding slot : this.pipeline.state().vertexLayout().bindings()) {
-			final BoundVertex bound = this.vertexBuffers.get(slot.binding());
+			final GpuBuffer bound = this.vertexBuffers[slot.binding()];
 			if (bound == null) {
 				throw new IllegalStateException("draw: vertex slot " + slot.binding() + " has no buffer");
 			}
-			RenderRules.requireAlive(bound.buffer(), "draw vertex slot " + slot.binding());
+			RenderRules.requireAlive(bound, "draw vertex slot " + slot.binding());
 		}
 	}
 
 	private void markDrawn(final boolean indexed) {
 		for (final VertexBinding slot : this.pipeline.state().vertexLayout().bindings()) {
-			this.frame.drawn(this.vertexBuffers.get(slot.binding()).buffer());
+			this.frame.drawn(this.vertexBuffers[slot.binding()]);
 		}
 		if (indexed) {
 			this.frame.drawn(this.index.buffer());
@@ -647,5 +694,83 @@ public final class PassRules {
 				}
 			}
 		}
+	}
+
+	// ---- what is bound, for the backend that makes the draw (read after draw or drawIndexed accepted it) ----
+
+	/**
+	 * The description of the pass.
+	 * @return the description
+	 */
+	public RenderPassDesc desc() {
+		return this.desc;
+	}
+
+	/**
+	 * The pipeline of the next draws.
+	 * @return the pipeline, null before setPipeline
+	 */
+	public Pipeline pipeline() {
+		return this.pipeline;
+	}
+
+	/**
+	 * The resources bound to a set.
+	 * @param set set index
+	 * @return the set, null when none (or when the Draw block was given by setDrawUniforms for set 2)
+	 */
+	public ResourceSet boundSet(final int set) {
+		return this.sets[set];
+	}
+
+	/**
+	 * The values of the ring block of a set (bindSet data, or the Draw block of setDrawUniforms for set 2).
+	 * @param set set index
+	 * @return the values, null when none
+	 */
+	public UniformData ringBlock(final int set) {
+		return this.ringData[set];
+	}
+
+	/**
+	 * The buffer bound to a vertex binding.
+	 * @param binding the binding
+	 * @return the buffer, null when none
+	 */
+	public GpuBuffer vertexBuffer(final int binding) {
+		return this.vertexBuffers[binding];
+	}
+
+	/**
+	 * The byte offset of the buffer bound to a vertex binding.
+	 * @param binding the binding
+	 * @return the offset
+	 */
+	public long vertexOffset(final int binding) {
+		return this.vertexOffsets[binding];
+	}
+
+	/**
+	 * The index buffer.
+	 * @return the buffer, null when none
+	 */
+	public GpuBuffer indexBuffer() {
+		return this.index == null ? null : this.index.buffer();
+	}
+
+	/**
+	 * The byte offset of the index buffer.
+	 * @return the offset
+	 */
+	public long indexOffset() {
+		return this.index == null ? 0L : this.index.offset();
+	}
+
+	/**
+	 * The width of the indices.
+	 * @return the type, null when no index buffer is bound
+	 */
+	public IndexType indexType() {
+		return this.index == null ? null : this.index.type();
 	}
 }
