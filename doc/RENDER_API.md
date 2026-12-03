@@ -1400,6 +1400,69 @@ donne la `GpuTexture`, à lier au set 0 binding 1 avec `device.sampler(SamplerDe
 échantillonnée dans sa propre passe, ce que l'ordre « ombres d'abord » évite. Non vérifié : les deux labos (hors images,
 compilés, même schéma que la scène), eMapFactory (non lancé), Vulkan (non construit).
 
+**Pilote 3, faits (2026-12-03) : `SceneTarget` et `FogRenderer` de dementia.** gale `ec217ac` (une résolution est une écriture propre
+de la passe) ; dementia `4af54b0f` (`ViewPass.offScreen`, `handToFacade`), `712fffc4` (le labo), `e401b02f` (la cible et le
+brouillard), `7205d9e1` (doc), `c784bcee` (un sample sans résolution de profondeur). 5 scènes à **0 px (`REF_FUZZ=0
+REF_MAX_PIXELS=0`)** avant, après le commit de comportement et à la fin ; de nouveau sous `-Dgale.glDebug=true` + `MESA_DEBUG=1` :
+aucune erreur GL, aucun « changed without the facade telling it ». Points (a) à (e) du pilote 3 ci-dessus : faits.
+
+- **Cibles** : `SceneTarget` tient deux `RenderTarget` : `sceneTarget.msaa` (RGBA8 + DEPTH24, N échantillons : attachements
+  seuls, renderbuffers en GL) quand la fenêtre en a plus d'un, et `sceneTarget` (1 échantillon : `SAMPLED` + `TRANSFER`), que la
+  passe de vue remplit par `resolveTo` (couleur, et profondeur en `DepthResolve.ANY` : le blit `NEAREST` d'avant). N = min(fenêtre
+  de la frame, `maxSamples`, plafond du réglage) ; sans résolution `ANY` (capacité `depthResolves`), 1. Refaites à une nouvelle
+  taille ou sur un autre périphérique, les anciennes par `destroyLater` ; un compteur `generation` dit aux sets qui les
+  échantillonnent de se refaire. **Les images de référence ne voient que le chemin à 1 échantillon** (la fenêtre Xvfb n'a pas de
+  multisample) : le chemin MSAA a été vérifié par une expérience temporaire, 4 échantillons forcés dans l'ancien code et dans le
+  nouveau, `night_fog`, `village_day`, `range` à 0 px entre eux.
+- **Passe de vue** : `SceneTarget.openPass(couleur)` = `ViewPass.offScreen` : toute la cible en viewport et scissor, `CLEAR`
+  (l'horizon, profondeur 1) à l'ouverture, résolution à la fermeture. La vue entière y est : le ciel par l'API, `handToFacade()`,
+  puis `env.render`, obstacles et passe monde du combat par la façade **dans** la passe (rien n'y lie de framebuffer ; les ombres
+  sont dessinées avant, pilote 1). Plus de `bindScene`, de `resolve`, de `bindFramebuffer` ni de `checkSceneStillBound` : la
+  façade a le framebuffer, le viewport et la boîte de la passe (écritures propres dans le suivi partagé) et les retrouve à la
+  fermeture. Même chose pour les vues sans brouillard (sur la fenêtre, par `currentTarget`), les insets et le labo.
+- **Brouillard** : programme natif (`fog/fogComposite.vert|frag`, repli `fogCopy.frag`, `#version 450`). **Set 1** : couleur et
+  profondeur résolues, hauteurs du terrain (`HeightFieldTexture` : texture `R32F` de l'API, un texel de 0 sans nappe au sol),
+  `NEAREST_CLAMP`, unités GL 16 à 18 ; un set par cible, refait avec ses textures, rendu quand la cible part. **Set 2** : le bloc
+  `Draw` (std140, 1008 o : inverses projection et vue, caméra, distance du ciel, soleil, temps, lueur, ondulation, terrain,
+  couche, 16 nappes en trois tableaux). *Décision* : set 2 comme le ciel, ni set 0 (réservé à `gale:view_scene.glsl`, dont le
+  `View` n'a pas les inverses) ni bloc statique du set 1 (les valeurs changent à chaque vue d'une frame : vue principale puis
+  deux insets au stand de tir). `PipelineState` : quad indexé (4 sommets `FLOAT3` + `FLOAT2`, 6 indices `UINT16`), sans
+  culling, `DepthState(test, écriture, ALWAYS)`, `BlendState.OPAQUE` ; `gl_FragDepth` écrit la profondeur de la scène, que la
+  passe du dessin soit en [0, 1] ou non (une écriture directe de la profondeur fenêtre). Dessiné après la fermeture de la passe
+  de vue, dans une passe à lui (`ViewPass.open` : sous OpenGL le framebuffer, le viewport et la boîte de la façade ; sans
+  façade la fenêtre de la frame au rectangle de la vue). L'inverse de projection reste celle de la façade en [-1, 1] (le shader
+  reconstruit `depth * 2 - 1`) : la scène est dessinée par la façade.
+- **Sans façade** (point e) : une vue sous brouillard va dans sa `SceneTarget`, le brouillard dans la fenêtre : `FogRendererTest`
+  (`NullDevice` : une passe et un dessin par vue, le bloc aux offsets de la réflexion, un set par cible refait au
+  redimensionnement, repli sur la copie, objets rendus) ; sous Vulkan la scène ne tourne toujours pas (la façade lève).
+- **Restitutions** (sonde locale sur `GlStateCache.handBackCount()`, non commise) : `village_day` 1 par frame (inchangé),
+  `night_fog` 1 → **2** (l'entrée de la façade après le ciel dans la passe de la scène, puis la fermeture de la passe du
+  brouillard), `range` et `range_impacts` 3 → **6** (trois vues sous brouillard × 2). Une par passage de l'API à la façade ;
+  l'ancien brouillard, tout en façade, n'en coûtait pas.
+- **gale `ec217ac`** : la résolution d'une passe (blits couleur et profondeur) comptait comme une écriture de l'API : une seconde
+  restitution à la fermeture quand la façade avait dessiné en dernier, et le test de scissor forcé par le blit restait coupé.
+  Elle est maintenant une écriture propre de la passe (`beginOwnWrites`), le test de scissor rendu. `GlDeviceSmoke` le vérifie
+  (échoue sans le correctif : 1 restitution, scissor faux) ; `gl-device-check.sh` et `render-api-check.sh` passent.
+- **Cliquets** : dementia `OpenGL.` 227 → **165** ; `GlInterop.` reste **1** (`currentTarget` : la fenêtre est le framebuffer
+  qu'ewol lie par la façade, où vont les vues sans brouillard, les insets et le brouillard) ; gale inchangé.
+- **Non vérifié** : le labo (hors images ; compilé, même schéma que la scène) ; le chemin MSAA en permanence (seulement
+  l'expérience ci-dessus) ; Vulkan (non construit).
+
+**Ce que le pilote 4 et R4 doivent savoir** : (1) **Une vue = une passe** tenue par son propriétaire : les dessinateurs de l'API
+d'abord (`ViewPass.encoder()`), puis `handToFacade()` et la façade dedans ; un dessin de l'API après `handToFacade()` reste
+possible (le suivi rend l'état à l'entrée suivante de la façade) mais sans le `blendFuncAuto` + `updateAllFlags` de la vue.
+(2) **Chaque passage API → façade coûte une restitution** : une vue sous brouillard en a deux ; passer la surcouche (traits,
+arme) puis le HUD sur l'API retirerait la seconde. (3) **Un set qui échantillonne une `RenderTarget` doit se refaire quand elle
+refait ses textures** : dementia le fait par un compteur de génération et un cache par cible ; un set invalidé par la
+destruction de ses textures (côté gale) éviterait que chaque appelant le refasse. (4) **`DepthResolve.ANY` n'est pas acquis** :
+GL l'a, le `NullDevice` tout, un backend Vulkan devra le déclarer (`VK_KHR_depth_stencil_resolve`, `SAMPLE_ZERO`) ou la scène
+perd son antialiasing sous brouillard. (5) **[-1, 1] → [0, 1]** : le jour où toute la scène dessine par l'API en ZO, la
+reconstruction du brouillard (`depth * 2 - 1`) et la projection passée changent ensemble. (6) **`GlInterop.currentTarget`**
+reste le seul pont de dementia tant qu'ewol dessine ses widgets dans le framebuffer de la façade ; il part quand la fenêtre de la
+frame porte les passes d'ewol. (7) **Une scène de référence à fenêtre multisample** (ou une option de capture qui force les
+échantillons de la cible) couvrirait le chemin MSAA en permanence. (8) Pour le pilote 4 (fil de fer d'eMapFactory) : rien de
+spécifique, sinon le schéma de passe ci-dessus si sa vue migre.
+
 ## 9. Questions
 
 > **Tranché le 2026-12-02 : les cinq recommandations sont retenues** (façade gardée à côté, set 2 par dessin,
