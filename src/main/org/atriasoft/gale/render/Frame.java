@@ -44,7 +44,11 @@ public interface Frame extends AutoCloseable {
 	TransientSlice transientUniforms(final long bytes);
 
 	/**
-	 * FrameCapture: the window is read before it is presented, the consumer runs on the render thread.
+	 * FrameCapture: the window is read before it is presented, the consumer runs on the render thread (the GUI thread of the
+	 * context). When: after the frame is closed, and no later than the moment {@code beginFrame} of the next frame returns; a
+	 * backend that delivers late (Vulkan, at the fence wait of a later frame) flushes the captures still pending when the
+	 * device shuts down, so every consumer has run before the application's {@code onDestroy}. GL delivers in {@link #close()}
+	 * of the same frame. A caller relies on nothing sooner, and never on a consumer called after {@code onDestroy}.
 	 * @param consumer receives the pixels, rows top-down
 	 */
 	void captureWindow(final Consumer<PixelData> consumer);

@@ -37,6 +37,7 @@ public final class ApiCheckRun {
 		Gale.init();
 		final AtomicReference<PixelData> window = new AtomicReference<>();
 		final AtomicReference<ApiCheckApplication> running = new AtomicReference<>();
+		// the capture is delivered before onDestroy at the latest (Frame.captureWindow contract), where the verdict reads it
 		// an AWT window ends the process itself and Gale.run returns at once: the verdict is given when the application ends
 		final ApiCheckApplication application = new ApiCheckApplication(ApiCheckRun.FRAMES, device -> {
 			// a null device reads no shader: it is told what the programs are made of

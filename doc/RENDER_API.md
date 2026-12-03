@@ -434,7 +434,8 @@ public interface Frame extends AutoCloseable {
 	TransientSlice transientVertices(final long bytes);
 	TransientSlice transientIndices(final long bytes);
 	TransientSlice transientUniforms(final long bytes);
-	/** FrameCapture: the window is read before it is presented, the consumer runs on the render thread. */
+	/** FrameCapture: the window is read before it is presented, the consumer runs on the render thread, no later than the
+	 * return of the next beginFrame, and before onDestroy at the latest (a late backend flushes at shutdown). */
 	void captureWindow(final Consumer<PixelData> consumer);
 	@Override
 	void close();
@@ -445,7 +446,10 @@ public interface Frame extends AutoCloseable {
 créneau, détruit ce qui est retiré, recycle sa région d'anneau) ; `resourceManager.updateContext()` (les uploads) ;
 `application.onDraw(context)`, où `context.frame()` (`getFrame()`, R2.5) donne la frame aux appelants migrés ; `FrameCapture` par
 `captureWindow` ; `close()` (GL : `glFenceSync` du créneau ; Vulkan : soumission et présentation). L'échange des
-tampons reste à la surface (§6). **Deux frames en vol**, y compris en GL : c'est l'anneau persistant qui l'exige, et
+tampons reste à la surface (§6). **Contrat de `captureWindow`** : le consommateur tourne sur le fil de rendu (GUI), une fois la
+frame fermée, au plus tard quand le `beginFrame` suivant rend la main ; un backend qui livre tard (Vulkan, à l'attente de la
+fence d'une frame suivante) vide les captures en attente à l'arrêt du device, avant `onDestroy`. GL livre dans le `close()` de
+la même frame. Un appelant ne compte sur rien de plus tôt, ni sur un appel après `onDestroy`. **Deux frames en vol**, y compris en GL : c'est l'anneau persistant qui l'exige, et
 GL rejoue ainsi le comportement de Vulkan. Une frame n'existe que si gale dessine (`needRedraw`) ; des uploads hors
 frame partent avec la suivante, ou à la fermeture.
 

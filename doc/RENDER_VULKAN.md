@@ -510,6 +510,10 @@ Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est en
   (`tools/refresh-shader-fixtures.sh` les écrit avec ceux de `litShadow`, qui n'ont pas bougé) ; `ShaderBuildTest` les compare à
   ce que la vraie chaîne produit. `ApiCheckReflections` les lie (`ProgramLinker`) pour le `NullDevice` : `HeadlessApiCheckTest`
   reste sans outil, et les réflexions héritées à la main y sont supprimées (le mode API ne charge plus que du natif).
+- **Contrat de `captureWindow`** (`Frame`, `RENDER_API.md` §2) : le consommateur tourne sur le fil GUI, la frame fermée, au plus tard au
+  retour du `beginFrame` suivant ; un backend qui livre tard (Vulkan) vide ses captures en attente à l'arrêt du device, avant
+  `onDestroy`. GL livre dans le `close()` de la même frame. `ApiCheckRun` ne compte que sur cela (`api-mode.rgba` est écrit au
+  verdict, dans `onDestroy`) ; une relecture finale en échec donne maintenant un verdict `FAIL` et un code 1.
 - **`ApiGrid(scene, device, facadeInPass, nativeShaders)`** : la grille de `RenderApiCheck` garde ses programmes hérités (référence de
   la façade) ; `ApiCheckApplication` prend les jumeaux. Un `ProgramData` donne à chaque programme ses `UniformData` (bloc `Draw` s'il
   en a un, push constants natives) et les lie après chaque `setPipeline` d'un autre programme (une disposition d'un autre programme

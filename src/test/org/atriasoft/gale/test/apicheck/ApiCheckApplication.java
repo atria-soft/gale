@@ -82,6 +82,7 @@ public final class ApiCheckApplication extends GaleApplication {
 			this.pending = this.grid.record(frame, 0L);
 			this.drawn++;
 			if (this.capture != null && this.drawn == this.frames) {
+				// delivered by the end of the next frame, before onDestroy at the latest: only read it from the verdict
 				frame.captureWindow(this.capture);
 			}
 		} catch (final RuntimeException ex) {
@@ -97,10 +98,16 @@ public final class ApiCheckApplication extends GaleApplication {
 
 	@Override
 	public void onDestroy(final GaleContext destroyed) {
-		awaitReadback();
-		this.lifecycle.add("onDestroy");
-		if (this.finished != null) {
-			this.finished.run();
+		try {
+			// the last readback: if it fails, the verdict must still be given, with the failure in it
+			awaitReadback();
+		} catch (final RuntimeException ex) {
+			this.failure = ex;
+		} finally {
+			this.lifecycle.add("onDestroy");
+			if (this.finished != null) {
+				this.finished.run();
+			}
 		}
 	}
 
