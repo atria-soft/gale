@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.backend3d.FacadeMode;
 import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.tools.ImageLoader;
 import org.atriasoft.gale.tools.ImageRawData;
@@ -222,16 +223,19 @@ public class ResourceTexture extends Resource {
 		final byte[] raw = ResourceTexture2.extractRawBytes(this.data);
 		OpenGL.glTexImage2D(0, GL11.GL_RGBA, this.size.x(), this.size.y(), 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
 				raw);
-		// generate multi-texture mapping
-		GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
+		// the null backend: the facade called nothing, nor does this
+		if (FacadeMode.callsGl()) {
+			// generate multi-texture mapping
+			GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
 
-		// Setup the ST coordinate system
-		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
-		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
+			// Setup the ST coordinate system
+			GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
+			GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
 
-		// Setup what to do when the texture has to be scaled
-		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR_MIPMAP_LINEAR);
+			// Setup what to do when the texture has to be scaled
+			GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+			GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR_MIPMAP_LINEAR);
+		}
 		// now the data is loaded
 		this.loaded = true;
 		return true;

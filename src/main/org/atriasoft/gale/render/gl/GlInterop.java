@@ -4,6 +4,7 @@ import java.lang.foreign.MemorySegment;
 import java.util.EnumSet;
 import java.util.Objects;
 
+import org.atriasoft.gale.backend3d.FacadeMode;
 import org.atriasoft.gale.backend3d.GlState;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.GpuBuffer;
@@ -41,6 +42,8 @@ import org.lwjgl.opengl.GL45C;
  * <li>{@link #adoptProgram}: a program the facade linked becomes an object of the device, which deletes it;</li>
  * <li>{@link #currentTarget}: a migrated caller called by legacy code draws into the framebuffer the facade bound.</li>
  * </ul>
+ * It takes objects of the OpenGL device: under the null backend its callers do not reach it (gale's resources ask the device
+ * first), and under any other API (Vulkan) every entry throws {@link IllegalStateException}, as the facade does ({@link FacadeMode}).
  */
 @Deprecated
 public final class GlInterop {
@@ -104,6 +107,7 @@ public final class GlInterop {
 	 * @return the program
 	 */
 	public static ShaderProgram adoptProgram(final GlDevice device, final int program, final String label) {
+		FacadeMode.check();
 		Objects.requireNonNull(label, "label");
 		device.guard().require("GlInterop.adoptProgram");
 		if (program <= 0 || !GL20C.glIsProgram(program)) {
@@ -118,6 +122,7 @@ public final class GlInterop {
 	 * @return its name
 	 */
 	public static int glName(final ShaderProgram program) {
+		FacadeMode.check();
 		Objects.requireNonNull(program, "program");
 		deviceOf(program).guard().require("GlInterop.glName");
 		if (program.isDestroyed()) {
@@ -138,6 +143,7 @@ public final class GlInterop {
 	 */
 	public static FacadeVertexArray vertexArray(final GlDevice device, final VertexLayout layout, final boolean enableAttributes,
 			final String label) {
+		FacadeMode.check();
 		Objects.requireNonNull(layout, "layout");
 		Objects.requireNonNull(label, "label");
 		device.guard().require("GlInterop.vertexArray");
@@ -157,6 +163,7 @@ public final class GlInterop {
 	 * @return its name
 	 */
 	public static int glName(final GpuTexture texture) {
+		FacadeMode.check();
 		Objects.requireNonNull(texture, "texture");
 		deviceOf(texture).guard().require("GlInterop.glName");
 		final GlTexture own = (GlTexture) texture;
@@ -177,6 +184,7 @@ public final class GlInterop {
 	 * @return its name
 	 */
 	public static int glName(final GpuTexture texture, final SamplerDesc sampler) {
+		FacadeMode.check();
 		final int name = GlInterop.glName(texture);
 		final GlDevice device = deviceOf(texture);
 		device.samplerParameters(sampler, new GlDevice.SamplerParameters() {
@@ -209,6 +217,7 @@ public final class GlInterop {
 	 * @param pixels the pixels, at least the size of the region
 	 */
 	public static void uploadForFacade(final GpuTexture texture, final TextureRegion region, final MemorySegment pixels) {
+		FacadeMode.check();
 		Objects.requireNonNull(region, "region");
 		Objects.requireNonNull(pixels, "pixels");
 		final int name = GlInterop.glName(texture);
@@ -256,6 +265,7 @@ public final class GlInterop {
 	 * @return the size of the buffer, at least {@code bytes}
 	 */
 	public static long capacityFor(final long bytes) {
+		FacadeMode.check();
 		if (bytes <= 64) {
 			return 64;
 		}
@@ -271,6 +281,7 @@ public final class GlInterop {
 	 * @return true when the content can be updated in place
 	 */
 	public static boolean fitsInPlace(final GpuBuffer buffer, final long bytes) {
+		FacadeMode.check();
 		return buffer != null && !buffer.isDestroyed() && buffer.desc().update() == BufferUpdate.DYNAMIC && bytes <= buffer.desc().size();
 	}
 
@@ -284,6 +295,7 @@ public final class GlInterop {
 	 * @param data the new content, from the start of the buffer, at most its size
 	 */
 	public static void uploadBufferForFacade(final GpuBuffer buffer, final MemorySegment data) {
+		FacadeMode.check();
 		Objects.requireNonNull(data, "data");
 		final int name = GlInterop.glName(buffer);
 		if (buffer.desc().update() != BufferUpdate.DYNAMIC || ((GlBuffer) buffer).isRing()) {
@@ -304,6 +316,7 @@ public final class GlInterop {
 	 * @return its name
 	 */
 	public static int glName(final GpuBuffer buffer) {
+		FacadeMode.check();
 		Objects.requireNonNull(buffer, "buffer");
 		deviceOf(buffer).guard().require("GlInterop.glName");
 		if (buffer.isDestroyed()) {
@@ -321,6 +334,7 @@ public final class GlInterop {
 	 * @return the texture of the API
 	 */
 	public static GpuTexture wrap(final GlDevice device, final int name, final TextureDesc desc) {
+		FacadeMode.check();
 		Objects.requireNonNull(desc, "desc");
 		device.guard().require("GlInterop.wrap");
 		if (name <= 0 || !GL11C.glIsTexture(name)) {
@@ -343,6 +357,7 @@ public final class GlInterop {
 	 * @return the framebuffer, its size, samples, viewport and views
 	 */
 	public static Target currentTarget(final GlDevice device) {
+		FacadeMode.check();
 		device.guard().require("GlInterop.currentTarget");
 		final GlState tracker = device.cache().tracker();
 		final int framebuffer = tracker.getDrawFramebuffer();

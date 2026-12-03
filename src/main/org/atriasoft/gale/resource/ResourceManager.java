@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.backend3d.FacadeMode;
 import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.render.RenderDevice;
 import org.slf4j.Logger;
@@ -129,7 +130,7 @@ public class ResourceManager {
 			if (!this.retired.remove(object)) {
 				return; // cleaned up already
 			}
-			now = OpenGL.hasContext();
+			now = ResourceManager.onRenderThread();
 			if (!now) {
 				this.resourceListToDestroy.add(object);
 			}
@@ -309,7 +310,7 @@ public class ResourceManager {
 			frames = this.device;
 			if (frames != null) {
 				this.retired.add(object);
-			} else if (!OpenGL.hasContext()) {
+			} else if (!ResourceManager.onRenderThread()) {
 				this.resourceListToDestroy.add(object);
 				return;
 			}
@@ -357,13 +358,22 @@ public class ResourceManager {
 	}
 
 	/**
+	 * Tell if the caller is the render thread, as gale marks it in the facade while it draws ({@code OpenGL.threadHasContext}).
+	 * Under an API the facade cannot run on (Vulkan) gale marks nothing: never, the work waits for the next update.
+	 * @return true on the render thread while gale draws or closes
+	 */
+	private static boolean onRenderThread() {
+		return FacadeMode.isUsable() && OpenGL.hasContext();
+	}
+
+	/**
 	 * Run an OpenGL work on the OpenGL thread: at once if the caller is on it,
 	 * at the next {@link #updateContext()} otherwise. Used to delete OpenGL
 	 * objects from a thread that has no context (UI callbacks).
 	 * @param task The work to run; its exceptions are journaled.
 	 */
 	public void runOnGlThread(final Runnable task) {
-		if (OpenGL.hasContext()) {
+		if (ResourceManager.onRenderThread()) {
 			runTask(task);
 			return;
 		}

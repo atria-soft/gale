@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
@@ -40,6 +41,16 @@ import org.lwjgl.opengl.GL30;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * The OpenGL facade: static calls over the global OpenGL state of the render thread, with what gale knows of it ({@link GlState},
+ * shared with the OpenGL device of the render API: {@code GlStateCache.shared()}, its draws give the state back to the facade).
+ * <p>
+ * It follows the render backend of the window ({@link FacadeMode}, RENDER_API.md section 4): it calls OpenGL under the OpenGL
+ * backend; under the null backend it calls nothing but still tracks what it is told, and its queries give sane defaults (names
+ * that are never 0, a complete framebuffer, a linked program, active locations, a blank image), so that an application built on
+ * it runs headless; under any other API (Vulkan) every entry throws {@link IllegalStateException}. Inside a pass of the render
+ * API, binding another framebuffer than the pass's is refused.
+ */
 public class OpenGL {
 	static final Logger LOGGER = LoggerFactory.getLogger(OpenGL.class);
 
@@ -239,15 +250,29 @@ public class OpenGL {
 	private static final Map<ClearFlag, Integer> BASIC_FLAG_CLEAR = Map.of(ClearFlag.clearFlag_colorBuffer,
 			GL11.GL_COLOR_BUFFER_BIT, ClearFlag.clearFlag_depthBuffer, GL11.GL_DEPTH_BUFFER_BIT,
 			ClearFlag.clearFlag_stencilBuffer, GL11.GL_STENCIL_BUFFER_BIT);
-	
+	/** The names the facade gives under the null backend, where no OpenGL makes them: never 0, never twice. */
+	private static final AtomicInteger NULL_NAMES = new AtomicInteger();
+	/** What {@link #maxSamples()} says under the null backend: the least OpenGL 3.0 guarantees. */
+	private static final int NULL_MAX_SAMPLES = 4;
+
+	/** @return a name for an object made under the null backend: never 0 */
+	private static int nullName() {
+		return OpenGL.NULL_NAMES.incrementAndGet();
+	}
+
 	/**
 	 * enable Texture on the system
 	 * @param textureID Id of the texture 0 .. 13
 	 */
 	public static void activeTexture(final int textureID) {
-		OpenGL.handBack();
+		final boolean gl = FacadeMode.callsGl();
+		if (gl) {
+			OpenGL.handBack();
+		}
 		if (OpenGL.STATE.getProgram() >= 0) {
-			GL13.glActiveTexture(OpenGL.TEXTURE_ID_BINDING[textureID]);
+			if (gl) {
+				GL13.glActiveTexture(OpenGL.TEXTURE_ID_BINDING[textureID]);
+			}
 			OpenGL.STATE.setActiveTexture(textureID);
 			OpenGL.checkGlError("glActiveTexture");
 		} else {
@@ -256,6 +281,9 @@ public class OpenGL {
 	}
 	
 	public static void bindBuffer(final int bufferId) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		OpenGL.handBack();
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, bufferId);
 		OpenGL.checkGlError("glBindBuffer");
@@ -266,8 +294,10 @@ public class OpenGL {
 	 * @param texId OpenGL texture name, 0 for none
 	 */
 	public static void bindTexture2D(final int texId) {
-		OpenGL.handBack();
-		GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
+		}
 		OpenGL.STATE.setTexture2D(texId);
 	}
 
@@ -276,8 +306,10 @@ public class OpenGL {
 	 * @param texId OpenGL texture name
 	 */
 	public static void bindTextureCubeMap(final int texId) {
-		OpenGL.handBack();
-		GL11.glBindTexture(GL13.GL_TEXTURE_CUBE_MAP, texId);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glBindTexture(GL13.GL_TEXTURE_CUBE_MAP, texId);
+		}
 		OpenGL.CACHE.cubeTextureSet(texId);
 	}
 
@@ -303,6 +335,9 @@ public class OpenGL {
 			final int format,
 			final int type,
 			final byte[] data) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		final ByteBuffer dataBuffer = ByteBuffer.allocateDirect(data.length);
 		for (final byte element : data) {
 			dataBuffer.put(element);
@@ -315,6 +350,9 @@ public class OpenGL {
 	 * Set cubemap texture filtering to linear.
 	 */
 	public static void setTextureCubeMapFilterLinear() {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(GL13.GL_TEXTURE_CUBE_MAP, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
 		GL11.glTexParameteri(GL13.GL_TEXTURE_CUBE_MAP, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
 	}
@@ -323,6 +361,9 @@ public class OpenGL {
 	 * Set cubemap texture wrapping to clamp-to-edge.
 	 */
 	public static void setTextureCubeMapWrapClampToEdge() {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(GL13.GL_TEXTURE_CUBE_MAP, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
 		GL11.glTexParameteri(GL13.GL_TEXTURE_CUBE_MAP, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
 		GL11.glTexParameteri(GL13.GL_TEXTURE_CUBE_MAP, GL12.GL_TEXTURE_WRAP_R, GL12.GL_CLAMP_TO_EDGE);
@@ -334,56 +375,78 @@ public class OpenGL {
 	 * @param textureID Id of the texture 0 .. 13
 	 */
 	public static void forceActiveTexture(final int textureID) {
-		OpenGL.handBack();
-		GL13.glActiveTexture(OpenGL.TEXTURE_ID_BINDING[textureID]);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL13.glActiveTexture(OpenGL.TEXTURE_ID_BINDING[textureID]);
+		}
 		OpenGL.STATE.setActiveTexture(textureID);
 		OpenGL.checkGlError("glActiveTexture (forced)");
 	}
 	
 	public static void blendFuncAuto() {
-		OpenGL.handBack();
-		GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+		}
 		OpenGL.STATE.setBlendFunc(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA);
 	}
 
 	public static void blendFunc(final int sfactor, final int dfactor) {
-		OpenGL.handBack();
-		GL11.glBlendFunc(sfactor, dfactor);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glBlendFunc(sfactor, dfactor);
+		}
 		OpenGL.STATE.setBlendFunc(BlendFactor.fromGl(sfactor), BlendFactor.fromGl(dfactor));
 		OpenGL.checkGlError("glBlendFunc");
 	}
 
 	public static void bufferData(final Color[] data, final Usage usage) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		final FloatBuffer buffer = OpenGL.storeDataInFloatBuffer(data);
 		GL15.glBufferData(GL15.GL_ARRAY_BUFFER, buffer, OpenGL.convertUsage.get(usage));
 		OpenGL.checkGlError("glBufferData");
 	}
 	
 	public static void bufferData(final float[] data, final Usage usage) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		final FloatBuffer buffer = OpenGL.storeDataInFloatBuffer(data);
 		GL15.glBufferData(GL15.GL_ARRAY_BUFFER, buffer, OpenGL.convertUsage.get(usage));
 		OpenGL.checkGlError("glBufferData");
 	}
 	
 	public static void bufferData(final int[] data, final Usage usage) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		final IntBuffer buffer = OpenGL.storeDataInFloatBuffer(data);
 		GL15.glBufferData(GL15.GL_ARRAY_BUFFER, buffer, OpenGL.convertUsage.get(usage));
 		OpenGL.checkGlError("glBufferData");
 	}
 	
 	public static void bufferData(final Vector2f[] data, final Usage usage) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		final FloatBuffer buffer = OpenGL.storeDataInFloatBuffer(data);
 		GL15.glBufferData(GL15.GL_ARRAY_BUFFER, buffer, OpenGL.convertUsage.get(usage));
 		OpenGL.checkGlError("glBufferData");
 	}
 	
 	public static void bufferData(final Vector3f[] data, final Usage usage) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		final FloatBuffer buffer = OpenGL.storeDataInFloatBuffer(data);
 		GL15.glBufferData(GL15.GL_ARRAY_BUFFER, buffer, OpenGL.convertUsage.get(usage));
 		OpenGL.checkGlError("glBufferData");
 	}
 	
 	public static void checkGlError(final String op) {
+		FacadeMode.check();
 		//int localLine = Thread.currentThread().getStackTrace()[2].getLineNumber();
 		//		if (CHECKERROROPENGL) {
 		//			boolean hasError = false;
@@ -414,6 +477,9 @@ public class OpenGL {
 	 *              is to be cleared.
 	 */
 	public static void clear(final ClearFlag flag) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		OpenGL.handBack();
 		GL11.glClear(OpenGL.BASIC_FLAG_CLEAR.get(flag));
 		OpenGL.checkGlError("glClear");
@@ -424,8 +490,10 @@ public class OpenGL {
 	 * @param color cleear color of the screen
 	 */
 	public static void clearColor(final Color color) {
-		OpenGL.handBack();
-		GL11.glClearColor(color.r(), color.g(), color.b(), color.a());
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glClearColor(color.r(), color.g(), color.b(), color.a());
+		}
 		OpenGL.STATE.setClearColor(color.r(), color.g(), color.b(), color.a());
 		OpenGL.checkGlError("glClearColor");
 	}
@@ -436,8 +504,10 @@ public class OpenGL {
 	 * @param value to set [0..1]
 	 */
 	public static void clearDepth(final float value) {
-		OpenGL.handBack();
-		GL11.glClearDepth(value);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glClearDepth(value);
+		}
 		OpenGL.STATE.setClearDepth(value);
 		OpenGL.checkGlError("glClearDepth");
 	}
@@ -450,6 +520,9 @@ public class OpenGL {
 	 * @param value
 	 */
 	public static void clearStencil(final int value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glClearStencil(value);
 		OpenGL.checkGlError("glClearStencil");
 	}
@@ -461,8 +534,10 @@ public class OpenGL {
 	 * @param mask Mask that is ANDed with both the reference value and the stored stencil value
 	 */
 	public static void stencilFunc(final int func, final int ref, final int mask) {
-		OpenGL.handBack();
-		GL11.glStencilFunc(func, ref, mask);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glStencilFunc(func, ref, mask);
+		}
 		OpenGL.CACHE.stencilFuncSet(func, ref, mask);
 		OpenGL.checkGlError("glStencilFunc");
 	}
@@ -474,8 +549,10 @@ public class OpenGL {
 	 * @param dppass Action when both stencil and depth test pass
 	 */
 	public static void stencilOp(final int sfail, final int dpfail, final int dppass) {
-		OpenGL.handBack();
-		GL11.glStencilOp(sfail, dpfail, dppass);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glStencilOp(sfail, dpfail, dppass);
+		}
 		OpenGL.CACHE.stencilOpSet(sfail, dpfail, dppass);
 		OpenGL.checkGlError("glStencilOp");
 	}
@@ -485,8 +562,10 @@ public class OpenGL {
 	 * @param mask Bit mask to enable and disable writing of individual bits in the stencil planes
 	 */
 	public static void stencilMask(final int mask) {
-		OpenGL.handBack();
-		GL11.glStencilMask(mask);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glStencilMask(mask);
+		}
 		OpenGL.CACHE.stencilMaskSet(mask);
 		OpenGL.checkGlError("glStencilMask");
 	}
@@ -496,8 +575,10 @@ public class OpenGL {
 	 * @param vertexArray OpenGL vertex array name, 0 for none
 	 */
 	public static void bindVertexArray(final int vertexArray) {
-		OpenGL.handBack();
-		GL30.glBindVertexArray(vertexArray);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL30.glBindVertexArray(vertexArray);
+		}
 		OpenGL.CACHE.vertexArraySet(vertexArray);
 	}
 
@@ -506,8 +587,10 @@ public class OpenGL {
 	 * @param width Line width in pixels
 	 */
 	public static void lineWidth(final float width) {
-		OpenGL.handBack();
-		GL11.glLineWidth(width);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glLineWidth(width);
+		}
 		OpenGL.CACHE.lineWidthSet(width);
 		OpenGL.checkGlError("glLineWidth");
 	}
@@ -515,58 +598,86 @@ public class OpenGL {
 	// --- Framebuffer Object (FBO) support ---
 
 	public static int glGenFramebuffers() {
-		final int fbo = GL30.glGenFramebuffers();
+		final int fbo = FacadeMode.callsGl() ? GL30.glGenFramebuffers() : OpenGL.nullName();
 		OpenGL.STATE.framebufferGenerated(fbo);
 		OpenGL.checkGlError("glGenFramebuffers");
 		return fbo;
 	}
 
 	public static void bindFramebuffer(final int framebuffer) {
-		OpenGL.handBack();
+		final boolean gl = FacadeMode.callsGl();
+		if (gl) {
+			OpenGL.handBack();
+		}
 		OpenGL.refuseInsideAPass(framebuffer);
-		GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+		if (gl) {
+			GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+		}
 		OpenGL.STATE.setDrawFramebuffer(framebuffer);
 		OpenGL.STATE.setReadFramebuffer(framebuffer);
 		OpenGL.checkGlError("glBindFramebuffer");
 	}
 
 	public static void glFramebufferTexture2D(final int attachment, final int textureId) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, attachment, GL11.GL_TEXTURE_2D, textureId, 0);
 		OpenGL.checkGlError("glFramebufferTexture2D");
 	}
 
 	public static int glGenRenderbuffers() {
+		if (!FacadeMode.callsGl()) {
+			return OpenGL.nullName();
+		}
 		final int rbo = GL30.glGenRenderbuffers();
 		OpenGL.checkGlError("glGenRenderbuffers");
 		return rbo;
 	}
 
 	public static void glBindRenderbuffer(final int renderbuffer) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, renderbuffer);
 		OpenGL.checkGlError("glBindRenderbuffer");
 	}
 
 	public static void glRenderbufferStorage(final int internalFormat, final int width, final int height) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, internalFormat, width, height);
 		OpenGL.checkGlError("glRenderbufferStorage");
 	}
 
 	public static void glFramebufferRenderbuffer(final int attachment, final int renderbuffer) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, attachment, GL30.GL_RENDERBUFFER, renderbuffer);
 		OpenGL.checkGlError("glFramebufferRenderbuffer");
 	}
 
 	public static boolean checkFramebufferStatus() {
+		if (!FacadeMode.callsGl()) {
+			return true;
+		}
 		return GL30.glCheckFramebufferStatus(GL30.GL_FRAMEBUFFER) == GL30.GL_FRAMEBUFFER_COMPLETE;
 	}
 
 	public static void glDeleteFramebuffers(final int framebuffer) {
-		GL30.glDeleteFramebuffers(framebuffer);
+		if (FacadeMode.callsGl()) {
+			GL30.glDeleteFramebuffers(framebuffer);
+		}
 		OpenGL.STATE.framebufferDeleted(framebuffer);
 		OpenGL.checkGlError("glDeleteFramebuffers");
 	}
 
 	public static void glDeleteRenderbuffers(final int renderbuffer) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL30.glDeleteRenderbuffers(renderbuffer);
 		OpenGL.checkGlError("glDeleteRenderbuffers");
 	}
@@ -574,13 +685,19 @@ public class OpenGL {
 	// --- Color mask ---
 
 	public static void colorMask(final boolean red, final boolean green, final boolean blue, final boolean alpha) {
-		OpenGL.handBack();
-		GL11.glColorMask(red, green, blue, alpha);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glColorMask(red, green, blue, alpha);
+		}
 		OpenGL.CACHE.colorMaskSet(red, green, blue, alpha);
 		OpenGL.checkGlError("glColorMask");
 	}
 
 	public static boolean deleteBuffers(final int[] buffers) {
+		if (!FacadeMode.callsGl()) {
+			Arrays.fill(buffers, -1);
+			return true;
+		}
 		if (buffers.length == 0) {
 			LOGGER.warn("try to delete vector buffer with size 0");
 			return true;
@@ -598,6 +715,7 @@ public class OpenGL {
 	 */
 	// TODO rename Disable
 	public static void desActiveTexture(final int flagID) {
+		FacadeMode.check();
 		// if (this.programId >= 0) {
 		//
 		// }
@@ -609,6 +727,7 @@ public class OpenGL {
 	 */
 	public static void disable(final Flag flagID) {
 		// LOGGER.info("Disable : " + flagID);
+		FacadeMode.check();
 		OpenGL.STATE.setFlag(flagID, false);
 		if (OpenGL.DIRECT_MODE) {
 			GL11.glDisable(OpenGL.BASIC_FLAG.get(flagID));
@@ -625,16 +744,24 @@ public class OpenGL {
 	 *  draw a specific array == > this enable mode difference ...
 	 */
 	public static void drawArrays(final RenderMode mode, final int first, final int count) {
+		FacadeMode.check();
 		if (OpenGL.STATE.getProgram() >= 0) {
 			OpenGL.updateAllFlags();
+			if (!FacadeMode.callsGl()) {
+				return;
+			}
 			GL11.glDrawArrays(OpenGL.CONVERT_RENDER_MODE.get(mode), first, count);
 			OpenGL.checkGlError("glDrawArrays");
 		}
 	}
 	
 	public static void drawElements(final RenderMode mode, final int vertexCount) {
+		FacadeMode.check();
 		if (OpenGL.STATE.getProgram() >= 0) {
 			OpenGL.updateAllFlags();
+			if (!FacadeMode.callsGl()) {
+				return;
+			}
 			GL11.glDrawElements(OpenGL.CONVERT_RENDER_MODE.get(mode), vertexCount, GL11.GL_UNSIGNED_INT, 0);
 			OpenGL.checkGlError("glDrawElements");
 		}
@@ -646,6 +773,7 @@ public class OpenGL {
 	 */
 	public static void enable(final Flag flagID) {
 		// LOGGER.info("Enable : " + flagID);
+		FacadeMode.check();
 		OpenGL.STATE.setFlag(flagID, true);
 		if (OpenGL.DIRECT_MODE) {
 			GL11.glEnable(OpenGL.BASIC_FLAG.get(flagID));
@@ -662,6 +790,7 @@ public class OpenGL {
 	 *
 	 */
 	public static void finish() {
+		FacadeMode.check();
 		OpenGL.STATE.setProgram(-1);
 	}
 	
@@ -677,6 +806,10 @@ public class OpenGL {
 	 * @return the pixels, flipped so that the first row is the top of the window
 	 */
 	public static BufferedImage readPixels(final int x, final int y, final int width, final int height) {
+		if (!FacadeMode.callsGl()) {
+			// nothing drawn: a blank (transparent black) image of the size asked
+			return FrameCapture.toImage(new byte[width * height * 4], width, height);
+		}
 		OpenGL.handBack();
 		// The read buffer belongs to each framebuffer: it is queried, set and restored with the framebuffer 0 bound,
 		// and only then is the read framebuffer of the caller bound again.
@@ -702,8 +835,11 @@ public class OpenGL {
 	 *
 	 */
 	public static void flush() {
+		final boolean gl = FacadeMode.callsGl();
 		OpenGL.STATE.setProgram(-1);
-		GL11.glFlush();
+		if (gl) {
+			GL11.glFlush();
+		}
 		// checkGlError("glFlush");
 		// LOGGER.info("========================" );
 		// LOGGER.info("== FLUSH OPEN GL ==" );
@@ -711,10 +847,19 @@ public class OpenGL {
 	}
 	
 	public static int genBuffers() {
+		if (!FacadeMode.callsGl()) {
+			return OpenGL.nullName();
+		}
 		return GL15.glGenBuffers();
 	}
 	
 	public static boolean genBuffers(final int[] buffers) {
+		if (!FacadeMode.callsGl()) {
+			for (int iii = 0; iii < buffers.length; iii++) {
+				buffers[iii] = OpenGL.nullName();
+			}
+			return false;
+		}
 		if (buffers.length == 0) {
 			LOGGER.warn("try to generate vector buffer with size 0");
 			return true;
@@ -738,6 +883,7 @@ public class OpenGL {
 	 * @return The requested matrix.
 	 */
 	public static Matrix4f getCameraMatrix() {
+		FacadeMode.check();
 		return OpenGL.matrixCamera;
 	}
 	
@@ -746,6 +892,7 @@ public class OpenGL {
 	 * @return The requested matrix.
 	 */
 	public static Matrix4f getMatrix() {
+		FacadeMode.check();
 		if (OpenGL.MATRIX_LIST.size() == 0) {
 			LOGGER.error("set matrix list is not corect size in the stack: 0");
 			OpenGL.MATRIX_LIST.add(Matrix4f.IDENTITY);
@@ -754,13 +901,15 @@ public class OpenGL {
 	}
 	
 	public static void glDeleteTextures(final int textureId) {
-		OpenGL.handBack();
-		GL11.glDeleteTextures(textureId);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glDeleteTextures(textureId);
+		}
 		OpenGL.CACHE.textureDeleted(textureId);
 	}
 	
 	public static int glGenTextures() {
-		final int texture = GL11.glGenTextures();
+		final int texture = FacadeMode.callsGl() ? GL11.glGenTextures() : OpenGL.nullName();
 		OpenGL.STATE.textureGenerated(texture);
 		return texture;
 	}
@@ -774,6 +923,9 @@ public class OpenGL {
 			final int format,
 			final int sizeObject,
 			final byte[] data) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		final ByteBuffer dataBuffer = ByteBuffer.allocateDirect(data.length);
 		for (final byte element : data) {
 			dataBuffer.put(element);
@@ -792,6 +944,9 @@ public class OpenGL {
 			final int format,
 			final int sizeObject,
 			final ByteBuffer data) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, level, internalFormat, width, height, border, format, sizeObject, data);
 	}
 
@@ -803,6 +958,9 @@ public class OpenGL {
 			final int border,
 			final int format,
 			final int type) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, level, internalFormat, width, height, border, format, type,
 				(ByteBuffer) null);
 		OpenGL.checkGlError("glTexImage2D (empty)");
@@ -817,6 +975,9 @@ public class OpenGL {
 			final int format,
 			final int sizeObject,
 			final byte[] data) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		final ByteBuffer dataBuffer = ByteBuffer.allocateDirect(data.length);
 		for (final byte element : data) {
 			dataBuffer.put(element);
@@ -835,6 +996,9 @@ public class OpenGL {
 			final int format,
 			final int sizeObject,
 			final ByteBuffer data) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, level, xOffset, yOffset, width, height, format, sizeObject, data);
 	}
 	
@@ -845,6 +1009,7 @@ public class OpenGL {
 	 *         OpenGL.
 	 */
 	public static boolean hasContext() {
+		FacadeMode.check();
 		final long curentThreadId = Thread.currentThread().getId();
 		if (!OpenGL.THREAD_HAS_CONTEXT.containsKey(curentThreadId)) {
 			return false;
@@ -858,6 +1023,7 @@ public class OpenGL {
 	 */
 	public static void lock() {
 		// mutexOpenGl().lock();
+		FacadeMode.check();
 		OpenGL.MATRIX_LIST.clear();
 		final Matrix4f tmpMat = Matrix4f.IDENTITY;
 		OpenGL.MATRIX_LIST.add(tmpMat);
@@ -870,6 +1036,7 @@ public class OpenGL {
 	 *  remove the current matrix and get the last one from the matrix stack.
 	 */
 	public static void pop() {
+		FacadeMode.check();
 		LOGGER.trace("Pop OpenGl Matrix: {}", OpenGL.MATRIX_LIST.size());
 		if (OpenGL.MATRIX_LIST.size() <= 1) {
 			LOGGER.error("set matrix list is not correct size in the stack: {}", OpenGL.MATRIX_LIST.size());
@@ -883,6 +1050,7 @@ public class OpenGL {
 	}
 	
 	public static boolean programAttach(final int prog, final int shader) {
+		final boolean gl = FacadeMode.callsGl();
 		if (prog < 0) {
 			LOGGER.error("wrong program ID");
 			return false;
@@ -891,23 +1059,35 @@ public class OpenGL {
 			LOGGER.error("wrong shader ID");
 			return false;
 		}
+		if (!gl) {
+			return true;
+		}
 		GL20.glAttachShader(prog, shader);
 		OpenGL.checkGlError("glAttachShader");
 		return true;
 	}
 	
 	public static void programBindAttribute(final int prog, final int attribute, final String variableName) {
+		final boolean gl = FacadeMode.callsGl();
 		if (prog < 0) {
 			LOGGER.error("wrong program ID");
+			return;
+		}
+		if (!gl) {
 			return;
 		}
 		GL20.glBindAttribLocation(prog, attribute, variableName);
 	}
 	
 	public static boolean programCompile(final int prog) {
+		final boolean gl = FacadeMode.callsGl();
 		if (prog < 0) {
 			LOGGER.error("wrong program ID");
 			return false;
+		}
+		if (!gl) {
+			// nothing to link: the program is linked
+			return true;
 		}
 		GL20.glLinkProgram(prog);
 		OpenGL.checkGlError("glLinkProgram");
@@ -956,6 +1136,9 @@ public class OpenGL {
 	// -- Open GL program ...
 	// ------------------------------------------------------------------------------------
 	public static int programCreate() {
+		if (!FacadeMode.callsGl()) {
+			return OpenGL.nullName();
+		}
 		final int programId = GL20.glCreateProgram();
 		if (programId == 0) {
 			LOGGER.error("program creation return error ...");
@@ -967,6 +1150,7 @@ public class OpenGL {
 	}
 	
 	public static boolean programDetach(final int prog, final int shader) {
+		final boolean gl = FacadeMode.callsGl();
 		if (prog < 0) {
 			LOGGER.error("wrong program ID");
 			return false;
@@ -975,12 +1159,16 @@ public class OpenGL {
 			LOGGER.error("wrong shader ID");
 			return false;
 		}
+		if (!gl) {
+			return true;
+		}
 		GL20.glDetachShader(prog, shader);
 		OpenGL.checkGlError("glDetachShader");
 		return true;
 	}
 	
 	public static int programGetAttributeLocation(final int prog, final String name) {
+		final boolean gl = FacadeMode.callsGl();
 		if (prog < 0) {
 			LOGGER.error("wrong program ID");
 			return -1;
@@ -988,6 +1176,10 @@ public class OpenGL {
 		if (name.length() == 0) {
 			LOGGER.error("wrong name of attribure");
 			return -1;
+		}
+		if (!gl) {
+			// no program to ask: every attribute is active, at the location 0 (what is sent there goes nowhere)
+			return 0;
 		}
 		final int val = GL20.glGetAttribLocation(prog, name);
 		if (val < 0) {
@@ -999,6 +1191,7 @@ public class OpenGL {
 	}
 	
 	public static int programGetUniformLocation(final int prog, final String name) {
+		final boolean gl = FacadeMode.callsGl();
 		if (prog < 0) {
 			LOGGER.error("wrong program ID");
 			return -1;
@@ -1006,6 +1199,10 @@ public class OpenGL {
 		if (name.length() == 0) {
 			LOGGER.error("wrong name of uniform");
 			return -1;
+		}
+		if (!gl) {
+			// no program to ask: every uniform is active, at the location 0 (what is set there goes nowhere)
+			return 0;
 		}
 		final int val = GL20.glGetUniformLocation(prog, name);
 		if (val == GL11.GL_INVALID_VALUE) {
@@ -1025,22 +1222,37 @@ public class OpenGL {
 	
 	public static void programLoadUniformBoolean(final int location, final boolean value) {
 		// System.out.println("set value " + value + " " + (value==true?1.0f:0.0f));
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform1f(location, value ? 1.0f : 0.0f);
 	}
 	
 	public static void programLoadUniformColor(final int location, final Color value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform4f(location, value.r(), value.g(), value.b(), value.a());
 	}
 	
 	public static void programLoadUniformColorRGB(final int location, final Color value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform3f(location, value.r(), value.g(), value.b());
 	}
 	
 	public static void programLoadUniformFloat(final int location, final float value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform1f(location, value);
 	}
 	
 	public static void programLoadUniformFloat(final int location, final float value, final float value2) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform2f(location, value, value2);
 	}
 	
@@ -1049,6 +1261,9 @@ public class OpenGL {
 			final float value,
 			final float value2,
 			final float value3) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform3f(location, value, value2, value3);
 	}
 	
@@ -1058,18 +1273,30 @@ public class OpenGL {
 			final float value2,
 			final float value3,
 			final float value4) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform4f(location, value, value2, value3, value4);
 	}
 	
 	public static void programLoadUniformInt(final int location, final int value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform1i(location, value);
 	}
 	
 	public static void programLoadUniformInt(final int location, final int value, final int value2) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform2i(location, value, value2);
 	}
 	
 	public static void programLoadUniformInt(final int location, final int value, final int value2, final int value3) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform3i(location, value, value2, value3);
 	}
 	
@@ -1079,39 +1306,63 @@ public class OpenGL {
 			final int value2,
 			final int value3,
 			final int value4) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform4i(location, value, value2, value3, value4);
 	}
 	
 	public static void programLoadUniformMatrix(final int location, final Matrix4f value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniformMatrix4fv(location, true, value.asArray());
 	}
 	
 	public static void programLoadUniformMatrix(final int location, final Matrix4f value, final boolean transpose) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniformMatrix4fv(location, transpose, value.asArray());
 	}
 	
 	public static void programLoadUniformVector(final int location, final Vector2f value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform2f(location, value.x(), value.y());
 	}
 	
 	public static void programLoadUniformVector(final int location, final Vector2i value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform2i(location, value.x(), value.y());
 	}
 	
 	public static void programLoadUniformVector(final int location, final Vector3f value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform3f(location, value.x(), value.y(), value.z());
 	}
 	
 	public static void programLoadUniformVector(final int location, final Vector3i value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform3i(location, value.x(), value.y(), value.z());
 	}
 	
 	public static void programLoadUniformVector(final int location, final Vector4f value) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL20.glUniform4f(location, value.x(), value.y(), value.z(), value.w());
 	}
 	
 	public static void programRemove(final int prog) {
-		if (prog < 0) {
+		if (!FacadeMode.callsGl() || prog < 0) {
 			return;
 		}
 		// TODO Check if we are in the correct thread
@@ -1121,6 +1372,7 @@ public class OpenGL {
 	
 	public static void programUnUse(final int id) {
 		// nothing to do ...
+		FacadeMode.check();
 	}
 	
 	// public static void drawElements(RenderMode mode, List<Integer> indices) {
@@ -1153,7 +1405,10 @@ public class OpenGL {
 	 * @param id Id of the program that might be used
 	 */
 	public static void programUse(final int id) {
-		OpenGL.handBack();
+		final boolean gl = FacadeMode.callsGl();
+		if (gl) {
+			OpenGL.handBack();
+		}
 		// LOGGER.trace("USE prog : " + id);
 		// note : In normal openGL case, the system might call with the program ID and
 		// at the end with 0,
@@ -1167,7 +1422,9 @@ public class OpenGL {
 		}
 		if (OpenGL.STATE.getProgram() != id) {
 			OpenGL.STATE.setProgram(id);
-			GL20.glUseProgram(id);
+			if (gl) {
+				GL20.glUseProgram(id);
+			}
 		}
 		OpenGL.checkGlError("glUseProgram");
 	}
@@ -1176,6 +1433,7 @@ public class OpenGL {
 	 *  store current matrix in the matrix stack.
 	 */
 	public static void push() {
+		FacadeMode.check();
 		LOGGER.trace("push OpenGl Matrix: {}", OpenGL.MATRIX_LIST.size());
 		if (OpenGL.MATRIX_LIST.size() == 0) {
 			LOGGER.error("set matrix list is not correct size in the stack: {}", OpenGL.MATRIX_LIST.size());
@@ -1229,6 +1487,7 @@ public class OpenGL {
 	}
 	
 	public static void reset() {
+		FacadeMode.check();
 		if (OpenGL.DIRECT_MODE) {
 			LOGGER.error("TODO ...");
 		} else {
@@ -1244,6 +1503,7 @@ public class OpenGL {
 	 * true: this is what {@link #lock()} does at the start of each frame, a frame asks for its flags again.
 	 */
 	public static void resetFlagState() {
+		FacadeMode.check();
 		OpenGL.resetRequestedFlags(OpenGL.FLAGS_STATES);
 		OpenGL.STATE.clearFlags();
 		OpenGL.flagsStatesChange = true;
@@ -1295,6 +1555,7 @@ public class OpenGL {
 	 *               mmight survived
 	 */
 	public static void setBasicMatrix(final Matrix4f newOne) {
+		FacadeMode.check();
 		if (OpenGL.MATRIX_LIST.size() != 1) {
 			LOGGER.error("matrix is not correct size in the stack: {}", OpenGL.MATRIX_LIST.size());
 		}
@@ -1307,6 +1568,7 @@ public class OpenGL {
 	 * @param newOne The requested matrix.
 	 */
 	public static void setCameraMatrix(final Matrix4f newOne) {
+		FacadeMode.check();
 		OpenGL.matrixCamera = newOne;
 	}
 	
@@ -1322,6 +1584,7 @@ public class OpenGL {
 	 *       supported in opengl ES-2
 	 */
 	public static void setMatrix(final Matrix4f newOne) {
+		FacadeMode.check();
 		if (OpenGL.MATRIX_LIST.size() == 0) {
 			LOGGER.error("set matrix list is not correct size in the stack: {}", OpenGL.MATRIX_LIST.size());
 			OpenGL.MATRIX_LIST.add(newOne);
@@ -1331,21 +1594,33 @@ public class OpenGL {
 	}
 	
 	public static void setTexture2DFilterLinear() {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
 	}
 	
 	public static void setTexture2DFilterNearest() {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
 	}
 	
 	public static void setTexture2DWrapClampToEdge() {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
 	}
 	
 	public static void setTexture2DWrapRepeat() {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(OpenGL.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
 		GL11.glTexParameteri(OpenGL.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
 	}
@@ -1355,6 +1630,7 @@ public class OpenGL {
 	 * @return Viewport width and height as a Vector2f
 	 */
 	public static Vector2f getViewportSize() {
+		FacadeMode.check();
 		return new Vector2f(OpenGL.STATE.getViewportWidth(), OpenGL.STATE.getViewportHeight());
 	}
 
@@ -1404,6 +1680,7 @@ public class OpenGL {
 	 * @throws UncheckedIOException if the source cannot be read.
 	 */
 	public static int shaderLoad(final Uri file, final ShaderType type) {
+		FacadeMode.check();
 		LOGGER.debug("Load shader: '{}'", file);
 		return OpenGL.shaderLoadSource(file.toString(), OpenGL.readLocalFile(file), type);
 	}
@@ -1417,6 +1694,10 @@ public class OpenGL {
 	 * @return the OpenGL id of the shader, or -1 if it does not compile.
 	 */
 	public static int shaderLoadSource(final String name, final CharSequence source, final ShaderType type) {
+		if (!FacadeMode.callsGl()) {
+			// nothing to compile: the shader compiles
+			return OpenGL.nullName();
+		}
 		final int shaderID = OpenGL.shaderCreate(type);
 		if (shaderID < 0) {
 			return -1;
@@ -1432,7 +1713,7 @@ public class OpenGL {
 	}
 	
 	public static void shaderRemove(final int shader) {
-		if (shader < 0) {
+		if (!FacadeMode.callsGl() || shader < 0) {
 			return;
 		}
 		// TODO Check if we are in the correct thread
@@ -1441,6 +1722,7 @@ public class OpenGL {
 	}
 	
 	public static FloatBuffer storeDataInFloatBuffer(final Color[] data) {
+		FacadeMode.check();
 		final float[] tmpData = new float[data.length * 4];
 		for (int iii = 0; iii < data.length; iii++) {
 			tmpData[iii * 4] = data[iii].r();
@@ -1478,6 +1760,7 @@ public class OpenGL {
 	}
 	
 	public static FloatBuffer storeDataInFloatBuffer(final Vector2f[] data) {
+		FacadeMode.check();
 		final float[] tmpData = new float[data.length * 2];
 		for (int iii = 0; iii < data.length; iii++) {
 			tmpData[iii * 2] = data[iii].x();
@@ -1497,6 +1780,7 @@ public class OpenGL {
 	}
 	
 	public static FloatBuffer storeDataInFloatBuffer(final Vector3f[] data) {
+		FacadeMode.check();
 		final float[] tmpData = new float[data.length * 3];
 		for (int iii = 0; iii < data.length; iii++) {
 			tmpData[iii * 3] = data[iii].x();
@@ -1523,7 +1807,7 @@ public class OpenGL {
 	 *
 	 */
 	public static void swap() {
-		
+		FacadeMode.check();
 	}
 	
 	/**
@@ -1532,6 +1816,7 @@ public class OpenGL {
 	 * @note Call @ref gale::openGL::threadHasNoMoreContext when ended
 	 */
 	public static void threadHasContext() {
+		FacadeMode.check();
 		final long curentThreadId = Thread.currentThread().getId();
 		OpenGL.THREAD_HAS_CONTEXT.put(curentThreadId, true);
 	}
@@ -1541,11 +1826,15 @@ public class OpenGL {
 	 *        cotext
 	 */
 	public static void threadHasNoMoreContext() {
+		FacadeMode.check();
 		final long curentThreadId = Thread.currentThread().getId();
 		OpenGL.THREAD_HAS_CONTEXT.remove(curentThreadId);
 	}
 	
 	public static boolean unbindBuffer() {
+		if (!FacadeMode.callsGl()) {
+			return true;
+		}
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
 		OpenGL.checkGlError("glBindBuffer(0)");
 		return true;
@@ -1556,6 +1845,7 @@ public class OpenGL {
 	 */
 	public static void unLock() {
 		// mutexOpenGl().unLock();
+		FacadeMode.check();
 	}
 	
 	/**
@@ -1584,6 +1874,12 @@ public class OpenGL {
 	 *        element set ...
 	 */
 	public static void updateAllFlags() {
+		if (!FacadeMode.callsGl()) {
+			// the flags asked for are the ones applied: nothing to tell OpenGL
+			OpenGL.flagsStatesChange = false;
+			OpenGL.applyFlags(OpenGL.FLAGS_STATES, (flag, enabled) -> {});
+			return;
+		}
 		OpenGL.handBack();
 		if (OpenGL.DIRECT_MODE) {
 			return;
@@ -1607,6 +1903,9 @@ public class OpenGL {
 	}
 	
 	public static void vertexAttribPointerFloat(final int id, final int size) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		OpenGL.handBack();
 		GL20.glVertexAttribPointer(id, size, GL11.GL_FLOAT, false, 0, 0);
 		OpenGL.checkGlError("glVertexAttribPointer");
@@ -1619,6 +1918,9 @@ public class OpenGL {
 	 * @param mode The buffer to draw to (e.g., GL11.GL_NONE, GL30.GL_COLOR_ATTACHMENT0)
 	 */
 	public static void glDrawBuffer(final int mode) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		OpenGL.handBack();
 		GL11.glDrawBuffer(mode);
 		OpenGL.checkGlError("glDrawBuffer");
@@ -1629,6 +1931,9 @@ public class OpenGL {
 	 * @param mode The buffer to read from (e.g., GL11.GL_NONE, GL30.GL_COLOR_ATTACHMENT0)
 	 */
 	public static void glReadBuffer(final int mode) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		OpenGL.handBack();
 		GL11.glReadBuffer(mode);
 		OpenGL.checkGlError("glReadBuffer");
@@ -1641,6 +1946,9 @@ public class OpenGL {
 	 * @param param  Parameter value
 	 */
 	public static void glTexParameteri(final int target, final int pname, final int param) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(target, pname, param);
 		OpenGL.checkGlError("glTexParameteri");
 	}
@@ -1652,6 +1960,9 @@ public class OpenGL {
 	 * @param params Float array of parameter values
 	 */
 	public static void glTexParameterfv(final int target, final int pname, final float[] params) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameterfv(target, pname, params);
 		OpenGL.checkGlError("glTexParameterfv");
 	}
@@ -1661,8 +1972,10 @@ public class OpenGL {
 	 * @param func Depth function (e.g., GL11.GL_LESS, GL11.GL_LEQUAL)
 	 */
 	public static void glDepthFunc(final int func) {
-		OpenGL.handBack();
-		GL11.glDepthFunc(func);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glDepthFunc(func);
+		}
 		OpenGL.STATE.setDepthFunc(CompareFunc.fromGl(func));
 		OpenGL.checkGlError("glDepthFunc");
 	}
@@ -1672,6 +1985,9 @@ public class OpenGL {
 	 * Fragments outside [0,1] use the border color set by {@link #setTexture2DBorderColor}.
 	 */
 	public static void setTexture2DWrapClampToBorder() {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL13.GL_CLAMP_TO_BORDER);
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL13.GL_CLAMP_TO_BORDER);
 	}
@@ -1685,6 +2001,9 @@ public class OpenGL {
 	 * @param a Alpha component
 	 */
 	public static void setTexture2DBorderColor(final float r, final float g, final float b, final float a) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		final float[] borderColor = { r, g, b, a };
 		GL11.glTexParameterfv(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_BORDER_COLOR, borderColor);
 	}
@@ -1694,6 +2013,9 @@ public class OpenGL {
 	 * When enabled, texture() returns a comparison result instead of the raw depth.
 	 */
 	public static void setTexture2DShadowCompare() {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL30.GL_COMPARE_REF_TO_TEXTURE);
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_FUNC, GL11.GL_LEQUAL);
 	}
@@ -1764,7 +2086,9 @@ public class OpenGL {
 		@Override
 		public void blendFuncSeparate(final BlendFactor source, final BlendFactor destination, final BlendFactor sourceAlpha,
 				final BlendFactor destinationAlpha) {
-			GL14.glBlendFuncSeparate(source.glValue(), destination.glValue(), sourceAlpha.glValue(), destinationAlpha.glValue());
+			if (FacadeMode.callsGl()) {
+				GL14.glBlendFuncSeparate(source.glValue(), destination.glValue(), sourceAlpha.glValue(), destinationAlpha.glValue());
+			}
 			OpenGL.STATE.setBlendFuncSeparate(source, destination, sourceAlpha, destinationAlpha);
 		}
 
@@ -1847,6 +2171,7 @@ public class OpenGL {
 	 * @return a copy, that later changes leave alone
 	 */
 	public static GlState captureState() {
+		FacadeMode.check();
 		return OpenGL.STATE.copy();
 	}
 
@@ -1856,7 +2181,9 @@ public class OpenGL {
 	 * @param state a state taken by {@link #captureState()}
 	 */
 	public static void restoreState(final GlState state) {
-		OpenGL.handBack();
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+		}
 		state.applyDifferences(OpenGL.STATE, OpenGL.RESTORER);
 	}
 
@@ -1871,6 +2198,7 @@ public class OpenGL {
 	 * @return the scope, to close
 	 */
 	public static StateScope saveState() {
+		FacadeMode.check();
 		final GlState saved = OpenGL.captureState();
 		return new StateScope(saved, () -> OpenGL.restoreState(saved));
 	}
@@ -1880,31 +2208,37 @@ public class OpenGL {
 	 * @return whether the flag is asked for (applied at the next {@link #updateAllFlags()})
 	 */
 	public static boolean isEnabled(final Flag flag) {
+		FacadeMode.check();
 		return OpenGL.STATE.isEnabled(flag);
 	}
 
 	/** @return the framebuffer drawn to, 0 for the window */
 	public static int currentFramebuffer() {
+		FacadeMode.check();
 		return OpenGL.STATE.getDrawFramebuffer();
 	}
 
 	/** @return the framebuffer read from, 0 for the window */
 	public static int currentReadFramebuffer() {
+		FacadeMode.check();
 		return OpenGL.STATE.getReadFramebuffer();
 	}
 
 	/** @return the viewport last set, {@code null} if none was */
 	public static PixelRect getViewport() {
+		FacadeMode.check();
 		return OpenGL.STATE.getViewport();
 	}
 
 	/** @return the scissor box last set, {@code null} if none was */
 	public static PixelRect getScissor() {
+		FacadeMode.check();
 		return OpenGL.STATE.getScissor();
 	}
 
 	/** @return the active texture unit (0 to 31) */
 	public static int getActiveTexture() {
+		FacadeMode.check();
 		return OpenGL.STATE.getActiveTexture();
 	}
 
@@ -1913,69 +2247,83 @@ public class OpenGL {
 	 * @return the texture 2D bound on that unit, 0 if none
 	 */
 	public static int getBoundTexture2D(final int unit) {
+		FacadeMode.check();
 		return OpenGL.STATE.getTexture2D(unit);
 	}
 
 	/** @return the program in use, 0 if none, -1 after {@link #finish()} */
 	public static int currentProgram() {
+		FacadeMode.check();
 		return OpenGL.STATE.getProgram();
 	}
 
 	/** @return the source blend factor, {@code null} if gale does not know it */
 	public static BlendFactor getBlendSource() {
+		FacadeMode.check();
 		return OpenGL.STATE.getBlendSource();
 	}
 
 	/** @return the destination blend factor, {@code null} if gale does not know it */
 	public static BlendFactor getBlendDestination() {
+		FacadeMode.check();
 		return OpenGL.STATE.getBlendDestination();
 	}
 
 	/** @return the constant blend colour */
 	public static Color getBlendColor() {
+		FacadeMode.check();
 		return OpenGL.STATE.getBlendColor();
 	}
 
 	/** @return the depth function, {@code null} if gale does not know it */
 	public static CompareFunc getDepthFunc() {
+		FacadeMode.check();
 		return OpenGL.STATE.getDepthFunc();
 	}
 
 	/** @return whether the depth buffer is written */
 	public static boolean isDepthMask() {
+		FacadeMode.check();
 		return OpenGL.STATE.isDepthMask();
 	}
 
 	/** @return the colour the colour buffer is cleared with */
 	public static Color getClearColor() {
+		FacadeMode.check();
 		return OpenGL.STATE.getClearColor();
 	}
 
 	/** @return the value the depth buffer is cleared with */
 	public static float getClearDepth() {
+		FacadeMode.check();
 		return OpenGL.STATE.getClearDepth();
 	}
 
 	/** @return the polygon offset factor */
 	public static float getPolygonOffsetFactor() {
+		FacadeMode.check();
 		return OpenGL.STATE.getPolygonOffsetFactor();
 	}
 
 	/** @return the polygon offset units */
 	public static float getPolygonOffsetUnits() {
+		FacadeMode.check();
 		return OpenGL.STATE.getPolygonOffsetUnits();
 	}
 
 	/** @return how the polygons are rasterized */
 	public static PolygonMode getPolygonMode() {
+		FacadeMode.check();
 		return OpenGL.STATE.getPolygonMode();
 	}
 
 	// --- States set through gale (tracked) ---
 
 	private static void viewport(final int x, final int y, final int width, final int height) {
-		OpenGL.handBack();
-		GL11.glViewport(x, y, width, height);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glViewport(x, y, width, height);
+		}
 		OpenGL.STATE.setViewport(x, y, width, height);
 		OpenGL.checkGlError("glViewport");
 	}
@@ -1988,8 +2336,10 @@ public class OpenGL {
 	 * @param height height in pixels
 	 */
 	public static void setScissor(final int x, final int y, final int width, final int height) {
-		OpenGL.handBack();
-		GL11.glScissor(x, y, width, height);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glScissor(x, y, width, height);
+		}
 		OpenGL.STATE.setScissor(x, y, width, height);
 		OpenGL.checkGlError("glScissor");
 	}
@@ -2000,8 +2350,10 @@ public class OpenGL {
 	 * @param destination factor of the colour already there
 	 */
 	public static void blendFunc(final BlendFactor source, final BlendFactor destination) {
-		OpenGL.handBack();
-		GL11.glBlendFunc(source.glValue(), destination.glValue());
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glBlendFunc(source.glValue(), destination.glValue());
+		}
 		OpenGL.STATE.setBlendFunc(source, destination);
 		OpenGL.checkGlError("glBlendFunc");
 	}
@@ -2014,8 +2366,10 @@ public class OpenGL {
 	 * @param a alpha [0..1]
 	 */
 	public static void blendColor(final float r, final float g, final float b, final float a) {
-		OpenGL.handBack();
-		GL14.glBlendColor(r, g, b, a);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL14.glBlendColor(r, g, b, a);
+		}
 		OpenGL.STATE.setBlendColor(r, g, b, a);
 		OpenGL.checkGlError("glBlendColor");
 	}
@@ -2025,8 +2379,10 @@ public class OpenGL {
 	 * @param func the function ({@link CompareFunc#LESS} by default)
 	 */
 	public static void depthFunc(final CompareFunc func) {
-		OpenGL.handBack();
-		GL11.glDepthFunc(func.glValue());
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glDepthFunc(func.glValue());
+		}
 		OpenGL.STATE.setDepthFunc(func);
 		OpenGL.checkGlError("glDepthFunc");
 	}
@@ -2036,8 +2392,10 @@ public class OpenGL {
 	 * @param mask whether the depth buffer is written
 	 */
 	public static void depthMask(final boolean mask) {
-		OpenGL.handBack();
-		GL11.glDepthMask(mask);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glDepthMask(mask);
+		}
 		OpenGL.STATE.setDepthMask(mask);
 		OpenGL.checkGlError("glDepthMask");
 	}
@@ -2049,8 +2407,10 @@ public class OpenGL {
 	 * @param units constant offset
 	 */
 	public static void polygonOffset(final float factor, final float units) {
-		OpenGL.handBack();
-		GL11.glPolygonOffset(factor, units);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glPolygonOffset(factor, units);
+		}
 		OpenGL.STATE.setPolygonOffset(factor, units);
 		// glPolygonOffset sets the clamp of a render API pipeline back to 0
 		OpenGL.CACHE.polygonOffsetClampSet(0f);
@@ -2062,8 +2422,10 @@ public class OpenGL {
 	 * @param mode the mode ({@link PolygonMode#FILL} by default)
 	 */
 	public static void polygonMode(final PolygonMode mode) {
-		OpenGL.handBack();
-		GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, mode.glValue());
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glPolygonMode(GL11.GL_FRONT_AND_BACK, mode.glValue());
+		}
 		OpenGL.STATE.setPolygonMode(mode);
 		OpenGL.checkGlError("glPolygonMode");
 	}
@@ -2075,9 +2437,14 @@ public class OpenGL {
 	 * @param framebuffer the framebuffer, 0 for the window
 	 */
 	public static void bindDrawFramebuffer(final int framebuffer) {
-		OpenGL.handBack();
+		final boolean gl = FacadeMode.callsGl();
+		if (gl) {
+			OpenGL.handBack();
+		}
 		OpenGL.refuseInsideAPass(framebuffer);
-		GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
+		if (gl) {
+			GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, framebuffer);
+		}
 		OpenGL.STATE.setDrawFramebuffer(framebuffer);
 		OpenGL.checkGlError("glBindFramebuffer(draw)");
 	}
@@ -2087,9 +2454,14 @@ public class OpenGL {
 	 * @param framebuffer the framebuffer, 0 for the window
 	 */
 	public static void bindReadFramebuffer(final int framebuffer) {
-		OpenGL.handBack();
+		final boolean gl = FacadeMode.callsGl();
+		if (gl) {
+			OpenGL.handBack();
+		}
 		OpenGL.refuseInsideAPass(framebuffer);
-		GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
+		if (gl) {
+			GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebuffer);
+		}
 		OpenGL.STATE.setReadFramebuffer(framebuffer);
 		OpenGL.checkGlError("glBindFramebuffer(read)");
 	}
@@ -2134,6 +2506,9 @@ public class OpenGL {
 			final TextureFormat format,
 			final int width,
 			final int height) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL30.glRenderbufferStorageMultisample(GL30.GL_RENDERBUFFER, samples, format.internalFormat(), width, height);
 		OpenGL.checkGlError("glRenderbufferStorageMultisample");
 	}
@@ -2164,6 +2539,9 @@ public class OpenGL {
 			final int dstY1,
 			final boolean linearFilter,
 			final ClearFlag... buffers) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		OpenGL.handBack();
 		int mask = 0;
 		for (final ClearFlag buffer : buffers) {
@@ -2195,11 +2573,17 @@ public class OpenGL {
 	 *         when it is the one bound
 	 */
 	public static int framebufferSamples() {
+		if (!FacadeMode.callsGl()) {
+			return 0;
+		}
 		return GL11.glGetInteger(GL13.GL_SAMPLES);
 	}
 
 	/** @return the largest number of samples a multisample renderbuffer can have */
 	public static int maxSamples() {
+		if (!FacadeMode.callsGl()) {
+			return OpenGL.NULL_MAX_SAMPLES;
+		}
 		return GL11.glGetInteger(GL30.GL_MAX_SAMPLES);
 	}
 
@@ -2212,6 +2596,9 @@ public class OpenGL {
 	 * @param height height in pixels
 	 */
 	public static void texImage2D(final TextureFormat format, final int width, final int height) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format.internalFormat(), width, height, 0, format.pixelFormat(),
 				format.pixelType(), (ByteBuffer) null);
 		OpenGL.checkGlError("glTexImage2D");
@@ -2229,6 +2616,9 @@ public class OpenGL {
 			final int width,
 			final int height,
 			final ByteBuffer data) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format.internalFormat(), width, height, 0, format.pixelFormat(),
 				format.pixelType(), data);
 		OpenGL.checkGlError("glTexImage2D");
@@ -2246,6 +2636,9 @@ public class OpenGL {
 			final int width,
 			final int height,
 			final FloatBuffer data) {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format.internalFormat(), width, height, 0, format.pixelFormat(),
 				format.pixelType(), data);
 		OpenGL.checkGlError("glTexImage2D");
@@ -2256,14 +2649,19 @@ public class OpenGL {
 	 * @param alignment 1, 2, 4 or 8 bytes
 	 */
 	public static void pixelStoreUnpackAlignment(final int alignment) {
-		OpenGL.handBack();
-		GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment);
+		if (FacadeMode.callsGl()) {
+			OpenGL.handBack();
+			GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment);
+		}
 		OpenGL.CACHE.unpackAlignmentSet(alignment);
 		OpenGL.checkGlError("glPixelStorei");
 	}
 
 	/** Turn the shadow comparison of the texture 2D bound off: the shader reads the raw depth. */
 	public static void setTexture2DCompareNone() {
+		if (!FacadeMode.callsGl()) {
+			return;
+		}
 		GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL14.GL_TEXTURE_COMPARE_MODE, GL11.GL_NONE);
 	}
 
@@ -2276,8 +2674,12 @@ public class OpenGL {
 	 * @param firstIndex index (not byte) of the first one
 	 */
 	public static void drawElements(final RenderMode mode, final int vertexCount, final int firstIndex) {
+		FacadeMode.check();
 		if (OpenGL.STATE.getProgram() >= 0) {
 			OpenGL.updateAllFlags();
+			if (!FacadeMode.callsGl()) {
+				return;
+			}
 			GL11.glDrawElements(OpenGL.CONVERT_RENDER_MODE.get(mode), vertexCount, GL11.GL_UNSIGNED_INT,
 					(long) firstIndex * Integer.BYTES);
 			OpenGL.checkGlError("glDrawElements");
@@ -2290,6 +2692,7 @@ public class OpenGL {
 	 * @return the buffer
 	 */
 	public static FloatBuffer createFloatBuffer(final int count) {
+		FacadeMode.check();
 		return ByteBuffer.allocateDirect(count * Float.BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer();
 	}
 
@@ -2299,6 +2702,7 @@ public class OpenGL {
 	 * @return the buffer
 	 */
 	public static ByteBuffer createByteBuffer(final int count) {
+		FacadeMode.check();
 		return ByteBuffer.allocateDirect(count).order(ByteOrder.nativeOrder());
 	}
 
@@ -2310,8 +2714,13 @@ public class OpenGL {
 	 * @return its status
 	 */
 	public static ProgramStatus programStatus(final int prog) {
+		final boolean gl = FacadeMode.callsGl();
 		if (prog <= 0) {
 			return new ProgramStatus(false, 0, "no program");
+		}
+		if (!gl) {
+			// nothing to link: linked, with its two shaders
+			return new ProgramStatus(true, 2, "");
 		}
 		final boolean linked = GL20.glGetProgrami(prog, GL20.GL_LINK_STATUS) == GL11.GL_TRUE;
 		final int attached = GL20.glGetProgrami(prog, GL20.GL_ATTACHED_SHADERS);

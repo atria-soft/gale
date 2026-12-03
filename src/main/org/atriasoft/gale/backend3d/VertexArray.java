@@ -14,6 +14,7 @@ import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.GpuBuffer;
+import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.render.VertexAttribute;
 import org.atriasoft.gale.render.VertexBinding;
@@ -33,7 +34,8 @@ import org.slf4j.LoggerFactory;
  * Its buffers are buffers of the render device of the context and its layout a {@link VertexLayout} of the render API
  * (one binding, the attributes at their locations, see {@link #layout}): an attribute the API has no vertex format for
  * is refused. The facade draws it through a vertex array of the OpenGL device ({@code GlInterop.vertexArray}), so it
- * needs that device. A buffer is made for updates ({@code Usage.streamDraw} or {@code dynamicDraw}, or once it is
+ * needs that device; under the null backend ({@link FacadeMode}) it holds no object at all, its uploads and draws do
+ * nothing. A buffer is made for updates ({@code Usage.streamDraw} or {@code dynamicDraw}, or once it is
  * uploaded again) as a DYNAMIC buffer with headroom, which an {@link #upload} or {@link #setIndices} that fits is written into
  * in place ({@code glBufferSubData}), a new buffer being made only when the data grows past it; the buffer it replaces, and
  * everything at {@link #destroy()}, goes back to the device once the frames in flight are over.
@@ -256,11 +258,15 @@ public final class VertexArray {
 	 * @param attributes the attributes of the vertex
 	 * @return the vertex array
 	 * @throws IllegalArgumentException if the layout is wrong or an attribute has no vertex format (see {@link #layout})
-	 * @throws IllegalStateException if the device is not an OpenGL render device
+	 * @throws IllegalStateException if the device is not an OpenGL render device, but under the null backend, where the vertex
+	 *             array holds nothing (uploads and draws do nothing, as the facade there)
 	 */
 	public static VertexArray create(final RenderDevice device, final int strideBytes, final Attribute... attributes) {
 		final VertexLayout layout = VertexArray.layout(strideBytes, attributes);
 		if (!(device instanceof final GlDevice glDevice)) {
+			if (FacadeMode.api() == RenderApi.NONE) {
+				return new VertexArray(strideBytes, layout, 0);
+			}
 			throw new IllegalStateException("VertexArray: the facade draws it with an OpenGL render device, there is "
 					+ (device == null ? "none" : "the device " + device.capabilities().backend()));
 		}
@@ -300,15 +306,19 @@ public final class VertexArray {
 
 	/** A vertex array without any OpenGL object, as one after {@link #destroy()}: for the tests, which have no context. */
 	static VertexArray destroyedInstance(final int strideBytes) {
-		return new VertexArray(strideBytes);
+		return new VertexArray(strideBytes, null, -1);
 	}
 
-	private VertexArray(final int strideBytes) {
+	/**
+	 * A vertex array without any object: destroyed ({@code name} -1), or under the null backend ({@code name} 0: never
+	 * ready, so nothing is uploaded nor drawn, until {@link #destroy()}).
+	 */
+	private VertexArray(final int strideBytes, final VertexLayout layout, final int name) {
 		this.strideBytes = strideBytes;
-		this.layout = null;
+		this.layout = layout;
 		this.device = null;
 		this.vertexArray = null;
-		this.vertexArrayName = -1;
+		this.vertexArrayName = name;
 	}
 
 	private void checkNotDestroyed() {
@@ -567,7 +577,7 @@ public final class VertexArray {
 		this.vertexArrayName = -1;
 		giveBack(this.vertexBuffer);
 		giveBack(this.indexBuffer);
-		if (!this.vertexArray.isDestroyed()) {
+		if (this.vertexArray != null && !this.vertexArray.isDestroyed()) {
 			this.device.destroyLater(this.vertexArray);
 		}
 		this.vertexArray = null;

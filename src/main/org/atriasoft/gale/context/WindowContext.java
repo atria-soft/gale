@@ -6,6 +6,7 @@ import java.util.Objects;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.GaleApplication;
+import org.atriasoft.gale.backend3d.FacadeMode;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
@@ -30,6 +31,10 @@ import org.slf4j.LoggerFactory;
  * The device is required (RENDER_API.md R2.6): it is made each time the surface gets a context, before the first update of
  * the resources; a device left by an older context is abandoned first ({@link #operatingSystemOpenGlContextDestroy()}); when
  * none can be made (an OpenGL context older than 4.5) the application stops, and nothing is drawn until then.
+ * <p>
+ * The facade ({@code backend3d.OpenGL}) follows the API of the backend ({@link FacadeMode}, RENDER_API.md R2.8) from the opening
+ * of the window to the end of a loop run on the caller: it draws under OpenGL, does nothing under the null backend, and throws
+ * under Vulkan.
  */
 public final class WindowContext extends GaleContext {
 	private static final Logger LOGGER = LoggerFactory.getLogger(WindowContext.class);
@@ -47,6 +52,8 @@ public final class WindowContext extends GaleContext {
 	private Throwable fatalError = null;
 	/** The thread that ran {@link FrameDriver#finish()}, null before. */
 	private volatile Thread finishedOn = null;
+	/** What the facade followed before this context: given back when the loop ends on the caller. */
+	private final RenderApi facadeBefore;
 
 	/**
 	 * The context of the backend and the window the system properties choose ({@link Backends#select()}).
@@ -73,7 +80,13 @@ public final class WindowContext extends GaleContext {
 		this.backend = Objects.requireNonNull(backend, "backend");
 		this.window = Objects.requireNonNull(window, "window");
 		LOGGER.info("Render backend '{}' ({}) in the window '{}'", backend.name(), backend.api(), window.name());
-		this.window.open(WindowContext.configOf(getApplication()), backend.api(), new Events());
+		this.facadeBefore = FacadeMode.set(backend.api());
+		try {
+			this.window.open(WindowContext.configOf(getApplication()), backend.api(), new Events());
+		} catch (final RuntimeException | Error ex) {
+			FacadeMode.set(this.facadeBefore);
+			throw ex;
+		}
 		start2ndThreadProcessing();
 	}
 
@@ -108,16 +121,11 @@ public final class WindowContext extends GaleContext {
 		final int code = this.window.run(this.driver);
 		if (this.finishedOn == Thread.currentThread()) {
 			// The loop ran here (headless) and is over: the thread and the static context are given back. A window whose loop
-			// runs on its own thread (AWT) finishes there, and ends the process.
+			// runs on its own thread (AWT) finishes there, and ends the process. The facade follows what it followed before.
 			detachFromCaller();
+			FacadeMode.set(this.facadeBefore);
 		}
 		return code;
-	}
-
-	/** The facade draws only on an OpenGL context: under another render API gale makes no call to it. */
-	@Override
-	protected boolean usesFacade() {
-		return this.backend.api() == RenderApi.OPENGL;
 	}
 
 	@Override

@@ -144,7 +144,8 @@ public class ResourceVirtualArrayObject extends Resource {
 	}
 
 	public void bindForRendering() {
-		if (!this.exist) {
+		if (!this.exist || this.vertexArray == null) {
+			// no vertex array of the facade on a device other than OpenGL (null backend): nothing to bind, the draws do nothing
 			return;
 		}
 		OpenGL.bindVertexArray(this.vaoID);
@@ -440,7 +441,7 @@ public class ResourceVirtualArrayObject extends Resource {
 	}
 
 	public void unBindForRendering() {
-		if (!this.exist) {
+		if (!this.exist || this.vertexArray == null) {
 			return;
 		}
 		if (this.positions != null) {

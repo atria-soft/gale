@@ -14,6 +14,7 @@ import org.atriasoft.gale.Fps;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.Orientation;
+import org.atriasoft.gale.backend3d.FacadeMode;
 import org.atriasoft.gale.backend3d.FrameCapture;
 import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.key.KeyKeyboard;
@@ -447,17 +448,29 @@ public abstract class GaleContext {
 			return false;
 		}
 		this.previousDisplayTime = currentTime;
-		OpenGL.threadHasContext();
+		// the facade is not called at all under an API it cannot run on (Vulkan)
+		final boolean facade = usesFacade();
+		if (facade) {
+			OpenGL.threadHasContext();
+		}
 		try {
-			return drawWithContext(displayEveryTime);
+			return drawWithContext(displayEveryTime, facade);
 		} finally {
-			OpenGL.threadHasNoMoreContext();
+			if (facade) {
+				OpenGL.threadHasNoMoreContext();
+			}
 		}
 	}
 
-	/** {@link #operatingSystemDraw(boolean)} once the thread is marked as owning the OpenGL context. */
-	private boolean drawWithContext(final boolean displayEveryTime) {
-		OpenGL.resetFlagState();
+	/**
+	 * {@link #operatingSystemDraw(boolean)} once the thread is marked as owning the OpenGL context.
+	 * @param displayEveryTime draw even when nothing asks for it
+	 * @param facade whether gale calls the facade ({@link #usesFacade()})
+	 */
+	private boolean drawWithContext(final boolean displayEveryTime, final boolean facade) {
+		if (facade) {
+			OpenGL.resetFlagState();
+		}
 		// process the events
 		if (this.displayFps) {
 			this.fpsSystemEvent.tic();
@@ -496,7 +509,9 @@ public abstract class GaleContext {
 		//! drawing section:
 		{
 			// Lock openGl context:
-			OpenGL.lock();
+			if (facade) {
+				OpenGL.lock();
+			}
 			if (this.displayFps) {
 				this.fpsSystemContext.tic();
 			}
@@ -530,7 +545,7 @@ public abstract class GaleContext {
 						try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
 							if (this.applicationState == ApplicationState.RUNNING) {
 								this.application.onDraw(this);
-							} else if (usesFacade()) {
+							} else if (facade) {
 								OpenGL.setViewPort(new Vector2f(0, 0), this.application.getSize());
 								final Color bgColor = new Color(0.8f, 0.5f, 0.8f, 1.0f);
 								OpenGL.clearColor(bgColor);
@@ -549,7 +564,7 @@ public abstract class GaleContext {
 					if (this.displayFps) {
 						this.fpsFlush.incrementCounter();
 					}
-					if (usesFacade()) {
+					if (facade) {
 						flushFacade();
 					}
 					// A capture asked for the next frame (reference images): read before the buffers are swapped.
@@ -562,7 +577,9 @@ public abstract class GaleContext {
 				this.currentFrame = null;
 			}
 			// release open GL Context
-			OpenGL.unLock();
+			if (facade) {
+				OpenGL.unLock();
+			}
 		}
 		if (this.displayFps) {
 			this.fpsSystemEvent.draw();
@@ -574,11 +591,15 @@ public abstract class GaleContext {
 			// set the current interface:
 			try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
 				// release open GL Context
-				OpenGL.lock();
+				if (facade) {
+					OpenGL.lock();
+				}
 				// while The Gui is drawing in OpenGl, we do some not realTime things
 				this.resourceManager.updateContext();
 				// release open GL Context
-				OpenGL.unLock();
+				if (facade) {
+					OpenGL.unLock();
+				}
 				// TODO this.objectManager.cleanInternalRemoved();
 				this.resourceManager.cleanInternalRemoved();
 			}
@@ -607,14 +628,14 @@ public abstract class GaleContext {
 	}
 
 	/**
-	 * Whether the facade ({@link OpenGL}) can be called while gale draws: an OpenGL context is current on the render thread.
-	 * False under another render API (the null backend, Vulkan later): gale itself then makes no facade call (the clear
-	 * before the application runs, the flush), and the application must not either (RENDER_API.md R2.8 makes the facade do
-	 * nothing there).
-	 * @return true by default
+	 * Whether gale calls the facade ({@link OpenGL}) while it draws: under OpenGL (it draws) and under the null backend (it
+	 * calls nothing, but tracks as under OpenGL: the matrices and flags of each frame, the context of the render thread, so an
+	 * application built on it runs headless the way it runs on a screen). False under an API the facade cannot run on
+	 * (Vulkan, where it throws): gale then makes no facade call, and the application must not either (RENDER_API.md R2.8).
+	 * @return what {@link FacadeMode#isUsable()} says
 	 */
 	protected boolean usesFacade() {
-		return true;
+		return FacadeMode.isUsable();
 	}
 
 	/**
@@ -879,7 +900,7 @@ public abstract class GaleContext {
 		}
 		LOGGER.info(" == > Gale system Un-Init (BEGIN)");
 		this.periodicThread.threadStop();
-		// The facade only knows an OpenGL context: under a surface without a graphic API it is told of none.
+		// The facade is told of the context as while drawing: under OpenGL and the null backend, not under Vulkan.
 		final boolean facadeContext = hasGlContext && usesFacade();
 		if (facadeContext) {
 			OpenGL.threadHasContext();
