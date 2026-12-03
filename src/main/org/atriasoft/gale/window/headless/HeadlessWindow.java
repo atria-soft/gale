@@ -75,7 +75,8 @@ public final class HeadlessWindow implements WindowBackend {
 	/**
 	 * Run the application on the calling thread until it stops: the device first, then per loop the events, a frame (when
 	 * the application needs a redraw), the events again; a loop that drew nothing waits for an event at most one frame time.
-	 * A frame that fails ends the application (exit code -1).
+	 * A frame that fails, or a closing that fails, ends the application (exit code -1, the error goes to the default uncaught
+	 * exception handler); the loop is left at once and the actions still queued are dropped.
 	 * @return the exit code of the application
 	 */
 	@Override
@@ -96,8 +97,14 @@ public final class HeadlessWindow implements WindowBackend {
 		} catch (final Throwable ex) {
 			driver.frameFailed(ex);
 		}
-		driver.shutdown(HeadlessWindow.SURFACE);
-		close();
+		try {
+			driver.shutdown(HeadlessWindow.SURFACE);
+		} catch (final Throwable ex) {
+			// As the AWT window: the failure of the closing ends the application with -1, it does not escape from run.
+			driver.frameFailed(ex);
+		} finally {
+			close();
+		}
 		return driver.finish();
 	}
 

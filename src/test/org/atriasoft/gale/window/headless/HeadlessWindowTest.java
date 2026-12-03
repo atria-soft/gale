@@ -1,29 +1,34 @@
 package org.atriasoft.gale.window.headless;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
-import java.time.Duration;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.GaleApplication;
+import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.nil.NullBackendProvider;
 import org.atriasoft.gale.render.nil.NullDevice;
+import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.WindowConfig;
+import org.atriasoft.gale.window.WindowListener;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /**
  * The loop of the headless window, on the null backend, with a context made by hand: the device exists from the first event
  * on, the size asked reaches the application, a failing frame ends the application with -1 and still closes it.
  */
+@Timeout(30)
 class HeadlessWindowTest {
 
 	/** Draws {@code frames} frames, the last one throwing when {@code failLast}. */
@@ -32,6 +37,8 @@ class HeadlessWindowTest {
 		private final boolean failLast;
 		private final List<String> events = new ArrayList<>();
 		private int drawn = 0;
+		/** Whether the facade was told of an OpenGL context while the application was closed. */
+		private boolean facadeHadContext = true;
 		/** The last size given to onResize (gale gives it more than once at the start). */
 		private Vector2f resized = Vector2f.ZERO;
 
@@ -69,21 +76,32 @@ class HeadlessWindowTest {
 		@Override
 		public void onDestroy(final GaleContext context) {
 			this.events.add("onDestroy");
+			this.facadeHadContext = OpenGL.hasContext();
 		}
 	}
 
 	private static int run(final CountingApplication application) {
-		return assertTimeoutPreemptively(Duration.ofSeconds(30),
-				() -> new WindowContext(application, new String[0], new NullBackendProvider(), new HeadlessWindow()).run());
+		return HeadlessWindowTest.run(application, new WindowContext(application, new String[0], new NullBackendProvider(), new HeadlessWindow()));
+	}
+
+	private static int run(final CountingApplication application, final WindowContext context) {
+		// on the calling thread: the thread name and the static context are given back to it
+		return context.run();
 	}
 
 	@Test
 	void theApplicationRunsUntilItStopsAndGetsItsSize() {
 		final CountingApplication application = new CountingApplication(2, false);
-		assertEquals(7, HeadlessWindowTest.run(application), "the exit code given to stop");
+		final String callerName = "headless-test-caller";
+		Thread.currentThread().setName(callerName);
+		final WindowContext context = new WindowContext(application, new String[0], new NullBackendProvider(), new HeadlessWindow());
+		assertEquals("galeThread", Thread.currentThread().getName(), "named while the context lives");
+		assertEquals(7, HeadlessWindowTest.run(application, context), "the exit code given to stop");
+		assertFalse(application.facadeHadContext, "a surface without a graphic API gives the facade no context");
+		assertEquals(callerName, Thread.currentThread().getName(), "the caller thread gets its name back");
+		assertNull(GaleContext.getContext(), "the static context is cleared when the headless loop is over");
 		assertEquals(List.of("onCreate device=true", "onDraw 1", "onDraw 2", "onDestroy"), application.events);
 		assertEquals(new Vector2f(64, 32), application.resized, "the size asked reaches the application");
-		final WindowContext context = assertInstanceOf(WindowContext.class, GaleContext.getContext());
 		assertNull(context.getRenderDevice(), "the device is detached at the end");
 		assertEquals(new Vector2f(64, 32), context.getSize());
 	}
@@ -93,6 +111,39 @@ class HeadlessWindowTest {
 		final CountingApplication application = new CountingApplication(1, true);
 		assertEquals(-1, HeadlessWindowTest.run(application));
 		assertEquals(List.of("onCreate device=true", "onDraw 1", "onDestroy"), application.events);
+	}
+
+	@Test
+	void aFailingClosingIsReportedToTheDriverInsteadOfEscaping() {
+		final List<String> calls = new ArrayList<>();
+		final AtomicReference<Throwable> failure = new AtomicReference<>();
+		final FrameDriver driver = (FrameDriver) Proxy.newProxyInstance(FrameDriver.class.getClassLoader(), new Class<?>[] { FrameDriver.class },
+				(proxy, method, args) -> {
+					calls.add(method.getName());
+					switch (method.getName()) {
+					case "isStopRequested":
+						return Boolean.TRUE;
+					case "shutdown":
+						throw new IllegalStateException("closing fails");
+					case "frameFailed":
+						failure.set((Throwable) args[0]);
+						return null;
+					case "finish":
+						return -1;
+					case "drawFrame", "canDraw":
+						return Boolean.FALSE;
+					case "frameTimeMs":
+						return 1L;
+					default:
+						return null;
+					}
+				});
+		final HeadlessWindow window = new HeadlessWindow();
+		window.open(new WindowConfig("t", new Vector2f(10, 10), null, -1), RenderApi.NONE, (WindowListener) Proxy.newProxyInstance(
+				WindowListener.class.getClassLoader(), new Class<?>[] { WindowListener.class }, (proxy, method, args) -> null));
+		assertEquals(-1, window.run(driver));
+		assertEquals("closing fails", failure.get().getMessage());
+		assertEquals(List.of("surfaceCreated", "isStopRequested", "shutdown", "frameFailed", "finish"), calls);
 	}
 
 	@Test

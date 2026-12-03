@@ -56,6 +56,10 @@ public abstract class GaleContext {
 		GaleContext.globalContext = context;
 	}
 
+	/** The thread that made this context, and the name it had: {@link #detachFromCaller()} gives it back. */
+	private final Thread callerThread = Thread.currentThread();
+	private final String callerThreadName = this.callerThread.getName();
+
 	protected ThreadAbstract periodicThread;
 	protected GaleApplication application; //!< Application handle
 	protected ApplicationState applicationState = ApplicationState.UNDEFINED; // state of the application
@@ -90,6 +94,21 @@ public abstract class GaleContext {
 	/** Set by {@link #stop(int)}: the backend ends the application at its next loop. */
 	private volatile boolean stopRequested = false;
 	private volatile int exitCode = 0;
+
+	/**
+	 * End of a context whose loop ran on the thread that made it (the headless window): that thread gets its name back, and
+	 * the static context is cleared when it is this one. Nothing happens on another thread, nor for a context that something
+	 * else replaced.
+	 */
+	protected final void detachFromCaller() {
+		if (Thread.currentThread() != this.callerThread) {
+			return;
+		}
+		this.callerThread.setName(this.callerThreadName);
+		if (GaleContext.globalContext == this) {
+			GaleContext.globalContext = null;
+		}
+	}
 
 	public GaleContext(final GaleApplication application, final String[] args) {
 		// set a basic
@@ -860,7 +879,9 @@ public abstract class GaleContext {
 		}
 		LOGGER.info(" == > Gale system Un-Init (BEGIN)");
 		this.periodicThread.threadStop();
-		if (hasGlContext) {
+		// The facade only knows an OpenGL context: under a surface without a graphic API it is told of none.
+		final boolean facadeContext = hasGlContext && usesFacade();
+		if (facadeContext) {
 			OpenGL.threadHasContext();
 		}
 		try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
@@ -893,7 +914,7 @@ public abstract class GaleContext {
 			LOGGER.info("{} resources still alive at the end", this.resourceManager.getResourceCount());
 			this.resourceManager.applicationExiting();
 		} finally {
-			if (hasGlContext) {
+			if (facadeContext) {
 				OpenGL.threadHasNoMoreContext();
 			}
 		}

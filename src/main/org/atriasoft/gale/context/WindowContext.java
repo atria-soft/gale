@@ -45,6 +45,8 @@ public final class WindowContext extends GaleContext {
 	private volatile boolean noRenderDevice = false;
 	/** First error that ended the loop, handed to the default uncaught exception handler at the end. */
 	private Throwable fatalError = null;
+	/** The thread that ran {@link FrameDriver#finish()}, null before. */
+	private volatile Thread finishedOn = null;
 
 	/**
 	 * The context of the backend and the window the system properties choose ({@link Backends#select()}).
@@ -103,7 +105,13 @@ public final class WindowContext extends GaleContext {
 
 	@Override
 	public int run() {
-		return this.window.run(this.driver);
+		final int code = this.window.run(this.driver);
+		if (this.finishedOn == Thread.currentThread()) {
+			// The loop ran here (headless) and is over: the thread and the static context are given back. A window whose loop
+			// runs on its own thread (AWT) finishes there, and ends the process.
+			detachFromCaller();
+		}
+		return code;
 	}
 
 	/** The facade draws only on an OpenGL context: under another render API gale makes no call to it. */
@@ -294,6 +302,7 @@ public final class WindowContext extends GaleContext {
 				}
 			}
 			LOGGER.info("Gale exits (code {})", getExitCode());
+			WindowContext.this.finishedOn = Thread.currentThread();
 			return getExitCode();
 		}
 	}

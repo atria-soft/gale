@@ -47,8 +47,9 @@ public interface FrameDriver {
 	boolean isStopRequested();
 
 	/**
-	 * A frame of the loop failed: the application ends (exit code -1), the error goes to the default uncaught exception
-	 * handler at {@link #finish()}. The loop goes on until then (it empties the GUI queue).
+	 * A frame of the loop failed (or the shutdown did): the application ends (exit code -1), the error goes to the default
+	 * uncaught exception handler at {@link #finish()}. The window ends its loop at its next turn (the headless window at
+	 * once, the AWT window at the next run of its loop) and shuts down: the actions still queued are dropped.
 	 * @param error the error
 	 */
 	void frameFailed(final Throwable error);
