@@ -158,6 +158,7 @@ uniform vec4 in_colors;                             // Uniform color
 | `HeadlessApiCheckTest`, `HeadlessFacadeTest` | an application on the API, or on the facade, under `null` + `headless`, in `mvn test` | nothing |
 | `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none in `render` (outside `render.gl`), `window` or `context` | nothing |
 | `FacadeRatchetTest` (one per module) | the uses of `OpenGL.` and `GlInterop.` in `src/main` may only go down; a count below the ceiling asks to lower it; a static import of either class fails | nothing |
+| `VkBindingsFreshTest` | the committed bindings `render.vk.ffi` are those `tools/vk-subset.txt` and `VkBindgen` give (fingerprint; full regeneration when `vk.xml` of the same version is installed) | nothing (`vulkan-headers` for the second test) |
 | `tools/shader-lint.sh`, `tools/refresh-shader-fixtures.sh` | the lint report of the legacy shaders (`doc/SHADER_LINT.md`); the committed reflection fixtures | the shader tools |
 
 The reference images of the game (`dementia/tools/reference-images.sh compare`, 5 scenes, `REF_MAX_PIXELS=0 REF_FUZZ=0`) are the

@@ -1,0 +1,151 @@
+# The Vulkan subset gale binds (doc/RENDER_VULKAN.md section 1.1): read by VkBindgen, regenerate with tools/vk-bindings.sh
+# after any change (VkBindingsFreshTest fails until then).
+#   function NAME   a command; the structures of its parameters, their members' structures and the enumerations they name follow
+#   struct NAME     a structure reached only through a pNext chain or a callback
+#   enum NAME       an enumeration no listed structure or function names
+#   extension NAME  an extension whose functions may be listed and whose enum values and name constant are wanted
+# The functions of the API versions up to 1.3 are required (RenderException naming the missing one); those of an extension
+# are optional (has...() is false when absent).
+
+extension VK_KHR_surface
+extension VK_KHR_swapchain
+extension VK_EXT_debug_utils
+extension VK_EXT_memory_budget
+extension VK_EXT_headless_surface
+extension VK_KHR_portability_enumeration
+
+# Loader, instance (15)
+function vkGetInstanceProcAddr
+function vkEnumerateInstanceVersion
+function vkEnumerateInstanceExtensionProperties
+function vkEnumerateInstanceLayerProperties
+function vkCreateInstance
+function vkDestroyInstance
+function vkEnumeratePhysicalDevices
+function vkGetPhysicalDeviceProperties2
+function vkGetPhysicalDeviceFeatures2
+function vkGetPhysicalDeviceMemoryProperties2
+function vkGetPhysicalDeviceQueueFamilyProperties2
+function vkGetPhysicalDeviceFormatProperties2
+function vkEnumerateDeviceExtensionProperties
+function vkCreateDevice
+function vkGetDeviceProcAddr
+
+# Debug (5)
+function vkCreateDebugUtilsMessengerEXT
+function vkDestroyDebugUtilsMessengerEXT
+function vkSetDebugUtilsObjectNameEXT
+function vkCmdBeginDebugUtilsLabelEXT
+function vkCmdEndDebugUtilsLabelEXT
+
+# Surface, swapchain (10)
+function vkDestroySurfaceKHR
+function vkGetPhysicalDeviceSurfaceSupportKHR
+function vkGetPhysicalDeviceSurfaceCapabilitiesKHR
+function vkGetPhysicalDeviceSurfaceFormatsKHR
+function vkGetPhysicalDeviceSurfacePresentModesKHR
+function vkCreateSwapchainKHR
+function vkDestroySwapchainKHR
+function vkGetSwapchainImagesKHR
+function vkAcquireNextImageKHR
+function vkQueuePresentKHR
+
+# Device, queue (5)
+function vkDestroyDevice
+function vkGetDeviceQueue2
+function vkDeviceWaitIdle
+function vkQueueSubmit2
+function vkQueueWaitIdle
+
+# Memory (8)
+function vkAllocateMemory
+function vkFreeMemory
+function vkMapMemory
+function vkUnmapMemory
+function vkBindBufferMemory
+function vkBindImageMemory
+function vkGetBufferMemoryRequirements
+function vkGetImageMemoryRequirements
+
+# Objects (10)
+function vkCreateBuffer
+function vkDestroyBuffer
+function vkCreateImage
+function vkDestroyImage
+function vkCreateImageView
+function vkDestroyImageView
+function vkCreateSampler
+function vkDestroySampler
+function vkCreateShaderModule
+function vkDestroyShaderModule
+
+# Layouts, pipelines (9)
+function vkCreateDescriptorSetLayout
+function vkDestroyDescriptorSetLayout
+function vkCreatePipelineLayout
+function vkDestroyPipelineLayout
+function vkCreateGraphicsPipelines
+function vkDestroyPipeline
+function vkCreatePipelineCache
+function vkDestroyPipelineCache
+function vkGetPipelineCacheData
+
+# Descriptors (6)
+function vkCreateDescriptorPool
+function vkDestroyDescriptorPool
+function vkResetDescriptorPool
+function vkAllocateDescriptorSets
+function vkFreeDescriptorSets
+function vkUpdateDescriptorSets
+
+# Synchronization (4): a timeline semaphore, no fence
+function vkCreateSemaphore
+function vkDestroySemaphore
+function vkWaitSemaphores
+function vkGetSemaphoreCounterValue
+
+# Command buffers (6)
+function vkCreateCommandPool
+function vkDestroyCommandPool
+function vkResetCommandPool
+function vkAllocateCommandBuffers
+function vkBeginCommandBuffer
+function vkEndCommandBuffer
+
+# Recording (27)
+function vkCmdPipelineBarrier2
+function vkCmdBeginRendering
+function vkCmdEndRendering
+function vkCmdBindPipeline
+function vkCmdBindVertexBuffers
+function vkCmdBindIndexBuffer
+function vkCmdBindDescriptorSets
+function vkCmdPushConstants
+function vkCmdSetViewport
+function vkCmdSetScissor
+function vkCmdSetBlendConstants
+function vkCmdSetDepthBias
+function vkCmdSetDepthBiasEnable
+function vkCmdSetLineWidth
+function vkCmdSetCullMode
+function vkCmdSetFrontFace
+function vkCmdSetDepthTestEnable
+function vkCmdSetDepthWriteEnable
+function vkCmdSetDepthCompareOp
+function vkCmdClearAttachments
+function vkCmdDraw
+function vkCmdDrawIndexed
+function vkCmdCopyBuffer
+function vkCmdCopyBufferToImage
+function vkCmdCopyImageToBuffer
+function vkCmdCopyImage
+function vkCmdBlitImage
+
+# Chained structures (pNext) and the callback of the debug messenger
+struct VkPhysicalDeviceVulkan12Features
+struct VkPhysicalDeviceVulkan13Features
+struct VkPhysicalDeviceVulkan12Properties
+struct VkPhysicalDeviceMemoryBudgetPropertiesEXT
+struct VkSemaphoreTypeCreateInfo
+struct VkPipelineRenderingCreateInfo
+struct VkDebugUtilsMessengerCallbackDataEXT

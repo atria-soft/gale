@@ -58,6 +58,7 @@ public class MyAppApplication extends GaleApplication {
 Maven module of the multi-module project (see the root `CLAUDE.md` for the build order and commit format):
 `. .island/manifest/java-home.sh && /usr/bin/mvn install -DskipTests`.
 `tools/gl-device-check.sh` (after `mvn -o test-compile`) makes a `render.gl.GlDevice` on a real context under Xvfb + llvmpipe and one object of each kind; it builds the native sample shader (a test resource) into `target/gl-device-check/shaders` first, so it needs `glslc` and `spirv-cross`.
+`tools/vk-bindings.sh` regenerates `render.vk.ffi` from `/usr/share/vulkan/registry/vk.xml` (package `vulkan-headers`) and the committed list `tools/vk-subset.txt` (functions, chained structures, extensions), after checking every layout and constant of the output against `cc` on the Vulkan headers (nothing written on a difference); `VkBindingsFreshTest` fails when the list or `VkBindgen` (test sources, `render.vk.gen`) changed without regenerating.
 `tools/render-api-check.sh` (same needs) draws the feature grid of `test/apicheck/RenderApiCheck` through the facade and through the render API, and requires 0 px of difference, twice. It then runs the API mode (`ApiCheckRun`: `Gale.run`, the native twins of the programs in `data/apicheck/native`, the window read by `captureWindow`) twice and requires its `api-mode.rgba` to equal the legacy API grid outside cell 7 (`ApiCheckCompare`), to the pixel.
 
 ## Where to find what (`doc/`, read on demand: `cs PATTERN doc/`)
