@@ -6,6 +6,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.swing.JFrame;
@@ -23,7 +24,38 @@ import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
 import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
+import java.util.ArrayList;
+import java.util.Arrays;
+import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.Gale;
+import org.atriasoft.gale.render.BindingKind;
+import org.atriasoft.gale.render.BindingLayout;
+import org.atriasoft.gale.render.BlendState;
+import org.atriasoft.gale.render.CullMode;
+import org.atriasoft.gale.render.DepthBias;
+import org.atriasoft.gale.render.DepthState;
+import org.atriasoft.gale.render.FrontFace;
+import org.atriasoft.gale.render.Pipeline;
+import org.atriasoft.gale.render.PipelineState;
+import org.atriasoft.gale.render.PolygonMode;
+import org.atriasoft.gale.render.RasterState;
+import org.atriasoft.gale.render.ResourceBinding;
+import org.atriasoft.gale.render.SetLayout;
+import org.atriasoft.gale.render.ShaderDialect;
+import org.atriasoft.gale.render.ShaderProgram;
+import org.atriasoft.gale.render.Topology;
+import org.atriasoft.gale.render.UniformData;
+import org.atriasoft.gale.render.UniformRef;
+import org.atriasoft.gale.render.VertexAttribute;
+import org.atriasoft.gale.render.VertexBinding;
+import org.atriasoft.gale.render.VertexFormat;
+import org.atriasoft.gale.render.VertexLayout;
 import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL14C;
+import org.lwjgl.opengl.GL20C;
+import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL45C;
 import org.lwjgl.opengl.awt.AWTGLCanvas;
 import org.lwjgl.opengl.awt.GLData;
 
@@ -102,6 +134,148 @@ public final class GlDeviceSmoke {
 		return segment;
 	}
 
+	private static void require(final boolean condition, final String message) {
+		if (!condition) {
+			throw new IllegalStateException(message);
+		}
+	}
+
+	private static void programChecks(final GlDevice device, final Arena arena) {
+		Uri.addLibrary("gale", Gale.class, "/resources/gale/");
+		final Uri nativeVertex = new Uri("DATA", "sample/litShadow.vert", "gale");
+		final Uri nativeFragment = new Uri("DATA", "sample/litShadow.frag", "gale");
+		final VertexLayout litLayout = new VertexLayout(
+				List.of(new VertexBinding(0, 12, false), new VertexBinding(1, 8, false), new VertexBinding(2, 12, false)),
+				List.of(new VertexAttribute(0, 0, VertexFormat.FLOAT3, 0), new VertexAttribute(1, 1, VertexFormat.FLOAT2, 0),
+						new VertexAttribute(2, 2, VertexFormat.FLOAT3, 0)));
+		check("native program: reflection, push constants written and read back", () -> {
+			final ShaderProgram program = device.loadProgram(nativeVertex, nativeFragment);
+			require(program.reflection().dialect() == ShaderDialect.NATIVE, "not native");
+			require(program.reflection().set(0) != null && program.reflection().set(1) != null && program.reflection().set(2) != null, "sets");
+			require(program.uniform("in_lights[3].color").set() == 2, "in_lights");
+			require(program.uniform("in_matrixTransformation").set() == UniformRef.PUSH_CONSTANTS, "push");
+			final UniformData push = UniformData.forPushConstants(program.reflection().pushConstants());
+			push.set(program.uniform("in_colors"), 1f, 2f, 3f, 4f);
+			push.set(program.uniform("in_weights[1]"), 7f);
+			final GlProgram gl = (GlProgram) program;
+			final int written = gl.writePushConstants(push);
+			require(written >= 2, "written " + written);
+			final float[] colors = new float[4];
+			org.lwjgl.opengl.GL20C.glGetUniformfv(gl.name(), org.lwjgl.opengl.GL20C.glGetUniformLocation(gl.name(), "gale_push.in_colors"), colors);
+			require(Arrays.equals(colors, new float[] { 1f, 2f, 3f, 4f }), "in_colors = " + Arrays.toString(colors));
+			final float[] weight = new float[1];
+			org.lwjgl.opengl.GL20C.glGetUniformfv(gl.name(), org.lwjgl.opengl.GL20C.glGetUniformLocation(gl.name(), "gale_push.in_weights[1]"), weight);
+			require(weight[0] == 7f, "in_weights[1] = " + weight[0]);
+			require(gl.writePushConstants(push) == 0, "an unchanged block is written again");
+			push.set(program.uniform("in_colors"), 1f, 2f, 3f, 5f);
+			require(gl.writePushConstants(push) == 1, "only the changed uniform must be written");
+		});
+		check("native program: a resource set for set 1 and set 0 with the textures of the program", () -> {
+			final ShaderProgram program = device.loadProgram(nativeVertex, nativeFragment);
+			final EnumSet<TextureUsage> sampled = EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST);
+			final SetLayout set1 = program.reflection().set(1);
+			final List<ResourceBinding> bindings = new ArrayList<>();
+			for (final BindingLayout slot : set1.bindings()) {
+				if (slot.kind() == BindingKind.TEXTURE) {
+					final GpuTexture texture = device.createTexture(new TextureDesc(slot.name(), slot.dimension(), TextureFormat.RGBA8, 8, 8,
+							slot.dimension() == TextureKind.CUBE ? 6 : slot.dimension() == TextureKind.TEXTURE_2D_ARRAY ? 2 : 1, 1, 1, sampled));
+					bindings.add(new ResourceBinding.Textures(slot.binding(), List.of(texture), device.sampler(SamplerDesc.LINEAR_CLAMP)));
+				} else {
+					final GpuBuffer block = device.createBuffer(new BufferDesc("material", 256, EnumSet.of(BufferUsage.UNIFORM), BufferUpdate.DYNAMIC), null);
+					bindings.add(new ResourceBinding.Block(slot.binding(), block, 0));
+				}
+			}
+			device.createResourceSet(set1, bindings);
+			final SetLayout set0 = program.reflection().set(0);
+			final GpuTexture[] cascades = new GpuTexture[12];
+			final List<GpuTexture> maps = new ArrayList<>();
+			for (int i = 0; i < cascades.length; i++) {
+				maps.add(device.createTexture(new TextureDesc("map" + i, TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 16, 16, 1, 1, 1,
+						EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED))));
+			}
+			device.createResourceSet(set0, List.of(new ResourceBinding.Ring(0), new ResourceBinding.Textures(1, maps, device.sampler(SamplerDesc.SHADOW))));
+		});
+		check("legacy program: introspection, loose uniforms written and read back", () -> {
+			final Uri vertex = new Uri("DATA", "simple3D.vert", "gale");
+			final ShaderProgram program = device.loadProgram(vertex, new Uri("DATA", "simple3D.frag", "gale"));
+			require(program.reflection().dialect() == ShaderDialect.LEGACY, "not legacy");
+			require(program.reflection().inputs().size() == 1 && program.reflection().inputs().get(0).location() == 0, "inputs");
+			require(program.uniform("in_matrixView").set() == 2, "in_matrixView");
+			final UniformData draw = UniformData.forBinding(2, program.reflection().set(2).binding(0));
+			draw.set(program.uniform("in_colors"), 0.25f, 0.5f, 0.75f, 1f);
+			final GlProgram gl = (GlProgram) program;
+			require(gl.writeDrawUniforms(draw) == 4, "all four uniforms are written the first time");
+			final float[] colors = new float[4];
+			org.lwjgl.opengl.GL20C.glGetUniformfv(gl.name(), org.lwjgl.opengl.GL20C.glGetUniformLocation(gl.name(), "in_colors"), colors);
+			require(Arrays.equals(colors, new float[] { 0.25f, 0.5f, 0.75f, 1f }), "in_colors = " + Arrays.toString(colors));
+		});
+		check("pipelines are cached, translate their state and go with their program", () -> {
+			final ShaderProgram program = device.loadProgram(new Uri("DATA", "simple3D.vert", "gale"), new Uri("DATA", "simple3D.frag", "gale"));
+			final VertexLayout positions = new VertexLayout(List.of(new VertexBinding(0, 12, false)),
+					List.of(new VertexAttribute(0, 0, VertexFormat.FLOAT3, 0)));
+			final PipelineState state = new PipelineState(program, positions, Topology.TRIANGLES,
+					new RasterState(CullMode.BACK, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.LESS_WRITE, BlendState.ALPHA);
+			final Pipeline pipeline = device.pipeline(state, "first");
+			require(pipeline == device.pipeline(state, "second") && "first".equals(pipeline.label()), "not cached");
+			final Pipeline wire = device.pipeline(new PipelineState(program, positions, Topology.LINES,
+					new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.LINE, new DepthBias(1f, 1f, 0f), 2f), DepthState.OFF, BlendState.OPAQUE), "wire");
+			require(wire != pipeline && wire.id() != pipeline.id(), "same pipeline");
+			// the cache writes the pipeline for real, and the context says so
+			final GlStateCache cache = device.stateCache();
+			cache.apply(((GlPipeline) pipeline).glState(), GlWriter.INSTANCE);
+			require(GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM) == ((GlProgram) program).name(), "program not in use");
+			require(GL11C.glIsEnabled(GL11C.GL_BLEND) && GL11C.glIsEnabled(GL11C.GL_CULL_FACE) && GL11C.glIsEnabled(GL11C.GL_DEPTH_TEST), "flags");
+			require(GL11C.glGetInteger(GL14C.GL_BLEND_SRC_RGB) == GL11C.GL_SRC_ALPHA && GL11C.glGetInteger(GL14C.GL_BLEND_DST_ALPHA) == GL11C.GL_ONE_MINUS_SRC_ALPHA,
+					"blend func");
+			cache.apply(((GlPipeline) wire).glState(), GlWriter.INSTANCE);
+			require(!GL11C.glIsEnabled(GL11C.GL_BLEND) && !GL11C.glIsEnabled(GL11C.GL_CULL_FACE) && !GL11C.glIsEnabled(GL11C.GL_DEPTH_TEST), "flags off");
+			require(GL11C.glIsEnabled(GL11C.GL_POLYGON_OFFSET_LINE), "polygon offset line");
+			require(GL11C.glGetInteger(GL11C.GL_POLYGON_MODE) == GL11C.GL_LINE, "polygon mode");
+			require(GL11C.glGetFloat(GL11C.GL_LINE_WIDTH) == 2f, "line width");
+			cache.clipControl(true, GlWriter.INSTANCE);
+			require(GL11C.glGetInteger(GL45C.GL_CLIP_DEPTH_MODE) == GL45C.GL_ZERO_TO_ONE, "clip control");
+			cache.restoreForFacade(GlWriter.INSTANCE);
+			require(GL11C.glGetInteger(GL45C.GL_CLIP_DEPTH_MODE) == GL45C.GL_NEGATIVE_ONE_TO_ONE, "clip control restored");
+			// back to the facade's defaults for the checks that follow
+			cache.apply(GlPipelineState.of(0, new PipelineState(program, positions, Topology.TRIANGLES,
+					new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.OFF, BlendState.OPAQUE)), GlWriter.INSTANCE);
+			final int before = device.liveObjectCount();
+			device.destroyLater(program);
+			require(device.pendingDestroyCount() >= 3, "the program and its two pipelines must be retired");
+			device.collectRetired(100);
+			require(device.liveObjectCount() < before, "nothing was deleted");
+			final PipelineState dead = state;
+			try {
+				device.pipeline(dead, "again");
+				throw new IllegalStateException("a destroyed program made a pipeline");
+			} catch (final IllegalStateException e) {
+				if (e.getMessage().startsWith("a destroyed")) {
+					throw e;
+				}
+			}
+		});
+		check("vertex arrays: one per layout and buffers, made without binding anything", () -> {
+			final GpuBuffer positions = device.createBuffer(new BufferDesc("p", 36, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
+					floats(arena, 0, 0, 0, 1, 0, 0, 0, 1, 0));
+			final GpuBuffer uvs = device.createBuffer(new BufferDesc("uv", 24, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
+					floats(arena, 0, 0, 1, 0, 0, 1));
+			final GpuBuffer normals = device.createBuffer(new BufferDesc("n", 36, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
+					floats(arena, 0, 0, 1, 0, 0, 1, 0, 0, 1));
+			final GpuBuffer indices = device.createBuffer(new BufferDesc("i", 6, EnumSet.of(BufferUsage.INDEX), BufferUpdate.STATIC),
+					MemorySegment.ofArray(new short[] { 0, 1, 2 }));
+			final int boundBefore = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
+			final int first = device.vertexArray(litLayout, new GpuBuffer[] { positions, uvs, normals }, new long[3], indices);
+			final int again = device.vertexArray(litLayout, new GpuBuffer[] { positions, uvs, normals }, new long[3], indices);
+			final int shifted = device.vertexArray(litLayout, new GpuBuffer[] { positions, uvs, normals }, new long[] { 12, 0, 0 }, indices);
+			require(first == again && first != shifted, "cache: " + first + " " + again + " " + shifted);
+			require(GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING) == boundBefore, "a vertex array was bound by its creation");
+			require(GL30C.glIsVertexArray(first), "not a vertex array");
+			device.destroyLater(uvs);
+			device.collectRetired(200);
+			require(!GL30C.glIsVertexArray(first) && !GL30C.glIsVertexArray(shifted), "the vertex arrays of a deleted buffer must go");
+		});
+	}
+
 	private static void runChecks() {
 		try (GlDevice device = new GlDevice(new GlStateCache()); Arena arena = Arena.ofConfined()) {
 			check("no OpenGL error so far", () -> {
@@ -161,11 +335,28 @@ public final class GlDeviceSmoke {
 					throw new IllegalStateException("glGetError 0x" + Integer.toHexString(error));
 				}
 			});
-			check("retired objects are deleted", () -> {
+			programChecks(device, arena);
+			check("no OpenGL error after the programs", () -> {
+				final int error = org.lwjgl.opengl.GL11C.glGetError();
+				if (error != 0) {
+					throw new IllegalStateException("glGetError 0x" + Integer.toHexString(error));
+				}
+			});
+			check("retired objects are deleted when their frames are over", () -> {
+				final GpuBuffer doomed = device.createBuffer(new BufferDesc("doomed", 16, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
+						floats(arena, 1, 2, 3, 4));
 				final int before = device.liveObjectCount();
-				device.collectRetired(10);
-				if (device.liveObjectCount() >= before || device.pendingDestroyCount() != 0) {
-					throw new IllegalStateException("nothing deleted: " + before + " -> " + device.liveObjectCount());
+				device.destroyLater(doomed);
+				if (!doomed.isDestroyed() || device.pendingDestroyCount() != 1) {
+					throw new IllegalStateException("not retired");
+				}
+				device.collectRetired(1);
+				if (device.pendingDestroyCount() != 1) {
+					throw new IllegalStateException("deleted before the frames in flight are over");
+				}
+				device.collectRetired(2);
+				if (device.liveObjectCount() != before - 1 || device.pendingDestroyCount() != 0) {
+					throw new IllegalStateException("not deleted: " + before + " -> " + device.liveObjectCount());
 				}
 			});
 		}

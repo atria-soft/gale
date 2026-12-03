@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongConsumer;
 
 import org.atriasoft.etk.Uri;
@@ -36,6 +37,7 @@ import org.atriasoft.gale.render.TextureDesc;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.UploadTracker;
+import org.atriasoft.gale.render.VertexLayout;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL12C;
@@ -76,6 +78,9 @@ public final class GlDevice implements RenderDevice {
 	private final Set<GlObject> live = ConcurrentHashMap.newKeySet();
 	private final ConcurrentLinkedQueue<Retired> retired = new ConcurrentLinkedQueue<>();
 	private final Map<SamplerDesc, GlSampler> samplers = new ConcurrentHashMap<>();
+	private final Map<PipelineState, GlPipeline> pipelines = new ConcurrentHashMap<>();
+	private final AtomicInteger pipelineIds = new AtomicInteger();
+	private final GlVertexArrays vertexArrays;
 	private final Object lifecycleLock = new Object();
 	private volatile long lastBegun;
 	private volatile boolean closed;
@@ -95,6 +100,7 @@ public final class GlDevice implements RenderDevice {
 	 */
 	public GlDevice(final GlStateCache cache) {
 		this.cache = Objects.requireNonNull(cache, "cache");
+		this.vertexArrays = new GlVertexArrays(cache);
 		if (!GL.getCapabilities().OpenGL45) {
 			throw new RenderException("device", "OpenGL 4.5 is needed (direct state access), the context is "
 					+ GL11C.glGetString(GL11C.GL_VERSION), "");
@@ -290,13 +296,58 @@ public final class GlDevice implements RenderDevice {
 	@Override
 	public ShaderProgram loadProgram(final Uri vertex, final Uri fragment) {
 		requireUsable("loadProgram");
-		throw new UnsupportedOperationException("programs: next step of lot R2.3");
+		Objects.requireNonNull(vertex, "vertex");
+		Objects.requireNonNull(fragment, "fragment");
+		final GlProgram program = GlProgram.load(this, vertex, fragment);
+		try {
+			checkCreation(program.label());
+		} catch (final RenderException e) {
+			GL20C.glDeleteProgram(program.name());
+			throw e;
+		}
+		objectLabel(GL43C.GL_PROGRAM, program.name(), program.label());
+		return track(program);
 	}
 
 	@Override
 	public Pipeline pipeline(final PipelineState state, final String label) {
 		requireUsable("pipeline");
-		throw new UnsupportedOperationException("pipelines: next step of lot R2.3");
+		Objects.requireNonNull(label, "label");
+		owned(state.program(), "pipeline program");
+		RenderRules.checkPipeline(this.caps, state);
+		synchronized (this.lifecycleLock) {
+			// the program may have been sent to destroyLater from another thread since checkPipeline: look again under the lock
+			RenderRules.requireAlive(state.program(), "pipeline program");
+			return this.pipelines.computeIfAbsent(state, key -> track(
+					new GlPipeline(this, key, GlPipelineState.of(((GlProgram) key.program()).name(), key), label, this.pipelineIds.incrementAndGet())));
+		}
+	}
+
+	/**
+	 * The vertex array object of a layout with buffers bound, made on first use (a draw of lot R2.4 binds it through the cache).
+	 * @param layout the vertex layout of the pipeline
+	 * @param vertexBuffers the buffer on each binding of the layout, in the order of its bindings (null for none)
+	 * @param vertexOffsets the byte offset on each binding, same order
+	 * @param indexBuffer the index buffer, null for none
+	 * @return the OpenGL vertex array name
+	 */
+	int vertexArray(final VertexLayout layout, final GpuBuffer[] vertexBuffers, final long[] vertexOffsets, final GpuBuffer indexBuffer) {
+		requireUsable("vertexArray");
+		final int[] names = new int[vertexBuffers.length];
+		for (int i = 0; i < names.length; i++) {
+			if (vertexBuffers[i] != null) {
+				owned(vertexBuffers[i], "vertex buffer");
+				RenderRules.requireAlive(vertexBuffers[i], "vertex buffer");
+				names[i] = ((GlBuffer) vertexBuffers[i]).name();
+			}
+		}
+		int index = 0;
+		if (indexBuffer != null) {
+			owned(indexBuffer, "index buffer");
+			RenderRules.requireAlive(indexBuffer, "index buffer");
+			index = ((GlBuffer) indexBuffer).name();
+		}
+		return this.vertexArrays.get(new VaoKey(layout, names, vertexOffsets, index));
 	}
 
 	@Override
@@ -363,6 +414,18 @@ public final class GlDevice implements RenderDevice {
 				throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
 			}
 			this.retired.add(new Retired(own, this.lastBegun));
+			if (own instanceof final GlPipeline pipeline) {
+				this.pipelines.remove(pipeline.state(), pipeline);
+			} else if (own instanceof GlProgram) {
+				// the pipelines of a program go with it
+				this.pipelines.values().removeIf(pipeline -> {
+					if (pipeline.state().program() == own && pipeline.markDestroyed()) {
+						this.retired.add(new Retired(pipeline, this.lastBegun));
+						return true;
+					}
+					return false;
+				});
+			}
 		}
 	}
 
@@ -390,6 +453,11 @@ public final class GlDevice implements RenderDevice {
 
 	void bufferReleased(final GlBuffer buffer) {
 		this.cache.bufferDeleted(buffer.name());
+		this.vertexArrays.bufferDeleted(buffer.name());
+	}
+
+	void programReleased(final GlProgram program) {
+		this.cache.programDeleted(program.name());
 	}
 
 	void textureReleased(final GlTexture texture) {
@@ -433,6 +501,10 @@ public final class GlDevice implements RenderDevice {
 				}
 			}
 			this.samplers.clear();
+			if (onRenderThread) {
+				this.vertexArrays.clear();
+			}
+			this.pipelines.clear();
 			this.live.clear();
 			this.retired.clear();
 		}

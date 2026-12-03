@@ -155,7 +155,7 @@ public final class ShaderBuild {
 			final String library = defaultLibrary != null ? defaultLibrary : matcher.group(1);
 			try {
 				final String assembled = assemble(source, entry.getValue(), library, sourceRoots);
-				final String hash = ShaderSources.hash(FORMAT + assembled);
+				final String hash = sourceHash(assembled);
 				final StageReflection current = current(out, relative, hash);
 				if (!force && current != null) {
 					reflections.put(relative, current);
@@ -205,6 +205,17 @@ public final class ShaderBuild {
 			}
 		}
 		return shaders;
+	}
+
+	/**
+	 * The hash written in the reflection file of a stage built from an assembled source: a loader that assembles the
+	 * source again and finds another hash knows the build outputs are stale.
+	 *
+	 * @param assembled the source with its includes expanded
+	 * @return {@code sha256:} and the digest
+	 */
+	public static String sourceHash(final String assembled) {
+		return ShaderSources.hash(FORMAT + assembled);
 	}
 
 	private static String assemble(final String source, final String text, final String defaultLibrary, final List<Path> sourceRoots) {
