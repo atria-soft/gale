@@ -208,12 +208,10 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), writer);
 		// GL skips a depth clear when the depth mask is off
 		this.cache.depthMask(true, writer);
-		if (this.desc.depth().view().texture().desc().format() == TextureFormat.DEPTH24_STENCIL8) {
-			GL45C.glClearNamedFramebufferfi(this.framebuffer, GL30C.GL_DEPTH_STENCIL, 0, depth, 0);
-		} else {
-			this.clearValue[0] = depth;
-			GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_DEPTH, 0, this.clearValue);
-		}
+		// depth only, also on a depth-stencil attachment: a combined clear would clear the stencil too, under a write mask
+		// the pass does not own (the API has no stencil clear)
+		this.clearValue[0] = depth;
+		GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_DEPTH, 0, this.clearValue);
 	}
 
 	@Override
