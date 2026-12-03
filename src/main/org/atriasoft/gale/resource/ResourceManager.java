@@ -1,10 +1,14 @@
 package org.atriasoft.gale.resource;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.backend3d.OpenGL;
+import org.atriasoft.gale.render.RenderDevice;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -14,15 +18,18 @@ import org.slf4j.LoggerFactory;
  * A resource registers itself when it is built (count of references 1), is
  * shared by name through {@link #localKeep(String)} (the caller then calls
  * {@link Resource#keep()}), and leaves the registry when its count of
- * references falls to 0 ({@link Resource#release()}): its OpenGL objects are
- * deleted at once on the OpenGL thread, otherwise at the next
- * {@link #updateContext()}.
+ * references falls to 0 ({@link Resource#release()}). Its clean-up (the
+ * deletion of its OpenGL objects) then goes through the deferred destruction of
+ * the render device ({@link #setRenderDevice(RenderDevice)}): on the render
+ * thread, when the second frame after the release begins, whichever thread
+ * released it. Without a device (none made yet, a test) it runs at once on the
+ * OpenGL thread, otherwise at the next {@link #updateContext()}.
  * <p>
  * Thread safety: every method may be called from any thread. The lists are
  * guarded by one private lock, never held while a resource runs (upload,
- * clean-up), so a resource may create, keep or release other resources from
- * its callbacks. {@link #updateContext()} must be called by the thread that
- * owns the OpenGL context.
+ * clean-up) nor while the device is called, so a resource may create, keep or
+ * release other resources from its callbacks. {@link #updateContext()} must be
+ * called by the thread that owns the OpenGL context.
  */
 public class ResourceManager {
 	static final Logger LOGGER = LoggerFactory.getLogger(ResourceManager.class);
@@ -38,6 +45,13 @@ public class ResourceManager {
 	private final List<Resource> resourceListToUpdate = new ArrayList<>();
 	/** Released resources whose OpenGL objects are deleted at the next {@link #updateContext()}. */
 	private final List<Resource> resourceListToDestroy = new ArrayList<>();
+	/**
+	 * Released resources whose clean-up waits for the frames in flight of the device; whoever takes one out of it (the
+	 * device's deletion, an update once the device is gone, a lost context) cleans it up, once.
+	 */
+	private final Set<Resource> retired = Collections.newSetFromMap(new IdentityHashMap<>());
+	/** The device whose frames time the clean-ups; null: at once on the OpenGL thread, at the next update otherwise. */
+	private volatile RenderDevice device = null;
 	/** OpenGL work asked off the OpenGL thread, run at the next {@link #updateContext()}. */
 	private final List<Runnable> glTasks = new ArrayList<>();
 	private volatile boolean contextHasBeenRemoved = true;
@@ -70,6 +84,40 @@ public class ResourceManager {
 	}
 
 	/**
+	 * Time the clean-ups by the frames of {@code device} (the context gives it its render device): a resource released from
+	 * now on is cleaned up through {@link RenderDevice#deferDestruction(Runnable)}. Those still waiting for the frames of the
+	 * device it replaces wait for the frames of the new one; with null (the device goes: no frame comes any more), they are
+	 * cleaned up at the next {@link #updateContext()}, or by {@link #contextHasBeenDestroyed()}.
+	 * @param device the render device, null for none
+	 */
+	public void setRenderDevice(final RenderDevice device) {
+		final List<Resource> waiting;
+		synchronized (this.lock) {
+			if (this.device == device) {
+				return;
+			}
+			this.device = device;
+			if (device == null || this.retired.isEmpty()) {
+				return;
+			}
+			waiting = new ArrayList<>(this.retired);
+		}
+		for (final Resource it : waiting) {
+			device.deferDestruction(() -> destroyRetired(it));
+		}
+	}
+
+	/**
+	 * Number of released resources whose clean-up has not run yet (waiting for the frames of the device, or for an update).
+	 * @return the count
+	 */
+	public int getPendingCleanUpCount() {
+		synchronized (this.lock) {
+			return this.resourceListToDestroy.size() + this.retired.size();
+		}
+	}
+
+	/**
 	 * This is to inform the resources manager that we have no more openGl context ...
 	 */
 	public void contextHasBeenDestroyed() {
@@ -87,6 +135,9 @@ public class ResourceManager {
 			synchronized (this.lock) {
 				destroyed = new ArrayList<>(this.resourceListToDestroy);
 				this.resourceListToDestroy.clear();
+				// those waiting for frames too: their names are gone with the context, the device will find nothing left
+				destroyed.addAll(this.retired);
+				this.retired.clear();
 			}
 			if (destroyed.isEmpty()) {
 				break;
@@ -203,10 +254,12 @@ public class ResourceManager {
 
 	/**
 	 * Reference count - 1 (see {@link Resource#release()}); at 0 the resource leaves
-	 * the manager and its OpenGL objects are deleted (at once on the OpenGL
-	 * thread, at the next {@link #updateContext()} otherwise).
+	 * the manager and its OpenGL objects are deleted: on the render thread once the
+	 * frames in flight of the device are over; without a device at once on the
+	 * OpenGL thread, at the next {@link #updateContext()} otherwise.
 	 */
 	void release(final Resource object) {
+		final RenderDevice frames;
 		synchronized (this.lock) {
 			if (object.released) {
 				LOGGER.warn("release() on the resource [{}] '{}' already released", object.getId(), object.getName(),
@@ -221,9 +274,27 @@ public class ResourceManager {
 			removeIdentity(this.resourceList, object);
 			removeIdentity(this.resourceListToUpdate, object);
 			object.registered = false;
-			if (!OpenGL.hasContext()) {
+			frames = this.device;
+			if (frames != null) {
+				this.retired.add(object);
+			} else if (!OpenGL.hasContext()) {
 				this.resourceListToDestroy.add(object);
 				return;
+			}
+		}
+		if (frames != null) {
+			// the frames in flight may still draw with it: cleaned up on the render thread once they are over
+			frames.deferDestruction(() -> destroyRetired(object));
+			return;
+		}
+		destroy(object);
+	}
+
+	/** The deletion the device runs for a released resource: its clean-up, unless someone did it already. */
+	private void destroyRetired(final Resource object) {
+		synchronized (this.lock) {
+			if (!this.retired.remove(object)) {
+				return; // cleaned up already: the device went before its frames, or the context was lost
 			}
 		}
 		destroy(object);
@@ -351,8 +422,9 @@ public class ResourceManager {
 
 	/**
 	 * Called by the OpenGL thread: deletes the OpenGL objects of the released
-	 * resources, runs the OpenGL work asked from other threads, then sends to the
-	 * graphic card the resources that changed (all of them after a context loss).
+	 * resources that do not wait for the frames of a device, runs the OpenGL work
+	 * asked from other threads, then sends to the graphic card the resources that
+	 * changed (all of them after a context loss).
 	 */
 	public void updateContext() {
 		if (this.exiting) {
@@ -366,6 +438,11 @@ public class ResourceManager {
 			synchronized (this.lock) {
 				toDestroy = new ArrayList<>(this.resourceListToDestroy);
 				this.resourceListToDestroy.clear();
+				if (this.device == null && !this.retired.isEmpty()) {
+					// the device went before their frames (the application closes): cleaned up now, on the OpenGL thread
+					toDestroy.addAll(this.retired);
+					this.retired.clear();
+				}
 				tasks = new ArrayList<>(this.glTasks);
 				this.glTasks.clear();
 			}

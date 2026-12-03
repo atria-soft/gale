@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -17,19 +18,31 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.GaleContextTest;
+import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.nil.NullDevice;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
  * Life cycle of the resources, without OpenGL: the test thread has no OpenGL
- * context, so every deletion waits for {@link ResourceManager#updateContext()}.
+ * context, so without a render device every deletion waits for
+ * {@link ResourceManager#updateContext()}; with one (a {@link NullDevice}, whose
+ * render thread is the test thread) it waits for the frames in flight.
  */
 class ResourceLifecycleTest {
 
 	/** A resource that counts its clean-ups and its uploads, and touches no OpenGL. */
 	private static class CountingResource extends Resource {
-		private int cleanUps = 0;
-		private int updates = 0;
+		volatile int cleanUps = 0;
+		int updates = 0;
+		/** Thread of the last clean-up. */
+		volatile Thread cleanedOn = null;
+		/** Frames begun before it was released, and the frame that began when it was cleaned up. */
+		volatile long releasedAfterFrame = 0;
+		volatile long cleanedAtFrame = -1;
+		/** Whether it forgot its OpenGL names (lost context) before its clean-up. */
+		volatile boolean forgotBeforeCleanUp = false;
+		volatile boolean forgot = false;
 
 		CountingResource(final String name) {
 			super(name);
@@ -38,6 +51,14 @@ class ResourceLifecycleTest {
 		@Override
 		public void cleanUp() {
 			this.cleanUps++;
+			this.cleanedOn = Thread.currentThread();
+			this.cleanedAtFrame = ResourceLifecycleTest.frameBeginning;
+			this.forgotBeforeCleanUp = this.forgot;
+		}
+
+		@Override
+		public void removeContextToLate() {
+			this.forgot = true;
 		}
 
 		@Override
@@ -47,14 +68,229 @@ class ResourceLifecycleTest {
 		}
 	}
 
+	/** A resource that gives back another one when it is cleaned up (a program its shaders). */
+	private static class HolderResource extends CountingResource {
+		private CountingResource held;
+
+		HolderResource(final String name, final CountingResource held) {
+			super(name);
+			this.held = held;
+		}
+
+		@Override
+		public void cleanUp() {
+			super.cleanUp();
+			if (this.held != null) {
+				this.held.release();
+				this.held = null;
+			}
+		}
+	}
+
+	/** The frame the render loop of a test is beginning (the clean-ups run while it begins). */
+	private static volatile long frameBeginning = 0;
 	private ResourceManager manager;
+	private GaleContext context;
 
 	@BeforeEach
 	void setUp() {
 		new GaleContextTest();
-		this.manager = GaleContext.getContext().getResourcesManager();
+		this.context = GaleContext.getContext();
+		this.manager = this.context.getResourcesManager();
 		// First update done: the next ones only send what was flushed.
 		this.manager.updateContext();
+	}
+
+	/** A null device given to the manager, the test thread being its render thread. */
+	private NullDevice withDevice() {
+		final NullDevice device = new NullDevice();
+		this.manager.setRenderDevice(device);
+		return device;
+	}
+
+	private static void frames(final NullDevice device, final int count) {
+		for (int i = 0; i < count; i++) {
+			device.beginFrame().close();
+		}
+	}
+
+	@Test
+	void withADeviceAReleasedResourceIsCleanedUpWhenTheFrameTwoAfterBegins() {
+		final NullDevice device = withDevice();
+		final CountingResource resource = new CountingResource("framed");
+		frames(device, 1);
+		try (Frame frame = device.beginFrame()) {
+			assertEquals(2, frame.index());
+			resource.release();
+		}
+		assertTrue(resource.isReleased(), "it leaves the manager at once");
+		assertNull(this.manager.localKeep("framed"));
+		assertEquals(1, this.manager.getPendingCleanUpCount());
+		this.manager.updateContext();
+		assertEquals(0, resource.cleanUps, "an update does not clean up what the frames in flight may still use");
+		frames(device, 1);
+		assertEquals(0, resource.cleanUps, "frame 3 begins: frame 2 may still be in flight");
+		frames(device, 1);
+		assertEquals(1, resource.cleanUps, "frame 4 = 2 + framesInFlight");
+		assertSame(Thread.currentThread(), resource.cleanedOn);
+		assertEquals(0, this.manager.getPendingCleanUpCount());
+		frames(device, 3);
+		this.manager.updateContext();
+		assertEquals(1, resource.cleanUps, "cleaned up once");
+	}
+
+	@Test
+	void withADeviceAReleaseFromAnotherThreadIsCleanedUpOnTheRenderThread() throws InterruptedException {
+		final NullDevice device = withDevice();
+		final CountingResource resource = new CountingResource("elsewhere");
+		frames(device, 1);
+		final Thread other = new Thread(resource::release, "loader");
+		other.start();
+		other.join();
+		assertTrue(resource.isReleased());
+		assertEquals(0, resource.cleanUps);
+		frames(device, 1);
+		assertEquals(0, resource.cleanUps);
+		frames(device, 1);
+		assertEquals(1, resource.cleanUps);
+		assertSame(Thread.currentThread(), resource.cleanedOn, "on the render thread, not on the loader");
+	}
+
+	@Test
+	void withADeviceWhatACleanUpReleasesWaitsForItsOwnFrames() {
+		final NullDevice device = withDevice();
+		final CountingResource shader = new CountingResource("shader");
+		final HolderResource program = new HolderResource("program", shader);
+		program.release();
+		frames(device, 2);
+		assertEquals(1, program.cleanUps);
+		assertTrue(shader.isReleased(), "the clean-up of the program gave the shader back");
+		assertEquals(0, shader.cleanUps, "released when frame 2 began: due at frame 4");
+		frames(device, 1);
+		assertEquals(0, shader.cleanUps);
+		frames(device, 1);
+		assertEquals(1, shader.cleanUps);
+		assertEquals(0, this.manager.getResourceCount());
+	}
+
+	@Test
+	void withADeviceAProgramGivesBackItsShadersThroughTheFrames() {
+		final NullDevice device = withDevice();
+		final Uri vertex = new Uri("DATA", "framed.vert");
+		final Uri fragment = new Uri("DATA", "framed.frag");
+		final ResourceProgram program = ResourceProgram.create(vertex, fragment);
+		final Resource shader = this.manager.localKeep(vertex.getValue());
+		assertEquals(3, this.manager.getResourceCount());
+		program.release();
+		assertEquals(2, this.manager.getResourceCount(), "the program leaves at once, its shaders with its clean-up");
+		frames(device, 2);
+		assertTrue(shader.isReleased());
+		assertEquals(0, this.manager.getResourceCount());
+		frames(device, 2);
+		assertEquals(0, this.manager.getPendingCleanUpCount());
+	}
+
+	@Test
+	void whenTheDeviceGoesTheWaitingResourcesAreCleanedUpByTheNextUpdate() {
+		final NullDevice device = withDevice();
+		final CountingResource shader = new CountingResource("closing.shader");
+		final HolderResource program = new HolderResource("closing.program", shader);
+		frames(device, 1);
+		program.release();
+		// what the application does when it closes: no frame comes any more
+		this.manager.setRenderDevice(null);
+		this.manager.updateContext();
+		assertEquals(1, program.cleanUps);
+		this.manager.updateContext();
+		assertEquals(1, shader.cleanUps, "what its clean-up released goes with the next update");
+		assertEquals(0, this.manager.getPendingCleanUpCount());
+		device.close();
+		assertEquals(1, program.cleanUps, "the device found nothing left to clean up");
+		assertEquals(1, shader.cleanUps);
+	}
+
+	@Test
+	void aNewDeviceTakesOverWhatWaitedForTheFramesOfTheOldOne() {
+		final NullDevice first = withDevice();
+		final CountingResource resource = new CountingResource("handed");
+		frames(first, 1);
+		resource.release();
+		final NullDevice second = withDevice();
+		this.manager.updateContext();
+		assertEquals(0, resource.cleanUps, "it waits for the frames of the new device");
+		frames(second, 2);
+		assertEquals(1, resource.cleanUps);
+		frames(first, 3);
+		assertEquals(1, resource.cleanUps, "the old device found nothing left to clean up");
+	}
+
+	@Test
+	void aLostContextCleansUpWhatWaitedForFramesAfterItForgotItsNames() {
+		final NullDevice device = withDevice();
+		final CountingResource waiting = new CountingResource("waiting");
+		final CountingResource living = new CountingResource("still.living");
+		frames(device, 1);
+		waiting.release();
+		this.manager.contextHasBeenDestroyed();
+		assertEquals(1, waiting.cleanUps);
+		assertTrue(waiting.forgotBeforeCleanUp, "its OpenGL names are gone with the context: forgotten before its clean-up");
+		assertTrue(living.forgot);
+		assertEquals(0, living.cleanUps);
+		frames(device, 3);
+		assertEquals(1, waiting.cleanUps, "the device found nothing left to clean up");
+	}
+
+	@Test
+	void withADeviceConcurrentReleasesAreEachCleanedUpOnceOnTheRenderThreadAndNeverEarly() throws InterruptedException {
+		final NullDevice device = withDevice();
+		final int threadCount = 4;
+		final int perThread = 300;
+		final List<CountingResource> resources = Collections.synchronizedList(new ArrayList<>());
+		final AtomicReference<Throwable> failure = new AtomicReference<>();
+		final List<Thread> threads = new ArrayList<>();
+		final CountDownLatch start = new CountDownLatch(1);
+		for (int t = 0; t < threadCount; t++) {
+			final int index = t;
+			final Thread thread = new Thread(() -> {
+				try {
+					start.await();
+					for (int i = 0; i < perThread; i++) {
+						final CountingResource resource = new CountingResource("raced-" + index + "-" + i);
+						// the frames already begun when it is released: its clean-up comes two frames later at the soonest
+						resource.releasedAfterFrame = device.frameCount();
+						resources.add(resource);
+						resource.release();
+					}
+				} catch (final Throwable ex) {
+					failure.compareAndSet(null, ex);
+				}
+			});
+			threads.add(thread);
+			thread.start();
+		}
+		start.countDown();
+		while (threads.stream().anyMatch(Thread::isAlive)) {
+			ResourceLifecycleTest.frameBeginning = device.frameCount() + 1;
+			device.beginFrame().close();
+		}
+		for (final Thread thread : threads) {
+			thread.join();
+		}
+		for (int i = 0; i < 2; i++) {
+			ResourceLifecycleTest.frameBeginning = device.frameCount() + 1;
+			device.beginFrame().close();
+		}
+		assertNull(failure.get());
+		assertEquals(threadCount * perThread, resources.size());
+		for (final CountingResource resource : resources) {
+			assertEquals(1, resource.cleanUps, resource.getName() + " cleaned up once");
+			assertSame(Thread.currentThread(), resource.cleanedOn, resource.getName() + " on the render thread");
+			assertTrue(resource.cleanedAtFrame >= resource.releasedAfterFrame + 2, resource.getName() + " released after frame "
+					+ resource.releasedAfterFrame + ", cleaned up when frame " + resource.cleanedAtFrame + " began");
+		}
+		assertEquals(0, this.manager.getResourceCount());
+		assertEquals(0, this.manager.getPendingCleanUpCount());
+		assertEquals(0, device.pendingDeletionCount());
 	}
 
 	@Test
