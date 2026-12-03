@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -18,6 +19,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.atriasoft.gale.render.BindingLayout;
+import org.atriasoft.gale.render.BlockLayout;
+import org.atriasoft.gale.render.BlockMember;
 import org.atriasoft.gale.render.SetLayout;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -41,6 +44,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * ({@link ProgramLinker}) to check they fit. Legacy shaders (any other version) are left alone ({@code ShaderLint}
  * reports on them). The tools are required only when a native shader is found.
  * <p>
+ * Up to date: the outputs of a stage (four files: {@code .spv}, {@code .refl.json}, {@code .gl}, {@code .chain}) are kept
+ * when the hash in the reflection is the one of the assembled source ({@link #sourceHash}, what the loader checks) and
+ * the {@code .chain} file holds the fingerprint of the chain that made them ({@link #CHAIN_VERSION}, the slot scheme, the
+ * push instance name and the versions the two tools print): a new compiler or a changed rule rebuilds. The reflection of an
+ * up to date stage still goes through {@link ShaderRules}. The outputs of a shader that was deleted, or became legacy,
+ * are removed, and so are those of a stage that fails to build.
+ * <p>
  * Command line: {@code --sources DIR} (repeatable, a folder holding {@code resources/<lib>/data/...}), {@code --out DIR},
  * {@code --work DIR} (scratch files, default {@code <out>/../shader-build}), {@code --default-library LIB} (the
  * library of an include without {@code lib:}, default the library of the shader), {@code --force}. Exit code 1 when a
@@ -49,9 +59,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public final class ShaderBuild {
 	/** The name of the push constants uniform in the GL source. */
 	public static final String PUSH_INSTANCE = "gale_push";
+	/**
+	 * The version of the chain, bumped by hand with every change of what the outputs contain without the source or the
+	 * tools changing: the GL slot scheme ({@link GlSlots}, which is also part of the fingerprint), the push instance
+	 * rename, the normalization of the reflection reader, the rules of {@link ShaderRules}.
+	 */
+	public static final String CHAIN_VERSION = "chain-2";
 	private static final String FORMAT = "gale-shader-build-1\n";
+	private static final String[] OUTPUT_SUFFIXES = { ".spv", ".refl.json", ".gl", ".chain" };
 	private static final ObjectMapper MAPPER = new ObjectMapper();
-	private static final Pattern SOURCE_PATH = Pattern.compile("^resources/([^/]+)/([^/]+)/(.+)$");
+	private static final Pattern SOURCE_PATH = Pattern.compile("^resources/([^/]+)/data/(.+)$");
 
 	/**
 	 * What a run did.
@@ -128,46 +145,56 @@ public final class ShaderBuild {
 		final Map<String, Path> shaders = scan(sourceRoots);
 		int legacy = 0;
 		final Map<String, String> natives = new TreeMap<>();
-		final Map<String, Path> nativeFiles = new HashMap<>();
 		for (final Map.Entry<String, Path> entry : shaders.entrySet()) {
 			final String text = read(entry.getValue());
 			if (ShaderSources.isNative(text)) {
 				natives.put(entry.getKey(), text);
-				nativeFiles.put(entry.getKey(), entry.getValue());
 			} else {
 				legacy++;
 			}
 		}
+		removeOrphans(out, natives.keySet(), log);
 		final List<String> failures = new ArrayList<>();
+		final Map<String, String> libraries = new HashMap<>();
+		for (final String relative : new ArrayList<>(natives.keySet())) {
+			final Matcher matcher = SOURCE_PATH.matcher(relative);
+			if (matcher.matches()) {
+				libraries.put(relative, defaultLibrary != null ? defaultLibrary : matcher.group(1));
+			} else {
+				natives.remove(relative);
+				failures.add(relative.substring("resources/".length())
+						+ ": a native shader must be under resources/<lib>/data/ (the DATA folder of a library) to be found by its Uri");
+			}
+		}
 		if (natives.isEmpty()) {
 			log.println("shader-build: no native shader in " + sourceRoots + " (" + legacy + " legacy)");
 			return new Result(0, 0, legacy, failures);
 		}
 		final ShaderTools tools = ShaderTools.require();
+		final String chain = chainFingerprint(tools);
 		int built = 0;
 		int upToDate = 0;
 		final Map<String, StageReflection> reflections = new HashMap<>();
 		for (final Map.Entry<String, String> entry : natives.entrySet()) {
 			final String relative = entry.getKey();
 			final String source = relative.substring("resources/".length());
-			final Matcher matcher = SOURCE_PATH.matcher(relative);
-			matcher.matches();
-			final String library = defaultLibrary != null ? defaultLibrary : matcher.group(1);
 			try {
-				final String assembled = assemble(source, entry.getValue(), library, sourceRoots);
+				final String assembled = assemble(source, entry.getValue(), libraries.get(relative), sourceRoots);
 				final String hash = sourceHash(assembled);
-				final StageReflection current = current(out, relative, hash);
-				if (!force && current != null) {
+				final StageReflection current = force ? null : current(out, relative, hash, chain);
+				if (current != null) {
+					ShaderRules.check(current);
 					reflections.put(relative, current);
 					upToDate++;
 					continue;
 				}
-				final StageReflection reflection = buildStage(tools, relative, source, assembled, hash, out, work);
+				final StageReflection reflection = buildStage(tools, relative, source, assembled, hash, chain, out, work);
 				reflections.put(relative, reflection);
 				built++;
 				log.println("shader-build: " + source + " -> .spv .refl.json .gl");
 			} catch (final IllegalArgumentException | IllegalStateException e) {
 				failures.add(source + ": " + e.getMessage());
+				deleteOutputs(out, relative);
 			}
 		}
 		for (final Map.Entry<String, StageReflection> entry : reflections.entrySet()) {
@@ -205,6 +232,53 @@ public final class ShaderBuild {
 			}
 		}
 		return shaders;
+	}
+
+	/** What the outputs depend on besides the source: the chain version, the GL slot scheme, the push name and the tools. */
+	private static String chainFingerprint(final ShaderTools tools) {
+		return ShaderSources.hash(CHAIN_VERSION + "\nblocks " + GlSlots.BLOCKS_PER_SET + " units " + GlSlots.UNITS_PER_SET + " push " + PUSH_INSTANCE + "\n"
+				+ tools.versions());
+	}
+
+	/** Delete the outputs of the shaders that are not native sources any more (deleted, renamed or made legacy). */
+	private static void removeOrphans(final Path out, final Set<String> natives, final PrintStream log) {
+		final Path resources = out.resolve("resources");
+		if (!Files.isDirectory(resources)) {
+			return;
+		}
+		final List<Path> orphans = new ArrayList<>();
+		try (Stream<Path> files = Files.walk(resources)) {
+			files.filter(Files::isRegularFile).forEach(file -> {
+				final String relative = out.relativize(file).toString().replace('\\', '/');
+				for (final String suffix : OUTPUT_SUFFIXES) {
+					if (relative.endsWith(suffix) && ShaderStage.ofFile(relative.substring(0, relative.length() - suffix.length())) != null
+							&& !natives.contains(relative.substring(0, relative.length() - suffix.length()))) {
+						orphans.add(file);
+						return;
+					}
+				}
+			});
+		} catch (final IOException e) {
+			throw new IllegalStateException("cannot scan " + resources + ": " + e.getMessage(), e);
+		}
+		for (final Path orphan : orphans) {
+			try {
+				Files.delete(orphan);
+			} catch (final IOException e) {
+				throw new IllegalStateException("cannot delete the orphan output " + orphan + ": " + e.getMessage(), e);
+			}
+			log.println("shader-build: removed the output of a deleted shader: " + out.relativize(orphan));
+		}
+	}
+
+	private static void deleteOutputs(final Path out, final String relative) {
+		for (final String suffix : OUTPUT_SUFFIXES) {
+			try {
+				Files.deleteIfExists(out.resolve(relative + suffix));
+			} catch (final IOException e) {
+				// the failure of the stage is what gets reported
+			}
+		}
 	}
 
 	/**
@@ -251,15 +325,18 @@ public final class ShaderBuild {
 		};
 	}
 
-	/** The reflection of a stage whose outputs are all there and were made from this source hash, null otherwise. */
-	private static StageReflection current(final Path out, final String relative, final String hash) {
-		final Path reflection = out.resolve(relative + ".refl.json");
-		if (!Files.isRegularFile(reflection) || !Files.isRegularFile(out.resolve(relative + ".spv"))
-				|| !Files.isRegularFile(out.resolve(relative + ".gl"))) {
+	/** The reflection of a stage whose outputs are all there and were made from this source hash by this chain, null otherwise. */
+	private static StageReflection current(final Path out, final String relative, final String hash, final String chain) {
+		for (final String suffix : OUTPUT_SUFFIXES) {
+			if (!Files.isRegularFile(out.resolve(relative + suffix))) {
+				return null;
+			}
+		}
+		if (!chain.equals(read(out.resolve(relative + ".chain")))) {
 			return null;
 		}
 		try {
-			final StageReflection stage = ReflectionJson.read(read(reflection));
+			final StageReflection stage = ReflectionJson.read(read(out.resolve(relative + ".refl.json")));
 			return stage.sourceHash().equals(hash) ? stage : null;
 		} catch (final IllegalArgumentException e) {
 			return null;
@@ -267,7 +344,7 @@ public final class ShaderBuild {
 	}
 
 	private static StageReflection buildStage(final ShaderTools tools, final String relative, final String source, final String assembled,
-			final String hash, final Path out, final Path work) {
+			final String hash, final String chain, final Path out, final Path work) {
 		final ShaderStage stage = ShaderStage.ofFile(relative);
 		final Path scratch = work.resolve(relative);
 		try {
@@ -296,7 +373,7 @@ public final class ShaderBuild {
 		String glsl = tools.toGlsl(remapped, Path.of(scratch + ".gl"));
 		final String pushName = pushInstance(json);
 		if (pushName != null) {
-			glsl = glsl.replaceAll("\\b" + Pattern.quote(pushName) + "\\b", PUSH_INSTANCE);
+			glsl = renamePushInstance(glsl, pushName, reflection.pushConstants());
 		}
 		try {
 			final Path target = out.resolve(relative);
@@ -304,10 +381,44 @@ public final class ShaderBuild {
 			Files.copy(spirv, Path.of(target + ".spv"), StandardCopyOption.REPLACE_EXISTING);
 			Files.writeString(Path.of(target + ".gl"), glsl, StandardCharsets.UTF_8);
 			Files.writeString(Path.of(target + ".refl.json"), ReflectionJson.write(reflection), StandardCharsets.UTF_8);
+			Files.writeString(Path.of(target + ".chain"), chain, StandardCharsets.UTF_8);
 		} catch (final IOException e) {
 			throw new IllegalStateException("cannot write the outputs of " + relative + ": " + e.getMessage(), e);
 		}
 		return reflection;
+	}
+
+	/**
+	 * Give the push constants variable of the GL source the same name in every stage ({@value #PUSH_INSTANCE}): the
+	 * declaration {@code uniform Push NAME;} and the uses {@code NAME.member}, nothing else (a local variable or a
+	 * member that happens to be spelled like the instance is not touched, or, for a member, refused).
+	 *
+	 * @param glsl the GL source of spirv-cross
+	 * @param instance the name spirv-cross gave the variable (the instance name of the source, else {@code _NN})
+	 * @param push the push constants block of the stage, null when there is none
+	 * @return the source with the variable renamed
+	 * @throws IllegalArgumentException when a member of the block has the name of the instance
+	 * @throws IllegalStateException when the declaration is not found
+	 */
+	static String renamePushInstance(final String glsl, final String instance, final BlockLayout push) {
+		if (instance.equals(PUSH_INSTANCE)) {
+			return glsl;
+		}
+		if (push != null) {
+			for (final BlockMember member : push.members()) {
+				if (member.name().equals(instance)) {
+					throw new IllegalArgumentException("the push constant member '" + member.name() + "' has the name of the block instance: rename the member"
+							+ " or the instance (the GL backend renames the instance to " + PUSH_INSTANCE + ")");
+				}
+			}
+		}
+		final String quoted = Pattern.quote(instance);
+		final Matcher declaration = Pattern.compile("(\\buniform\\s+\\w+\\s+)" + quoted + "(\\s*;)").matcher(glsl);
+		if (!declaration.find()) {
+			throw new IllegalStateException("the declaration of the push constants variable '" + instance + "' is not in the GL source of spirv-cross");
+		}
+		final String declared = declaration.replaceFirst("$1" + PUSH_INSTANCE + "$2");
+		return Pattern.compile("(?<![\\w.])" + quoted + "(?=\\s*\\.)").matcher(declared).replaceAll(PUSH_INSTANCE);
 	}
 
 	/** The name SPIRV-Cross gives the push constants variable (an instance name of the source, else {@code _NN}). */

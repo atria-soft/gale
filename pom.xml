@@ -8,6 +8,9 @@
 		<lwjgl.version>3.3.3</lwjgl.version>
 		<lwjgl3-awt.version>0.1.8</lwjgl3-awt.version>
 		<lwjgl.natives>natives-linux</lwjgl.natives>
+		<!-- The shader tools of the shader-build execution (mvn -Dgale.glslc=/path/glslc -Dgale.spirvcross=/path/spirv-cross) -->
+		<gale.glslc>glslc</gale.glslc>
+		<gale.spirvcross>spirv-cross</gale.spirvcross>
 	</properties>
 	<licenses>
 		<license>
@@ -306,8 +309,12 @@
 				</configuration>
 			</plugin>
 			<!-- Native shaders (#version 450): SPIR-V, reflection and GL source next to the source in target/classes.
-				Runs after the tests (prepare-package), so that `mvn test` does not need glslc and spirv-cross; the tools are
-				required only when the module has native shaders. Another module copies this execution (see doc/RENDER_API.md section 5.2). -->
+				Bound to the compile phase, after the compiler plugin (the plugins of a phase run in the order of the pom), so
+				that `mvn compile exec:java`, `mvn test` and every later phase find the outputs. The tool is a no-op, and
+				needs neither glslc nor spirv-cross, in a module whose main resources hold no native shader (gale's own sample
+				is a test resource): it then only removes the outputs of deleted shaders. Without the tools in a module that
+				has native shaders: `-Dexec.skip=true` skips it. Another module copies this execution (see doc/RENDER_API.md
+				section 5.2). -->
 			<plugin>
 				<groupId>org.codehaus.mojo</groupId>
 				<artifactId>exec-maven-plugin</artifactId>
@@ -315,7 +322,7 @@
 				<executions>
 					<execution>
 						<id>shader-build</id>
-						<phase>prepare-package</phase>
+						<phase>compile</phase>
 						<goals>
 							<goal>exec</goal>
 						</goals>
@@ -324,6 +331,8 @@
 							<classpathScope>compile</classpathScope>
 							<arguments>
 								<argument>-Xmx256m</argument>
+								<argument>-Dgale.glslc=${gale.glslc}</argument>
+								<argument>-Dgale.spirvcross=${gale.spirvcross}</argument>
 								<argument>-classpath</argument>
 								<classpath />
 								<argument>org.atriasoft.gale.render.shader.ShaderBuild</argument>
