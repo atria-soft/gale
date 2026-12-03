@@ -300,7 +300,7 @@ class GlStateTest {
 
 	@Test
 	void aTextureBoundOnAnotherUnitIsRestoredOnItsOwnUnit() {
-		// ShadowMapResources.ensureFbo after a forceActiveTexture(0): the scope binds a texture while another unit is
+		// A framebuffer set-up (the old shadow maps of ege) after a forceActiveTexture(0): the scope binds a texture while another unit is
 		// the active one, and must not leave it bound on the unit of the caller.
 		final GlState state = new GlState();
 		state.setTexture2D(11);
