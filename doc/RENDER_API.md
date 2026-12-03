@@ -786,7 +786,7 @@ Chaque lot est un commit (ou deux) qui garde le build vert et les 5 scènes de r
 | **R2.6** ressources sur l'API (3 commits : textures, buffers/VAO, programmes) | `ResourceTexture2`/`File`/`CubeMap` → `GpuTexture` (RGB → RGBA8) ; `ResourceVirtualArrayObject`/`BufferObject`, `VertexArray` → `GpuBuffer` + `VertexLayout` ; `ResourceProgram` → `ShaderProgram` hérité ; `getRendererId()` & co `@Deprecated` par `GlInterop` | scènes à 0 px après chaque commit ; tests de cycle de vie. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.7** fenêtre séparée | `WindowBackend`, `RenderBackendProvider`, `ServiceLoader`, `AwtWindow` + `GlAwtSurface`, `HeadlessWindow`, `Gale.run` par la fabrique, `-Dgale.backend`, `-Dgale.window` | test sans écran (null + headless, 3 frames de l'appli `apicheck` en mode API) ; scènes ; eMapFactory démarré à la main. **Fait (2026-12-03)**, détails ci-dessous |
 | **R2.8** façade amincie | `OpenGL` `@Deprecated`, branchée sur `GlDevice`, lève sous Vulkan, ne fait rien sous null, refuse un changement de framebuffer dans une passe ; cliquets `OpenGL.` et `GlInterop.` dans les 7 modules (ewol : après sa refonte) | cliquets ; `FacadeModeTest`, `HeadlessFacadeTest` (une appli sur la façade, null + headless) ; scènes. **Fait (2026-12-03)**, détails ci-dessous |
-| **R2.9** premier appelant réel (dementia) | `SkyRenderer` (143 lignes) : `sky.vert/frag` natifs, set 0 de 12 uniforms, `GlInterop.currentTarget()` | `village_day` et `night_fog` à 0 px, plus les 3 autres |
+| **R2.9** premier appelant réel (dementia) | `SkyRenderer` (143 lignes) : `sky.vert/frag` natifs, set 0 de 12 uniforms, `GlInterop.currentTarget()` | `village_day` et `night_fog` à 0 px, plus les 3 autres. **Fait (2026-12-03)**, détails ci-dessous (écart : bloc `Draw` du set 2, pas de set 0) |
 | **R2.10** doc | `API.md`, `RESOURCES.md`, `RUNTIME.md`, note « fait » dans `RENDER_BACKENDS.md` | relecture |
 
 **R2.1, faits (2026-12-02).** Les paquets `render` et `render.nil` existent ; ce que la conception laissait ouvert, tranché au plus simple :
@@ -1157,6 +1157,56 @@ quitte (le test donne le compte). (4) `FacadeMode` suit `WindowContext` ; un tes
 pose le mode porte `@ExtendWith(FacadeModeGuard.class)`. (5) Les 7 cliquets sont identiques (paquet, plafonds et seuil de fichiers
 mis à part) : une règle qui change se change dans les 7, un `import static` de la façade n'est pas permis (écrire `OpenGL.x`, ou
 mieux passer par l'API).
+
+**R2.9, faits (2026-12-03).** gale `a29a4eb`, dementia `c2b07cff` (le pom) et `26671d92` (le ciel). Vérifiés par
+`SkyRendererTest` (dementia, `NullDevice` : une passe et un dessin par vue, objets rendus), `NullDeviceNativeProgramTest` (gale),
+les cliquets, `tools/gl-device-check.sh`, `tools/render-api-check.sh`, et les 5 scènes à **0 px avec `REF_FUZZ=0 REF_MAX_PIXELS=0`**
+du premier coup (puis de nouveau sous `-Dgale.glDebug=true` et `MESA_DEBUG=1`).
+
+- **Disposition** — *écart avec §2.7 et la ligne R2.9* : pas de set 0. Les 12 valeurs vont dans le **bloc `Draw` du set 2** (anneau,
+  `setDrawUniforms`, aucun `ResourceSet`) : `in_invProjection`, `in_invView`, puis les `vec3`/`vec4` du ciel, `in_sunRadius` logé
+  dans le bourrage de `in_pathPole` (std140, 260 o, point 16). Le set 0 n'admet que `gale:view_scene.glsl` (`ShaderRules`), dont le
+  `View` n'a ni les inverses ni les couleurs du ciel ; et le ciel change à chaque vue d'une frame (vue principale, puis chaque inset du
+  champ de tir), la fréquence du set 2, pas celle d'un bloc statique du set 1 (un envoi par frame). Les inverses restent calculées sur
+  le CPU (`Matrix4f.invert`) : `inverse()` en GLSL changerait des pixels. Quand R4 décidera ce que les modules ajoutent à la vue
+  (soleil, brouillard), les couleurs du ciel pourront monter au set 0.
+- **Shaders** : mêmes expressions ; l'attribut inutilisé `in_texCoord` est parti. Le GLSL de SPIRV-Cross garde l'ordre des opérations
+  et écrit les constantes au flottant près (`wedge` replié par glslang en `0.52359879016876220703125`, la valeur que Mesa replie depuis
+  le source hérité ; `mix(a, b, vec3(t))` au lieu de `mix(a, b, t)`) : 0 px sur llvmpipe.
+- **Pipeline** : `TRIANGLES`, `RasterState.DEFAULT` (aucun culling), `DepthState.OFF`, `BlendState.OPAQUE` ; 4 sommets `FLOAT3` et 6 index
+  `UINT16` en buffers `STATIC`, **les deux mêmes triangles** que la façade (la diagonale partagée tombe aux mêmes pixels).
+- **Où dans la frame** : `GameSceneWidget.onDraw`, `LabView` et `InsetRenderer.clear` appellent `SkyRenderer.render` après les
+  effacements de la façade, dans la frame de gale (`Gale.getContext().getFrame()`). Une passe `LOAD`/`STORE` (couleur et profondeur)
+  par vue sur `GlInterop.currentTarget(gl)` : la fenêtre (`village_day`) ou le FBO MSAA de `SceneTarget` (`night_fog`) ; viewport de
+  la façade, scissor = ce viewport borné aux attachements ; la fermeture rend l'état (`restoreForFacade`), une à quatre fois par
+  frame (`range` : vue principale + insets). Sous un autre périphérique (`NullDevice`) la passe va dans `frame.window()`. Les objets
+  naissent au premier dessin sur le périphérique de la frame, renaissent s'il change, partent par `destroyLater` (le programme emmène
+  son pipeline ; ceux d'un périphérique abandonné, déjà marqués détruits, sont sautés).
+- **Effets de bord retirés** : l'ancien `render` appliquait les drapeaux en attente (`updateAllFlags`) et remettait `blendFuncAuto` ;
+  le nouveau ne change rien de l'état de la façade. 0 px dans les 5 scènes : aucun appelant ne s'en servait (le labo n'est pas couvert).
+- **Construction** : le pom de dementia copie l'exécution `shader-build` de gale (§5.2) ; construire dementia exige désormais `glslc`
+  et `spirv-cross`. `NullDevice.loadProgram` lit les `.refl.json` d'un programme natif (après `registerProgram`, qui garde la main), avec
+  les contrôles du `GlDevice` (un seul étage natif, sorties périmées, édition de liens), communs dans `render.shader.NativeOutputs`.
+- **Cliquets de dementia** : `OpenGL.` 241 → 229 (les 12 appels de l'ancien ciel), `GlInterop.` 0 → 1 (le `currentTarget` du ciel).
+- **Erreurs GL** (capture `-Dgale.glDebug=true` + `MESA_DEBUG=1`) : aucune du ciel. Seule `GL_INVALID_VALUE in glDrawArrays` paraît,
+  **antérieure** : le `Spacer` d'ewol dessine un `CompositingDrawing` vide (`renderArrays`, `vertexCount` = -1), 21 fois dans le menu de
+  `village_day`, avant comme après R2.9 (sonde sur la pile, comptes égaux). Mesa n'imprime une erreur que si le drapeau est libre : les
+  `glGetError` de `drainErrors` avant les 4 créations du ciel en font imprimer une de plus (3 → 4), sans erreur de plus. À corriger dans
+  ewol (hors de ce lot).
+
+**Ce que R2.10 / R4 doit savoir** : (1) `GlInterop.Target` n'a pas de scissor : le ciel prend son viewport (les appelants n'ont qu'un
+scissor égal au viewport, ou coupé) ; un appelant dont le scissor de la façade est plus petit que son viewport demande que `Target` le
+porte, avec l'état de son test. (2) `currentTarget` sur un FBO interroge ses attachements à chaque appel (`glGetNamedFramebufferAttachmentParameteri`,
+`glGetTextureLevelParameteri` ou `glGetNamedRenderbufferParameteri` : une dizaine de requêtes) et fait deux `GlTexture` : bon marché sur
+Mesa, mais une synchronisation sous un GL à fil (glthread) ; un cache par framebuffer si cela se voit au profil (non mesuré ici).
+(3) Une passe par vue coûte l'instantané et `restoreForFacade` (un diff) à la fermeture ; non mesuré, négligeable à 1 à 4 passes par
+frame, à surveiller quand des dizaines d'appelants ouvriront chacun la leur : en R4, le propriétaire de la passe (la scène) la tient et
+le ciel devrait recevoir un `RenderPassEncoder` plutôt qu'ouvrir la sienne. (4) Hors GL il n'y a pas de « cible courante » : sous Vulkan
+le ciel ne saura où dessiner qu'une fois les passes de la scène sur l'API (pilote 3 : `SceneTarget` + `FogRenderer`). (5) Un programme
+qui n'a que le set 2 est l'appelant le plus simple : `UniformData.forBinding(2, …)` + `setDrawUniforms`, et `set(ref, Color)` écrit le
+`vec3` d'un membre `vec3`. (6) `mvn test` de dementia exige les sorties du ciel : avec `-Dexec.skip=true` sur un `target` propre, `SkyRendererTest`
+échouerait (pas de `sky.vert.spv`, non essayé) ; un test sous `NullDevice` résout ses URI comme le jeu (`Uri.setApplication`). (7) Les images ne couvrent pas le
+labo (`LabView` dessine le même ciel, même schéma que la scène).
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.
