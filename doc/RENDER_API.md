@@ -1357,24 +1357,41 @@ dementia `9e0a17ae` (la scène et le labo les dessinent avant d'effacer leur vue
 - **Cliquets** : ege `OpenGL.` 188 → 166, `GlInterop.` 0 → 1 (la lecture du nom, une pour tous les récepteurs) ; dementia
   (227 / 1) et eMapRender (5 / 0, aucun changement de code) inchangés.
 - **Coût, mesuré** (sonde locale sur `GlStateCache.handBackCount()`, `village_day` et `night_fog`) : 7 restitutions par
-  frame au lieu de 1, **2 par passe d'ombre** : l'ouverture touche le suivi (framebuffer, scissor et masque de profondeur
-  de l'effacement), la première entrée de la façade dans la passe rend l'état, la fermeture le rend de nouveau. Chacune
-  est un diff du suivi, sans `glGet` ; non chronométrée seule. Enregistrement des 3 passes (temps CPU, llvmpipe, sous
-  `gale.glDebug`) : 14 ms (`village_day`), 8 ms (`night_fog`), sans point de comparaison mesuré d'avant (le dessin des
-  lanceurs y domine).
+  frame au lieu de 1, **2 par passe d'ombre** (l'ouverture touchait le suivi : framebuffer, scissor et masque de profondeur de
+  l'effacement ; la première entrée de la façade dans la passe rendait l'état ; la fermeture, ayant rebindé les
+  framebuffers, le rendait de nouveau). **Corrigé après la relecture** (gale `0d5c5ed`, `9c1e8b7`) : **1 par frame** (celle
+  de la fermeture de la passe de vue), **0 par passe d'ombre**, mêmes 5 scènes à 0 px. Ce que la passe écrit pour elle seule
+  (framebuffers, viewport, boîte de scissor, programme ; à l'ouverture comme à la fermeture) n'est plus une écriture de l'API
+  (`GlStateCache.beginOwnWrites` / `endOwnWrites` : pas de cliché de l'état de la façade, la restitution ne rend déjà rien de
+  cela) ; l'effacement force le test de scissor, le masque de couleur ou de profondeur, et les remet à leur valeur
+  aussitôt après (les mêmes appels GL qu'avant, plus tôt, sans le cliché). Une restitution reste due dès qu'un dessin de
+  l'API, une résolution ou un réglage de l'API hors passe écrit : une par passe, à la fermeture, ou à la première entrée de
+  la façade si elle vient avant. Chacune est un diff du suivi, sans `glGet` ; non chronométrée seule. Enregistrement des 3
+  passes (temps CPU, llvmpipe, sous `gale.glDebug`) : 14 ms (`village_day`), 8 ms (`night_fog`), sans point de comparaison
+  mesuré d'avant (le dessin des lanceurs y domine). Les contrôles : `GlDeviceSmoke` (une passe où la façade seule dessine
+  n'est pas une restitution, ses masques et son test de scissor sont rendus), `GlStateCacheTest`,
+  `render-api-check.sh` (qui échoue toujours si la restitution est vidée : 1024 et 8652 px de différence).
+- **Relecture du pilote** (ege `9673ef6`, `bd113ec`, `c56fc8e`) : `TestEngineShadowPass` appelle `release()` sur des cartes
+  vivantes (avant, la taille refusée les avait déjà détruites et le test passait même si `release()` ne faisait rien) ;
+  une passe dont le dessin lève met `activeShadowCasterCount` à 0 dans le `finally` (les récepteurs ne lient jamais le nom
+  d'une texture partie à `destroyLater`) ; une taille que le périphérique refuse n'est journalisée qu'une fois par carte et par
+  taille (et non à chaque frame).
+- **Viewport et scissor jamais posés par la façade** : le suivi les ignorait (`null`) et la fermeture ne les rendait pas,
+  donc la carte 2048² restait le viewport d'un appelant qui n'en avait jamais posé. La première passe fait lire à GL
+  (`glGetIntegerv`, une fois) le viewport et la boîte de scissor qu'il a, le suivi les enregistre, et la fermeture les rend.
 
 **Ce que les pilotes 2–4 doivent savoir** : (1) **Un propriétaire migré dont le contenu reste hérité** ne gouverne pas ce
 contenu par un `PipelineState` : les dessins de la façade dans sa passe prennent les drapeaux demandés à la façade. Il
 les demande dans la passe et les rend lui-même : la fermeture ne rend que framebuffers, viewport, scissor, programme et
-l'état propre à l'API. (2) **Une passe coûte deux restitutions** dès qu'un dessin ou un réglage de la façade y entre ;
-pour la couche UI d'ewol (pilote 2), une passe par widget les multiplierait : une passe par fenêtre, ou des dessins de
-l'API seulement. Piste dans gale si cela se voit : que l'effacement de l'ouverture ne compte pas comme une écriture de
-l'API pour ce que la façade redemande à son prochain dessin. (3) **`glName(texture, sampler)` écrit des paramètres sur la
+l'état propre à l'API. (2) **Une passe où la façade seule dessine ne coûte aucune restitution** (l'ouverture, l'effacement
+et la fermeture ne comptent pas comme des écritures de l'API) ; **une passe qui dessine par l'API en coûte une**, à sa
+fermeture (ou à la première entrée de la façade si elle vient avant), jamais deux : pour la couche UI d'ewol (pilote 2),
+une passe par widget en ferait une chacune dès qu'un dessin de l'API y entre : une passe par fenêtre reste préférable. (3) **`glName(texture, sampler)` écrit des paramètres sur la
 texture** : à appeler une fois par texture (et par génération d'une cible), pas par frame ; ils durent, et les réglages
 de texture de la façade (bascule de comparaison des vignettes) n'ont toujours pas de restitution (R2.10). (4) **Boîte de
-scissor jamais posée** : `GlRenderPass` ne rend la boîte que si la façade en avait posé une ; sinon le suivi garde l'aire
-de la passe (pour les ombres 2048², plus grande que la fenêtre : sans effet). Une passe plus petite que la fenêtre, avant tout
-`setScissor`, laisserait une boîte réduite à un dessin de la façade qui active le scissor sans boîte. (5) **Pour le pilote
+scissor et viewport jamais posés** : la première passe lit ceux de GL et le suivi les garde (voir « Viewport et scissor
+jamais posés par la façade ») ; la fermeture rend donc toujours un viewport et une boîte réels, même à un appelant qui n'en
+a jamais posé. (5) **Pour le pilote
 3** : la passe de vue peut maintenant garder `env.render` (skybox, composants, `ShadowRender` sur les unités 2 et plus),
 puis les obstacles et le combat ; seule la résolution du brouillard (`sceneTarget.resolve`, `bindFramebuffer`) doit rester
 après sa fermeture. (6) **Récepteurs sur l'API** (avec leurs shaders) : `getCascade(c, k).getResources().getDepthTexture()`

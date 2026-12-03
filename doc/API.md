@@ -320,7 +320,7 @@ acts on a bound object (binds, blend, depth, flags, viewport, scissor, clear, `p
 framebuffer attachments, renderbuffer storage and texture images, which go to what is bound) starts with
 `OpenGL.handBack()`, which gives that snapshot back when the API wrote since (`GlStateCache.restoreForFacade()`: clip control
 [-1, 1], culling back/CCW, blend equation ADD, no sampler, VAO 0, colour mask, line width, cube textures, the tracker's diff, the
-applied flags). When the API is not used, it is one boolean test. A closing pass or frame of the API gives the state back too. Inside
+applied flags). When the API is not used, it is one boolean test. A closing pass or frame of the API gives the state back too; what a pass writes for itself (its framebuffers, viewport, scissor box and program, and the scissor test and masks of its clears, which it sets back at once) is not a write of the API, so a pass that only the facade draws in costs no hand-back, and one with an API draw costs one. Inside
 an open pass of the API, the facade may draw but not bind another framebuffer (`bindFramebuffer`, `bindDrawFramebuffer`,
 `bindReadFramebuffer` throw `IllegalStateException`) nor delete the pass's (`glDeleteFramebuffers`). Objects cross between the two
 through `render.gl.GlInterop` only.
