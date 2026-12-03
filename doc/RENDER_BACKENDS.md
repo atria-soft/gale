@@ -267,6 +267,13 @@ le backend qui s'en sert. Mettre à jour l'ordre du `pom.xml` racine et le manif
 
 ### R6 : le backend Vulkan (gros)
 
+> **Conception détaillée : `doc/RENDER_VULKAN.md`** (2026-12-03, **proposition, à valider** ; questions V1-V11 en §11), en lots
+> R6.0-R6.10. **Écarts avec la liste ci-dessous** : liaisons FFM générées depuis `vk.xml` au lieu de `lwjgl-vulkan`, allocateur
+> Java au lieu de `lwjgl-vma` (D6) ; fenêtre du jeu en SDL3 (D7), minimale dans R6, les entrées en S1, qui passe avant R6bis
+> (en parallèle de R4) au lieu de le suivre (§7) ; pas d'`AWTVKCanvas` (LWJGL) : les éditeurs restent en GL ; pas de pool de
+> descripteurs par frame (les sets d'anneau ne changent que d'offset) ; les images de référence et la partie complète (R6.10)
+> attendent la fin de R4 et S1, et ouvrent R6bis.
+
 - Vulkan 1.3 minimum : *dynamic rendering* (pas de `VkRenderPass`), *synchronization2*. Allocation par
   `lwjgl-vma`. Couches de validation activées en debug.
 - Swapchain + surface : GLFW pour le jeu ; pour AWT (les éditeurs), `AWTVKCanvas` de lwjgl3-awt, à valider tôt

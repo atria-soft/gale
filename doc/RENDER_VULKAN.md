@@ -1,0 +1,547 @@
+# Lot R6 : le backend Vulkan de gale
+
+Date : 2026-12-03. **Proposition, à valider avant tout code.** Document de conception, comme `RENDER_API.md` pour R2. Il
+prolonge `RENDER_BACKENDS.md` (le plan ; décisions D1-D7 du 2026-12-02 : `gale-vk` en FFM dès le départ, `gale-gl` en LWJGL
+tant qu'il sert, fenêtre du jeu en SDL3 par FFM, éditeurs en AWT + GL tant que Vulkan n'est pas validé dans AWT) et
+`RENDER_API.md` (l'API, ses conventions, les faits de R2 et du pilote 1 de R4) : ce qui y est décidé n'est pas rediscuté. Les
+questions à trancher sont en §11 (V1-V11), ce qu'il faut installer en §12.
+
+## 0. En bref
+
+- **`render.vk`, un paquet de gale** (R5 en fera `gale-vk`) : **FFM seul, aucun LWJGL** (le cliquet `RenderApiLwjglRatchetTest`
+  couvre déjà tout `render` sauf `render.gl`), aucune dépendance Maven nouvelle. Fournisseur `vulkan` trouvé par `ServiceLoader`,
+  de priorité inférieure à `gl` jusqu'à R6bis.
+- **Liaisons générées par un outil à nous**, `VkBindgen`, depuis `vk.xml` (le registre officiel, paquet `vulkan-headers`), pour
+  une liste commise : ≈ 105 fonctions, ≈ 107 structures (≈ 880 membres). Sortie **commise** (≈ 6-8 k lignes, au style du dépôt),
+  régénérée à la main. Sonde : la disposition calculée depuis `vk.xml` égale celle de gcc pour les 108 structures et 884 membres mesurés. jextract
+  reste l'alternative (V1).
+- **Vulkan 1.3 exigé** : rendu dynamique, *synchronization2*, sémaphore *timeline*, états dynamiques étendus. Une seule extension
+  de périphérique exigée : `VK_KHR_swapchain`, quand il y a une surface.
+- **Mémoire** : un allocateur Java par blocs à la place de VMA, l'anneau de frame de GL (`RingAllocator`) repris tel quel, un
+  anneau de staging ; destruction réglée par la timeline, deux frames en vol.
+- **Frames** : deux command buffers par frame (envois, puis passes) soumis ensemble ; une timeline dont la valeur est le numéro
+  de frame ; la fenêtre est une image MSAA 4 à nous, résolue dans l'image de la swapchain acquise **à la fermeture** de la frame.
+  Sans fenêtre (headless) : la même image, sans swapchain, relue pour les captures.
+- **Fenêtre** : `VulkanSurface` côté `window` ; `HeadlessWindow` montre Vulkan (hors écran) ; une **fenêtre SDL3 minimale**
+  (surface, boucle, taille, fermeture) dans R6, les entrées et la bascule du jeu en S1 (V5).
+- **Vérifications sans GPU ni serveur X** : lavapipe forcé par `VK_DRIVER_FILES` (le pilote NVIDIA n'est même pas chargé) ; la
+  grille d'`apicheck` en mode API sous Vulkan comparée à la même sous GL.
+- **R6 ne peut pas passer les images de référence avant la fin de R4** : sous Vulkan la façade lève et aucun shader hérité ne se
+  charge. R6 se termine sur `vk-device-check`, `apicheck` et la swapchain ; les images et la partie complète (R6.10) attendent
+  R4 et S1, et ouvrent R6bis.
+
+## 1. Les liaisons FFM
+
+### 1.1 Le sous-ensemble
+
+Ce que le backend appelle, compté sur `vk.xml` 1.4.363 (la liste fait foi dans `tools/vk-subset.txt`, créé en R6.1) :
+
+| Groupe | Fonctions |
+|---|---|
+| chargeur, instance (15) | `vkGetInstanceProcAddr`, `vkEnumerateInstanceVersion`, `vkEnumerateInstanceExtensionProperties`, `vkEnumerateInstanceLayerProperties`, `vkCreateInstance`, `vkDestroyInstance`, `vkEnumeratePhysicalDevices`, `vkGetPhysicalDevice{Properties2, Features2, MemoryProperties2, QueueFamilyProperties2, FormatProperties2}`, `vkEnumerateDeviceExtensionProperties`, `vkCreateDevice`, `vkGetDeviceProcAddr` |
+| débogage (5) | `vkCreate/DestroyDebugUtilsMessengerEXT`, `vkSetDebugUtilsObjectNameEXT`, `vkCmdBegin/EndDebugUtilsLabelEXT` |
+| surface, swapchain (10) | `vkDestroySurfaceKHR`, `vkGetPhysicalDeviceSurface{SupportKHR, CapabilitiesKHR, FormatsKHR, PresentModesKHR}`, `vkCreate/DestroySwapchainKHR`, `vkGetSwapchainImagesKHR`, `vkAcquireNextImageKHR`, `vkQueuePresentKHR` |
+| périphérique, file (5) | `vkDestroyDevice`, `vkGetDeviceQueue2`, `vkDeviceWaitIdle`, `vkQueueSubmit2`, `vkQueueWaitIdle` |
+| mémoire (8) | `vkAllocateMemory`, `vkFreeMemory`, `vkMapMemory`, `vkUnmapMemory`, `vkBindBufferMemory`, `vkBindImageMemory`, `vkGetBufferMemoryRequirements`, `vkGetImageMemoryRequirements` |
+| objets (10) | `vkCreate/Destroy{Buffer, Image, ImageView, Sampler, ShaderModule}` |
+| dispositions, pipelines (9) | `vkCreate/Destroy{DescriptorSetLayout, PipelineLayout}`, `vkCreateGraphicsPipelines`, `vkDestroyPipeline`, `vkCreate/DestroyPipelineCache`, `vkGetPipelineCacheData` |
+| descripteurs (6) | `vkCreate/DestroyDescriptorPool`, `vkResetDescriptorPool`, `vkAllocateDescriptorSets`, `vkFreeDescriptorSets`, `vkUpdateDescriptorSets` |
+| synchro (4) | `vkCreate/DestroySemaphore`, `vkWaitSemaphores`, `vkGetSemaphoreCounterValue` (aucune *fence*) |
+| command buffers (6) | `vkCreate/DestroyCommandPool`, `vkResetCommandPool`, `vkAllocateCommandBuffers`, `vkBegin/EndCommandBuffer` |
+| enregistrement (27) | `vkCmdPipelineBarrier2`, `vkCmdBegin/EndRendering`, `vkCmdBind{Pipeline, VertexBuffers, IndexBuffer, DescriptorSets}`, `vkCmdPushConstants`, `vkCmdSet{Viewport, Scissor, BlendConstants, DepthBias, DepthBiasEnable, LineWidth, CullMode, FrontFace, DepthTestEnable, DepthWriteEnable, DepthCompareOp}`, `vkCmdClearAttachments`, `vkCmdDraw`, `vkCmdDrawIndexed`, `vkCmdCopy{Buffer, BufferToImage, ImageToBuffer, Image}`, `vkCmdBlitImage` |
+
+Les structures suivent : ≈ 107 structures et unions, ≈ 880 membres (les plus grosses : `VkPhysicalDeviceLimits` 106 membres et
+504 o, `VkPhysicalDeviceFeatures` 55, `VkPhysicalDeviceVulkan12Properties` 54, `VkPhysicalDeviceVulkan12Features` 49). Aucune
+n'est passée par valeur à une fonction (tout passe par pointeur) ; deux unions, toujours membres (`VkClearValue`,
+`VkClearColorValue`).
+
+### 1.2 Générées, et par quoi
+
+| | **Générateur maison sur `vk.xml`** (recommandé) | jextract (plan §6) | Écrites à la main |
+|---|---|---|---|
+| Outil | `vulkan-headers` (paquet) et `cc`, à la régénération seulement | jextract, **pas de paquet Arch** : binaire de jdk.java.net ou construction (gradle + libclang, §12) ; `vulkan-headers` | aucun pour écrire ; `vulkan-headers` + `cc` pour vérifier |
+| Taille commise (estimée) | ≈ 6-8 k lignes | ≈ 35-50 k lignes (≈ 40 lignes par membre : disposition, décalage, lecteur, écrivain, chacun avec sa javadoc, d'après ses gabarits) | ≈ 3-4 k lignes |
+| Dispositions | calculées (règles C naturelles) **et comparées à gcc à chaque génération** ; sonde : 0 écart | celles de clang, par construction | 880 membres saisis, même contre-vérification nécessaire |
+| Style | celui du dépôt (tabulations, `final`, pas de `var`) ; constantes `static final int` | le sien (constantes en méthodes : `VK_FORMAT_R8G8B8A8_UNORM()`) ; paquet à exclure des conventions | celui du dépôt |
+| `sType` | posé par `allocate` (`vk.xml` donne la valeur de chaque structure) | à poser à chaque structure | à poser |
+| JDK | aucune contrainte | `master` vise le dernier JDK : son code peut appeler une API absente de Java 25, cible du dépôt | aucune |
+| Coût de départ | l'outil (≈ 600 lignes : registre, disposition, émission) et ses tests | l'installation | la saisie, puis chaque ajout |
+
+`vk.xml` est fait pour cela : LWJGL, ash (Rust) et vulkano s'en servent. La sonde (§1.8) a calculé depuis lui seul la disposition
+des 108 structures d'une première liste et l'a comparée à `offsetof`/`sizeof` de gcc sur les en-têtes 1.4.363 : 108 tailles et alignements,
+884 décalages, 0 écart. Le générateur lit le registre par le DOM du JDK (`javax.xml`) : son contenu mixte (`const <type>char</type>*
+<name>pName</name>`) ne se lit pas bien par jackson. C'est un écart à la règle « le XML passe par jackson » du dépôt (V1).
+
+### 1.3 Où vit le code
+
+- **Générateur** : `VkBindgen`, dans les **sources de test** (`src/test/org/atriasoft/gale/render/vk/gen`) : il n'entre pas dans le
+  jar. `tools/vk-bindings.sh` le lance (`java -Xmx256m`, classpath de test) sur `/usr/share/vulkan/registry/vk.xml` et
+  `tools/vk-subset.txt` (fonctions, structures, énumérations voulues), écrit le programme C de contre-vérification, le compile
+  (`cc -I/usr/include`), compare, puis écrit les sources. Un écart arrête tout.
+- **Sortie commise**, paquet `org.atriasoft.gale.render.vk.ffi` : `Vk` (constantes des énumérations et drapeaux de la liste, noms
+  des `VkResult`, versions), `VkGlobalFunctions`, `VkInstanceFunctions`, `VkDeviceFunctions` (tables de fonctions), une classe par
+  structure. En tête de chaque fichier : « généré par `tools/vk-bindings.sh` depuis `vk.xml` 1.4.363 (`VkBindgen` n), ne pas
+  modifier ».
+- **Pourquoi commise** (V2) : gale doit se construire et s'installer sans `vulkan-headers` (règle de R2.2 :
+  `init-maven-repo.sh` passe sur une machine sans outils). Les sorties de shaders suivent leurs sources à chaque build ; les
+  liaisons ne changent que si la liste change ou si l'on monte de version d'en-têtes, exprès.
+- **Fraîcheur** : `VkBindingsFreshTest` (`mvn test`, sans outil) compare l'empreinte de `vk-subset.txt` et de `VkBindgen.VERSION`
+  à celle écrite dans `Vk` : une fonction ajoutée à la liste sans régénérer échoue, avec la commande à lancer (comme le `.chain` de
+  `ShaderBuild`).
+
+### 1.4 Chargement des fonctions
+
+- `SymbolLookup.libraryLookup("libvulkan.so.1", arena)` (jamais `libvulkan.so`, lien de développement absent du *Steam Linux
+  Runtime* ; `vulkan-1.dll` sous Windows ; MoltenVK plus tard). **Un seul symbole** est cherché : `vkGetInstanceProcAddr`.
+- Fonctions globales par `vkGetInstanceProcAddr(NULL, nom)`, d'instance par `vkGetInstanceProcAddr(instance, nom)`, de
+  périphérique par `vkGetDeviceProcAddr(device, nom)` : appel direct du pilote, sans le trampoline du chargeur.
+- Les tables générées tiennent un `MethodHandle` par fonction et une méthode typée. Une fonction exigée absente :
+  `RenderException` qui la nomme ; une fonction d'extension (débogage) absente : poignée nulle, fonctionnalité coupée.
+- `Linker.Option.critical(false)` pour les `vkCmd*` (courtes, jamais bloquantes) **seulement sans messager de débogage** : une
+  couche de validation peut rappeler notre callback pendant l'appel, et un appel critique interdit ce rappel. Deux jeux de poignées,
+  choisis à la création du périphérique.
+- Coût : une poignée non constante n'est pas *inlinée* par le JIT. Mesuré en R6.5 (coût d'un dessin) ; repli si besoin : poignées
+  `static final` sur les symboles exportés par le chargeur pour les `vkCmd*` chauds.
+- Poignées Vulkan : *dispatchables* (`VkInstance`, `VkDevice`, `VkQueue`, `VkCommandBuffer`) en `MemorySegment`, les autres en
+  `long` (`vk.xml` dit lesquelles).
+
+### 1.5 Structures, chaînes `pNext`, mémoire temporaire
+
+```java
+/** VkImageCreateInfo (generated): layout, offsets, sType set by allocate. */
+public final class VkImageCreateInfo {
+	public static final long SIZE = 88;
+	public static final long ALIGN = 8;
+	public static MemorySegment allocate(final SegmentAllocator allocator) { /* zeroed, sType = IMAGE_CREATE_INFO */ }
+	public static void format(final MemorySegment struct, final int value) { /* ... */ }
+	public static int format(final MemorySegment struct) { /* ... */ }
+	// one getter and one setter per member; arrays: allocateArray(allocator, count), at(array, index)
+}
+```
+
+- **`VkScratch`** : un allocateur à pointeur sur un segment natif de 256 Ko, fil de rendu seul ; `try (VkScratch.Mark mark =
+  scratch.mark())` le remet à la marque. Toute création et tout enregistrement y prennent leurs structures : aucun `malloc` par
+  appel. La mémoire durable (mémoire mappée, callback) vit dans l'`Arena.ofShared()` du périphérique.
+- **Chaînes** : `Vk.chain(premier, suivant…)` écrit les `pNext` (décalage 8 dans toute structure chaînable). Lectures chaînées :
+  `Properties2` + `Vulkan12Properties` (modes de résolution de profondeur) ; `MemoryProperties2` + `MemoryBudgetPropertiesEXT` ;
+  `Features2` + 12 + 13.
+- Chaînes de caractères en UTF-8 (`allocateFrom`).
+
+### 1.6 Erreurs
+
+| `VkResult` | Traitement |
+|---|---|
+| `VK_SUCCESS` | — |
+| `VK_SUBOPTIMAL_KHR`, `VK_ERROR_OUT_OF_DATE_KHR` | swapchain refaite (§5) |
+| `VK_TIMEOUT` (attentes) | attente reprise par pas d'1 s ; `DeviceLostException` après 10 s (comme `FrameFences`) |
+| `VK_ERROR_DEVICE_LOST` | `DeviceLostException` : l'application s'arrête, sans reprise (R2.6) |
+| `VK_ERROR_OUT_OF_{DEVICE,HOST}_MEMORY` | l'allocateur rend ses blocs vides et réessaie une fois, puis `RenderException` avec label, taille et budget du tas |
+| autre | `RenderException(label, "vkCreateImage: VK_ERROR_FORMAT_NOT_SUPPORTED")` (noms tirés de `vk.xml`) |
+
+Les messages de validation arrivent par un *upcall* (`Linker.upcallStub`) sur le fil de l'appel fautif : ils sont journalisés
+(SLF4J, par sévérité) avec la pile Java, qui nomme l'appel de l'API qui les a causés. Le callback attrape tout (une exception qui
+sort d'un *upcall* tue la JVM). Un compteur d'erreurs ; `-Dgale.vk.validationFatal=true` (les vérifications) fait lever l'appel
+fautif à son retour.
+
+### 1.7 Cliquets
+
+- `RenderApiLwjglRatchetTest` couvre déjà `render.vk` (tout `render` hors `render.gl`, sources et classes) : rien à ajouter.
+- Nouveau `BackendSeamRatchetTest` : `render.vk` et `window.sdl` ne nomment ni `render.gl` ni `org.lwjgl`, `render.gl` ne nomme
+  pas `render.vk` : le découpage de R5 reste mécanique.
+
+### 1.8 Sondes (2026-12-03, sur ce poste, jetées ensuite)
+
+- **FFM vers le chargeur** (Java 27, `-Xmx64m`, `VK_DRIVER_FILES` vers un fichier absent : aucun pilote chargé) :
+  `vkGetInstanceProcAddr` trouvé dans `libvulkan.so.1`, `vkEnumerateInstanceVersion` = 1.4.363 ; extensions d'instance du
+  chargeur seul : `VK_EXT_debug_report`, `VK_EXT_debug_utils`, `VK_KHR_portability_enumeration`, `VK_LUNARG_direct_driver_loading`
+  (les *debug utils* sont là sans couche de validation) ; `vkCreateInstance` (structures écrites à la main) rend
+  `VK_ERROR_INCOMPATIBLE_DRIVER`, attendu sans pilote.
+- **SDL3 3.4.20 par FFM** : `SDL_Init(VIDEO)` avec `SDL_VIDEO_DRIVER=offscreen` réussit **sans serveur X** ;
+  `SDL_Vulkan_GetInstanceExtensions` rend `VK_KHR_surface` seul : SDL n'ajoute `VK_EXT_headless_surface` que si un pilote l'offre
+  (source de SDL 3.4) ; à vérifier avec lavapipe en R6.1.
+- **Dispositions** : `vulkan-headers` n'est pas installé ; les en-têtes et `vk.xml` 1.4.363 ont été pris dans l'archive de la
+  version `v1.4.363` de `KhronosGroup/Vulkan-Headers` (GitHub), dans le dossier de travail. Un script de 100 lignes a calculé depuis
+  `vk.xml` seul la disposition des 108 structures d'une première liste (109 fonctions) ; gcc sur les en-têtes de la même version
+  donne les mêmes 108 tailles et alignements et les mêmes 884 décalages.
+
+## 2. Module, fournisseur, choix et repli
+
+- **Maintenant** : `org.atriasoft.gale.render.vk` (+ `.ffi`) et `org.atriasoft.gale.window.sdl` dans gale (D4). **R5** : `gale-vk`
+  = `render.vk` ; `window.sdl` reste dans gale (aucune dépendance Maven, `libSDL3` n'est chargée que si on la choisit), ou va dans
+  son module si l'empaquetage des natifs (S4) le demande.
+- **Lancement** : `--enable-native-access=ALL-UNNAMED` (déjà dans les scripts) ; les jars exécutables portent
+  `Enable-Native-Access: ALL-UNNAMED` dans leur manifeste (Java 22+), sinon Java 25 avertit et un JDK futur refusera.
+- **Fournisseur** : `render.vk.VkBackendProvider`, nom `vulkan`, `RenderApi.VULKAN`, priorité **50** jusqu'à R6bis (`gl`, 100,
+  reste le défaut), **200** ensuite. Enregistré dans `META-INF/services` dès R6.3, premier lot qui dessine une frame (§4 de
+  `RENDER_API.md`, garde-fou 1).
+- **Choix** : les règles de `Backends` ne changent pas, deux ajouts :
+  1. `WindowBackendProvider.defaultFor(RenderApi)` (par défaut `supports`) : `headless` montre Vulkan mais n'est jamais choisi par
+     défaut pour lui (`-Dgale.window=headless` explicite) ; il reste le défaut du backend null.
+  2. **Le repli de R6bis, avant d'ouvrir la fenêtre** (une autre API voulant une autre surface, note de R2.7) :
+     `RenderBackendProvider.unavailable()` (par défaut `null`) rend la raison d'un backend inutilisable. Celle de Vulkan crée une
+     instance à elle, choisit le GPU avec les exigences du §3 hors présentation (aucune surface n'existe encore), puis la détruit ;
+     `create` refait une instance avec les extensions de la surface et vérifie la présentation, dont l'échec arrête l'application
+     (ci-dessous). **Sans `-Dgale.backend`** : le backend de
+     plus haute priorité qui dessine et qui est disponible ; un refus est journalisé une fois (« Vulkan indisponible : aucun
+     périphérique Vulkan 1.3 (…) ; OpenGL à la place »). **Avec `-Dgale.backend=vulkan`** : pas de repli, `GaleStartException` avec
+     la raison (on l'a demandé).
+- Une fenêtre ouverte dont le périphérique échoue (swapchain refusée, périphérique perdu au départ) arrête l'application
+  (`stop(1)`, règle de R2.7) : pas de repli en cours de route.
+- Dès R6bis, une application qui doit rester en GL (les éditeurs : AWT et façade) pose son défaut avant `Gale.run`
+  (`gale.backend=gl` si la propriété est absente).
+
+## 3. Instance et périphérique
+
+### 3.1 Instance et débogage
+
+- `apiVersion` 1.3 ; extensions : celles de la surface (`VulkanSurface.instanceExtensions()`, données par SDL) et
+  `VK_EXT_debug_utils` quand le chargeur l'offre (toujours, d'après la sonde).
+- **`-Dgale.debug=true`** (V7, propriété neutre ; `gale.glDebug` en reste l'alias pour GL) : couche `VK_LAYER_KHRONOS_validation`
+  (absente : un avertissement qui nomme le paquet `vulkan-validation-layers`), messager, noms d'objets. La validation de
+  synchronisation (plus lente) se règle hors du code, par les réglages de la couche (`VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true` ou
+  un `vk_layer_settings.txt`) : les vérifications la posent, aucune extension `VK_EXT_layer_settings` à lier. Hors
+  debug : aucune couche ; les étiquettes de groupes partent quand même (RenderDoc les lit, elles ne coûtent presque rien).
+
+### 3.2 Exigences
+
+| Exigé (sinon le GPU est écarté, avec la raison) | Pour |
+|---|---|
+| `apiVersion` ≥ 1.3 | rendu dynamique, *synchronization2* et états dynamiques étendus sont dans le cœur |
+| `dynamicRendering`, `synchronization2` (`Vulkan13Features`), `timelineSemaphore` (`Vulkan12Features`) | passes sans `VkRenderPass`, barrières, frames (§5) |
+| une famille de files `GRAPHICS` (qui présente à la surface s'il y en a une) | une seule file pour tout |
+| `VK_KHR_swapchain` (avec une surface) | présentation |
+| RGBA8 et BGRA8 échantillonnables, attachables et *blittables* ; un format de profondeur parmi D24 et D32F | textures de gale, mips |
+| `shaderSampledImageArrayDynamicIndexing` | `in_shadowMap[cascade]` (note de R2.2) : sans lui le SPIR-V est invalide ; l'exiger rend inutile le déroulement en `switch` envisagé là (bureau et lavapipe l'ont, à vérifier en R6.1) |
+| limites que la spécification garantit (push 128 o, 4 sets, 16 samplers par étage, 8 blocs dynamiques, bloc de 16 Ko) | vérifiées quand même, message clair |
+
+| Optionnel, activé s'il est là | Capacité ou effet |
+|---|---|
+| `fillModeNonSolid` | `wireframe` |
+| `wideLines` | `wideLines` (et l'état dynamique de largeur de ligne) |
+| `depthBiasClamp` | `depthBiasClamp` |
+| `samplerAnisotropy` | `maxAnisotropy` (16 au plus) |
+| `VK_EXT_memory_budget` | budget journalisé |
+| `maxVertexOutputComponents` | `lampPalette` en demande 104 : vérifié à la création du pipeline (`RenderException` qui nomme le programme), pas au choix du GPU |
+
+### 3.3 Choix du GPU
+
+- **`-Dgale.vk.device=`** : un index (`0`), un type (`discrete`, `integrated`, `virtual`, `cpu`) ou un bout du nom, sans casse
+  (`llvmpipe`, `nvidia`). Défaut : discret > intégré > virtuel > CPU, puis le plus grand tas `DEVICE_LOCAL`. Un GPU demandé qui ne
+  remplit pas les exigences est refusé, le message liste chaque GPU avec sa raison ; jamais un autre à sa place.
+- Le choix est **pur** (descriptions → choix et raisons), testé sur des descriptions factices.
+- **Vérifications** (V6) : `VK_DRIVER_FILES=<json de lavapipe>` (l'ICD NVIDIA n'est pas chargé du tout) et
+  `-Dgale.vk.device=cpu` ; le contrôle refuse un GPU qui n'est pas de type CPU, sauf `GALE_VK_ALLOW_GPU=1`. lavapipe rastérise
+  avec le code de llvmpipe : mêmes règles que les vérifications GL, d'où des écarts GL/Vulkan attendus faibles.
+
+### 3.4 Les capacités
+
+| Champ de `DeviceCapabilities` | Vulkan |
+|---|---|
+| `backend`, `apiVersion`, `deviceName` | `"vulkan"`, version du périphérique et du pilote, `deviceName` |
+| `framesInFlight` | 2 |
+| `maxTextureSize`, `maxSamples` | `maxImageDimension2D` ; plus grand bit commun à `framebufferColorSampleCounts` et `…DepthSampleCounts` (lavapipe : 4) |
+| `maxPushConstantBytes` | **128**, même si le GPU en a plus : c'est la plage déclarée par toutes les dispositions (décision de R2.1) |
+| `maxUniformBlockBytes`, `uniformOffsetAlignment` | `maxUniformBufferRange` (borné à 64 Ko), `minUniformBufferOffsetAlignment` |
+| `maxSamplersPerStage` | min(16, `maxPerStageDescriptorSamplers`, `…SampledImages`) |
+| `wireframe`, `wideLines`, `depthBiasClamp`, `maxAnisotropy` | les fonctionnalités optionnelles ci-dessus |
+| `colorTargetFormats`, `depthFormats` | les formats de l'API dont le `VkFormat` a les bits voulus en tuilage optimal ; **`DEPTH24` toujours annoncé** : `X8_D24_UNORM_PACK32` s'il existe, sinon `D32_SFLOAT`, journalisé une fois (V8) |
+| `depthResolves` | `ANY` (fait en `SAMPLE_ZERO`) et `SAMPLE_ZERO`, plus `MIN`/`MAX` selon `supportedDepthResolveModes` |
+
+## 4. Mémoire
+
+### 4.1 Types et tas
+
+| Usage | Exigé | Préféré |
+|---|---|---|
+| ressources du GPU (buffers `STATIC`/`DYNAMIC`, textures, cibles) | `DEVICE_LOCAL` (à défaut, n'importe lequel : lavapipe n'a qu'un tas) | — |
+| anneau de la frame (sommets, index, blocs) | `HOST_VISIBLE` + `HOST_COHERENT` | + `DEVICE_LOCAL` (BAR, ReBAR) tant que le tas a la place (sans ReBAR il fait 256 Mo) ; au-delà, mémoire hôte |
+| staging | `HOST_VISIBLE` + `HOST_COHERENT` | sans `DEVICE_LOCAL` |
+| relecture | `HOST_VISIBLE` + `HOST_COHERENT` | + `HOST_CACHED` |
+
+Seule de la mémoire cohérente est mappée (la spécification en garantit un type) : ni *flush* ni *invalidate* (ni leurs fonctions
+dans la liste).
+
+### 4.2 Sous-allocation (à la place de VMA)
+
+- Des **pools par (type de mémoire, linéaire ou optimal)** : buffers et images ne partagent jamais un bloc, la
+  `bufferImageGranularity` ne joue plus.
+- Blocs de 64 Mo (mémoire du GPU) ou 16 Mo (hôte), bornés au huitième du tas ; un bloc hôte est mappé une fois, à sa création.
+- Dans un bloc : plages libres rangées par décalage (`TreeMap`) et index par taille (meilleur ajustement), alignement par
+  bourrage, fusion des voisines à la libération. Une demande de plus d'un demi-bloc a sa propre `VkDeviceMemory`.
+- Un bloc vide de réserve par pool, les autres rendus au `beginFrame` suivant.
+- Le cœur (`BlockAllocator`) est **pur**, testé sans Vulkan ; `VkMemory` l'enveloppe (allocation, mappage, libération).
+- **Budget** : octets par tas ; avec `VK_EXT_memory_budget`, un avertissement au-delà de 90 % ; plus de mémoire : réserves
+  rendues, un nouvel essai, puis `RenderException`. Pas d'éviction.
+
+### 4.3 L'anneau de la frame
+
+Le même que GL : `RingAllocator` (pur, **déménagé de `render.gl` vers `render`**, public comme `FrameRules`) sur un `VkBuffer`
+`VERTEX | INDEX | UNIFORM` mappé en permanence ; une région de 4 Mo par frame en vol ; alignement 16 (sommets, index) ou
+`minUniformBufferOffsetAlignment` (blocs) ; croissance par doublement jusqu'à 256 Mo, puis `RenderException`, jamais de coupe
+silencieuse ; l'ancien buffer part deux frames plus tard, son `Arena.ofShared()` fermée avec lui (une tranche périmée lève).
+
+### 4.4 Envois
+
+- **Dans une frame** : tranche d'un **anneau de staging** (second `RingAllocator`, `TRANSFER_SRC`, 8 Mo par frame), copie
+  enregistrée dans le command buffer **d'envois** de la frame, soumis avant celui des passes. La règle d'upload de §2.2 de
+  `RENDER_API.md` (un envoi est vu par toute la frame) est donc le comportement naturel de Vulkan.
+- **Hors frame** (chargement, entre deux frames) : staging pris dans le pool hôte, copie mise en attente et enregistrée au
+  `beginFrame` suivant (« les uploads faits entre deux frames comptent pour la suivante »), staging rendu avec cette frame. Au-delà
+  de 64 Mo en attente (gros chargement), une soumission immédiate puis `vkQueueWaitIdle` (au chargement seulement).
+- Un `STATIC` avec contenu initial suit le même chemin ; un envoi plus grand que la région a son staging temporaire.
+- **Barrières** : en tête du command buffer d'envois, une barrière « lectures des soumissions précédentes → écritures de copie »
+  (même file : elle couvre la frame précédente encore en vol) ; à sa fin, une barrière globale « copie → lectures de sommets,
+  d'index, de blocs et d'échantillonnage », les textures rendues à leur layout de repos (§6).
+
+### 4.5 Destruction
+
+- `destroyLater` (tout fil, file concurrente) → au `beginFrame(n)`, une fois la timeline ≥ n − 2 : `vkDestroy*` et mémoire
+  rendue. C'est la règle de GL (« quand la frame `index + framesInFlight` commence »). Un pipeline part avec son programme, un
+  `ResourceSet` par `vkFreeDescriptorSets`.
+- `deferDestruction` et `DeferredDeletions` : inchangés (ils servent `ResourceManager`).
+- `close()` : `vkDeviceWaitIdle`, tout détruit, cache de pipelines écrit, périphérique puis instance détruits.
+- `abandon()` : **aucun appel Vulkan** (contrat de R2.5) ; tout est marqué détruit, la mémoire reste au processus, qui s'arrête
+  (un abandon suit un périphérique perdu).
+
+## 5. Frames et synchronisation
+
+- **Deux frames en vol**, numérotées à partir de 1. Par créneau : un `VkCommandPool` (`TRANSIENT`) remis à zéro au
+  `beginFrame`, deux command buffers primaires, **envois** puis **passes** (passes, copies, relectures, résolution finale),
+  soumis ensemble par un `vkQueueSubmit2`.
+- **Une timeline** (V3) : la soumission de la frame n la porte à n. `beginFrame(n)` attend n − 2 (`vkWaitSemaphores` par pas
+  d'1 s, `DeviceLostException` après 10 s : `FrameFences`, **déménagé dans `render`**, avec une source Vulkan). Un ticket de
+  relecture est prêt quand le compteur atteint n. Anneaux, staging et destructions suivent la même valeur.
+- **Swapchain** : sémaphores binaires (la présentation n'accepte qu'eux) : un `acquired` par créneau, un `rendered` **par image
+  de la swapchain** (un sémaphore de présentation ne se réutilise qu'une fois son image réacquise).
+- **La fenêtre est une image à nous** : couleur MSAA 4 au format de la swapchain (BGRA8 en général, BGRA8 aussi sans fenêtre :
+  mêmes pipelines) et profondeur MSAA 4 (`DEPTH24`), comme le framebuffer 0 de GL (4 échantillons). Les passes sur
+  `frame.window()` y dessinent, en `LOAD` de l'une à l'autre.
+- **Acquisition tardive**, dans `Frame.close()` : (1) fermer la passe restée ouverte ; (2) `vkAcquireNextImageKHR` ; (3) une passe
+  de résolution sans dessin (couleur MSAA en `LOAD`, `resolveImageView` = l'image de la swapchain, mode `AVERAGE` : il suffit de
+  l'usage `COLOR_ATTACHMENT`, toujours offert) ; (4) la capture demandée : copie de l'image de la swapchain vers un buffer de
+  relecture si la surface offre `TRANSFER_SRC` (demandé alors à la création), sinon une seconde résolution dans une image à nous,
+  copiée, comme sans fenêtre ;
+  (5) passage en `PRESENT_SRC` ; (6) soumission (attend `acquired`, signale `rendered[i]` et la timeline) ; (7)
+  `vkQueuePresentKHR`. `beginFrame` n'attend jamais la swapchain ; en FIFO, l'attente est à l'acquisition.
+- **Mode de présentation** (V11) : `MAILBOX` > `IMMEDIATE` > `FIFO`, sans vsync comme aujourd'hui (`GlAwtSurface` : intervalle 0) ;
+  `-Dgale.vsync=true` → `FIFO`. Images : `minImageCount + 1`, borné à `maxImageCount`
+  (0 : sans borne).
+- **Redimensionnement** : `WindowListener.resized` → `setWindowSize` entre deux frames (déjà le chemin de GL) → images de la
+  fenêtre refaites (les anciennes par `destroyLater`), swapchain marquée périmée ; refaite à la fermeture suivante :
+  `vkQueueWaitIdle` (au redimensionnement seulement), nouvelle swapchain avec `oldSwapchain` ; l'ancienne, ses vues et ses
+  sémaphores partent par la file de destruction des frames (l'attente de la file ne couvre pas celle du moteur de présentation sur
+  ses sémaphores ; `VK_EXT_swapchain_maintenance1`, s'il est là, donne des *fences* de présentation pour le savoir exactement). `OUT_OF_DATE` à l'acquisition : refaite, une nouvelle acquisition ; à la présentation : refaite à la frame
+  suivante ; `SUBOPTIMAL` : présentée, puis refaite. Taille 0 (fenêtre réduite) : frame enregistrée et soumise (la timeline et
+  les destructions avancent), sans acquisition ni présentation. Swapchain et image de la fenêtre de tailles différentes
+  (course au redimensionnement) : résolution sur l'intersection.
+- **Capture** (`captureWindow`, `FrameCapture`) : copie dans la même soumission, attente de la timeline n à la fermeture, puis le
+  consommateur (lignes déjà de haut en bas ; BGRA → RGBA). L'arrêt est accepté : c'est pour les tests et la capture, et GL lit de
+  façon synchrone lui aussi.
+- **Sans fenêtre** (`VulkanSurface.createSurface` rend 0) : pas de swapchain ; à la fermeture, résolution dans une image à nous
+  seulement si une capture est demandée, puis soumission. Le reste est identique.
+- **Exception** : une frame fermée par une exception ferme sa passe, soumet ce qui est enregistré (la timeline doit avancer) et
+  présente. `VK_ERROR_DEVICE_LOST` où que ce soit : `DeviceLostException`.
+- **Fil** : tout sur le fil de rendu = le fil de la boucle de la fenêtre (SDL et headless : celui de `Gale.run` ; plus d'EDT). Une
+  seule file (graphique, transfert, présentation) ; pas de file de transfert asynchrone dans R6.
+
+## 6. Les objets de l'API
+
+| API | Vulkan | Notes |
+|---|---|---|
+| `GpuBuffer` | `VkBuffer` + sous-allocation `DEVICE_LOCAL` ; usages traduits, `TRANSFER_DST` toujours (staging) | `DYNAMIC` : §4.4 ; règle d'un envoi par frame de `UploadTracker` (commune) |
+| `TransientSlice` | tranche de l'anneau mappé | `memory()` est le segment mappé |
+| `GpuTexture` | `VkImage` optimal (`CUBE_COMPATIBLE` pour un cube) + une vue complète pour l'échantillonnage ; une vue par `TextureView` (niveau, couche) faite à la demande pour les attachements, gardée avec la texture | formats : RGBA8 → `R8G8B8A8_UNORM`, `_SRGB`, BGRA8 → `B8G8R8A8_UNORM`, R8, RG8, RGBA16F → `R16G16B16A16_SFLOAT`, R32F, DEPTH16 → `D16_UNORM`, DEPTH24 → `X8_D24_UNORM_PACK32` ou `D32_SFLOAT`, DEPTH32F, DEPTH24_STENCIL8 → `D24_UNORM_S8_UINT` ou `D32_SFLOAT_S8_UINT` |
+| `Sampler` | `VkSampler` en cache par `SamplerDesc` | `compare` → `compareEnable` ; bord, anisotropie |
+| `ShaderProgram` | `VkShaderModule` par étage, depuis `X.vert.spv` (sets et bindings d'origine ; seul `.gl` est réécrit) et la réflexion (`NativeOutputs`, `ProgramLinker`, comme GL et null) | **programme hérité refusé** : `RenderException` « GLSL 400 shader: port it (SHADER_LINT.md), Vulkan loads native shaders only » |
+| `SetLayout` | `VkDescriptorSetLayout` internée : `RING_BLOCK` → `UNIFORM_BUFFER_DYNAMIC`, `BUFFER_BLOCK` → `UNIFORM_BUFFER`, `TEXTURE` → `COMBINED_IMAGE_SAMPLER` × `count` ; étages `ALL_GRAPHICS` | décision de R2.1 |
+| disposition de pipeline | (set 0, set 1, set 2) + plage de push de 128 o `ALL_GRAPHICS`, internée ; un set absent = disposition vide | même plage partout : les push constants survivent au changement de pipeline |
+| `Pipeline` | `VkPipeline` par (programme, `VertexLayout`, `Topology`, `PolygonMode`, `BlendState`, disposition de passe : formats couleur, format profondeur, échantillons) | le reste de `PipelineState` est dynamique (ci-dessous) |
+| `ResourceSet` | `VkDescriptorSet` d'un pool durable (256 sets, `FREE_DESCRIPTOR_SET`), écrit une fois | un set qui porte un `Ring` a une variante par buffer d'anneau |
+| `bindSet` + `UniformData` d'anneau, `setDrawUniforms` | tranche par `RingBlockCache`, **offset dynamique** | `setDrawUniforms` prend un set du périphérique (un par disposition de set 2 et par buffer d'anneau) |
+| `pushConstants` | `vkCmdPushConstants` (128 o au plus, std430) quand la version change | — |
+| `RenderPassDesc` | `vkCmdBeginRendering` : vues, `loadOp`/`storeOp`, valeurs d'effacement, `resolveImageView` + `AVERAGE` (couleur) ou le mode de `DepthResolve` | `ANY` → `SAMPLE_ZERO` |
+| `clearColor`/`clearDepth` d'un rectangle | `vkCmdClearAttachments` | rectangle converti en Y pour la fenêtre |
+| viewport, scissor, blend constant | `vkCmdSetViewport/Scissor/BlendConstants` | scissor borné à la cible |
+| `copyBuffer`, `copyTexture`, `blit` | `vkCmdCopyBuffer`, `vkCmdCopyImage`, `vkCmdBlitImage`, hors passe, avec leurs transitions | — |
+| `generateMipmaps` | chaîne de `vkCmdBlitImage` `LINEAR`, niveau par niveau | images légèrement différentes de `glGenerateMipmap` (tolérance) |
+| `readback` | `vkCmdCopyImageToBuffer` vers un buffer de relecture, ticket sur la timeline | lignes retournées pour une cible hors écran (voir Y) |
+| `pushDebugGroup` | `vkCmdBeginDebugUtilsLabelEXT` ; labels des objets par `vkSetDebugUtilsObjectNameEXT` sous debug | — |
+
+**États dynamiques** (cœur 1.3) : viewport, scissor, constante de blend, *depth bias* (valeurs et activation), largeur de ligne
+(si `wideLines`), mode de culling, face avant, test, écriture et fonction de profondeur. Ils sont posés au dessin par différence.
+Il y a donc moins de `VkPipeline` que de `PipelineState` (les variantes « profondeur ou non » d'ewol partagent un pipeline).
+Multi-échantillonnage = celui de la passe ; pas de stencil ; un même `BlendState` sur chaque attachement couleur (pas
+d'`independentBlend`).
+
+**Spécialisation et cache disque** (V4). Le `VkPipeline` naît au premier dessin dans une disposition de passe (formats connus au
+`beginPass`) : un à-coup la première fois. Le cache `VkPipelineCache` est relu à la création (en-tête vérifié : fabricant,
+périphérique, `pipelineCacheUUID` ; sinon ignoré) depuis `$XDG_CACHE_HOME/atriasoft/gale/vulkan/<pipelineCacheUUID>.bin`
+(`~/.cache` par défaut). Il est écrit à la fermeture et toutes les 64 créations (fichier temporaire puis renommage atomique,
+64 Mo au plus). `-Dgale.vk.pipelineCache=off|CHEMIN` ; les vérifications tournent en `off`.
+
+**Transitions d'images** (*synchronization2*). Chaque texture a un **layout de repos** : `READ_ONLY_OPTIMAL` si elle est `SAMPLED`
+(layout générique de *synchronization2*, couleur et profondeur), sinon `ATTACHMENT_OPTIMAL`. **Invariant** : entre deux
+opérations, une texture est à son repos. Transitions seulement au `beginPass` (attachements → `ATTACHMENT_OPTIMAL`, depuis
+`UNDEFINED` si la passe ne charge pas), à la fermeture de la passe (retour au repos), autour des copies, blits, mips, relectures
+et envois. Jamais de barrière dans une passe (la validation commune refuse déjà une texture échantillonnée et attachée à la même
+passe). `beginPass` pose une barrière par attachement, même déjà en `ATTACHMENT_OPTIMAL` : deux passes de suite sur la fenêtre
+ont besoin de la dépendance écriture → lecture. Le plan des barrières (état, usage → étages, accès, layouts) est une classe pure,
+`BarrierPlanner`, testée seule.
+
+**Re-liaison des sets.** Les règles communes (`PassRules`) disent ce qui est lié pour l'API. Le backend garde, par index de set, le
+`VkDescriptorSet` et la disposition avec laquelle il l'a lié. Au dessin, il relie chaque set utilisé par le pipeline que Vulkan a
+perturbé (autre disposition à cet index ou en dessous) ou dont l'offset a changé. « Un set que le nouveau programme n'utilise pas
+reste lié » vaut donc pour l'API ; la perturbation propre à Vulkan est invisible aux appelants. **Pas de pool par frame** (écart
+avec le plan, qui prévoyait un pool par frame pour le set 0) : les sets d'anneau ne changent que d'offset d'un dessin à l'autre.
+
+**Y.** Fenêtre retournée par un viewport de hauteur négative (`y = H − y_gl`, `height = −h`), cibles hors écran non retournées,
+face avant inversée par l'état dynamique (`RENDER_API.md` §7) ; scissor, rectangles d'effacement et `renderArea` convertis pour
+la fenêtre (`y' = H − y − h`) ; relecture d'une cible hors écran retournée sur le CPU (la mémoire est celle de GL), celle de la
+fenêtre non. Une classe pure, testée. `gl_FragCoord` diffère dans la passe fenêtre (bruit de `fogComposite` : toléré).
+
+## 7. Fenêtre et surface
+
+Ce que `window` gagne (aucun type Vulkan : des `MemorySegment` et des `long`) :
+
+```java
+/** Vulkan: what the instance needs and the surface made from it (SDL_Vulkan_*, or nothing for the headless window). */
+public interface VulkanSurface extends RenderSurface {
+	/** Instance extensions the surface needs (VK_KHR_surface and the platform's); empty when nothing is presented. */
+	List<String> instanceExtensions();
+	/** The VkSurfaceKHR made from the instance; 0 when the window presents nothing (offscreen). */
+	long createSurface(final MemorySegment instance);
+	/** Whether a queue family presents to this window (SDL_Vulkan_GetPresentationSupport). */
+	boolean presentationSupported(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily);
+	/** Size in pixels of what is presented (SDL_GetWindowSizeInPixels). */
+	Vector2i pixelSize();
+}
+```
+
+- `runWithContext` d'une `VulkanSurface` lance le travail tel quel (aucun contexte à rendre courant).
+- `WindowBackendProvider.defaultFor(RenderApi)` et `RenderBackendProvider.unavailable()` (§2).
+- `HeadlessWindow` montre `VULKAN` : sa surface est une `VulkanSurface` sans extension, `createSurface` rend 0 (cible hors
+  écran). `-Dgale.backend=vulkan -Dgale.window=headless` fait tourner une application gale sans serveur X.
+- `SurfaceListener` et `FrameDriver` ne changent pas : le périphérique présente dans `Frame.close()`, et le `true` de `drawFrame`
+  dit seulement qu'une frame a été dessinée.
+- **Fenêtre SDL3 minimale** (R6.7), `window.sdl.SdlWindow`, FFM sur `libSDL3.so.0` : `SDL_Init(VIDEO)`, `SDL_CreateWindow` avec
+  `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE`, boucle sur le fil appelant comme `HeadlessWindow` (`SDL_PollEvent` : fermeture
+  demandée, `PIXEL_SIZE_CHANGED` → `resized`, réduite ou rendue, exposée → redessin), titre, taille, position. Le reste (entrées,
+  curseur, capture du pointeur, écrans, plein écran) journalise « S1 ». Elle ne montre que `VULKAN` dans R6, avec la priorité
+  la plus haute pour lui.
+- **Quand SDL3 remplace AWT pour le jeu** (V5) : **la fenêtre minimale dans R6, les entrées et la bascule du jeu en S1.**
+  (1) La présentation (swapchain, `OUT_OF_DATE`, redimensionnement, modes) fait partie de la justesse du backend et doit être
+  vérifiée dans R6 ; avec le pilote `offscreen` de SDL et `VK_EXT_headless_surface` de lavapipe, elle l'est sans serveur X.
+  (2) Les entrées sont un autre chantier, plus gros (correspondance des touches d'ewol, `TypedCharacters` →
+  `SDL_EVENT_TEXT_INPUT`, souris relative pour la capture, manettes, HiDPI), qui touche aussi GL (contexte `SDL_GL_*` pour
+  `gale-gl`) et le comportement du jeu : il mérite son lot. (3) Personne ne joue sous Vulkan avant la fin de R4 (la façade lève) :
+  les entrées sous Vulkan ne servent à rien dans R6. S1 peut donc avancer en parallèle de R4 : **écart avec le plan**
+  (`RENDER_BACKENDS.md` §7 place S1 après R6bis), S1 devient une condition de R6bis. En S1, la fenêtre garde la
+  propriété des entrées (elle pompe les événements sur le fil de rendu et les traduit en `WindowListener`, comme `AwtWindow`) :
+  le modèle ne change pas.
+- **Éditeurs AWT** : restent en GL. `AwtWindowProvider.supports(VULKAN)` est faux (aucune `AwtSurfaceFactory` pour Vulkan) et
+  `Backends` refuse déjà `vulkan` + `awt` avec un message. `AWTVKCanvas` est du LWJGL, contraire à D6 : AWT + Vulkan voudrait JAWT
+  par FFM (la fenêtre X11 du canvas → `vkCreateXlibSurfaceKHR`), un lot ultérieur, seulement si les éditeurs doivent quitter GL.
+
+## 8. Ce que R6 peut valider avant la fin de R4
+
+Sous Vulkan, la façade et `GlInterop` lèvent (R2.8) et seuls les shaders natifs se chargent. Le jeu (5 scènes) ne tourne donc
+pas sous Vulkan tant que R4 n'a pas mis à 0 les cliquets de la façade d'ewol, ege, eMapRender, loader3d et dementia, et porté
+leurs shaders. Avant cela :
+
+1. **`vk-device-check`**, l'équivalent de `gl-device-check` : `VkDeviceSmoke` (sources de test), lavapipe forcé, sans X, sous
+   `gale.debug` et validation de synchronisation : un objet de chaque sorte, effacement et relecture à l'octet, envois relus,
+   frames et destructions, croissance de l'anneau, **0 message de validation**.
+2. **La moitié API d'`apicheck` sous Vulkan.** Constat : les cellules 0 à 7 et 9 dessinent avec des shaders **hérités**
+   (`data/apicheck/*`, `#version 400 core`) que Vulkan refuse ; seule la cellule 8 (`sample/litShadow`) est native. R6.0 leur
+   ajoute des jumeaux natifs, et `ApiCheckRun` lance le mode API (`ApiCheckApplication`, déjà sans dessin de façade en cellule
+   7) par `Gale.run` sur le backend choisi, puis écrit `api-mode.rgba` par `captureWindow`. **Référence** : le mode API sous GL
+   (AWT, llvmpipe, Xvfb), lui-même égal à l'`api.rgba` de `RenderApiCheck` hors cellule 7 (0 px). **Vulkan** : headless,
+   lavapipe, sans X. Comparaison par cellule, tolérances mesurées en R6.5 et écrites dans le script ; attendu près de 0 (même
+   rastériseur), écarts possibles sur la résolution MSAA (cellules 5 et 9), le *depth bias* (cellule 2) et la relecture (cellule 5).
+3. **La swapchain** (R6.7) : pilote `offscreen` de SDL + `VK_EXT_headless_surface`.
+4. **Les dessinateurs migrés** : le ciel de dementia (R2.9) n'a que l'API et des shaders natifs. Un banc dans dementia (le ciel
+   dans une `RenderTarget` par `ViewPass.onTarget`, GL contre Vulkan headless) en ferait le premier shader du jeu sous Vulkan :
+   proposé après R6.5, hors de gale. Les passes d'ombres (pilote 1) non : leurs lanceurs dessinent encore par la façade.
+5. **« R6 passe les images de référence » exige en vrai** : (a) R4 fini pour tous les modules dessinés dans les 5 scènes
+   (cliquets de la façade à 0 : aucun `OpenGL.` n'atteint la façade qui lève) ; (b) tous leurs shaders natifs (la roue de
+   secours `-R --sdub` de §5.3 de `RENDER_API.md` n'est pas prévue) ; (c) la capture de dementia sous
+   `-Dgale.backend=vulkan -Dgale.window=headless` (sans X), par `FrameCapture` et `captureWindow` ; (d) une tolérance par scène,
+   GL contre Vulkan, mesurée alors (MSAA de llvmpipe contre lavapipe, mips, D24 contre D32F s'il y a substitution, `gl_FragCoord`
+   de `fogComposite`). La partie complète (`smoke.sh`) demande en plus les entrées de S1. D'où R6.10, la porte de R6bis.
+
+## 9. Découpage
+
+Un lot = un ou deux commits dans gale, build vert, 5 scènes inchangées (GL n'est pas touché, sauf R6.0). « vk-device-check » =
+`tools/vk-device-check.sh` : lavapipe forcé, sans X, sous `lourd -c`, debug et validation de synchronisation, 0 message.
+
+| Lot | Contenu | Testé par |
+|---|---|---|
+| **R6.0** apicheck prêt (GL seul) | jumeaux natifs des shaders d'`apicheck` (`in_depthMap` en push constants), ressources de test construites par les scripts comme `litShadow`, leurs réflexions commises en fixtures (`tools/refresh-shader-fixtures.sh`) : `HeadlessApiCheckTest` reste sans outil ; `ApiCheckRun` (mode API par `Gale.run`, `api-mode.rgba` par `captureWindow`) ; `RingAllocator` et `FrameFences` déménagent de `render.gl` à `render` (purs, publics) | `render-api-check.sh` inchangé, 0 px, deux passages ; mode API natif sous GL = grille API héritée hors cellule 7, 0 px ; tests purs déplacés |
+| **R6.1** liaisons, instance, périphérique | `VkBindgen`, `tools/vk-bindings.sh`, `tools/vk-subset.txt`, `render.vk.ffi` commis ; chargement des fonctions, instance (couches, messager), choix du GPU, `VkDevice` brut (file, pool, timeline) ; pas encore de `RenderDevice` | `VkBindingsFreshTest`, tests purs du choix du GPU ; vk-device-check : une image RGBA8 64² effacée par `vkCmdBeginRendering` en `CLEAR`, copiée vers un buffer hôte : octets exacts ; affiche les capacités de lavapipe (§12) |
+| **R6.2** mémoire et objets | `BlockAllocator` (pur) et `VkMemory` ; `VkRenderDevice` : `createBuffer`, `createTexture` et vues, `sampler`, `upload` (staging hors frame), `destroyLater`, `capabilities()` | tests purs de l'allocateur (meilleur ajustement, fusion, dédiées, réserves, budget) ; vk-device-check : buffer et texture envoyés puis relus à l'octet ; 1000 créations et destructions, compteurs de l'allocateur revenus à 0 |
+| **R6.3** frames | `beginFrame`/`close`, deux command buffers, timeline, anneaux de frame et de staging, `DeferredDeletions`, tickets de relecture, fenêtre hors écran (MSAA 4 + résolution), `captureWindow` ; `VkBackendProvider` enregistré (priorité 50) ; `HeadlessWindow` montre Vulkan, `defaultFor` | vk-device-check : 5 frames, destruction à n + 2, anneau qui grandit, effacement de la fenêtre capturé ; une appli qui efface, par `Gale.run` headless + vulkan (dans le script, pas dans `mvn test`) |
+| **R6.4** programmes et pipelines | modules SPIR-V, dispositions de sets et de pipeline, `VkPipeline` par disposition de passe, états dynamiques, cache disque ; programme hérité refusé | tests purs (clé sans les états dynamiques, tables de formats et d'états) ; vk-device-check : `litShadow` et les programmes natifs d'`apicheck` dans deux dispositions de passe ; cache écrit, relu au second passage |
+| **R6.5** passes et dessins | `beginRendering` et transitions (`BarrierPlanner`), load/store, résolutions, effacements de rectangle, viewport, scissor et Y, sommets, index, anneau, sets (durables, variantes d'anneau, set 2 seul), push constants, re-liaison ; mesure du coût d'un dessin (§1.4) | tests purs (Y, barrières) ; `render-api-check.sh --backend vulkan` : `api-mode.rgba` sous lavapipe contre la référence GL, tolérance par cellule écrite dans le script, 0 message de validation |
+| **R6.6** copies, mips, étiquettes | `copyBuffer`, `copyTexture`, `blit`, `generateMipmaps`, groupes et noms de débogage | vk-device-check : mips d'un damier relus, comparés à GL avec tolérance ; noms visibles dans les messages de validation |
+| **R6.7** fenêtre SDL3 minimale et swapchain | `SdlWindow` (§7), `VulkanSurface`, swapchain, acquisition tardive, sémaphores par image, `OUT_OF_DATE`, redimensionnement, réduction, `gale.vsync` | `tools/vk-swapchain-check.sh` : pilote `offscreen` + `VK_EXT_headless_surface`, lavapipe, sans X : 300 frames, 3 redimensionnements, 0 message, une capture égale à celle du hors écran ; essai à la main sur l'écran (NVIDIA), par l'utilisateur |
+| **R6.8** repli automatique | `unavailable()` avant la fenêtre, repli sur GL annoncé une fois si Vulkan n'est pas demandé, refus nommé s'il l'est | `BackendsTest` (fournisseurs factices) ; `VK_DRIVER_FILES` vers un fichier absent → GL et le message |
+| **R6.9** doc | `RUNTIME.md` (propriétés, choix, repli), `API.md`, `CLAUDE.md`, faits de chaque lot ici | relecture |
+| **R6.10** images et partie (**bloqué** par R4 et S1) | capture de dementia sous Vulkan headless ; tolérances par scène ; partie complète sous SDL3 | `reference-images.sh compare` sous Vulkan ; `smoke.sh` ; ouvre R6bis (Vulkan par défaut) |
+
+Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est enregistré). Le banc du ciel (dementia, §8.4) après R6.5.
+
+## 10. Risques
+
+1. **Synchronisation fausse et invisible** : lavapipe exécute en série, une barrière manquante y passe souvent. Contre :
+   validation de synchronisation dans chaque vérification, invariant du layout de repos, essais à la main sur NVIDIA (R6.7).
+2. **lavapipe n'est pas un GPU** : formats (D24), limites, MSAA à 4 seulement. Les vérifications automatiques n'en voient pas
+   d'autre (V6) ; un AMD (sans D24) n'est pas sur ce poste.
+3. **Coût des appels FFM** : poignées non constantes, transitions de fil. Mesuré en R6.5 ; replis en §1.4.
+4. **À-coups de création des pipelines** au premier dessin d'une combinaison : cache disque ; une préparation explicite
+   (`device.prepare(pipeline, disposition de passe)`) plus tard si cela se voit.
+5. **Biais de profondeur** : l'unité du *depth bias* dépend du format (D24 contre D32F substitué) ; acné ou décollement des
+   ombres sur un GPU sans D24.
+6. **Accès natif** : `--enable-native-access` (ou le manifeste) partout : scripts, IDE, lanceur Steam.
+7. **Aucun shader hérité sous Vulkan** : R6bis dépend du portage complet de R4 (89 shaders hérités,
+   `SHADER_LINT.md`).
+8. **Conversions Y** (viewport, scissor, effacements, relecture) : une erreur d'un pixel est vite faite ; classe pure, testée,
+   et la grille d'`apicheck` (scissor et effacement de rectangle en cellule 4).
+9. **Dérive des en-têtes** : `vulkan-headers` monte avec le système ; les liaisons portent leur version et ne changent qu'à la
+   régénération, voulue.
+10. **SDL3 sur le fil de rendu** : ce qui suppose l'EDT (presse-papiers, dialogues d'ewol) se verra en S1, pas en R6.
+
+## 11. Questions
+
+| # | Question | Recommandation |
+|---|---|---|
+| V1 | Liaisons : générateur maison sur `vk.xml`, jextract, ou écrites à la main ? | **Générateur maison** (§1.2) : ≈ 6-8 k lignes au style du dépôt contre ≈ 35-50 k ; dispositions contre-vérifiées par gcc (0 écart à la sonde) ; `sType` posé tout seul ; aucun outil hors paquets Arch. Il lit `vk.xml` par le DOM du JDK, écart accepté à « XML par jackson ». |
+| V2 | Code généré commis, ou produit à chaque build ? | **Commis**, régénéré à la main par `tools/vk-bindings.sh`, gardé frais par `VkBindingsFreshTest` : gale se construit sans `vulkan-headers`. |
+| V3 | Sémaphore timeline pour les frames ? | **Oui** : une timeline (valeur = numéro de frame) remplace les *fences* ; binaires seulement pour la swapchain (la présentation l'exige). Cœur depuis 1.2 ; lavapipe, NVIDIA, RADV, MoltenVK l'ont. |
+| V4 | Où mettre le cache de pipelines ? | **`$XDG_CACHE_HOME/atriasoft/gale/vulkan/<pipelineCacheUUID>.bin`** (`~/.cache` par défaut), `-Dgale.vk.pipelineCache=off|CHEMIN` ; `off` dans les vérifications. |
+| V5 | SDL3 : dans R6, ou tout en S1 ? | **Fenêtre minimale dans R6** (surface, boucle, taille, fermeture : la swapchain se vérifie), **entrées et bascule du jeu en S1**, en parallèle de R4 (§7). |
+| V6 | Le GPU NVIDIA dans les vérifications ? | **Jamais** : `VK_DRIVER_FILES` vers lavapipe (le pilote NVIDIA n'est pas chargé) et refus d'un GPU qui n'est pas un CPU sauf `GALE_VK_ALLOW_GPU=1` ; essais sur NVIDIA à la main, par l'utilisateur. |
+| V7 | Propriété de débogage ? | **`-Dgale.debug=true`**, neutre (GL et Vulkan, déjà annoncée par §2.10 de `RENDER_API.md`) ; `gale.glDebug` gardé comme alias. |
+| V8 | `DEPTH24` absent (AMD) ? | **Substitué par D32F**, annoncé une fois, `DEPTH24` toujours dans les capacités : les appelants ne branchent pas ; risque 5 accepté. |
+| V9 | Vulkan dans `mvn test` ? | **Non** : scripts seulement, comme GL ; ce qui est pur (allocateur, choix du GPU, Y, barrières, clés) est testé dans `mvn test`. |
+| V10 | Quand R6 est-il fini ? | **Partagé** : R6 = backend vérifié par `vk-device-check`, `apicheck` et la swapchain (R6.0-R6.9) ; images et partie (R6.10) après R4 et S1, porte de R6bis. |
+| V11 | Synchronisation verticale par défaut ? | **Sans**, comme aujourd'hui (`MAILBOX` > `IMMEDIATE` > `FIFO`) ; `-Dgale.vsync=true` pour `FIFO`. |
+
+## 12. À installer
+
+| Paquet (Arch, `extra`) | Pourquoi | Quand |
+|---|---|---|
+| `vulkan-swrast` (lavapipe, Mesa 26.3) | Vulkan sur le CPU : toutes les vérifications, sans GPU ni X | R6.1 |
+| `vulkan-validation-layers` | `VK_LAYER_KHRONOS_validation` : `-Dgale.debug`, 0 message exigé dans les vérifications | R6.1 |
+| `vulkan-headers` | `vk.xml` et les en-têtes : génération des liaisons et contre-vérification par `cc` (`cc` est installé, pas les en-têtes) ; pas à l'exécution | R6.1, à chaque régénération |
+| `vulkan-tools` (facultatif) | `vulkaninfo` (diagnostic), `vkcube` (essai de l'écran) | quand utile |
+
+`sudo pacman -S vulkan-swrast vulkan-validation-layers vulkan-headers vulkan-tools`. Rien d'autre : SDL3 3.4.20, `glslc`,
+`spirv-cross` et le chargeur 1.4.363 sont là. **jextract n'est pas nécessaire** si V1 suit la recommandation. Sinon, sans paquet
+Arch : le binaire de jdk.java.net/jextract, ou la construction depuis `github.com/openjdk/jextract` (`master`, JDK 23+) avec
+`sh ./gradlew -Pjdk_home=… -Pllvm_home=… verify`. Le clang du système ne s'y prête pas tel quel : `/usr/lib/clang/` contient
+autre chose que `23`, et le script attend `libclang.so.23` là où Arch installe `libclang.so.23.1`. Il faut un dossier de liens
+(`lib/clang/23` → `/usr/lib/clang/23`, `lib/libclang.so.23` → `/usr/lib/libclang.so.23.1`, `include` → `/usr/include`).
+
+Juste après l'installation, R6.1 affiche pour lavapipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`) ce que la
+conception suppose sans l'avoir vu : version ≥ 1.3, `VK_EXT_headless_surface`, les fonctionnalités optionnelles de §3.2,
+`X8_D24_UNORM_PACK32`, `maxVertexOutputComponents` ≥ 104. Un « non » change la conception à cet endroit.
