@@ -523,8 +523,9 @@ pas besoin d'être remis, le prochain dessin de la façade les demande.
   d'ombres migrée et les lanceurs d'ombre encore en façade) : permis, sauf lier un autre framebuffer, que la façade
   refuse tant qu'une passe est ouverte (`IllegalStateException`) ;
 - *un appelant migré appelé par du code hérité* (le ciel, dessiné dans le framebuffer qu'a lié la scène) :
-  `GlInterop.currentTarget()` rend la cible liée par la façade (framebuffer, taille, format, échantillons, viewport)
-  pour ouvrir une passe en `LOAD`/`STORE` ;
+  `GlInterop.currentTarget()` rend la cible liée par la façade (framebuffer, taille, format, échantillons, viewport,
+  test et boîte de scissor, `clip()`) pour ouvrir une passe en `LOAD`/`STORE` ; la passe appartient au code qui dessine la vue,
+  le migré y dessine (dementia `ViewPass`, « R4 pré-pilote » au §8) ;
 - *textures partagées* : `GlInterop.glName(GpuTexture)` (un récepteur hérité échantillonne une carte d'ombre créée
   par l'API : la texture reçoit aussi les paramètres de son sampler par défaut, car la façade n'a pas de samplers) et
   `GlInterop.wrap(int, TextureDesc)` (l'inverse).
@@ -1214,6 +1215,53 @@ qui n'a que le set 2 est l'appelant le plus simple : `UniformData.forBinding(2, 
 `vec3` d'un membre `vec3`. (6) `mvn test` de dementia exige les sorties du ciel : avec `-Dexec.skip=true` sur un `target` propre, `SkyRendererTest`
 échoue (pas de `sky.vert.spv` : le `NullDevice` refuse la source native, « run the shader build ») ; un test sous `NullDevice` résout ses URI comme le jeu (`Uri.setApplication`). (7) Les images ne couvrent pas le
 labo (`LabView` dessine le même ciel, même schéma que la scène).
+
+**R4 pré-pilote, faits (2026-12-03).** Les points (1) à (4) ci-dessus. gale `b6b69b3` (compte des restitutions), `800acde` (scissor
+de `Target`), `b68bb6e` (cache de `currentTarget`) ; dementia `c5dac7ae` (le ciel coupe comme la façade), puis la passe de vue
+(`ViewPass`). 5 scènes à **0 px (`REF_FUZZ=0 REF_MAX_PIXELS=0`)** après chaque commit de comportement, puis de nouveau sous
+`-Dgale.glDebug=true` + `MESA_DEBUG=1` : aucune erreur GL, aucun « changed without the facade telling it ».
+
+- **(1) Scissor** : `GlInterop.Target` porte `scissorTest` (le drapeau *demandé* à la façade, celui que son prochain dessin applique)
+  et `scissor` (la boîte du suivi), et `clip()` : la boîte coupée à la cible si le test est demandé, toute la cible sinon. Le ciel ne
+  déduit plus sa boîte de son viewport. Un inset sans brouillard (viewport = scissor = son rectangle) et la vue principale (test coupé)
+  donnent les mêmes pixels.
+- **(2) `currentTarget` bon marché** : le framebuffer et le viewport viennent du suivi (`GlStateCache`), plus de `glGet` ; les vues
+  d'un framebuffer de la façade sont gardées par `ForeignTargets` (une par `GlDevice`, écouteur `GlStateCache.FramebufferListener`)
+  jusqu'à ce que la façade y attache autre chose, le supprime, ou redonne un stockage à (ou supprime) une texture ou un renderbuffer
+  qu'il tient (crochets dans `OpenGL` : `glGen`/`glDeleteFramebuffers`, `glFramebufferTexture2D`/`Renderbuffer`, `glBindRenderbuffer`,
+  `glRenderbufferStorage(Multisample)`, `glDeleteRenderbuffers`, les 6 `texImage2D`, la suppression d'une texture). Sous
+  `checksCreations()` (debug), chaque appel relit et compare : un changement non dit est journalisé (erreur) et la lecture fraîche
+  gagne. **Mesure** (`GlDeviceSmoke`, llvmpipe, 20 000 appels sur un FBO de la façade, texture couleur + renderbuffer de profondeur, hors debug) : 1336 à 1455 ns par
+  appel avant (≈ 13 `glGet` et 2 `GlTexture`), **230 à 259 ns** après (0 `glGet`, 0 objet sur un succès du cache) ; ≈ 2190 ns
+  sous debug (relecture vérifiée).
+- **(3) La passe appartient à la vue** : dementia `ViewPass` (`AutoCloseable`). La scène (`GameSceneWidget`), chaque inset
+  (`InsetRenderer.clear`) et le labo (`LabView`) l'ouvrent une fois la vue effacée par la façade et la ferment avant leurs dessins
+  par la façade ; le ciel dessine par `ViewPass.encoder()` et n'ouvre plus de passe. Sous GL la passe est en `LOAD`/`STORE`, la cible
+  lue à la première demande, la passe commencée au premier dessin (une vue sans dessin de l'API ne coûte rien), et sa fermeture fait la
+  restitution, puis `blendFuncAuto` + `updateAllFlags` (comme avant). Les dessins de la façade restent **après** la passe : dedans, ils
+  ne tiennent pas (les ombres d'`EngineShadow` dans `env.render` et la résolution du brouillard lient des framebuffers, refusés dans une
+  passe) et coûteraient plus (chaque `setViewPort` de la façade dans la passe est défait à sa fermeture). Une passe par frame est
+  impossible : les insets ont chacun leur viewport, et ceux sous brouillard leur `SceneTarget`. **Mesure** (compteur
+  `GlStateCache.handBackCount()`, restitutions par frame dans la capture) : `village_day` 1, `night_fog` 1, `menu` 0, `range` 3,
+  `range_impacts` 3, **avant comme après** : c'est le plancher (une par vue suivie de dessins de la façade) ; ce qui change, c'est qu'un
+  deuxième dessinateur migré dans la même vue n'en ajoute plus. Cliquets dementia inchangés (`OpenGL.` 231, `GlInterop.` 1 : les
+  appels ont suivi la passe du ciel vers `ViewPass`), gale inchangés (188 / 21).
+- **(4) Hors GL** : la couture est `ViewPass.open(x, y, w, h, couleur)` : sans façade (null aujourd'hui, Vulkan plus tard), la passe va
+  dans `frame.window()` au rectangle de la vue (viewport ; la même boîte coupée à la fenêtre pour scissor et `area`), en `CLEAR` à la
+  couleur de la vue et profondeur 1, ouverte tout de suite (l'effacement est celui de la vue) ; `ViewPass.onTarget(device, frame,
+  couleur, profondeur, w, h, rect, couleur)` prend n'importe quelle cible de l'API (`ViewPassTest`, `NullDevice`). Rien dans gale :
+  la cible de fenêtre existe (`Frame.window()`), et il n'y a pas d'autre « cible courante » à donner sans façade.
+
+**Ce qui reste au pilote 3** (`SceneTarget` + `FogRenderer`) : (a) `SceneTarget` sur des textures de l'API (`RenderTarget` : couleur
+MSAA `COLOR_TARGET` `resolveTo` la texture couleur, profondeur `resolveTo` la profondeur en `ANY`), et la scène ouvre sa `ViewPass` dessus
+par `onTarget` en `CLEAR` (sans l'effacement de la façade, ni `bindScene`) ; la résolution se fait à la fermeture de la passe. (b) Les
+ombres avant la passe de vue (pilote 1 : la passe de profondeur d'`EngineShadow` sortie d'`env.render`), sinon fermer la passe de vue et
+la rouvrir en `LOAD`. (c) Le reste de la vue (`env.render`, obstacles, combat) dans la passe de l'API sur le FBO du périphérique
+(règle « façade dans une passe » : permis tant que rien ne lie de framebuffer) ; aujourd'hui il est après elle. (d) `FogRenderer` par
+des sets (la couleur et la profondeur résolues échantillonnées) dans une passe de la fenêtre. (e) D'ici là, sans façade, une vue sous
+brouillard (scène ou inset) va dans la fenêtre à son rectangle, sans brouillard ; sous Vulkan la scène ne tourne de toute façon pas
+(la façade lève au premier `OpenGL.clear`). Non vérifié : le labo (hors images, même schéma que la scène, compilé et non dessiné) ;
+Vulkan (non construit).
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.
