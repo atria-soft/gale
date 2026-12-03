@@ -1,11 +1,15 @@
 package org.atriasoft.gale.context;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.nil.NullDevice;
 import org.atriasoft.gale.resource.Resource;
 import org.atriasoft.gale.resource.ResourceManager;
@@ -13,8 +17,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * The render device of a context (R2.5): given to the resource manager, detached by a lost context, closed at the end of
- * the application. The drawing itself needs OpenGL (the facade): the reference scenes check it.
+ * The render device of a context (R2.5): given to the resource manager, a frame of it per frame drawn, detached by a lost
+ * context, closed at the end of the application. What an application draws needs OpenGL (the facade): the reference scenes
+ * check it; the draw loop runs here without an application, which makes no OpenGL call.
  */
 class GaleContextDeviceTest {
 
@@ -68,6 +73,42 @@ class GaleContextDeviceTest {
 		this.manager.updateContext();
 		assertEquals(0, resource.cleanUps, "it waits for the frames of the device");
 		frames(2);
+		assertEquals(1, resource.cleanUps);
+	}
+
+	/** The window texture of the next frame of the device, from a frame begun by hand. */
+	private GpuTexture windowOfTheNextFrame() {
+		try (Frame frame = this.device.beginFrame()) {
+			return frame.window().color().texture();
+		}
+	}
+
+	@Test
+	void eachFrameDrawnIsAFrameOfTheDeviceAndAFrameSkippedIsNone() {
+		// the loop alone: no application, so nothing draws through the facade
+		this.context.application = null;
+		this.context.windowsSize = new Vector2f(640, 480);
+		final CountingResource resource = new CountingResource("context.drawn");
+		resource.release();
+		assertFalse(this.context.operatingSystemDraw(false), "nothing to redraw");
+		assertEquals(0, this.device.frameCount(), "a frame skipped opens no frame of the device");
+		this.context.operatingSystemDraw(true);
+		assertEquals(1, this.device.frameCount());
+		assertNull(this.context.getFrame(), "closed after the draw");
+		final GpuTexture window = windowOfTheNextFrame();
+		assertEquals(640, window.desc().width(), "the device learnt the window size before the frame");
+		assertEquals(480, window.desc().height());
+		assertEquals(1, resource.cleanUps, "frame 2 began: what was released before frame 1 is cleaned up");
+		this.context.operatingSystemDraw(true);
+		assertEquals(3, this.device.frameCount());
+		assertSame(window, windowOfTheNextFrame(), "the same size is not given again");
+		// a window not sized yet: the device keeps the size it had
+		this.context.windowsSize = Vector2f.ZERO;
+		this.context.operatingSystemDraw(true);
+		assertSame(window, windowOfTheNextFrame());
+		this.context.windowsSize = new Vector2f(320, 200);
+		this.context.operatingSystemDraw(true);
+		assertEquals(320, windowOfTheNextFrame().desc().width());
 		assertEquals(1, resource.cleanUps);
 	}
 
