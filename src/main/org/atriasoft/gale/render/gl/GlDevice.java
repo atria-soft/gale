@@ -3,6 +3,7 @@ package org.atriasoft.gale.render.gl;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -59,6 +60,8 @@ import org.lwjgl.opengl.GL32C;
 import org.lwjgl.opengl.GL33C;
 import org.lwjgl.opengl.GL43C;
 import org.lwjgl.opengl.GL45C;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The OpenGL 4.5 backend of the render API (RENDER_API.md sections 2 and 3): the objects (buffers, textures, samplers,
@@ -73,6 +76,7 @@ import org.lwjgl.opengl.GL45C;
  * state only through its {@link GlStateCache}, the one the facade shares.
  */
 public final class GlDevice implements RenderDevice {
+	private static final Logger LOGGER = LoggerFactory.getLogger(GlDevice.class);
 	/** Frames recorded while the GPU works (RENDER_API.md section 2.10): two, in GL too. */
 	static final int FRAMES_IN_FLIGHT = 2;
 	/** Vertex arrays kept, one per vertex layout (the cap the old vertex array cache had): past it, a RenderException. */
@@ -81,6 +85,8 @@ public final class GlDevice implements RenderDevice {
 	static final long RING_REGION_BYTES = 4L << 20;
 	private static final int TEXTURE_MAX_ANISOTROPY = 0x84FE;
 	private static final int MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF;
+	/** Most errors drained before a creation: OpenGL keeps one flag per kind of error, fewer than this. */
+	private static final int MAX_PENDING_ERRORS = 16;
 
 	private record Retired(GlObject object, long frame) {
 	}
@@ -107,6 +113,8 @@ public final class GlDevice implements RenderDevice {
 	private final FrameFences fences = new FrameFences(new GlFences(), GlDevice.FRAMES_IN_FLIGHT);
 	private final int windowSamples;
 	private final TextureFormat windowDepth;
+	/** GL_MAX_LABEL_LENGTH: a longer label is an OpenGL error. */
+	private final int maxLabelLength;
 	private int windowWidth;
 	private int windowHeight;
 	private GlWindowTarget window;
@@ -166,6 +174,7 @@ public final class GlDevice implements RenderDevice {
 		this.anisotropy = GL.getCapabilities().OpenGL46 || GL.getCapabilities().GL_ARB_texture_filter_anisotropic
 				|| GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
 		this.caps = queryCapabilities(this.anisotropy);
+		this.maxLabelLength = GL11C.glGetInteger(GL43C.GL_MAX_LABEL_LENGTH);
 		// the window: framebuffer 0, the size of the first viewport the context had (setWindowSize when it changes)
 		final int[] viewport = new int[4];
 		GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, viewport);
@@ -283,6 +292,20 @@ public final class GlDevice implements RenderDevice {
 		this.retired.add(new Retired(object, this.lastBegun));
 	}
 
+	/**
+	 * Forget the OpenGL errors left by earlier calls before a creation: the facade never reads them (its checkGlError
+	 * does nothing), so without this a creation would take the error of some facade call for its own.
+	 */
+	private static void drainErrors() {
+		for (int i = 0; i < GlDevice.MAX_PENDING_ERRORS; i++) {
+			final int error = GL11C.glGetError();
+			if (error == GL11C.GL_NO_ERROR) {
+				return;
+			}
+			LOGGER.debug("OpenGL error 0x{} left by an earlier call, before a creation of the device", Integer.toHexString(error));
+		}
+	}
+
 	/** Raise a RenderException for an OpenGL error left by a creation call (out of memory...). */
 	private static void checkCreation(final String label) {
 		final int error = GL11C.glGetError();
@@ -291,8 +314,27 @@ public final class GlDevice implements RenderDevice {
 		}
 	}
 
-	private static void objectLabel(final int identifier, final int name, final String label) {
-		GL43C.glObjectLabel(identifier, name, label);
+	/** Name an object for the debug tools; a label the driver finds too long is cut (a longer one is an OpenGL error). */
+	private void objectLabel(final int identifier, final int name, final String label) {
+		GL43C.glObjectLabel(identifier, name, fitLabel(label, this.maxLabelLength));
+	}
+
+	/**
+	 * Cut a label to what OpenGL takes: its UTF-8 bytes must be fewer than {@code maxLength}.
+	 * @param label the label
+	 * @param maxLength GL_MAX_LABEL_LENGTH
+	 * @return the label, or its beginning
+	 */
+	static String fitLabel(final String label, final int maxLength) {
+		if (label.getBytes(StandardCharsets.UTF_8).length < maxLength) {
+			return label;
+		}
+		int end = Math.min(label.length(), Math.max(0, maxLength - 1));
+		while (end > 0 && (Character.isHighSurrogate(label.charAt(end - 1))
+				|| label.substring(0, end).getBytes(StandardCharsets.UTF_8).length >= maxLength)) {
+			end--;
+		}
+		return label.substring(0, end);
 	}
 
 	/**
@@ -318,6 +360,7 @@ public final class GlDevice implements RenderDevice {
 	public GpuBuffer createBuffer(final BufferDesc desc, final MemorySegment initialData) {
 		requireUsable("createBuffer");
 		RenderRules.checkBuffer(this.caps, desc, initialData);
+		drainErrors();
 		final int name = GL45C.glCreateBuffers();
 		final boolean dynamic = desc.update() == BufferUpdate.DYNAMIC;
 		final int flags = dynamic ? GL45C.GL_DYNAMIC_STORAGE_BIT : 0;
@@ -344,6 +387,7 @@ public final class GlDevice implements RenderDevice {
 		requireUsable("createTexture");
 		RenderRules.checkTexture(this.caps, desc);
 		final GlFormats.PixelFormat format = GlFormats.pixelFormat(desc.format());
+		drainErrors();
 		if (GlFormats.isRenderbuffer(desc)) {
 			final int name = GL45C.glCreateRenderbuffers();
 			if (desc.samples() > 1) {
@@ -392,6 +436,7 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	private GlSampler createSampler(final SamplerDesc desc) {
+		drainErrors();
 		final int name = GL45C.glCreateSamplers();
 		samplerParameters(desc, new SamplerParameters() {
 			@Override
@@ -451,6 +496,7 @@ public final class GlDevice implements RenderDevice {
 		requireUsable("loadProgram");
 		Objects.requireNonNull(vertex, "vertex");
 		Objects.requireNonNull(fragment, "fragment");
+		drainErrors();
 		final GlProgram program = GlProgram.load(this, vertex, fragment);
 		try {
 			checkCreation(program.label());
