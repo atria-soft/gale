@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
@@ -238,6 +239,55 @@ class ResourceDeviceObjectsTest {
 		frames(device, 2);
 		assertTrue(device.isReleased(first));
 		vao.release();
+	}
+
+	@Test
+	void aFailedUpdateOfAVertexArrayKeepsItsBuffersAndGivesBackTheNewOnes() {
+		final NullDevice device = withDevice();
+		final ResourceVirtualArrayObject vao = ResourceVirtualArrayObject.createDynamic();
+		vao.setPosition(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 });
+		vao.setIndices(new int[] { 0, 1, 2 });
+		vao.setVertexCount(3);
+		vao.flush();
+		this.manager.updateContext();
+		final GpuBuffer positions = vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS);
+		final GpuBuffer indices = vao.getIndexBuffer();
+		frames(device, 1);
+		final int live = device.liveObjectCount();
+		// the positions and the indices are fine, the normals are not: nothing may change
+		vao.setPosition(new float[] { 0, 0, 0, 2, 0, 0, 0, 2, 0, 5, 5, 5 });
+		vao.setNormals(new Vector3f[] { null });
+		assertThrows(RuntimeException.class, vao::loadAgainToVAO);
+		assertSame(positions, vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS));
+		assertSame(indices, vao.getIndexBuffer());
+		assertFalse(positions.isDestroyed());
+		assertFalse(indices.isDestroyed());
+		frames(device, 4);
+		assertEquals(live, device.liveObjectCount(), "the buffers made before the failure were given back");
+		vao.release();
+	}
+
+	@Test
+	void aFailedUpdateOfABufferObjectKeepsItsBuffersAndGivesBackTheNewOnes() {
+		final NullDevice device = withDevice();
+		final ResourceVirtualBufferObject vbo = ResourceVirtualBufferObject.create(2);
+		vbo.setVboData(0, new float[] { 1, 2, 3 });
+		vbo.setVboData(1, new float[] { 4, 5, 6 });
+		vbo.flush();
+		this.manager.updateContext();
+		final GpuBuffer slot0 = vbo.getBuffer(0);
+		final GpuBuffer slot1 = vbo.getBuffer(1);
+		frames(device, 1);
+		final int live = device.liveObjectCount();
+		vbo.setVboData(0, new float[] { 1, 2, 3, 4 });
+		vbo.setVboData(1, new Vector3f[] { null });
+		assertThrows(RuntimeException.class, vbo::updateContext);
+		assertSame(slot0, vbo.getBuffer(0));
+		assertSame(slot1, vbo.getBuffer(1));
+		assertFalse(slot0.isDestroyed());
+		frames(device, 4);
+		assertEquals(live, device.liveObjectCount(), "the buffer made before the failure was given back");
+		vbo.release();
 	}
 
 	@Test

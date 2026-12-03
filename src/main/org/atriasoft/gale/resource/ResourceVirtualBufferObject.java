@@ -217,6 +217,20 @@ public class ResourceVirtualBufferObject extends Resource {
 		if (this.objectsDevice != null && this.objectsDevice != device) {
 			removeContext();
 		}
+		// every new buffer is made before any slot is replaced: a failure gives the new ones back and keeps the old ones
+		final GpuBuffer[] next = new GpuBuffer[this.buffers.length];
+		try {
+			for (int iii = 0; iii < this.buffers.length; iii++) {
+				if (this.buffer[iii] != null) {
+					next[iii] = DeviceObjects.staticBuffer(device, getName() + "." + iii, this.buffer[iii], BufferUsage.VERTEX);
+				}
+			}
+		} catch (final RuntimeException | Error e) {
+			for (final GpuBuffer made : next) {
+				DeviceObjects.destroy(device, made);
+			}
+			throw e;
+		}
 		this.objectsDevice = device;
 		this.exist = true;
 		for (int iii = 0; iii < this.buffers.length; iii++) {
@@ -224,7 +238,7 @@ public class ResourceVirtualBufferObject extends Resource {
 				continue;
 			}
 			final GpuBuffer previous = this.buffers[iii];
-			this.buffers[iii] = DeviceObjects.staticBuffer(device, getName() + "." + iii, this.buffer[iii], BufferUsage.VERTEX);
+			this.buffers[iii] = next[iii];
 			this.vbo[iii] = DeviceObjects.glName(device, this.buffers[iii]);
 			LOGGER.trace("VBO    : add [{}]={} OGl_Id={}", getId(), this.buffer[iii].getClass().getCanonicalName(), this.vbo[iii]);
 			DeviceObjects.destroy(device, previous);

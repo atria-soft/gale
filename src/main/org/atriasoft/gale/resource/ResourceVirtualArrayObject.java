@@ -244,7 +244,8 @@ public class ResourceVirtualArrayObject extends Resource {
 
 	/**
 	 * Send the streams and the indices to new buffers of {@code device}, bind them into the vertex array of the facade
-	 * (made the first time), then give the buffers they replace back. On OpenGL the state the facade's upload used to leave
+	 * (made the first time), then give the buffers they replace back. The replacement is all or nothing: if a buffer cannot
+	 * be made, those already made go back to the device and the resource keeps the buffers it had. On OpenGL the state the facade's upload used to leave
 	 * stays: no vertex array and no array buffer bound.
 	 */
 	private void sendTo(final RenderDevice device) {
@@ -253,20 +254,38 @@ public class ResourceVirtualArrayObject extends Resource {
 			removeContext();
 		}
 		final Object[] data = { this.positions, this.textureCoordinates, this.normals, this.colors };
+		// every new buffer is made before anything is replaced: a failure gives the new ones back and keeps the old ones
+		final GpuBuffer[] next = new GpuBuffer[this.streams.length];
+		GpuBuffer nextIndices = null;
+		GlInterop.FacadeVertexArray nextVertexArray = this.vertexArray;
+		try {
+			for (int location = 0; location < data.length; location++) {
+				next[location] = data[location] == null ? null
+						: DeviceObjects.staticBuffer(device, getName() + "." + STREAM_NAMES[location], data[location], BufferUsage.VERTEX);
+			}
+			nextIndices = this.indices == null ? null
+					: DeviceObjects.staticBuffer(device, getName() + ".indices", this.indices, BufferUsage.INDEX);
+			if (DeviceObjects.isGl(device) && nextVertexArray == null) {
+				nextVertexArray = DeviceObjects.vertexArray(device, VertexLayout.SEPARATE_STREAMS, false, getName());
+			}
+		} catch (final RuntimeException | Error e) {
+			for (final GpuBuffer buffer : next) {
+				DeviceObjects.destroy(device, buffer);
+			}
+			DeviceObjects.destroy(device, nextIndices);
+			if (nextVertexArray != this.vertexArray) {
+				DeviceObjects.destroy(device, nextVertexArray);
+			}
+			throw e;
+		}
 		final GpuBuffer[] previous = this.streams.clone();
 		final GpuBuffer previousIndices = this.indexBuffer;
 		this.objectsDevice = device;
-		for (int location = 0; location < data.length; location++) {
-			this.streams[location] = data[location] == null ? null
-					: DeviceObjects.staticBuffer(device, getName() + "." + STREAM_NAMES[location], data[location], BufferUsage.VERTEX);
-		}
-		this.indexBuffer = this.indices == null ? null
-				: DeviceObjects.staticBuffer(device, getName() + ".indices", this.indices, BufferUsage.INDEX);
-		if (DeviceObjects.isGl(device)) {
-			if (this.vertexArray == null) {
-				this.vertexArray = DeviceObjects.vertexArray(device, VertexLayout.SEPARATE_STREAMS, false, getName());
-				this.vaoID = this.vertexArray.glName();
-			}
+		System.arraycopy(next, 0, this.streams, 0, next.length);
+		this.indexBuffer = nextIndices;
+		if (nextVertexArray != null) {
+			this.vertexArray = nextVertexArray;
+			this.vaoID = nextVertexArray.glName();
 			for (int location = 0; location < this.streams.length; location++) {
 				this.vertexArray.vertexBuffer(location, this.streams[location]);
 			}
