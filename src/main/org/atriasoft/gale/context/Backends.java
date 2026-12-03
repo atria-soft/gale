@@ -87,6 +87,10 @@ public final class Backends {
 	}
 
 	private static RenderBackendProvider chooseBackend(final String name, final List<RenderBackendProvider> backends) {
+		if (backends.isEmpty()) {
+			throw new IllegalArgumentException("No render backend found on the class path: the service file META-INF/services/"
+					+ RenderBackendProvider.class.getName() + " is missing (a shaded or jlinked jar that dropped it?)");
+		}
 		if (Backends.isBlank(name)) {
 			for (final RenderBackendProvider backend : backends) {
 				if (backend.api() != RenderApi.NONE) {
@@ -108,6 +112,10 @@ public final class Backends {
 
 	private static WindowBackendProvider chooseWindow(final String name, final RenderBackendProvider backend,
 			final List<WindowBackendProvider> windows) {
+		if (windows.isEmpty()) {
+			throw new IllegalArgumentException("No window found on the class path: the service file META-INF/services/"
+					+ WindowBackendProvider.class.getName() + " is missing (a shaded or jlinked jar that dropped it?)");
+		}
 		final List<WindowBackendProvider> showing = new ArrayList<>();
 		for (final WindowBackendProvider window : windows) {
 			if (window.supports(backend.api())) {

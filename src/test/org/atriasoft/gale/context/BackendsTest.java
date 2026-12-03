@@ -93,4 +93,16 @@ class BackendsTest {
 				() -> Backends.select(null, null, nullOnly, Backends.windowBackends())).getMessage();
 		assertTrue(message.contains("-Dgale.backend=null"), message);
 	}
+
+	@Test
+	void aClassPathWithoutAnyServiceFileIsReportedAsSuch() {
+		final String noBackend = assertThrows(IllegalArgumentException.class,
+				() -> Backends.select(null, null, List.of(), Backends.windowBackends())).getMessage();
+		assertTrue(noBackend.contains("No render backend found on the class path")
+				&& noBackend.contains("META-INF/services/org.atriasoft.gale.render.RenderBackendProvider"), noBackend);
+		final String noWindow = assertThrows(IllegalArgumentException.class,
+				() -> Backends.select("null", null, Backends.renderBackends(), List.of())).getMessage();
+		assertTrue(noWindow.contains("No window found on the class path")
+				&& noWindow.contains("META-INF/services/org.atriasoft.gale.window.WindowBackendProvider"), noWindow);
+	}
 }
