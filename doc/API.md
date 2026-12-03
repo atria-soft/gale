@@ -289,7 +289,11 @@ GL thread.
 
 An `INT` / `UNSIGNED_INT` attribute that is not normalized (`Attribute.integers(...)`) is an integer attribute
 (`glVertexAttribIPointer`: the shader declares `int`, `uint`, `ivec`...); normalized, or any other type, it goes through
-the float conversion. gale does not track the vertex array bound: the creation, `setIndices`, `drawArrays` and
+the float conversion. The render API has formats for floats (1 to 4), 4 normalized unsigned bytes, integers (1 to 4) and one
+unsigned integer only: `validate` and `layout` refuse a short, a byte, an integer read as a float or 2 to 4 `UNSIGNED_INT`
+(`Attribute.integers` refuses the last at once). An upload that fits the buffer of a `streamDraw`/`dynamicDraw` array is written
+in place; a `VertexArray` made by `create(stride, ...)` follows the render device of the context when it is rebuilt (what a
+static or dynamic upload held is sent again, a stream upload is the caller's to send again). gale does not track the vertex array bound: the creation, `setIndices`, `drawArrays` and
 `drawElements` leave **vertex array 0** bound (as `ResourceVirtualArrayObject` does), `bind()` leaves it bound until
 `unbind()`. `bind()`, `upload()` and `setIndices()` throw `IllegalStateException` once destroyed; the draws do nothing.
 

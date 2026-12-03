@@ -974,9 +974,13 @@ nettoyages) tourne sous le verrou des messages, comme `updateContext` avant lui 
 vérifiés par `ResourceDeviceObjectsTest` (`NullDevice`), `ResourceLifecycleTest`, `VertexArrayLayoutTest`, `GlLabelTest`,
 `tools/gl-device-check.sh` (vertex array et programme de la façade) et `tools/render-api-check.sh`.
 
-- **Le périphérique est requis** (point (2) de R2.5, tranché) : sans lui (contexte < 4.5), `ContextLWJGLAWT.makeRenderDevice` journalise
-  et arrête l'application (`stop(1)`) ; il n'y a plus de chemin sans périphérique pour les ressources migrées. llvmpipe donne 4.6 : rien ne
-  change pour les tests. Tant qu'il n'y en a pas (tests unitaires, fermeture), une ressource attend : `updateContext` rend `false`.
+- **Le périphérique est requis** (point (2) de R2.5, tranché) : sans lui (contexte < 4.5, ou moins de 32 unités de texture),
+  `ContextLWJGLAWT.makeRenderDevice` journalise la vraie raison (celle du `RenderException` de `GlDevice`) avec la version et le moteur GL
+  détectés, et arrête l'application (`stop(1)`) ; `stop` n'agit qu'à la boucle suivante, donc `paintGL` ne dessine plus rien d'ici là (pas
+  d'appel à l'application, qui a besoin du périphérique). Il n'y a plus de chemin sans périphérique pour les ressources migrées. llvmpipe
+  donne 4.6 : rien ne change pour les tests. La demande de profil de `GLData` ne change pas (compatibilité, version par défaut) : un pilote dont
+  le profil de compatibilité est en dessous de 4.5 est refusé, et macOS (GL 4.1 au plus) est servi par le backend Vulkan (R6, MoltenVK), pas
+  par GL. Tant qu'il n'y en a pas (tests unitaires, fermeture), une ressource attend : `updateContext` rend `false`.
 - **Point d'entrée** : `resource.DeviceObjects` (privé au paquet), le périphérique de `ResourceManager.getRenderDevice()`. Sur `GlDevice`
   la façade nomme les objets par `GlInterop` ; sur un autre backend (le null des tests) les mêmes objets sont faits, rien n'est demandé à
   la façade. Les ressources ne touchent pas le cache : créations en DSA, puis l'état que l'ancien code laissait (texture liée à l'unité 0,
@@ -987,7 +991,12 @@ vérifiés par `ResourceDeviceObjectsTest` (`NullDevice`), `ResourceLifecycleTes
   Écart avec la règle d'upload de §2 : `GlInterop.uploadForFacade` envoie sans la vérifier (une ressource de la façade change sa texture
   quand elle veut, plusieurs fois par frame : les polices d'ewol) et remet `GL_UNPACK_ALIGNMENT` à la main, hors cache.
 - **Buffers** : `ResourceVirtualArrayObject` (`VertexLayout.SEPARATE_STREAMS`), `ResourceVirtualBufferObject` et `VertexArray` font un
-  buffer `STATIC` neuf à chaque envoi (ce que donnait `glBufferData`), l'ancien par `destroyLater`. La façade les lit par un vertex array
+  buffer `STATIC` de la taille des données au premier envoi ; un buffer qu'on envoie de nouveau (deuxième envoi, tableau dynamique,
+  `Usage.streamDraw`/`dynamicDraw` de `VertexArray`) devient un buffer `DYNAMIC` avec de la marge (puissance de deux suivante, 64 octets
+  au moins) que les envois qui y tiennent réécrivent sur place (`glNamedBufferSubData`, `GlInterop.uploadBufferForFacade` : sans la règle
+  d'un envoi par frame, comme `uploadForFacade` pour les textures ; le pilote garde ce qu'un dessin déjà soumis lit), et seul un envoi
+  qui ne tient plus fait un buffer neuf, l'ancien par `destroyLater`. Sur un autre backend (null) : un buffer neuf à chaque envoi. Le
+  remplacement est tout ou rien : tous les buffers neufs sont faits avant d'échanger, et un échec rend ceux déjà faits en gardant les anciens. La façade les lit par un vertex array
   du périphérique (`GlInterop.vertexArray` → `FacadeVertexArray` : formats posés en DSA, rien de lié à la création ; attributs activés par la
   façade pour le VAO de ressource, à la création pour `VertexArray`), supprimé par `destroyLater`. `VertexArray.create` prend le périphérique
   du contexte, ou celui qu'on lui donne (`create(device, …)` : l'appli `apicheck`, qui fait le sien) ; un attribut sans `VertexFormat`
@@ -1003,8 +1012,17 @@ vérifiés par `ResourceDeviceObjectsTest` (`NullDevice`), `ResourceLifecycleTes
 - **Destruction** (point (1) de R2.5) : `removeContext()` rend les objets par `destroyLater` (tout fil), `removeContextToLate()` les oublie
   (le périphérique abandonné les a marqués). `cleanUp()` reste sur le fil de rendu par `deferDestruction`, contrat inchangé : un objet libéré
   attend 2 frames de `deferDestruction` puis 2 de `destroyLater`. Coût accepté ; raccourcir demande de revoir chaque `cleanUp`.
-- **Erreurs** : `GlDevice` vide les erreurs GL laissées par la façade avant de créer (`drainErrors`, en debug), que `checkCreation` prenait
-  pour les siennes, et coupe une étiquette trop longue à `GL_MAX_LABEL_LENGTH` (`fitLabel`).
+- **Erreurs** : `GlDevice` vide les erreurs GL laissées par la façade avant de créer (`drainErrors`), que `checkCreation` prenait
+  pour les siennes, et coupe une étiquette trop longue à `GL_MAX_LABEL_LENGTH` (`fitLabel`). Un `glGetError` est un point de synchronisation
+  du pilote et la façade refait plusieurs buffers par mise à jour : vidage, contrôle et étiquettes (`glObjectLabel`) ne tournent qu'en
+  debug (`-Dgale.glDebug=true`, ou un contexte de debug : `GL_CONTEXT_FLAG_DEBUG_BIT`), `GlDevice.checksCreations()` ; `tools/gl-device-check.sh`
+  tourne en debug, `render-api-check.sh` en release.
+- **`VertexArray`** suit le périphérique du contexte (`create(stride, …)`, pas `create(device, …)`) : après une reconstruction du contexte
+  (périphérique abandonné) il refait son vertex array sur le nouveau, renvoie ce qu'un envoi `staticDraw`/`dynamicDraw` portait (une copie
+  du tas est gardée pour cela) ; un envoi `streamDraw` est à renvoyer par l'appelant. Sans périphérique utilisable, ni envoi ni dessin ;
+  jamais de dessin sans buffer de sommets. `upload`, `setIndices` et `destroy` tiennent le même verrou, `getBufferId` est un simple
+  accesseur du nom gardé. `validate` refuse ce que `layout` refuse (court, octet, entier lu en flottant, deux à quatre `UNSIGNED_INT` :
+  `VertexFormat` n'a que `UINT`) ; `Attribute.integers(UNSIGNED_INT, n > 1)` est refusé tout de suite.
 - **Non migrés** : `ResourceTexture` (déprécié, mipmaps), `ResourceColored3DObject` (attributs du client sur le VAO 0), `ResourceShader`
   (ses objets ne vivent que le temps du lien), et les ressources d'ewol, ege, eMapRender, loader3d (R4).
 
@@ -1012,9 +1030,10 @@ vérifiés par `ResourceDeviceObjectsTest` (`NullDevice`), `ResourceLifecycleTes
 et arrête l'application si elle ne le peut pas. (2) Les ressources relisent `ResourceManager.getRenderDevice()` à chaque `updateContext` :
 un nouveau contexte passe par `operatingSystemOpenGlContextDestroy` (abandon, `removeContextToLate`), puis le nouveau périphérique refait
 leurs objets. (3) Un test sans écran donne un `NullDevice` au `ResourceManager` : textures, buffers et VAO s'y font, `ResourceShader` appelle
-encore GL (ne pas lancer l'`updateContext` d'un programme réel sans contexte). (4) `VertexArray.upload` fait un buffer par envoi ;
-`LitMeshRenderer` envoie à chaque dessin : sa place est l'anneau (`transientVertices`) en R4, pas dans `VertexArray`, car le même
-`Usage.streamDraw` y sert aussi à des maillages gardés plusieurs frames.
+encore GL (ne pas lancer l'`updateContext` d'un programme réel sans contexte). (4) `VertexArray.upload` réécrit sur place le buffer d'un
+maillage `streamDraw`/`dynamicDraw` quand il tient ; `LitMeshRenderer` envoie à chaque dessin : sa place est l'anneau
+(`transientVertices`) en R4, pas dans `VertexArray`, car le même `Usage.streamDraw` y sert aussi à des maillages gardés plusieurs frames. (5) Une fenêtre qui n'a pas pu faire son périphérique ne doit appeler ni le dessin de l'application ni `updateContext` : `ContextLWJGLAWT.paintGL` s'arrête là (`noRenderDevice`), `stop(1)` n'agissant qu'à la boucle suivante.
+(6) `VertexArray.create(stride, …)` relit `GaleContext.getRenderDevice()` à chaque envoi et dessin : un backend qui change de périphérique doit passer par `setRenderDevice` (après `abandon()` de l'ancien).
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.

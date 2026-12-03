@@ -47,7 +47,8 @@ after the release gives them back, and the device deletes them two frames later.
 required: below OpenGL 4.5 the application stops at startup. Until there is one (a unit test), these
 resources wait: their `updateContext()` returns `false` and the manager calls them again. Under the
 null device of the tests they make the same objects, and nothing is asked of the facade. Textures are
-RGBA8 whatever the image; each upload of a vertex or index buffer is a new STATIC buffer. Their raw GL
+RGBA8 whatever the image; the first upload of a vertex or index buffer is a STATIC buffer, the next ones go in place into a DYNAMIC
+buffer with headroom while the data fits (a new buffer, a power of two bigger, when it does not). Their raw GL
 names (`getRendererId()`, `getGLID()`, `getOpenGlId()`, `getVertexArrayId()`, `getBufferId()`) are
 still there for the facade, deprecated: the objects of the API come from `getTexture()`,
 `getStreamBuffer()`/`getIndexBuffer()`, `getBuffer()`, `getVertexBuffer()` and `getShaderProgram()`.
