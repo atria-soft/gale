@@ -353,8 +353,12 @@ class GlStateCacheTest {
 		final Recorder recorder = new Recorder();
 		cache.restoreForFacade(recorder);
 		assertEquals(List.of(), recorder.calls);
+		assertEquals(0, cache.handBackCount(), "nothing to give back is not a hand-back");
 		cache.clipControl(false, recorder);
 		assertTrue(cache.isApiTouched(), "an unknown clip control written is a write");
+		cache.restoreForFacade(recorder);
+		cache.restoreForFacade(recorder);
+		assertEquals(1, cache.handBackCount(), "one hand-back per write of the API, however often the facade asks");
 	}
 
 	@Test

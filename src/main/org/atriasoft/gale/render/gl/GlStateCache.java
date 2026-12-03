@@ -331,6 +331,8 @@ public final class GlStateCache {
 	private final int[] facadeStencil = new int[GlStateCache.STENCIL_VALUES];
 	private final FacadeSink facadeSink = new FacadeSink();
 	private Writer sinkWriter;
+	/** Number of hand-backs: {@link #restoreForFacade} calls that had something to give back. */
+	private long handBacks;
 
 	/**
 	 * Sets the facade's tracked states back through a {@link Writer}, and the tracker with them. The framebuffers, the
@@ -1000,6 +1002,7 @@ public final class GlStateCache {
 		if (!this.apiTouched) {
 			return;
 		}
+		this.handBacks++;
 		clipControl(false, writer);
 		if (this.cullMode != CullMode.BACK) {
 			writer.cullFace(CullMode.BACK);
@@ -1107,6 +1110,16 @@ public final class GlStateCache {
 	 */
 	public void packAlignmentSet(final int alignment) {
 		this.packAlignment = alignment;
+	}
+
+	/**
+	 * Number of hand-backs since the cache was made: the times {@link #restoreForFacade} gave the facade its state back
+	 * because the API had written (each follows one snapshot of the facade's state). For the tests and the measures of
+	 * what a pass of the API costs a frame drawn mostly by the facade.
+	 * @return the count
+	 */
+	public long handBackCount() {
+		return this.handBacks;
 	}
 
 	/**
