@@ -253,6 +253,8 @@ public final class VertexArray {
 	private volatile int vertexArrayName;
 	private GpuBuffer vertexBuffer = null;
 	private GpuBuffer indexBuffer = null;
+	/** The OpenGL name of {@link #vertexBuffer}, 0 without one, kept for {@link #getBufferId()}, which stays a plain getter (any thread). */
+	private volatile int vertexBufferName = 0;
 
 	private VertexArray(final int strideBytes, final VertexLayout layout, final GlDevice device) {
 		this.strideBytes = strideBytes;
@@ -310,10 +312,7 @@ public final class VertexArray {
 	 */
 	@Deprecated
 	public int getBufferId() {
-		if (this.vertexArrayName == -1) {
-			return -1;
-		}
-		return this.vertexBuffer == null ? 0 : GlInterop.glName(this.vertexBuffer);
+		return this.vertexArrayName == -1 ? -1 : this.vertexBufferName;
 	}
 
 	/** @return the vertex buffer of the device, null before the first upload, after an empty one or once destroyed */
@@ -338,6 +337,7 @@ public final class VertexArray {
 		this.vertexArray.vertexBuffer(0, next);
 		giveBack(this.vertexBuffer);
 		this.vertexBuffer = next;
+		this.vertexBufferName = next == null ? 0 : GlInterop.glName(next);
 		// the state the upload through the facade left: no array buffer bound
 		OpenGL.unbindBuffer();
 	}
@@ -435,6 +435,7 @@ public final class VertexArray {
 		}
 		this.vertexArray = null;
 		this.vertexBuffer = null;
+		this.vertexBufferName = 0;
 		this.indexBuffer = null;
 	}
 }
