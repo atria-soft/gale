@@ -523,6 +523,21 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
+	 * A vertex array the facade binds ({@link GlInterop#vertexArray}): an object of the device, deleted by destroyLater.
+	 * @param layout the attributes
+	 * @param enableAttributes true to enable them now
+	 * @param label name for the debug tools
+	 * @return the vertex array
+	 */
+	GlFacadeVertexArray facadeVertexArray(final VertexLayout layout, final boolean enableAttributes, final String label) {
+		requireUsable("vertexArray");
+		drainErrors();
+		final GlFacadeVertexArray made = new GlFacadeVertexArray(this, label, layout, enableAttributes);
+		objectLabel(GL11C.GL_VERTEX_ARRAY, made.glName(), label);
+		return track(made);
+	}
+
+	/**
 	 * The vertex array object of a layout, made on first use; the draws bind their buffers into it by difference.
 	 * @param layout the vertex layout of a pipeline
 	 * @return its vertex input

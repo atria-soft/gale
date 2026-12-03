@@ -286,6 +286,31 @@ public final class GlDeviceSmoke {
 			device.collectRetired(200);
 			require(input.bindVertexBuffer(1, uvName, 8), "a deleted buffer is forgotten: its name may come back");
 		});
+		check("GlInterop: a vertex array of the facade, set without binding anything, deleted by destroyLater", () -> {
+			final GpuBuffer positions = device.createBuffer(new BufferDesc("fp", 36, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
+					floats(arena, 0, 0, 0, 1, 0, 0, 0, 1, 0));
+			final GpuBuffer colours = device.createBuffer(new BufferDesc("fc", 48, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
+					floats(arena, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1));
+			final int boundBefore = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
+			final GlInterop.FacadeVertexArray array = GlInterop.vertexArray(device, VertexLayout.SEPARATE_STREAMS, false, "facade");
+			array.vertexBuffer(0, positions);
+			array.vertexBuffer(3, colours);
+			array.vertexBuffer(1, null);
+			require(GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING) == boundBefore, "a vertex array was bound");
+			final int name = array.glName();
+			require(GL30C.glIsVertexArray(name), "not a vertex array");
+			require(GL45C.glGetVertexArrayIndexedi(name, 3, GL20C.GL_VERTEX_ATTRIB_ARRAY_SIZE) == 4, "the colour has 4 components");
+			require(GL45C.glGetVertexArrayIndexedi(name, 1, GL20C.GL_VERTEX_ATTRIB_ARRAY_SIZE) == 2, "the uv has 2 components");
+			require(GL45C.glGetVertexArrayIndexedi(name, 0, GL20C.GL_VERTEX_ATTRIB_ARRAY_ENABLED) == 0, "the attributes are the facade's to enable");
+			final GlInterop.FacadeVertexArray enabled = GlInterop.vertexArray(device, VertexLayout.SEPARATE_STREAMS, true, "enabled");
+			require(GL45C.glGetVertexArrayIndexedi(enabled.glName(), 2, GL20C.GL_VERTEX_ATTRIB_ARRAY_ENABLED) != 0, "enabled at creation");
+			device.destroyLater(array);
+			device.destroyLater(enabled);
+			device.destroyLater(positions);
+			device.destroyLater(colours);
+			device.collectRetired(300);
+			require(!GL30C.glIsVertexArray(name), "not deleted by destroyLater");
+		});
 	}
 
 	private static void runChecks() {

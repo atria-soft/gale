@@ -1,14 +1,26 @@
 package org.atriasoft.gale.backend3d;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
 
 import org.atriasoft.gale.backend3d.OpenGL.RenderMode;
 import org.atriasoft.gale.backend3d.OpenGL.Usage;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
+import org.atriasoft.gale.context.GaleContext;
+import org.atriasoft.gale.render.BufferDesc;
+import org.atriasoft.gale.render.BufferUpdate;
+import org.atriasoft.gale.render.BufferUsage;
+import org.atriasoft.gale.render.GpuBuffer;
+import org.atriasoft.gale.render.RenderDevice;
+import org.atriasoft.gale.render.VertexAttribute;
+import org.atriasoft.gale.render.VertexBinding;
+import org.atriasoft.gale.render.VertexFormat;
+import org.atriasoft.gale.render.VertexLayout;
+import org.atriasoft.gale.render.gl.GlDevice;
+import org.atriasoft.gale.render.gl.GlInterop;
 
 /**
  * A vertex array with one interleaved vertex buffer (and optionally an index buffer) whose layout the caller
@@ -16,13 +28,19 @@ import org.lwjgl.opengl.GL30;
  * the vertex. It is what {@code ResourceVirtualArrayObject} cannot express (its four attributes are fixed and each
  * has its own buffer): a stride of 6, 7 or 10 floats, an attribute at location 3 without one at location 1...
  * <p>
- * It is not a managed resource: the owner deletes it with {@link #destroy()} on the thread of the OpenGL context.
- * Every method but {@link #validate} must be called on that thread.
+ * Its buffers are buffers of the render device of the context and its layout a {@link VertexLayout} of the render API
+ * (one binding, the attributes at their locations, see {@link #layout}): an attribute the API has no vertex format for
+ * is refused. The facade draws it through a vertex array of the OpenGL device ({@code GlInterop.vertexArray}), so it
+ * needs that device. Each {@link #upload} or {@link #setIndices} is a new buffer, as {@code glBufferData} gave new
+ * storage; the buffer it replaces, and everything at {@link #destroy()}, goes back to the device once the frames in
+ * flight are over.
  * <p>
- * The vertex array bound is not tracked by gale (nor by {@code ResourceVirtualArrayObject}, which binds it
- * itself): {@link #drawArrays}, {@link #drawElements}, {@link #setIndices} and the creation leave the vertex
- * array 0 bound, whatever was bound before, and {@link #bind()} leaves this one bound until {@link #unbind()}.
- * A caller that binds a vertex array itself must bind it again after using this class.
+ * It is not a managed resource: the owner gives it back with {@link #destroy()}, from any thread. Every other method
+ * but {@link #validate} and {@link #layout} must be called on the render thread (the thread of the OpenGL context).
+ * <p>
+ * {@link #drawArrays}, {@link #drawElements}, {@link #setIndices} and the creation leave the vertex array 0 bound,
+ * whatever was bound before, and {@link #bind()} leaves this one bound until {@link #unbind()}. A caller that binds a
+ * vertex array itself must bind it again after using this class.
  *
  * <pre>
  * final VertexArray array = VertexArray.create(7 * Float.BYTES,
@@ -32,22 +50,21 @@ import org.lwjgl.opengl.GL30;
  * array.destroy();
  * </pre>
  */
+@SuppressWarnings("deprecation")
 public final class VertexArray {
 	/** The type of the components of an attribute in the buffer. */
 	public enum AttributeType {
-		FLOAT(GL11.GL_FLOAT, Float.BYTES),
-		INT(GL11.GL_INT, Integer.BYTES),
-		UNSIGNED_INT(GL11.GL_UNSIGNED_INT, Integer.BYTES),
-		SHORT(GL11.GL_SHORT, Short.BYTES),
-		UNSIGNED_SHORT(GL11.GL_UNSIGNED_SHORT, Short.BYTES),
-		BYTE(GL11.GL_BYTE, Byte.BYTES),
-		UNSIGNED_BYTE(GL11.GL_UNSIGNED_BYTE, Byte.BYTES);
+		FLOAT(Float.BYTES),
+		INT(Integer.BYTES),
+		UNSIGNED_INT(Integer.BYTES),
+		SHORT(Short.BYTES),
+		UNSIGNED_SHORT(Short.BYTES),
+		BYTE(Byte.BYTES),
+		UNSIGNED_BYTE(Byte.BYTES);
 
-		private final int glValue;
 		private final int size;
 
-		AttributeType(final int glValue, final int size) {
-			this.glValue = glValue;
+		AttributeType(final int size) {
 			this.size = size;
 		}
 
@@ -143,40 +160,109 @@ public final class VertexArray {
 	}
 
 	/**
-	 * Create the vertex array and its (empty) vertex buffer.
+	 * The vertex layout of the render API for an interleaved vertex: one binding (0) of {@code strideBytes}, each
+	 * attribute at its location and offset.
+	 * @param strideBytes size of a vertex in bytes
+	 * @param attributes the attributes of the vertex
+	 * @return the layout
+	 * @throws IllegalArgumentException if the layout is wrong (see {@link #validate}) or an attribute has no
+	 *         {@link VertexFormat}: floats 1 to 4, 4 normalized unsigned bytes, integers 1 to 4, one unsigned integer
+	 */
+	public static VertexLayout layout(final int strideBytes, final Attribute... attributes) {
+		VertexArray.validate(strideBytes, attributes);
+		final List<VertexAttribute> list = new ArrayList<>();
+		for (final Attribute attribute : attributes) {
+			list.add(new VertexAttribute(attribute.location(), 0, VertexArray.format(attribute), attribute.offsetBytes()));
+		}
+		return new VertexLayout(List.of(new VertexBinding(0, strideBytes, false)), list);
+	}
+
+	private static VertexFormat format(final Attribute attribute) {
+		final int components = attribute.components();
+		switch (attribute.type()) {
+		case FLOAT:
+			return switch (components) {
+			case 1 -> VertexFormat.FLOAT;
+			case 2 -> VertexFormat.FLOAT2;
+			case 3 -> VertexFormat.FLOAT3;
+			default -> VertexFormat.FLOAT4;
+			};
+		case UNSIGNED_BYTE:
+			if (components == 4 && attribute.normalized()) {
+				return VertexFormat.UNORM8X4;
+			}
+			break;
+		case INT:
+			if (attribute.isInteger()) {
+				return switch (components) {
+				case 1 -> VertexFormat.INT;
+				case 2 -> VertexFormat.INT2;
+				case 3 -> VertexFormat.INT3;
+				default -> VertexFormat.INT4;
+				};
+			}
+			break;
+		case UNSIGNED_INT:
+			if (attribute.isInteger() && components == 1) {
+				return VertexFormat.UINT;
+			}
+			break;
+		default:
+			break;
+		}
+		throw new IllegalArgumentException("the render API has no vertex format for " + attribute);
+	}
+
+	/**
+	 * Create the vertex array, without buffer until the first {@link #upload}.
 	 * @param strideBytes size of a vertex in bytes
 	 * @param attributes the attributes of the vertex
 	 * @return the vertex array
+	 * @throws IllegalArgumentException if the layout is wrong or an attribute has no vertex format (see {@link #layout})
+	 * @throws IllegalStateException if the context has no OpenGL render device
 	 */
 	public static VertexArray create(final int strideBytes, final Attribute... attributes) {
-		VertexArray.validate(strideBytes, attributes);
-		return new VertexArray(strideBytes, attributes);
+		final GaleContext context = GaleContext.getContext();
+		return VertexArray.create(context == null ? null : context.getRenderDevice(), strideBytes, attributes);
+	}
+
+	/**
+	 * Create the vertex array on a given device (an application that makes its device itself, as the API check does),
+	 * without buffer until the first {@link #upload}.
+	 * @param device the OpenGL render device
+	 * @param strideBytes size of a vertex in bytes
+	 * @param attributes the attributes of the vertex
+	 * @return the vertex array
+	 * @throws IllegalArgumentException if the layout is wrong or an attribute has no vertex format (see {@link #layout})
+	 * @throws IllegalStateException if the device is not an OpenGL render device
+	 */
+	public static VertexArray create(final RenderDevice device, final int strideBytes, final Attribute... attributes) {
+		final VertexLayout layout = VertexArray.layout(strideBytes, attributes);
+		if (!(device instanceof final GlDevice glDevice)) {
+			throw new IllegalStateException("VertexArray: the facade draws it with an OpenGL render device, there is "
+					+ (device == null ? "none" : "the device " + device.capabilities().backend()));
+		}
+		return new VertexArray(strideBytes, layout, glDevice);
 	}
 
 	private final int strideBytes;
-	private int vertexArray;
-	private int vertexBuffer;
-	private int indexBuffer = -1;
+	private final VertexLayout layout;
+	private final GlDevice device;
+	private GlInterop.FacadeVertexArray vertexArray;
+	/** The OpenGL name of {@link #vertexArray}, -1 once destroyed. */
+	private volatile int vertexArrayName;
+	private GpuBuffer vertexBuffer = null;
+	private GpuBuffer indexBuffer = null;
 
-	private VertexArray(final int strideBytes, final Attribute[] attributes) {
+	private VertexArray(final int strideBytes, final VertexLayout layout, final GlDevice device) {
 		this.strideBytes = strideBytes;
-		this.vertexBuffer = GL15.glGenBuffers();
-		this.vertexArray = GL30.glGenVertexArrays();
-		OpenGL.bindVertexArray(this.vertexArray);
-		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, this.vertexBuffer);
-		for (final Attribute attribute : attributes) {
-			if (attribute.isInteger()) {
-				GL30.glVertexAttribIPointer(attribute.location(), attribute.components(), attribute.type().glValue,
-						strideBytes, attribute.offsetBytes());
-			} else {
-				GL20.glVertexAttribPointer(attribute.location(), attribute.components(), attribute.type().glValue,
-						attribute.normalized(), strideBytes, attribute.offsetBytes());
-			}
-			GL20.glEnableVertexAttribArray(attribute.location());
-		}
+		this.layout = layout;
+		this.device = device;
+		this.vertexArray = GlInterop.vertexArray(device, layout, true, "VertexArray");
+		this.vertexArrayName = this.vertexArray.glName();
+		// the state the creation through the facade left: no vertex array and no array buffer bound
 		OpenGL.bindVertexArray(0);
-		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-		OpenGL.checkGlError("VertexArray.create");
+		OpenGL.unbindBuffer();
 	}
 
 	/** A vertex array without any OpenGL object, as one after {@link #destroy()}: for the tests, which have no context. */
@@ -186,12 +272,14 @@ public final class VertexArray {
 
 	private VertexArray(final int strideBytes) {
 		this.strideBytes = strideBytes;
-		this.vertexBuffer = -1;
-		this.vertexArray = -1;
+		this.layout = null;
+		this.device = null;
+		this.vertexArray = null;
+		this.vertexArrayName = -1;
 	}
 
 	private void checkNotDestroyed() {
-		if (this.vertexArray == -1) {
+		if (this.vertexArrayName == -1) {
 			throw new IllegalStateException("the vertex array was destroyed");
 		}
 	}
@@ -201,51 +289,86 @@ public final class VertexArray {
 		return this.strideBytes;
 	}
 
-	/** @return the OpenGL name of the vertex array, -1 once destroyed */
-	public int getVertexArrayId() {
-		return this.vertexArray;
+	/** @return the vertex layout of the render API it follows (null for an instance made without a device) */
+	public VertexLayout getLayout() {
+		return this.layout;
 	}
 
-	/** @return the OpenGL name of the vertex buffer, -1 once destroyed */
+	/**
+	 * @return the OpenGL name of the vertex array, -1 once destroyed
+	 * @deprecated an OpenGL name, for the facade: it goes with {@code GlInterop} at the end of R4.
+	 */
+	@Deprecated
+	public int getVertexArrayId() {
+		return this.vertexArrayName;
+	}
+
+	/**
+	 * @return the OpenGL name of the vertex buffer, 0 before the first upload (or after an empty one), -1 once destroyed
+	 * @deprecated the buffer is an object of the render API ({@link #getVertexBuffer()}); its OpenGL name comes from
+	 *             {@code GlInterop.glName(GpuBuffer)}, which goes with the facade at the end of R4.
+	 */
+	@Deprecated
 	public int getBufferId() {
+		if (this.vertexArrayName == -1) {
+			return -1;
+		}
+		return this.vertexBuffer == null ? 0 : GlInterop.glName(this.vertexBuffer);
+	}
+
+	/** @return the vertex buffer of the device, null before the first upload, after an empty one or once destroyed */
+	public GpuBuffer getVertexBuffer() {
 		return this.vertexBuffer;
 	}
 
 	/** @return whether {@link #destroy()} was called */
 	public boolean isDestroyed() {
-		return this.vertexArray == -1;
+		return this.vertexArrayName == -1;
 	}
 
 	/**
-	 * Replace the content of the vertex buffer.
+	 * Replace the content of the vertex buffer: a new buffer of the device, the old one goes back to it.
 	 * @param data the vertices (from its position to its limit), a direct buffer in the native order
-	 * @param usage how often the content changes
+	 * @param usage how often the content changes (a hint the buffers of the device do not need: each upload is a new buffer)
 	 * @throws IllegalStateException if the vertex array was destroyed
 	 */
 	public void upload(final FloatBuffer data, final Usage usage) {
 		this.checkNotDestroyed();
-		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, this.vertexBuffer);
-		GL15.glBufferData(GL15.GL_ARRAY_BUFFER, data, OpenGL.convertUsage.get(usage));
-		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-		OpenGL.checkGlError("VertexArray.upload");
+		final GpuBuffer next = buffer("VertexArray.vertices", MemorySegment.ofBuffer(data), BufferUsage.VERTEX);
+		this.vertexArray.vertexBuffer(0, next);
+		giveBack(this.vertexBuffer);
+		this.vertexBuffer = next;
+		// the state the upload through the facade left: no array buffer bound
+		OpenGL.unbindBuffer();
 	}
 
 	/**
-	 * Replace the content of the index buffer (created at the first call).
+	 * Replace the content of the index buffer: a new buffer of the device, the old one goes back to it.
 	 * @param data the indices, a direct buffer
-	 * @param usage how often the content changes
+	 * @param usage how often the content changes (a hint the buffers of the device do not need)
 	 * @throws IllegalStateException if the vertex array was destroyed
 	 */
 	public void setIndices(final IntBuffer data, final Usage usage) {
 		this.checkNotDestroyed();
-		OpenGL.bindVertexArray(this.vertexArray);
-		if (this.indexBuffer == -1) {
-			this.indexBuffer = GL15.glGenBuffers();
-		}
-		GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, this.indexBuffer);
-		GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, data, OpenGL.convertUsage.get(usage));
+		final GpuBuffer next = buffer("VertexArray.indices", MemorySegment.ofBuffer(data), BufferUsage.INDEX);
+		this.vertexArray.indexBuffer(next);
+		giveBack(this.indexBuffer);
+		this.indexBuffer = next;
 		OpenGL.bindVertexArray(0);
-		OpenGL.checkGlError("VertexArray.setIndices");
+	}
+
+	/** A buffer of the device holding {@code content}, null when it is empty. */
+	private GpuBuffer buffer(final String label, final MemorySegment content, final BufferUsage usage) {
+		if (content.byteSize() == 0) {
+			return null;
+		}
+		return this.device.createBuffer(new BufferDesc(label, content.byteSize(), EnumSet.of(usage), BufferUpdate.STATIC), content);
+	}
+
+	private void giveBack(final GpuBuffer buffer) {
+		if (buffer != null && !buffer.isDestroyed()) {
+			this.device.destroyLater(buffer);
+		}
 	}
 
 	/**
@@ -254,7 +377,7 @@ public final class VertexArray {
 	 */
 	public void bind() {
 		this.checkNotDestroyed();
-		OpenGL.bindVertexArray(this.vertexArray);
+		OpenGL.bindVertexArray(this.vertexArrayName);
 	}
 
 	/** Bind no vertex array. */
@@ -270,10 +393,11 @@ public final class VertexArray {
 	 * @param count number of vertices
 	 */
 	public void drawArrays(final RenderMode mode, final int first, final int count) {
-		if (this.vertexArray == -1) {
+		final int name = this.vertexArrayName;
+		if (name == -1) {
 			return;
 		}
-		OpenGL.bindVertexArray(this.vertexArray);
+		OpenGL.bindVertexArray(name);
 		OpenGL.drawArrays(mode, first, count);
 		OpenGL.bindVertexArray(0);
 	}
@@ -286,26 +410,31 @@ public final class VertexArray {
 	 * @param count number of indices
 	 */
 	public void drawElements(final RenderMode mode, final int firstIndex, final int count) {
-		if (this.vertexArray == -1) {
+		final int name = this.vertexArrayName;
+		if (name == -1) {
 			return;
 		}
-		OpenGL.bindVertexArray(this.vertexArray);
+		OpenGL.bindVertexArray(name);
 		OpenGL.drawElements(mode, count, firstIndex);
 		OpenGL.bindVertexArray(0);
 	}
 
-	/** Delete the vertex array and its buffers; nothing is drawn afterwards. Calling it again does nothing. */
-	public void destroy() {
-		if (this.vertexArray == -1) {
+	/**
+	 * Give the vertex array and its buffers back to the device (deleted once the frames in flight are over); nothing is
+	 * drawn afterwards. Any thread. Calling it again does nothing.
+	 */
+	public synchronized void destroy() {
+		if (this.vertexArrayName == -1) {
 			return;
 		}
-		GL15.glDeleteBuffers(this.vertexBuffer);
-		if (this.indexBuffer != -1) {
-			GL15.glDeleteBuffers(this.indexBuffer);
+		this.vertexArrayName = -1;
+		giveBack(this.vertexBuffer);
+		giveBack(this.indexBuffer);
+		if (!this.vertexArray.isDestroyed()) {
+			this.device.destroyLater(this.vertexArray);
 		}
-		GL30.glDeleteVertexArrays(this.vertexArray);
-		this.vertexArray = -1;
-		this.vertexBuffer = -1;
-		this.indexBuffer = -1;
+		this.vertexArray = null;
+		this.vertexBuffer = null;
+		this.indexBuffer = null;
 	}
 }

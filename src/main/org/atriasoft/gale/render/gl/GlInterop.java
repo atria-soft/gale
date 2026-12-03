@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import org.atriasoft.gale.backend3d.GlState;
 import org.atriasoft.gale.render.GpuBuffer;
+import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.PixelRect;
 import org.atriasoft.gale.render.RenderException;
@@ -16,6 +17,7 @@ import org.atriasoft.gale.render.TextureKind;
 import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
 import org.atriasoft.gale.render.TextureView;
+import org.atriasoft.gale.render.VertexLayout;
 import org.atriasoft.gale.render.WindowTarget;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL30C;
@@ -31,6 +33,7 @@ import org.lwjgl.opengl.GL45C;
  * texture gets the parameters of a sampler, since the facade has none;</li>
  * <li>{@link #wrap}: the API samples a texture made by the facade;</li>
  * <li>{@link #uploadForFacade}: a resource of the facade changes the texture it made on the device the facade's way;</li>
+ * <li>{@link #vertexArray}: the facade draws buffers made by the API through a vertex array of its own;</li>
  * <li>{@link #currentTarget}: a migrated caller called by legacy code draws into the framebuffer the facade bound.</li>
  * </ul>
  */
@@ -49,7 +52,57 @@ public final class GlInterop {
 	public record Target(int framebuffer, int width, int height, int samples, PixelRect viewport, TextureView color, TextureView depth) {
 	}
 
+	/**
+	 * A vertex array the facade binds by its name ({@code OpenGL.bindVertexArray}): the attribute formats of a vertex
+	 * layout of the API, with buffers of the device bound into it. A {@link GpuObject} of the device: given back by
+	 * {@code destroyLater}, deleted once the frames in flight are over. Render thread only.
+	 */
+	public interface FacadeVertexArray extends GpuObject {
+		/**
+		 * The layout its attributes follow.
+		 * @return the layout
+		 */
+		VertexLayout layout();
+
+		/**
+		 * The OpenGL name the facade binds.
+		 * @return the name
+		 */
+		int glName();
+
+		/**
+		 * Read a binding of the layout from a buffer of the device, from its start.
+		 * @param binding a binding of the layout
+		 * @param buffer the buffer, null for none
+		 */
+		void vertexBuffer(int binding, GpuBuffer buffer);
+
+		/**
+		 * Take the indices from a buffer of the device ({@code glDrawElements} of the facade).
+		 * @param buffer the buffer, null for none
+		 */
+		void indexBuffer(GpuBuffer buffer);
+	}
+
 	private GlInterop() {
+	}
+
+	/**
+	 * A vertex array for the facade, whose attributes follow a layout of the API: the facade binds it and draws the
+	 * buffers of the device bound into it ({@link FacadeVertexArray#vertexBuffer}).
+	 * @param device the device
+	 * @param layout the attributes and the bindings they read
+	 * @param enableAttributes true to enable the attributes now; false leaves them to the facade, which enables those it
+	 *            draws on the bound vertex array (glEnableVertexAttribArray), as ResourceVirtualArrayObject does
+	 * @param label name for the debug tools
+	 * @return the vertex array, an object of the device
+	 */
+	public static FacadeVertexArray vertexArray(final GlDevice device, final VertexLayout layout, final boolean enableAttributes,
+			final String label) {
+		Objects.requireNonNull(layout, "layout");
+		Objects.requireNonNull(label, "label");
+		device.guard().require("GlInterop.vertexArray");
+		return device.facadeVertexArray(layout, enableAttributes, label);
 	}
 
 	private static GlDevice deviceOf(final Object object) {

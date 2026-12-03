@@ -10,6 +10,8 @@ import org.atriasoft.gale.backend3d.OpenGL.RenderMode;
 import org.atriasoft.gale.backend3d.OpenGL.Usage;
 import org.atriasoft.gale.backend3d.VertexArray.Attribute;
 import org.atriasoft.gale.backend3d.VertexArray.AttributeType;
+import org.atriasoft.gale.render.VertexFormat;
+import org.atriasoft.gale.render.VertexLayout;
 import org.junit.jupiter.api.Test;
 
 /** The check of a vertex layout, without a context. */
@@ -68,5 +70,27 @@ class VertexArrayLayoutTest {
 		assertDoesNotThrow(() -> array.drawArrays(RenderMode.TRIANGLE, 0, 3));
 		assertDoesNotThrow(() -> array.drawElements(RenderMode.TRIANGLE, 0, 3));
 		assertDoesNotThrow(array::destroy);
+	}
+
+	@Test
+	void theLayoutOfTheRenderApiHasOneBindingAndTheAttributesAtTheirLocations() {
+		final VertexLayout layout = VertexArray.layout(10 * FLOAT, Attribute.floats(0, 3, 0), Attribute.floats(2, 3, 3 * FLOAT),
+				Attribute.floats(3, 4, 6 * FLOAT));
+		assertEquals(1, layout.bindings().size());
+		assertEquals(10 * FLOAT, layout.binding(0).stride());
+		assertEquals(VertexFormat.FLOAT3, layout.attribute(0).format());
+		assertEquals(3 * FLOAT, layout.attribute(2).offset());
+		assertEquals(VertexFormat.FLOAT4, layout.attribute(3).format());
+		assertEquals(VertexFormat.UNORM8X4, VertexArray.layout(16, Attribute.floats(0, 3, 0),
+				new Attribute(1, 4, AttributeType.UNSIGNED_BYTE, true, 12)).attribute(1).format());
+		assertEquals(VertexFormat.INT2, VertexArray.layout(8, Attribute.integers(1, 2, AttributeType.INT, 0)).attribute(1).format());
+		assertEquals(VertexFormat.UINT, VertexArray.layout(4, Attribute.integers(1, 1, AttributeType.UNSIGNED_INT, 0)).attribute(1).format());
+	}
+
+	@Test
+	void anAttributeTheRenderApiCannotDescribeIsRefused() {
+		assertThrows(IllegalArgumentException.class, () -> VertexArray.layout(8, new Attribute(0, 2, AttributeType.SHORT, true, 0)));
+		assertThrows(IllegalArgumentException.class, () -> VertexArray.layout(4, new Attribute(0, 4, AttributeType.UNSIGNED_BYTE, false, 0)));
+		assertThrows(IllegalArgumentException.class, () -> VertexArray.layout(8, Attribute.integers(0, 2, AttributeType.UNSIGNED_INT, 0)));
 	}
 }

@@ -11,12 +11,17 @@ import org.atriasoft.etk.Color;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector3f;
 import org.atriasoft.gale.backend3d.OpenGL;
-import org.atriasoft.gale.backend3d.OpenGL.Usage;
+import org.atriasoft.gale.render.BufferUsage;
+import org.atriasoft.gale.render.GpuBuffer;
+import org.atriasoft.gale.render.RenderDevice;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * ResourceVirtualBufferObject is a specific resources for opengl, this load the data directly in the graphic card ad keep these inside
+ * ResourceVirtualBufferObject is a specific resources for opengl, this load the data directly in the graphic card ad keep these inside:
+ * one STATIC buffer of the render device per slot, made again at each update of the slots that have data (as
+ * {@code glBufferData} gave new storage); the buffers replaced, and all of them when the resource is released, go back to
+ * the device once the frames in flight are over. The facade reads them by their OpenGL names ({@link #getOpenGlId(int)}).
  */
 public class ResourceVirtualBufferObject extends Resource {
 	static final Logger LOGGER = LoggerFactory.getLogger(ResourceVirtualBufferObject.class);
@@ -27,6 +32,10 @@ public class ResourceVirtualBufferObject extends Resource {
 
 	private boolean exist = false; //!< This data is available in the Graphic card
 	private final int[] vbo; //!< openGl ID of this VBO
+	/** The buffers of the device, by slot; null for a slot never sent. */
+	private final GpuBuffer[] buffers;
+	/** The device that made {@link #buffers}, the one they go back to. */
+	private RenderDevice objectsDevice = null;
 	private final Object[] buffer; //!< data that is available in the VBO system ...
 
 	/**
@@ -35,6 +44,7 @@ public class ResourceVirtualBufferObject extends Resource {
 	 */
 	protected ResourceVirtualBufferObject(final int number) {
 		this.vbo = new int[number]; // 0
+		this.buffers = new GpuBuffer[number];
 		this.buffer = new Object[number];
 		LOGGER.debug("OGL: load VBO count=\"{}\"", number);
 		this.resourceLevel = 3;
@@ -110,10 +120,22 @@ public class ResourceVirtualBufferObject extends Resource {
 
 	/**
 	 * get the real openGL ID.
-	 * @return the Ogl id reference of this VBO.
+	 * @return the Ogl id reference of this VBO, 0 before it was sent
+	 * @deprecated an OpenGL name, for the facade: the buffer is an object of the render API ({@link #getBuffer(int)}), its
+	 *             name comes from {@code GlInterop.glName(GpuBuffer)}, which goes with the facade at the end of R4.
 	 */
+	@Deprecated
 	public int getOpenGlId(final int id) {
 		return this.vbo[id];
+	}
+
+	/**
+	 * The buffer of the device holding a slot.
+	 * @param id the slot
+	 * @return the buffer, null before the slot was sent
+	 */
+	public synchronized GpuBuffer getBuffer(final int id) {
+		return this.buffers[id];
 	}
 
 	/**
@@ -131,12 +153,10 @@ public class ResourceVirtualBufferObject extends Resource {
 	 */
 	@Override
 	public synchronized void removeContext() {
-		if (this.exist) {
-			final int[] oldVbo = this.vbo.clone();
-			Arrays.fill(this.vbo, 0);
-			this.exist = false;
-			runOnGlThread(() -> OpenGL.deleteBuffers(oldVbo));
+		for (final GpuBuffer it : this.buffers) {
+			DeviceObjects.destroy(this.objectsDevice, it);
 		}
+		removeContextToLate();
 	}
 
 	/**
@@ -146,6 +166,8 @@ public class ResourceVirtualBufferObject extends Resource {
 	public synchronized void removeContextToLate() {
 		this.exist = false;
 		Arrays.fill(this.vbo, 0);
+		Arrays.fill(this.buffers, null);
+		this.objectsDevice = null;
 	}
 
 	/**
@@ -176,49 +198,40 @@ public class ResourceVirtualBufferObject extends Resource {
 	}
 
 	/**
-	 * This load/reload the data in the opengl context, needed when removed previously.
+	 * This load/reload the data in the opengl context, needed when removed previously: a new buffer for each slot that has
+	 * data (the one it replaces goes back to the device), the others keep theirs. On OpenGL the state the facade's upload
+	 * used to leave stays: no array buffer bound.
+	 * @return false when there is no device yet: sent at a later update
 	 */
 	@Override
 	public synchronized boolean updateContext() {
 		if (isReleased()) {
 			return true;
 		}
-		LOGGER.trace("updateContext (VBO Start: [{}] '{}' (size={})", getId(), getName(), this.buffer.length);
-		/*
-		if (lock.tryLock() == false) {
-			//Lock error ==> try later ...
-			LOGGER.warn("     ==> Lock error on VBO");
+		final RenderDevice device = DeviceObjects.device();
+		if (device == null) {
+			LOGGER.trace("VBO [{}] waits for a render device", getId());
 			return false;
 		}
-		*/
-		if (!this.exist) {
-			LOGGER.debug("     ==> ALLOCATE new handle");
-			// Allocate and assign a Vertex Array Object to our handle
-			OpenGL.genBuffers(this.vbo);
+		LOGGER.trace("updateContext (VBO Start: [{}] '{}' (size={})", getId(), getName(), this.buffer.length);
+		if (this.objectsDevice != null && this.objectsDevice != device) {
+			removeContext();
 		}
+		this.objectsDevice = device;
 		this.exist = true;
-		for (int iii = 0; iii < this.vbo.length; iii++) {
-			if (this.buffer[iii] != null) {
-				LOGGER.trace("VBO    : add [{}]={} *sizeof(float) OGl_Id={}", getId(), this.buffer[iii].getClass().getCanonicalName(), this.vbo[iii]);
-				OpenGL.bindBuffer(this.vbo[iii]);
-				// select the buffer to set data inside it ...
-				if (this.buffer[iii] instanceof float[]) {
-					OpenGL.bufferData((float[]) (this.buffer[iii]), Usage.streamDraw);
-				} else if (this.buffer[iii] instanceof int[]) {
-					OpenGL.bufferData((int[]) (this.buffer[iii]), Usage.streamDraw);
-				} else if (this.buffer[iii] instanceof Vector2f[]) {
-					OpenGL.bufferData((Vector2f[]) (this.buffer[iii]), Usage.streamDraw);
-				} else if (this.buffer[iii] instanceof Vector3f[]) {
-					OpenGL.bufferData((Vector3f[]) (this.buffer[iii]), Usage.streamDraw);
-				} else if (this.buffer[iii] instanceof Color[]) {
-					OpenGL.bufferData((Color[]) (this.buffer[iii]), Usage.streamDraw);
-				} else {
-					LOGGER.error("Not managed VBO model: {}", this.buffer[iii].getClass().getCanonicalName());
-				}
+		for (int iii = 0; iii < this.buffers.length; iii++) {
+			if (this.buffer[iii] == null) {
+				continue;
 			}
+			final GpuBuffer previous = this.buffers[iii];
+			this.buffers[iii] = DeviceObjects.staticBuffer(device, getName() + "." + iii, this.buffer[iii], BufferUsage.VERTEX);
+			this.vbo[iii] = DeviceObjects.glName(device, this.buffers[iii]);
+			LOGGER.trace("VBO    : add [{}]={} OGl_Id={}", getId(), this.buffer[iii].getClass().getCanonicalName(), this.vbo[iii]);
+			DeviceObjects.destroy(device, previous);
 		}
-		// un-bind it to permet to have no error in the next display ...
-		OpenGL.unbindBuffer();
+		if (DeviceObjects.isGl(device)) {
+			OpenGL.unbindBuffer();
+		}
 		LOGGER.trace(" Stop: [{}] '{}'", getId(), getName());
 		return true;
 	}

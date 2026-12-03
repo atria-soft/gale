@@ -598,9 +598,9 @@ public final class RenderApiCheck {
 			this.c6 = colored(Scene.C6_CASTERS);
 			this.c7Facade = colored(Scene.C7_FACADE);
 			this.c7Api = colored(Scene.C7_API);
-			this.texturedRect = VertexArray.create(20, VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(1, 2, 12));
+			this.texturedRect = VertexArray.create(this.scene.device, 20, VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(1, 2, 12));
 			this.texturedRect.upload(FacadeGrid.floats(Scene.TEXTURED), Usage.staticDraw);
-			this.litRect = VertexArray.create(32, VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(1, 2, 12),
+			this.litRect = VertexArray.create(this.scene.device, 32, VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(1, 2, 12),
 					VertexArray.Attribute.floats(2, 3, 20));
 			this.litRect.upload(FacadeGrid.floats(Scene.LIT), Usage.staticDraw);
 			// MSAA colour and depth renderbuffers, resolved by a blit into two textures of the device
@@ -650,8 +650,8 @@ public final class RenderApiCheck {
 			return buffer;
 		}
 
-		private static VertexArray colored(final float[] vertices) {
-			final VertexArray array = VertexArray.create(28, VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(3, 4, 12));
+		private VertexArray colored(final float[] vertices) {
+			final VertexArray array = VertexArray.create(this.scene.device, 28, VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(3, 4, 12));
 			array.upload(FacadeGrid.floats(vertices), Usage.staticDraw);
 			return array;
 		}
@@ -1207,7 +1207,7 @@ public final class RenderApiCheck {
 		static void draw(final Scene scene) {
 			if (FacadeInsideAPass.program == null) {
 				FacadeInsideAPass.program = new FacadeProgram("apicheck/color.vert", "apicheck/color.frag");
-				FacadeInsideAPass.rect = VertexArray.create(28, VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(3, 4, 12));
+				FacadeInsideAPass.rect = VertexArray.create(scene.device, 28, VertexArray.Attribute.floats(0, 3, 0), VertexArray.Attribute.floats(3, 4, 12));
 				FacadeInsideAPass.rect.upload(FacadeGrid.floats(Scene.C7_FACADE), Usage.staticDraw);
 			}
 			FacadeInsideAPass.program.use();

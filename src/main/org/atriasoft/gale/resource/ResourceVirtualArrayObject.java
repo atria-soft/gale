@@ -2,7 +2,7 @@ package org.atriasoft.gale.resource;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 
@@ -11,15 +11,24 @@ import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector3f;
 import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.backend3d.OpenGL.RenderMode;
-import org.atriasoft.gale.backend3d.OpenGL.Usage;
+import org.atriasoft.gale.render.BufferUsage;
+import org.atriasoft.gale.render.GpuBuffer;
+import org.atriasoft.gale.render.RenderDevice;
+import org.atriasoft.gale.render.VertexLayout;
+import org.atriasoft.gale.render.gl.GlInterop;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+/**
+ * A mesh of up to four separate streams (position, texture coordinate, normal, colour: {@link VertexLayout#SEPARATE_STREAMS})
+ * and indices, in buffers of the render device of the context, drawn through the facade with a vertex array of the OpenGL
+ * device ({@code GlInterop.vertexArray}). Each update sends new STATIC buffers (as {@code glBufferData} gave new storage);
+ * the buffers they replace, and everything when the resource is released, go back to the device once the frames in flight
+ * are over.
+ */
+@SuppressWarnings("deprecation")
 public class ResourceVirtualArrayObject extends Resource {
 	static final Logger LOGGER = LoggerFactory.getLogger(ResourceVirtualArrayObject.class);
 	public static final int INDICE_VBO_POSITIONS = 0;
@@ -86,11 +95,20 @@ public class ResourceVirtualArrayObject extends Resource {
 		return buffer;
 	}
 
+	/** The labels of the streams, by attribute location. */
+	private static final String[] STREAM_NAMES = { "position", "textureCoordinate", "normal", "colour" };
+
 	private boolean dynamic = false;
+	/** The OpenGL name of {@link #vertexArray}, -1 without one. */
 	private int vaoID = -1;
 	private boolean exist = false; //!< This data is availlable in the Graphic card
-
-	private final List<Integer> vbo = new ArrayList<>();
+	/** The buffers of the streams, by attribute location; null for a stream without data. */
+	private final GpuBuffer[] streams = new GpuBuffer[4];
+	private GpuBuffer indexBuffer = null;
+	/** The vertex array the facade binds (OpenGL device only). */
+	private GlInterop.FacadeVertexArray vertexArray = null;
+	/** The device that made the buffers and the vertex array, the one they go back to. */
+	private RenderDevice objectsDevice = null;
 
 	Object positions = null;
 
@@ -142,21 +160,9 @@ public class ResourceVirtualArrayObject extends Resource {
 		}
 	}
 
-	private void bindIndicesBuffer(final int[] indices) {
-		final int vboId = OpenGL.genBuffers();
-		this.vbo.add(vboId);
-		GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, vboId);
-		final IntBuffer buffer = ResourceVirtualArrayObject.storeDataInIntBuffer(indices);
-		if (this.dynamic) {
-			GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, buffer, GL15.GL_DYNAMIC_DRAW);
-		} else {
-			GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, buffer, GL15.GL_STATIC_DRAW);
-		}
-	}
-
 	/**
-	 * Delete the vertex array and its buffers from the graphic card (called when
-	 * the resource is released, see {@link Resource#release()}).
+	 * Give the vertex array and its buffers back to the device (called when the resource is released, see
+	 * {@link Resource#release()}); deleted once the frames in flight are over.
 	 */
 	@Override
 	public void cleanUp() {
@@ -176,12 +182,6 @@ public class ResourceVirtualArrayObject extends Resource {
 		this.vertexCount = -1;
 	}
 
-	private void createVAO() {
-		LOGGER.trace("create VAO...");
-		this.vaoID = GL30.glGenVertexArrays();
-		OpenGL.bindVertexArray(this.vaoID);
-	}
-
 	/**
 	 * Send the data to the graphic card.
 	 */
@@ -193,73 +193,93 @@ public class ResourceVirtualArrayObject extends Resource {
 
 	/**
 	 * get the real openGL ID.
-	 * @return the Ogl id reference of this VBO.
+	 * @return the OpenGL name of the vertex array the facade binds, -1 until the data was sent
+	 * @deprecated an OpenGL name, for the facade: it goes with {@code GlInterop} at the end of R4; the data is in the
+	 *             buffers of the render API ({@link #getStreamBuffer(int)}, {@link #getIndexBuffer()}).
 	 */
+	@Deprecated
 	public int getGLID() {
 		return this.vaoID;
+	}
+
+	/**
+	 * The buffer of the device holding a stream.
+	 * @param location {@link #INDICE_VBO_POSITIONS}, {@link #INDICE_VBO_TEXTURE_COORDINATES}, {@link #INDICE_VBO_NORMALS} or
+	 *            {@link #INDICE_VBO_COLORS}
+	 * @return the buffer, null when the stream has no data or nothing was sent yet
+	 */
+	public synchronized GpuBuffer getStreamBuffer(final int location) {
+		return this.streams[location];
+	}
+
+	/**
+	 * The buffer of the device holding the indices.
+	 * @return the buffer, null without indices or before they were sent
+	 */
+	public synchronized GpuBuffer getIndexBuffer() {
+		return this.indexBuffer;
 	}
 
 	public int getVertexCount() {
 		return this.vertexCount;
 	}
 
-	public void loadAgainToVAO() {
-		OpenGL.bindVertexArray(this.vaoID);
-		LOGGER.trace("push VAO: [{}] '{}'", getId(), getName());
-		// Delete old VBOs before creating new ones
-		for (final Integer vboId : this.vbo) {
-			GL15.glDeleteBuffers(vboId);
-		}
-		this.vbo.clear();
-		if (this.indices != null) {
-			LOGGER.trace("Set indices");
-			bindIndicesBuffer(this.indices);
-		}
-		if (this.positions != null) {
-			LOGGER.trace("Set positions");
-			storeDataInAttributeList(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS, 3, this.positions);
-		}
-		if (this.textureCoordinates != null) {
-			LOGGER.trace("Set textureCoordinates");
-			storeDataInAttributeList(ResourceVirtualArrayObject.INDICE_VBO_TEXTURE_COORDINATES, 2,
-					this.textureCoordinates);
-		}
-		if (this.normals != null) {
-			LOGGER.trace("Set normals");
-			storeDataInAttributeList(ResourceVirtualArrayObject.INDICE_VBO_NORMALS, 3, this.normals);
-		}
-		if (this.colors != null) {
-			LOGGER.trace("Set colors");
-			storeDataInAttributeList(ResourceVirtualArrayObject.INDICE_VBO_COLORS, 4, this.colors);
-		}
-		unbindVAO();
+	/** Send the data again to new buffers (the update of a dynamic array: {@link #updateContext()} calls it). */
+	public synchronized void loadAgainToVAO() {
+		sendTo(requireDevice());
 	}
 
-	public void loadToVAO() {
-		createVAO();
+	/** Send the data (the first update: {@link #updateContext()} calls it). */
+	public synchronized void loadToVAO() {
+		sendTo(requireDevice());
+	}
+
+	private static RenderDevice requireDevice() {
+		final RenderDevice device = DeviceObjects.device();
+		if (device == null) {
+			throw new IllegalStateException("no render device: the data of a vertex array goes to the buffers of the device");
+		}
+		return device;
+	}
+
+	/**
+	 * Send the streams and the indices to new buffers of {@code device}, bind them into the vertex array of the facade
+	 * (made the first time), then give the buffers they replace back. On OpenGL the state the facade's upload used to leave
+	 * stays: no vertex array and no array buffer bound.
+	 */
+	private void sendTo(final RenderDevice device) {
 		LOGGER.trace("push VAO: [{}] '{}'", getId(), getName());
-		if (this.indices != null) {
-			LOGGER.trace("Set indices");
-			bindIndicesBuffer(this.indices);
+		if (this.objectsDevice != null && this.objectsDevice != device) {
+			removeContext();
 		}
-		if (this.positions != null) {
-			LOGGER.trace("Set positions");
-			storeDataInAttributeList(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS, 3, this.positions);
+		final Object[] data = { this.positions, this.textureCoordinates, this.normals, this.colors };
+		final GpuBuffer[] previous = this.streams.clone();
+		final GpuBuffer previousIndices = this.indexBuffer;
+		this.objectsDevice = device;
+		for (int location = 0; location < data.length; location++) {
+			this.streams[location] = data[location] == null ? null
+					: DeviceObjects.staticBuffer(device, getName() + "." + STREAM_NAMES[location], data[location], BufferUsage.VERTEX);
 		}
-		if (this.textureCoordinates != null) {
-			LOGGER.trace("Set textureCoordinates");
-			storeDataInAttributeList(ResourceVirtualArrayObject.INDICE_VBO_TEXTURE_COORDINATES, 2,
-					this.textureCoordinates);
+		this.indexBuffer = this.indices == null ? null
+				: DeviceObjects.staticBuffer(device, getName() + ".indices", this.indices, BufferUsage.INDEX);
+		if (DeviceObjects.isGl(device)) {
+			if (this.vertexArray == null) {
+				this.vertexArray = DeviceObjects.vertexArray(device, VertexLayout.SEPARATE_STREAMS, false, getName());
+				this.vaoID = this.vertexArray.glName();
+			}
+			for (int location = 0; location < this.streams.length; location++) {
+				this.vertexArray.vertexBuffer(location, this.streams[location]);
+			}
+			this.vertexArray.indexBuffer(this.indexBuffer);
 		}
-		if (this.normals != null) {
-			LOGGER.trace("Set normals");
-			storeDataInAttributeList(ResourceVirtualArrayObject.INDICE_VBO_NORMALS, 3, this.normals);
+		for (final GpuBuffer buffer : previous) {
+			DeviceObjects.destroy(device, buffer);
 		}
-		if (this.colors != null) {
-			LOGGER.trace("Set colors");
-			storeDataInAttributeList(ResourceVirtualArrayObject.INDICE_VBO_COLORS, 4, this.colors);
+		DeviceObjects.destroy(device, previousIndices);
+		if (DeviceObjects.isGl(device)) {
+			OpenGL.bindVertexArray(0);
+			OpenGL.unbindBuffer();
 		}
-		unbindVAO();
 	}
 
 	/**
@@ -273,41 +293,35 @@ public class ResourceVirtualArrayObject extends Resource {
 	}
 
 	/**
-	 * Remove the data from the OpenGL context: the buffers and the vertex array
-	 * are deleted (at once on the OpenGL thread, at the next update of the context
-	 * otherwise) and the resource forgets their ids.
+	 * Remove the data from the graphic card: the buffers and the vertex array go back to the device (deleted once the
+	 * frames in flight are over, whatever the thread) and the resource forgets them.
 	 */
 	@Override
-	public void removeContext() {
-		final int oldVao = this.vaoID;
-		final int[] oldVbo = new int[this.vbo.size()];
-		for (int iii = 0; iii < oldVbo.length; iii++) {
-			oldVbo[iii] = this.vbo.get(iii);
+	public synchronized void removeContext() {
+		final RenderDevice device = this.objectsDevice;
+		for (final GpuBuffer buffer : this.streams) {
+			DeviceObjects.destroy(device, buffer);
 		}
-		this.vbo.clear();
-		this.vaoID = -1;
-		this.exist = false;
-		if (oldVao == -1 && oldVbo.length == 0) {
-			return;
-		}
-		runOnGlThread(() -> {
-			if (oldVbo.length != 0) {
-				GL15.glDeleteBuffers(oldVbo);
-			}
-			if (oldVao != -1) {
-				GL30.glDeleteVertexArrays(oldVao);
-			}
-		});
+		DeviceObjects.destroy(device, this.indexBuffer);
+		DeviceObjects.destroy(device, this.vertexArray);
+		forgetObjects();
 	}
 
 	/**
 	 * Special android spec! It inform us that all context is removed and after notify us...
 	 */
 	@Override
-	public void removeContextToLate() {
-		this.exist = false;
+	public synchronized void removeContextToLate() {
+		forgetObjects();
+	}
+
+	private void forgetObjects() {
+		Arrays.fill(this.streams, null);
+		this.indexBuffer = null;
+		this.vertexArray = null;
+		this.objectsDevice = null;
 		this.vaoID = -1;
-		this.vbo.clear();
+		this.exist = false;
 	}
 
 	public void render(final RenderMode mode) {
@@ -387,32 +401,6 @@ public class ResourceVirtualArrayObject extends Resource {
 		this.vertexCount = vertexCount;
 	}
 
-	private void storeDataInAttributeList(final int attributeNumber, final int coordinateSize, final Object data) {
-		final int vboID = GL15.glGenBuffers();
-		this.vbo.add(vboID);
-		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vboID);
-		Usage usage = Usage.staticDraw;
-		if (this.dynamic) {
-			usage = Usage.streamDraw;
-		}
-		// select the buffer to set data inside it ...
-		if (data instanceof final float[] buffer) {
-			OpenGL.bufferData(buffer, usage);
-		} else if (data instanceof final int[] buffer) {
-			OpenGL.bufferData(buffer, usage);
-		} else if (data instanceof final Vector2f[] buffer) {
-			OpenGL.bufferData(buffer, usage);
-		} else if (data instanceof final Vector3f[] buffer) {
-			OpenGL.bufferData(buffer, usage);
-		} else if (data instanceof final Color[] buffer) {
-			OpenGL.bufferData(buffer, usage);
-		} else {
-			LOGGER.error("Not managed VBO model: {}", data.getClass().getCanonicalName());
-		}
-		GL20.glVertexAttribPointer(attributeNumber, coordinateSize, GL11.GL_FLOAT, false, 0, 0);
-		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-	}
-
 	public void unBindForRendering() {
 		if (!this.exist) {
 			return;
@@ -432,33 +420,26 @@ public class ResourceVirtualArrayObject extends Resource {
 		OpenGL.bindVertexArray(0);
 	}
 
-	private void unbindVAO() {
-		LOGGER.trace("Unbind VAO ...");
-		OpenGL.bindVertexArray(0);
-	}
-
 	/**
 	 * This load/reload the data in the opengl context, needed when removed previously.
 	 */
 	@Override
-	public boolean updateContext() {
+	public synchronized boolean updateContext() {
 		if (isReleased()) {
 			// Given back: nothing is sent to the graphic card any more.
 			return true;
 		}
-		LOGGER.trace(" Start: [{}] '{}' (size={}) ********************************", getId(), getName(), this.vertexCount);
-		if (!this.exist) {
-			LOGGER.trace("     ==> ALLOCATE new handle");
-			// Allocate and assign a Vertex Array Object to our handle
-			loadToVAO();
-		} else {
-			// Update VAO (only for dynamic:
-			if (!this.dynamic) {
-				LOGGER.error(" Request update a VAO with a static buffer !!! {}", this.name);
-			}
-			loadAgainToVAO();
-
+		final RenderDevice device = DeviceObjects.device();
+		if (device == null) {
+			LOGGER.trace("VAO [{}] waits for a render device", getId());
+			return false;
 		}
+		LOGGER.trace(" Start: [{}] '{}' (size={}) ********************************", getId(), getName(), this.vertexCount);
+		if (this.exist && !this.dynamic && this.objectsDevice == device) {
+			// Update VAO (only for dynamic:
+			LOGGER.error(" Request update a VAO with a static buffer !!! {}", this.name);
+		}
+		sendTo(device);
 		this.exist = true;
 		LOGGER.trace(" Stop: [{}] '{}'", getId(), getName());
 		return true;

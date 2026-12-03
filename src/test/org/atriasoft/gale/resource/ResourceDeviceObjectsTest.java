@@ -14,9 +14,15 @@ import java.nio.file.Path;
 
 import javax.imageio.ImageIO;
 
+import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
+import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.etk.math.Vector3f;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.GaleContextTest;
+import org.atriasoft.gale.render.BufferUpdate;
+import org.atriasoft.gale.render.BufferUsage;
+import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
@@ -174,5 +180,81 @@ class ResourceDeviceObjectsTest {
 		assertTrue(texture.isDestroyed());
 		frames(device, 2);
 		assertTrue(device.isReleased(texture));
+	}
+
+	@Test
+	void aStaticVertexArrayHasOneBufferPerStreamAndOneForTheIndices() {
+		final NullDevice device = withDevice();
+		final ResourceVirtualArrayObject vao = ResourceVirtualArrayObject.create(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 },
+				new float[] { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }, new int[] { 0, 1, 2 });
+		vao.flush();
+		this.manager.updateContext();
+		final GpuBuffer positions = vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS);
+		assertEquals(9 * Float.BYTES, positions.desc().size());
+		assertTrue(positions.desc().usage().contains(BufferUsage.VERTEX));
+		assertEquals(BufferUpdate.STATIC, positions.desc().update());
+		assertEquals(12 * Float.BYTES, vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_COLORS).desc().size());
+		assertNull(vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_TEXTURE_COORDINATES), "no data, no buffer");
+		assertNull(vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_NORMALS));
+		final GpuBuffer indices = vao.getIndexBuffer();
+		assertEquals(3 * Integer.BYTES, indices.desc().size());
+		assertTrue(indices.desc().usage().contains(BufferUsage.INDEX));
+		assertEquals(-1, vao.getGLID(), "no facade vertex array without OpenGL");
+		vao.release();
+		frames(device, 2);
+		assertTrue(positions.isDestroyed());
+		assertTrue(indices.isDestroyed());
+		assertNull(vao.getIndexBuffer());
+		frames(device, 2);
+		assertTrue(device.isReleased(positions));
+		assertTrue(device.isReleased(indices));
+	}
+
+	@Test
+	void aDynamicVertexArraySendsNewBuffersAndGivesTheOldOnesBack() {
+		final NullDevice device = withDevice();
+		final ResourceVirtualArrayObject vao = ResourceVirtualArrayObject.createDynamic();
+		vao.setPosition(new Vector3f[] { new Vector3f(0, 0, 0), new Vector3f(1, 0, 0) });
+		vao.setTextureCoordinate(new Vector2f[] { new Vector2f(0, 0), new Vector2f(1, 0) });
+		vao.setColors(new Color[] { new Color(1, 0, 0, 1), new Color(0, 1, 0, 1) });
+		vao.setVertexCount(2);
+		vao.flush();
+		this.manager.updateContext();
+		final GpuBuffer first = vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS);
+		assertEquals(2 * 3 * Float.BYTES, first.desc().size());
+		assertEquals(2 * 2 * Float.BYTES, vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_TEXTURE_COORDINATES).desc().size());
+		assertEquals(2 * 4 * Float.BYTES, vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_COLORS).desc().size());
+		frames(device, 1);
+		vao.clear();
+		vao.setPosition(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 });
+		vao.setVertexCount(3);
+		vao.flush();
+		this.manager.updateContext();
+		final GpuBuffer second = vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS);
+		assertNotSame(first, second);
+		assertEquals(9 * Float.BYTES, second.desc().size());
+		assertTrue(first.isDestroyed(), "the replaced buffer goes back to the device");
+		assertNull(vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_COLORS), "a stream without data any more has no buffer");
+		frames(device, 2);
+		assertTrue(device.isReleased(first));
+		vao.release();
+	}
+
+	@Test
+	void aBufferObjectHasOneBufferPerSlotWithData() {
+		final NullDevice device = withDevice();
+		final ResourceVirtualBufferObject vbo = ResourceVirtualBufferObject.create(3);
+		vbo.setVboData(0, new Vector3f[] { new Vector3f(1, 2, 3) });
+		vbo.setVboData(2, new Color[] { new Color(1, 1, 1, 1), new Color(0, 0, 0, 1) });
+		vbo.flush();
+		this.manager.updateContext();
+		assertEquals(3 * Float.BYTES, vbo.getBuffer(0).desc().size());
+		assertNull(vbo.getBuffer(1));
+		assertEquals(8 * Float.BYTES, vbo.getBuffer(2).desc().size());
+		assertEquals(0, vbo.getOpenGlId(0), "no OpenGL name without OpenGL");
+		final GpuBuffer slot0 = vbo.getBuffer(0);
+		vbo.release();
+		frames(device, 4);
+		assertTrue(device.isReleased(slot0));
 	}
 }

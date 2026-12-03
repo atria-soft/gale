@@ -1,12 +1,21 @@
 package org.atriasoft.gale.resource;
 
 import java.lang.foreign.MemorySegment;
+import java.util.EnumSet;
 
+import org.atriasoft.etk.Color;
+import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.etk.math.Vector3f;
+import org.atriasoft.gale.render.BufferDesc;
+import org.atriasoft.gale.render.BufferUpdate;
+import org.atriasoft.gale.render.BufferUsage;
+import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.render.SamplerDesc;
 import org.atriasoft.gale.render.TextureRegion;
+import org.atriasoft.gale.render.VertexLayout;
 import org.atriasoft.gale.render.gl.GlDevice;
 import org.atriasoft.gale.render.gl.GlInterop;
 
@@ -67,6 +76,95 @@ final class DeviceObjects {
 		} else {
 			device.upload(texture, region, pixels);
 		}
+	}
+
+	/**
+	 * The OpenGL name of a buffer, for the facade.
+	 * @param device the device that made the buffer
+	 * @param buffer the buffer, null for none
+	 * @return the name, 0 for none or on a device without OpenGL
+	 */
+	static int glName(final RenderDevice device, final GpuBuffer buffer) {
+		if (buffer != null && device instanceof GlDevice) {
+			return GlInterop.glName(buffer);
+		}
+		return 0;
+	}
+
+	/**
+	 * A vertex array the facade binds, on the OpenGL device.
+	 * @param device the device
+	 * @param layout the attributes and their bindings
+	 * @param enableAttributes true to enable the attributes now, false to leave it to the facade
+	 * @param label name for the debug tools
+	 * @return the vertex array, null on a device without OpenGL (no facade there)
+	 */
+	static GlInterop.FacadeVertexArray vertexArray(final RenderDevice device, final VertexLayout layout, final boolean enableAttributes,
+			final String label) {
+		if (device instanceof final GlDevice glDevice) {
+			return GlInterop.vertexArray(glDevice, layout, enableAttributes, label);
+		}
+		return null;
+	}
+
+	/**
+	 * A STATIC buffer of the device holding the data of a facade resource, as {@code OpenGL.bufferData} sent it: floats
+	 * (a {@code Vector2f} gives x, y; a {@code Vector3f} x, y, z; a {@code Color} r, g, b, a) or the bits of integers.
+	 * @param device the device
+	 * @param label name for the debug tools
+	 * @param data a float[], int[], Vector2f[], Vector3f[] or Color[]
+	 * @param usage what the buffer is for
+	 * @return the buffer, null when the data is empty or of another type (journaled)
+	 */
+	static GpuBuffer staticBuffer(final RenderDevice device, final String label, final Object data, final BufferUsage usage) {
+		final MemorySegment content = DeviceObjects.content(data);
+		if (content == null || content.byteSize() == 0) {
+			return null;
+		}
+		return device.createBuffer(new BufferDesc(label, content.byteSize(), EnumSet.of(usage), BufferUpdate.STATIC), content);
+	}
+
+	/**
+	 * The bytes {@code OpenGL.bufferData} sends for the data of a facade resource.
+	 * @param data a float[], int[], Vector2f[], Vector3f[] or Color[]
+	 * @return the content, null for another type (journaled)
+	 */
+	static MemorySegment content(final Object data) {
+		if (data instanceof final float[] floats) {
+			return MemorySegment.ofArray(floats);
+		}
+		if (data instanceof final int[] ints) {
+			return MemorySegment.ofArray(ints);
+		}
+		if (data instanceof final Vector2f[] vectors) {
+			final float[] out = new float[vectors.length * 2];
+			for (int iii = 0; iii < vectors.length; iii++) {
+				out[iii * 2] = vectors[iii].x();
+				out[iii * 2 + 1] = vectors[iii].y();
+			}
+			return MemorySegment.ofArray(out);
+		}
+		if (data instanceof final Vector3f[] vectors) {
+			final float[] out = new float[vectors.length * 3];
+			for (int iii = 0; iii < vectors.length; iii++) {
+				out[iii * 3] = vectors[iii].x();
+				out[iii * 3 + 1] = vectors[iii].y();
+				out[iii * 3 + 2] = vectors[iii].z();
+			}
+			return MemorySegment.ofArray(out);
+		}
+		if (data instanceof final Color[] colors) {
+			final float[] out = new float[colors.length * 4];
+			for (int iii = 0; iii < colors.length; iii++) {
+				out[iii * 4] = colors[iii].r();
+				out[iii * 4 + 1] = colors[iii].g();
+				out[iii * 4 + 2] = colors[iii].b();
+				out[iii * 4 + 3] = colors[iii].a();
+			}
+			return MemorySegment.ofArray(out);
+		}
+		Resource.LOGGER.error("Not managed VBO model: {}", data == null ? "null" : data.getClass().getCanonicalName());
+		return null;
 	}
 
 	/**
