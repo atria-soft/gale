@@ -95,6 +95,19 @@ Tracks modifier keys state. Convenience methods: `getShift()`, `getCtrl()`, `get
 
 The `OpenGL` class (`org.atriasoft.gale.backend3d.OpenGL`) is a **static utility class** that wraps all LWJGL OpenGL calls. All methods are static.
 
+**Deprecated** (lot R2.8 of `doc/RENDER_API.md`): new code draws through the render API (`org.atriasoft.gale.render.RenderDevice`:
+frames, passes, pipelines); legacy code that meets it uses `render.gl.GlInterop` (deprecated too). Both go at the end of lot R4. A
+`FacadeRatchetTest` in each module (ewol: once its rewrite lands) counts the uses of `OpenGL.` and `GlInterop.` and fails when one
+grows. The facade follows the API of the render backend (`backend3d.FacadeMode`, set by the window context):
+
+- **OpenGL** (`-Dgale.backend=gl`, the default): it calls OpenGL, as always;
+- **null** (`-Dgale.backend=null`): it calls nothing, but still tracks what it is told (its getters give the tracked state back) and
+  its queries give sane defaults: names never 0, a complete framebuffer, a linked program, locations 0, a blank `readPixels` image.
+  Gale calls it as under OpenGL, and its resources (`ResourceProgram`, `ResourceShader`, textures, VAO, `VertexArray`) hold nothing
+  or objects of the `NullDevice`, so an application built on the facade runs headless and its draws do nothing;
+- **any other API** (Vulkan): every entry of the facade and of `GlInterop` throws `IllegalStateException("OpenGL facade used under
+  backend vulkan (OpenGL.clear): draw through the render API ...")`, naming the entry used; gale itself calls none.
+
 ### Clearing & Background
 
 ```java
@@ -271,7 +284,8 @@ snapshot of what the facade had (`GlStateCache.isApiTouched()` becomes true). Ev
 [-1, 1], culling back/CCW, blend equation ADD, no sampler, VAO 0, colour mask, line width, cube textures, the tracker's diff, the
 applied flags). When the API is not used, it is one boolean test. A closing pass or frame of the API gives the state back too. Inside
 an open pass of the API, the facade may draw but not bind another framebuffer (`bindFramebuffer`, `bindDrawFramebuffer`,
-`bindReadFramebuffer` throw `IllegalStateException`). Objects cross between the two through `render.gl.GlInterop` only.
+`bindReadFramebuffer` throw `IllegalStateException`) nor delete the pass's (`glDeleteFramebuffers`). Objects cross between the two
+through `render.gl.GlInterop` only.
 
 ### Framebuffers, textures, programs (enums)
 
@@ -306,7 +320,8 @@ unsigned integer only: `validate` and `layout` refuse a short, a byte, an intege
 in place; a `VertexArray` made by `create(stride, ...)` follows the render device of the context when it is rebuilt (what a
 static or dynamic upload held is sent again, a stream upload is the caller's to send again). gale does not track the vertex array bound: the creation, `setIndices`, `drawArrays` and
 `drawElements` leave **vertex array 0** bound (as `ResourceVirtualArrayObject` does), `bind()` leaves it bound until
-`unbind()`. `bind()`, `upload()` and `setIndices()` throw `IllegalStateException` once destroyed; the draws do nothing.
+`unbind()`. `bind()`, `upload()` and `setIndices()` throw `IllegalStateException` once destroyed; the draws do nothing. Under
+the null backend a `VertexArray` holds no object: uploads and draws do nothing.
 
 ```java
 final VertexArray array = VertexArray.create(7 * Float.BYTES,
