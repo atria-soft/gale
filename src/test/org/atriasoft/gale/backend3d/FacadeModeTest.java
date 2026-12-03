@@ -71,6 +71,10 @@ class FacadeModeTest {
 		} finally {
 			FacadeMode.set(RenderApi.OPENGL);
 		}
+		// the null run deletes the texture 1 and the framebuffer 1 on the cache of the process, which outlives this class
+		final GlState tracker = GlStateCache.shared().tracker();
+		tracker.textureGenerated(1);
+		tracker.framebufferGenerated(1);
 		for (final StateFlag state : OpenGL.flagStates().values()) {
 			state.current = false;
 		}
@@ -196,6 +200,10 @@ class FacadeModeTest {
 		final List<String> failed = new ArrayList<>();
 		FacadeMode.set(RenderApi.NONE);
 		for (final Method method : entries) {
+			// a native call without a context aborts the JVM without a word: the entry about to run is told first, so that the
+			// last line of the log names the culprit
+			System.err.println("FacadeModeTest null run: " + method);
+			System.err.flush();
 			try {
 				method.invoke(null, FacadeModeTest.arguments(method));
 			} catch (final InvocationTargetException e) {
