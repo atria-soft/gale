@@ -1,0 +1,45 @@
+{
+  "stage" : "fragment",
+  "dialect" : "native",
+  "source" : "gale/data/apicheck/native/shadow.frag",
+  "sourceHash" : "sha256:0c765c1aeb13d647f8496dfc5a16788e30d2038e9283199f92b2cfbad2f99ba6",
+  "inputs" : [ {
+    "name" : "io_uv",
+    "location" : 0,
+    "type" : "vec2"
+  } ],
+  "outputs" : [ {
+    "name" : "out_Color",
+    "location" : 0,
+    "type" : "vec4"
+  } ],
+  "sets" : [ {
+    "set" : 1,
+    "bindings" : [ {
+      "binding" : 0,
+      "kind" : "texture",
+      "name" : "in_shadow",
+      "count" : 1,
+      "dim" : "2D",
+      "shadow" : true,
+      "glSlot" : 16
+    } ]
+  }, {
+    "set" : 2,
+    "bindings" : [ {
+      "binding" : 0,
+      "kind" : "ring",
+      "name" : "Draw",
+      "glSlot" : 16,
+      "block" : {
+        "name" : "Draw",
+        "size" : 4,
+        "members" : [ {
+          "name" : "in_reference",
+          "type" : "float",
+          "offset" : 0
+        } ]
+      }
+    } ]
+  } ]
+}

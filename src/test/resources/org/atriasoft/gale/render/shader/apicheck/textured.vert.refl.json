@@ -1,0 +1,30 @@
+{
+  "stage" : "vertex",
+  "dialect" : "native",
+  "source" : "gale/data/apicheck/native/textured.vert",
+  "sourceHash" : "sha256:8a3887575befb0fee64a0cdb2f416426c8e084891547ab7f4753510b84db20ea",
+  "inputs" : [ {
+    "name" : "in_position",
+    "location" : 0,
+    "type" : "vec3"
+  }, {
+    "name" : "in_extureCoords",
+    "location" : 1,
+    "type" : "vec2"
+  } ],
+  "outputs" : [ {
+    "name" : "io_uv",
+    "location" : 0,
+    "type" : "vec2"
+  } ],
+  "sets" : [ ],
+  "pushConstants" : {
+    "name" : "Push",
+    "size" : 8,
+    "members" : [ {
+      "name" : "in_depthMap",
+      "type" : "vec2",
+      "offset" : 0
+    } ]
+  }
+}

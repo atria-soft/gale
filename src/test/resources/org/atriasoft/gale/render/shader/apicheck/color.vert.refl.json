@@ -1,0 +1,47 @@
+{
+  "stage" : "vertex",
+  "dialect" : "native",
+  "source" : "gale/data/apicheck/native/color.vert",
+  "sourceHash" : "sha256:33577d5b4659c25d9242b899a9cc107f2e0d417a6105d38202402512d385d094",
+  "inputs" : [ {
+    "name" : "in_position",
+    "location" : 0,
+    "type" : "vec3"
+  }, {
+    "name" : "in_colors",
+    "location" : 3,
+    "type" : "vec4"
+  } ],
+  "outputs" : [ {
+    "name" : "io_color",
+    "location" : 0,
+    "type" : "vec4"
+  } ],
+  "sets" : [ {
+    "set" : 2,
+    "bindings" : [ {
+      "binding" : 0,
+      "kind" : "ring",
+      "name" : "Draw",
+      "glSlot" : 16,
+      "block" : {
+        "name" : "Draw",
+        "size" : 16,
+        "members" : [ {
+          "name" : "in_tint",
+          "type" : "vec4",
+          "offset" : 0
+        } ]
+      }
+    } ]
+  } ],
+  "pushConstants" : {
+    "name" : "Push",
+    "size" : 8,
+    "members" : [ {
+      "name" : "in_depthMap",
+      "type" : "vec2",
+      "offset" : 0
+    } ]
+  }
+}

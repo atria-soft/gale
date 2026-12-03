@@ -496,6 +496,38 @@ Un lot = un ou deux commits dans gale, build vert, 5 scènes inchangées (GL n'e
 
 Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est enregistré). Le banc du ciel (dementia, §8.4) après R6.5.
 
+### 9.1 Faits des lots
+
+**R6.0, faits (2026-12-04).** GL n'a pas changé (`render-api-check.sh` : 0 px, deux passages) ; deux commits dans gale (le déménagement, puis le reste).
+
+- **`RingAllocator` et `FrameFences`** : `render.gl` → `render`, classes et membres publics, tests déplacés (`RingAllocatorTest`,
+  `FrameFencesTest`). Seuls `GlRing` et `GlDevice` les utilisaient ; aucun module hors gale ne les référence.
+- **Jumeaux natifs** : `data/apicheck/native/{color,textured}.{vert,frag}`, `depth.frag`, `shadow.frag` (ressources de test, `#version 450`),
+  mêmes noms de sorties et de varyings que les hérités. `in_depthMap` est une push constant (`vec2`, std430, 8 o) des deux
+  vertex shaders ; `in_tint` (`color.vert`) et `in_reference` (`shadow.frag`) sont le bloc `Draw` du set 2 ; les samplers sont
+  le set 1, binding 0. `textured` et `depth` n'ont donc pas de bloc `Draw` (le jeu hérité en avait un, pour `in_depthMap`).
+- **Fixtures** : leurs six `.refl.json` sont commis dans `src/test/resources/org/atriasoft/gale/render/shader/apicheck/`
+  (`tools/refresh-shader-fixtures.sh` les écrit avec ceux de `litShadow`, qui n'ont pas bougé) ; `ShaderBuildTest` les compare à
+  ce que la vraie chaîne produit. `ApiCheckReflections` les lie (`ProgramLinker`) pour le `NullDevice` : `HeadlessApiCheckTest`
+  reste sans outil, et les réflexions héritées à la main y sont supprimées (le mode API ne charge plus que du natif).
+- **`ApiGrid(scene, device, facadeInPass, nativeShaders)`** : la grille de `RenderApiCheck` garde ses programmes hérités (référence de
+  la façade) ; `ApiCheckApplication` prend les jumeaux. Un `ProgramData` donne à chaque programme ses `UniformData` (bloc `Draw` s'il
+  en a un, push constants natives) et les lie après chaque `setPipeline` d'un autre programme (une disposition d'un autre programme
+  les délie, §2.7 de `RENDER_API.md`).
+- **`ApiCheckRun`** (classe de test, `main`) : le mode API par `Gale.run` sur le backend et la fenêtre des propriétés
+  (`-Dgale.backend`, `-Dgale.window` ; GL dans AWT par défaut), trois frames, `captureWindow` sur la dernière, puis `api-mode.rgba`
+  (RGBA brut, rangées du haut vers le bas, même format qu'`api.rgba`) et `api-mode.png`. **Une fenêtre AWT termine le processus
+  elle-même et `Gale.run` rend la main aussitôt** : le verdict (`api-mode-run: PASS`, code de sortie par `halt`) est donc donné à
+  la fin d'`onDestroy` (`ApiCheckApplication` prend un rappel `finished`). `ApiCheckCompare` (`main`) compare deux `.rgba` par
+  cellule, avec les cellules à laisser de côté : c'est le point où R6.5 ajoutera les tolérances par cellule.
+- **`render-api-check.sh`** : ses vérifications d'avant sont intactes ; **écart avec « inchangé »**, il enchaîne maintenant deux passages
+  d'`ApiCheckRun` (`mode1`, `mode2` dans `target/render-api-check`) et exige : `api-mode.rgba` égal à l'`api.rgba` du premier passage
+  hors cellule 7 (0 px ; la cellule 7 diffère de 1024 px, le rectangle orange de la façade, que le mode API n'a pas), et les deux
+  passages égaux entre eux. Choix : ajouter l'étape au script existant plutôt qu'un second script, qui aurait refait Xvfb et la
+  construction des shaders ; R6.5 y ajoutera `--backend vulkan`.
+- **Script et arbre de travail** : `render-api-check.sh` et `refresh-shader-fixtures.sh` font `. ../.island/manifest/java-home.sh` : depuis
+  un `git worktree` sous `gale/.claude/worktrees/`, il faut un lien `.island` dans `worktrees/` (non commis).
+
 ## 10. Risques
 
 1. **Synchronisation fausse et invisible** : lavapipe exécute en série, une barrière manquante y passe souvent. Contre :

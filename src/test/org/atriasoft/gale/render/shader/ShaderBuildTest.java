@@ -23,6 +23,11 @@ import org.junit.jupiter.api.io.TempDir;
 class ShaderBuildTest {
 	private static final Path SOURCES = Path.of("src/test/resources");
 	private static final String SAMPLE = "resources/gale/data/sample/litShadow";
+	/** The native stages of the test resources: the two of the sample, the six of the native twins of the render API check. */
+	private static final int TEST_RESOURCE_STAGES = 8;
+	/** The native twins of the render API check, whose reflection files are committed too. */
+	private static final List<String> CHECK_STAGES = List.of("color.vert", "color.frag", "textured.vert", "textured.frag", "depth.frag",
+			"shadow.frag");
 
 	private static ShaderBuild.Result build(final List<Path> sources, final Path out, final Path work, final boolean force) {
 		return ShaderBuild.build(sources, out, work, null, force, new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
@@ -261,12 +266,17 @@ class ShaderBuildTest {
 		final Path work = directory.resolve("work");
 		final ShaderBuild.Result result = build(List.of(SOURCES), out, work, false);
 		assertEquals(List.of(), result.failures());
-		assertEquals(2, result.built());
+		assertEquals(ShaderBuildTest.TEST_RESOURCE_STAGES, result.built());
 		for (final ShaderStage stage : ShaderStage.values()) {
 			final String base = SAMPLE + "." + stage.extension();
 			assertTrue(Files.size(out.resolve(base + ".spv")) > 0, base + ".spv");
 			assertEquals(SampleFixtures.text("litShadow." + stage.extension() + ".refl.json"), read(out.resolve(base + ".refl.json")),
 					base + ".refl.json differs from the committed fixture: run tools/refresh-shader-fixtures.sh");
+		}
+		for (final String stage : CHECK_STAGES) {
+			final String name = "resources/gale/data/apicheck/native/" + stage;
+			assertEquals(SampleFixtures.checkText(stage), read(out.resolve(name + ".refl.json")),
+					name + ".refl.json differs from the committed fixture: run tools/refresh-shader-fixtures.sh");
 		}
 		final String fragment = read(out.resolve(SAMPLE + ".frag.gl"));
 		assertTrue(fragment.startsWith("#version 450"));
@@ -282,11 +292,11 @@ class ShaderBuildTest {
 	void aBuildThatChangedNothingBuildsNothing(@TempDir final Path directory) {
 		assumeTrue(ShaderTools.available(), "glslc or spirv-cross is not installed");
 		final Path out = directory.resolve("classes");
-		assertEquals(2, build(List.of(SOURCES), out, directory.resolve("work"), false).built());
+		assertEquals(ShaderBuildTest.TEST_RESOURCE_STAGES, build(List.of(SOURCES), out, directory.resolve("work"), false).built());
 		final ShaderBuild.Result again = build(List.of(SOURCES), out, directory.resolve("work"), false);
 		assertEquals(0, again.built());
-		assertEquals(2, again.upToDate());
-		assertEquals(2, build(List.of(SOURCES), out, directory.resolve("work"), true).built(), "force rebuilds");
+		assertEquals(ShaderBuildTest.TEST_RESOURCE_STAGES, again.upToDate());
+		assertEquals(ShaderBuildTest.TEST_RESOURCE_STAGES, build(List.of(SOURCES), out, directory.resolve("work"), true).built(), "force rebuilds");
 	}
 
 	@Test

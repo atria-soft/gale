@@ -15,13 +15,17 @@ import org.atriasoft.gale.render.RenderDevice;
 /**
  * The API mode of the check: a gale application that draws the grid of {@link RenderApiCheck} through the render API alone,
  * in the frames gale opens ({@link GaleContext#getFrame()}), on whatever backend {@code Gale.run} chose. It makes no call to
- * the facade (cell 7 has no draw of the facade), so it runs on the null backend in a headless window. The grid is made at
- * the first frame (the AWT window makes its device at its first paint, after onCreate); the readback of each frame is read
- * at the next one, or at the end. It stops itself after its frames.
+ * the facade (cell 7 has no draw of the facade), so it runs on the null backend in a headless window. It draws with the
+ * native twins of the programs of the check ({@code data/apicheck/native}: the only ones a Vulkan device loads). The grid is
+ * made at the first frame (the AWT window makes its device at its first paint, after onCreate); the readback of each frame is
+ * read at the next one, or at the end. It stops itself after its frames; the last one may be captured
+ * ({@link Frame#captureWindow}, what {@link ApiCheckRun} writes as {@code api-mode.rgba}).
  */
 public final class ApiCheckApplication extends GaleApplication {
 	private final int frames;
 	private final Consumer<RenderDevice> prepare;
+	private final Consumer<PixelData> capture;
+	private final Runnable finished;
 	private final List<String> lifecycle = new ArrayList<>();
 	private GaleContext context;
 	private RenderApiCheck.ApiGrid grid;
@@ -36,8 +40,23 @@ public final class ApiCheckApplication extends GaleApplication {
 	 * @param prepare given the device before the grid is made on it (a null device must learn the reflections of the programs)
 	 */
 	public ApiCheckApplication(final int frames, final Consumer<RenderDevice> prepare) {
+		this(frames, prepare, null, null);
+	}
+
+	/**
+	 * The application.
+	 * @param frames the frames to draw before it stops
+	 * @param prepare given the device before the grid is made on it (a null device must learn the reflections of the programs)
+	 * @param capture given the window as the device holds it at the end of the last frame (rows top-down), null for none
+	 * @param finished run at the very end of onDestroy, null for none (an AWT window ends the process itself: {@code Gale.run}
+	 *            does not return to the caller)
+	 */
+	public ApiCheckApplication(final int frames, final Consumer<RenderDevice> prepare, final Consumer<PixelData> capture,
+			final Runnable finished) {
 		this.frames = frames;
 		this.prepare = prepare;
+		this.capture = capture;
+		this.finished = finished;
 		setSize(new Vector2f(RenderApiCheck.WIDTH, RenderApiCheck.HEIGHT));
 	}
 
@@ -57,11 +76,14 @@ public final class ApiCheckApplication extends GaleApplication {
 			if (this.grid == null) {
 				final RenderDevice device = drawing.getRenderDevice();
 				this.prepare.accept(device);
-				this.grid = new RenderApiCheck.ApiGrid(new RenderApiCheck.Scene(device), device, false);
+				this.grid = new RenderApiCheck.ApiGrid(new RenderApiCheck.Scene(device), device, false, true);
 			}
 			awaitReadback();
 			this.pending = this.grid.record(frame, 0L);
 			this.drawn++;
+			if (this.capture != null && this.drawn == this.frames) {
+				frame.captureWindow(this.capture);
+			}
 		} catch (final RuntimeException ex) {
 			this.failure = ex;
 			throw ex;
@@ -77,6 +99,9 @@ public final class ApiCheckApplication extends GaleApplication {
 	public void onDestroy(final GaleContext destroyed) {
 		awaitReadback();
 		this.lifecycle.add("onDestroy");
+		if (this.finished != null) {
+			this.finished.run();
+		}
 	}
 
 	/** The readback of the last frame recorded, ready since that frame closed. */

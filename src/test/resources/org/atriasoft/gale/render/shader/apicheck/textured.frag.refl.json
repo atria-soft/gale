@@ -1,0 +1,28 @@
+{
+  "stage" : "fragment",
+  "dialect" : "native",
+  "source" : "gale/data/apicheck/native/textured.frag",
+  "sourceHash" : "sha256:40e466669dcaaa8e39bde6c859683c3ae005e18ab8ac49107438578b7b3da6cb",
+  "inputs" : [ {
+    "name" : "io_uv",
+    "location" : 0,
+    "type" : "vec2"
+  } ],
+  "outputs" : [ {
+    "name" : "out_Color",
+    "location" : 0,
+    "type" : "vec4"
+  } ],
+  "sets" : [ {
+    "set" : 1,
+    "bindings" : [ {
+      "binding" : 0,
+      "kind" : "texture",
+      "name" : "in_texture",
+      "count" : 1,
+      "dim" : "2D",
+      "shadow" : false,
+      "glSlot" : 16
+    } ]
+  } ]
+}

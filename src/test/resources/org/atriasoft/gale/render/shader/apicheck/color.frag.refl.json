@@ -1,0 +1,17 @@
+{
+  "stage" : "fragment",
+  "dialect" : "native",
+  "source" : "gale/data/apicheck/native/color.frag",
+  "sourceHash" : "sha256:0609d62074154018c0f9fb69efa5c25d9cd026ed416a73853632fc7371690564",
+  "inputs" : [ {
+    "name" : "io_color",
+    "location" : 0,
+    "type" : "vec4"
+  } ],
+  "outputs" : [ {
+    "name" : "out_Color",
+    "location" : 0,
+    "type" : "vec4"
+  } ],
+  "sets" : [ ]
+}

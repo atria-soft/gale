@@ -65,6 +65,7 @@ import org.atriasoft.gale.render.ResourceBinding;
 import org.atriasoft.gale.render.ResourceSet;
 import org.atriasoft.gale.render.Sampler;
 import org.atriasoft.gale.render.SamplerDesc;
+import org.atriasoft.gale.render.SetLayout;
 import org.atriasoft.gale.render.ShaderProgram;
 import org.atriasoft.gale.render.StoreOp;
 import org.atriasoft.gale.render.TextureDesc;
@@ -215,7 +216,7 @@ public final class RenderApiCheck {
 			device.setWindowSize(RenderApiCheck.WIDTH, RenderApiCheck.HEIGHT);
 			final Scene scene = new Scene(device);
 			final FacadeGrid facade = new FacadeGrid(scene);
-			final ApiGrid api = new ApiGrid(scene, device, true);
+			final ApiGrid api = new ApiGrid(scene, device, true, false);
 			// the facade sets these once and relies on them afterwards, as legacy code does
 			OpenGL.lock();
 			OpenGL.depthFunc(CompareFunc.LESS);
@@ -888,7 +889,9 @@ public final class RenderApiCheck {
 
 	/**
 	 * The grid drawn through the render API, on any device: on OpenGL with a draw of the facade inside its window pass (cell
-	 * 7), without it elsewhere (the API mode of {@link ApiCheckApplication}, on the null backend).
+	 * 7), without it elsewhere (the API mode of {@link ApiCheckApplication}). With the legacy programs of {@code data/apicheck}
+	 * (OpenGL only, the reference of the facade) or with their native twins of {@code data/apicheck/native} (any backend:
+	 * {@code in_depthMap} is a push constant, {@code in_tint} and {@code in_reference} the Draw block of set 2).
 	 */
 	static final class ApiGrid {
 		/** Draws of the device in a frame: 1 in each offscreen pass, 13 in the window pass (the draw of the facade in cell 7 is not one). */
@@ -910,10 +913,10 @@ public final class RenderApiCheck {
 		private final Pipeline depthView;
 		private final Pipeline shadowView;
 		private final Pipeline lit;
-		private final UniformData colorDraw;
-		private final UniformData texturedDraw;
-		private final UniformData depthViewDraw;
-		private final UniformData shadowViewDraw;
+		private final ProgramData colorDraw;
+		private final ProgramData texturedDraw;
+		private final ProgramData depthViewDraw;
+		private final ProgramData shadowViewDraw;
 		private final GpuBuffer c1Back;
 		private final GpuBuffer c1Front;
 		private final GpuBuffer c2Under;
@@ -940,17 +943,25 @@ public final class RenderApiCheck {
 		/** The label of the ring buffer the last frame took its slices from. */
 		String ringBuffer = "";
 
-		ApiGrid(final Scene scene, final RenderDevice device, final boolean facadeInPass) {
+		/**
+		 * The grid.
+		 * @param scene what both grids draw
+		 * @param device the device
+		 * @param facadeInPass cell 7 holds a draw of the facade (OpenGL only)
+		 * @param nativeShaders the native twins of the programs of {@code data/apicheck/native} instead of the legacy ones
+		 */
+		ApiGrid(final Scene scene, final RenderDevice device, final boolean facadeInPass, final boolean nativeShaders) {
 			this.scene = scene;
 			this.device = device;
 			this.facadeInPass = facadeInPass;
-			this.color = device.loadProgram(new Uri("DATA", "apicheck/color.vert", "gale"), new Uri("DATA", "apicheck/color.frag", "gale"));
-			final ShaderProgram texturedProgram = device.loadProgram(new Uri("DATA", "apicheck/textured.vert", "gale"),
-					new Uri("DATA", "apicheck/textured.frag", "gale"));
-			final ShaderProgram depthProgram = device.loadProgram(new Uri("DATA", "apicheck/textured.vert", "gale"),
-					new Uri("DATA", "apicheck/depth.frag", "gale"));
-			final ShaderProgram shadowProgram = device.loadProgram(new Uri("DATA", "apicheck/textured.vert", "gale"),
-					new Uri("DATA", "apicheck/shadow.frag", "gale"));
+			final String folder = nativeShaders ? "apicheck/native/" : "apicheck/";
+			this.color = device.loadProgram(new Uri("DATA", folder + "color.vert", "gale"), new Uri("DATA", folder + "color.frag", "gale"));
+			final ShaderProgram texturedProgram = device.loadProgram(new Uri("DATA", folder + "textured.vert", "gale"),
+					new Uri("DATA", folder + "textured.frag", "gale"));
+			final ShaderProgram depthProgram = device.loadProgram(new Uri("DATA", folder + "textured.vert", "gale"),
+					new Uri("DATA", folder + "depth.frag", "gale"));
+			final ShaderProgram shadowProgram = device.loadProgram(new Uri("DATA", folder + "textured.vert", "gale"),
+					new Uri("DATA", folder + "shadow.frag", "gale"));
 			final VertexLayout colored = new VertexLayout(List.of(new VertexBinding(0, 28, false)),
 					List.of(new VertexAttribute(0, 0, VertexFormat.FLOAT3, 0), new VertexAttribute(3, 0, VertexFormat.FLOAT4, 12)));
 			final VertexLayout texturedLayout = new VertexLayout(List.of(new VertexBinding(0, 20, false)),
@@ -986,16 +997,12 @@ public final class RenderApiCheck {
 					BlendState.OPAQUE), "shadowView");
 			this.lit = device.pipeline(new PipelineState(scene.lit, litLayout, Topology.TRIANGLES, fill, DepthState.OFF, BlendState.OPAQUE),
 					"lit");
-			this.colorDraw = ApiGrid.drawBlock(this.color);
-			this.colorDraw.set(RenderApiCheck.require(this.color, "in_depthMap"), 1f, 0f);
-			this.colorDraw.set(RenderApiCheck.require(this.color, "in_tint"), RenderApiCheck.WHITE);
-			this.texturedDraw = ApiGrid.drawBlock(texturedProgram);
-			this.texturedDraw.set(RenderApiCheck.require(texturedProgram, "in_depthMap"), 1f, 0f);
-			this.depthViewDraw = ApiGrid.drawBlock(depthProgram);
-			this.depthViewDraw.set(RenderApiCheck.require(depthProgram, "in_depthMap"), 1f, 0f);
-			this.shadowViewDraw = ApiGrid.drawBlock(shadowProgram);
-			this.shadowViewDraw.set(RenderApiCheck.require(shadowProgram, "in_depthMap"), 1f, 0f);
-			this.shadowViewDraw.set(RenderApiCheck.require(shadowProgram, "in_reference"), RenderApiCheck.SHADOW_REFERENCE);
+			this.colorDraw = new ProgramData(this.color, nativeShaders);
+			this.colorDraw.set("in_tint", RenderApiCheck.WHITE);
+			this.texturedDraw = new ProgramData(texturedProgram, nativeShaders);
+			this.depthViewDraw = new ProgramData(depthProgram, nativeShaders);
+			this.shadowViewDraw = new ProgramData(shadowProgram, nativeShaders);
+			this.shadowViewDraw.set("in_reference", RenderApiCheck.SHADOW_REFERENCE);
 			this.c1Back = vertices("c1Back", Scene.C1_BACK);
 			this.c1Front = vertices("c1Front", Scene.C1_FRONT);
 			this.c2Under = vertices("c2Under", Scene.C2_UNDER);
@@ -1035,8 +1042,42 @@ public final class RenderApiCheck {
 							new ResourceBinding.Block(3, scene.uniformBuffer("material", scene.material), 0)));
 		}
 
-		private static UniformData drawBlock(final ShaderProgram program) {
-			return UniformData.forBinding(2, program.reflection().set(2).binding(0));
+		/**
+		 * What a program of the grid is given before its draws: legacy, one Draw block with every loose uniform; native, the Draw
+		 * block of what is per draw (absent when the program has none) and the push constants of {@code in_depthMap}. Both
+		 * give {@code in_depthMap} the value (1, 0): the render API takes a depth in [0, 1] as it is.
+		 */
+		private static final class ProgramData {
+			private final ShaderProgram program;
+			private final UniformData draw;
+			private final UniformData push;
+
+			ProgramData(final ShaderProgram program, final boolean nativeShaders) {
+				this.program = program;
+				final SetLayout drawSet = program.reflection().set(2);
+				this.draw = drawSet == null ? null : UniformData.forBinding(2, drawSet.binding(0));
+				if (nativeShaders) {
+					this.push = UniformData.forPushConstants(program.reflection().pushConstants());
+					this.push.set(RenderApiCheck.require(program, "in_depthMap"), 1f, 0f);
+				} else {
+					this.push = null;
+					this.draw.set(RenderApiCheck.require(program, "in_depthMap"), 1f, 0f);
+				}
+			}
+
+			void set(final String name, final float... values) {
+				this.draw.set(RenderApiCheck.require(this.program, name), values);
+			}
+
+			/** Bind them after the pipeline of the program is set (a program of another layout unbinds them). */
+			void bind(final RenderPassEncoder pass) {
+				if (this.draw != null) {
+					pass.setDrawUniforms(this.draw);
+				}
+				if (this.push != null) {
+					pass.pushConstants(this.push);
+				}
+			}
 		}
 
 		private GpuBuffer vertices(final String label, final float[] values) {
@@ -1122,14 +1163,14 @@ public final class RenderApiCheck {
 							DepthResolve.ANY),
 					null))) {
 				pass.setPipeline(this.depthLess);
-				pass.setDrawUniforms(this.colorDraw);
+				this.colorDraw.bind(pass);
 				pass.setVertexBuffer(0, this.c5, 0);
 				pass.draw(3, 0);
 			}
 			try (RenderPassEncoder pass = encoder.beginPass(new RenderPassDesc("shadow", List.of(),
 					new DepthAttachment(TextureView.of(this.shadow), LoadOp.CLEAR, StoreOp.STORE, 1f, null, null), null))) {
 				pass.setPipeline(this.depthLess);
-				pass.setDrawUniforms(this.colorDraw);
+				this.colorDraw.bind(pass);
 				pass.setVertexBuffer(0, this.c6, 0);
 				pass.draw(12, 0);
 			}
@@ -1145,7 +1186,7 @@ public final class RenderApiCheck {
 			final TransientSlice indices = frame.transientIndices((long) Scene.C0_INDICES.length * Short.BYTES);
 			MemorySegment.copy(Scene.C0_INDICES, 0, indices.memory(), ValueLayout.JAVA_SHORT, 0, Scene.C0_INDICES.length);
 			pass.setPipeline(this.depthLess);
-			pass.setDrawUniforms(this.colorDraw);
+			this.colorDraw.bind(pass);
 			pass.setVertexBuffer(0, vertices);
 			pass.setIndexBuffer(indices, IndexType.UINT16);
 			pass.draw(6, 0);
@@ -1174,19 +1215,19 @@ public final class RenderApiCheck {
 			ApiGrid.cell(pass, 5);
 			pass.setPipeline(this.textured);
 			pass.bindSet(1, this.texturedSet);
-			pass.setDrawUniforms(this.texturedDraw);
+			this.texturedDraw.bind(pass);
 			pass.setVertexBuffer(0, this.texturedRect, 0);
 			pass.draw(6, 0);
 			ApiGrid.cell(pass, 9);
 			pass.setPipeline(this.depthView);
 			pass.bindSet(1, this.depthViewSet);
-			pass.setDrawUniforms(this.depthViewDraw);
+			this.depthViewDraw.bind(pass);
 			pass.draw(6, 0);
 			// c6: the shadow map compared
 			ApiGrid.cell(pass, 6);
 			pass.setPipeline(this.shadowView);
 			pass.bindSet(1, this.shadowViewSet);
-			pass.setDrawUniforms(this.shadowViewDraw);
+			this.shadowViewDraw.bind(pass);
 			pass.draw(6, 0);
 			// c7: a draw of the facade inside the pass, then one of the API
 			ApiGrid.cell(pass, 7);
@@ -1194,7 +1235,7 @@ public final class RenderApiCheck {
 				FacadeInsideAPass.draw(this.scene);
 			}
 			pass.setPipeline(this.depthLess);
-			pass.setDrawUniforms(this.colorDraw);
+			this.colorDraw.bind(pass);
 			pass.setVertexBuffer(0, this.c7, 0);
 			pass.draw(6, 0);
 			// c8: litShadow
@@ -1209,7 +1250,7 @@ public final class RenderApiCheck {
 			// c1, last so that the state it leaves stays: constant alpha over the poison pipeline
 			ApiGrid.cell(pass, 1);
 			pass.setPipeline(this.poison);
-			pass.setDrawUniforms(this.colorDraw);
+			this.colorDraw.bind(pass);
 			pass.setVertexBuffer(0, this.c1Back, 0);
 			pass.draw(6, 0);
 			pass.setPipeline(this.constantBlend);
