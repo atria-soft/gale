@@ -1100,7 +1100,9 @@ ajouter. (4) Après un `Gale.run` headless le contexte statique est vide (`GaleC
 regardera pour lever sous Vulkan et ne rien faire sous null (les contextes des tests, `GaleContextTest`, ne sont pas des `WindowContext`).
 
 **R2.8, faits (2026-12-03).** Vérifiés par `FacadeModeTest` (chaque entrée publique de la façade et de `GlInterop`, par réflexion :
-sous Vulkan elle lève, sous null elle n'appelle pas GL, car un appel qui atteindrait LWJGL sans contexte ferait tomber la JVM du test ;
+sous Vulkan elle lève, sous null elle n'appelle pas GL (celles de `GlInterop` qui atteignent GL lèvent `IllegalStateException`), car un
+appel qui atteindrait LWJGL sans contexte ferait tomber la JVM du test, sans dire quelle entrée : chacune est écrite sur stderr avant
+d'être appelée ;
 les valeurs par défaut, le suivi, le refus dans une passe), `HeadlessFacadeTest` (une appli sur la façade seule : `ResourceProgram`,
 VAO, `ResourceTexture2`, `ResourceTexture`, cube, `ResourceColored3DObject`, `VertexArray`, un framebuffer fait par la façade, pile de
 matrices, drapeaux, `StateScope`, 4 frames sous null + headless ; puis un backend de test qui dit `VULKAN` sur un `NullDevice`),
@@ -1118,21 +1120,31 @@ matrices, drapeaux, `StateScope`, 4 frames sous null + headless ; puis un backen
   `threadHasContext`), donc un run headless suit les chemins de code de GL. `ResourceProgram` ne lie rien (comme depuis R2.6 hors GL :
   ses uniforms ne font rien), `ResourceShader` lit sa source ; textures et VAO font leurs objets sur le `NullDevice`, le VAO ne lie
   rien sans vertex array de la façade, `ResourceTexture` (dépréciée) saute ses appels bruts, un `VertexArray` ne tient aucun objet
-  (envois et dessins ne font rien ; avant, il levait sans `GlDevice`). `GlInterop` est inchangé sous null (il lui faut des objets GL ;
-  les ressources regardent le périphérique avant lui).
+  (envois et dessins ne font rien ; avant, il levait sans `GlDevice`). Sous null, les entrées de `GlInterop` qui appellent GL
+  (`adoptProgram`, `wrap`, `vertexArray`, `uploadForFacade`, `uploadBufferForFacade`, `currentTarget`, `glName(texture, sampler)`)
+  lèvent `IllegalStateException("... the null backend has no OpenGL device ...")` avant tout appel brut (`requireOpenGl`, sur
+  `FacadeMode.callsGl()`) ; les autres (`glName` d'un objet, `capacityFor`, `fitsInPlace`) ne font que `check()`. Aucune ne s'atteint
+  aujourd'hui, un périphérique non GL échouant au cast d'abord, et les ressources regardent le périphérique avant elles. Les
+  emplacements d'uniform et d'attribut valent tous 0 sous null : sans effet, rien ne les lit.
+- **Le mode est rendu quoi qu'il arrive** : `WindowContext` le rend si `window.open` ou `start2ndThreadProcessing` lèvent, si
+  `window.run` lève, et à la fin d'une boucle qui tourne sur l'appelant. Une boucle abandonnée (un `assertTimeoutPreemptively`) ne le
+  rend pas : les classes de test qui ouvrent un contexte ou posent le mode portent `@ExtendWith(FacadeModeGuard.class)`
+  (`org.atriasoft.gale.test`), qui remet `OPENGL` après chaque test et échoue s'il l'a trouvé changé.
 - **Sous Vulkan**, chaque entrée de la façade et de `GlInterop` lève `IllegalStateException("OpenGL facade used under backend vulkan
   (OpenGL.clear): draw through the render API ...")` ; l'entrée nommée est la plus externe de la façade dans la pile (`StackWalker`,
   sur le chemin d'erreur seulement). Gale n'appelle plus du tout la façade (`usesFacade()` faux, `ResourceManager.onRenderThread()`).
 - **Branchée sur `GlDevice`** : inchangé depuis R2.3 (son suivi est `GlStateCache.shared()`, celui du périphérique).
-- **Refus dans une passe** : gardé, et étendu à `glDeleteFramebuffers` du framebuffer de la passe (GL lierait 0 à sa place). Écart :
+- **Refus dans une passe** : gardé, et étendu à `glDeleteFramebuffers` du framebuffer de la passe et de celui qui est lu (GL lierait 0 à sa place). Écart :
   les passes du `NullDevice` ne posent pas `GlStateCache.passOpen`, le refus n'est donc pas exercé sous null.
 - **`@Deprecated`** sans `forRemoval` sur `OpenGL` : javac le note dans chaque module, aucun ne compile en `-Werror` ni `-Xlint`, aucun
   `@SuppressWarnings` ajouté.
 - **Cliquets `FacadeRatchetTest`**, un par module et autonome comme `LwjglImportRatchetTest` : `OpenGL.` et `GlInterop.` comptés dans
-  `src/main`, mot entier, hors commentaires, chaînes et blocs de texte (un `import` simple ne compte pas, `OpenGL.Flag` oui) ; au-dessus
+  `src/main`, mot entier, hors commentaires, chaînes et blocs de texte (les lignes `import` ne comptent pas, `OpenGL::x` compte comme `OpenGL.x`, un `import static` de `OpenGL` ou de `GlInterop`, n'importe quel
+  membre ou `*`, fait échouer le cliquet tout de suite : il cacherait les usages) ; au-dessus
   du plafond il échoue (« draw through the render API », avec les fichiers qui en ont le plus), en dessous il demande d'abaisser le
-  plafond. Plafonds (`OpenGL.` / `GlInterop.`) : gale 200 / 23 (hors `OpenGL.java` et `GlInterop.java`), ege 206 / 0, dementia
-  261 / 0, eMapRender 6 / 0, loader3d 9 / 0, eMapFactory 16 / 0, eMapFactoryZeroK 27 / 0. **ewol** (107 `OpenGL.` ce jour) n'en a pas
+  plafond. Plafonds (`OpenGL.` / `GlInterop.`, révisés après les règles ci-dessus : les imports
+  de types imbriqués ne comptent plus) : gale 188 / 21 (hors `OpenGL.java` et `GlInterop.java`), ege 188 / 0, dementia 241 / 0,
+  eMapRender 5 / 0, loader3d 0 / 0, eMapFactory 16 / 0, eMapFactoryZeroK 26 / 0. **ewol** (107 `OpenGL.` ce jour) n'en a pas
   encore : sa refonte est en cours ailleurs, son cliquet est à ajouter quand elle aura atterri. big-bang n'a qu'un commentaire.
 
 **Ce que R2.9 doit savoir** : (1) `GlInterop.currentTarget(GlDevice)` ne prend pas de `NullDevice` : sous null (et sous Vulkan), le
@@ -1141,7 +1153,10 @@ ciel doit savoir faire sans (tester `context.getRenderDevice()` avant), sinon de
 sous null, `NullDevice` doit lire les `X.vert.refl.json` / `X.frag.refl.json` des sorties de build. (3) Le cliquet de dementia passera
 de 0 à 1 `GlInterop.` (le `currentTarget` prévu) : relever ce plafond-là sciemment, et abaisser celui d'`OpenGL.` de ce que le ciel
 quitte (le test donne le compte). (4) `FacadeMode` suit `WindowContext` ; un test qui pilote un `GaleContext` à la main tourne sous
-`OPENGL` sauf `FacadeMode.set(...)` (à rendre à la fin, comme `FacadeModeTest`).
+`OPENGL` sauf `FacadeMode.set(...)` (à rendre à la fin, comme `FacadeModeTest`) ; toute classe de test qui ouvre un `WindowContext` ou
+pose le mode porte `@ExtendWith(FacadeModeGuard.class)`. (5) Les 7 cliquets sont identiques (paquet, plafonds et seuil de fichiers
+mis à part) : une règle qui change se change dans les 7, un `import static` de la façade n'est pas permis (écrire `OpenGL.x`, ou
+mieux passer par l'API).
 
 R3 n'est plus un lot à part : son outil est R2.2, son intégration aux poms et le portage des shaders suivent chaque
 module dans R4.
