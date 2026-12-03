@@ -470,36 +470,47 @@ final class GlRenderPass implements RenderPassEncoder {
 		}
 	}
 
+	/**
+	 * Resolve and invalidate what is not stored. A blit is clipped by the scissor test: the resolves turn it off and set it
+	 * back to its value right after, as the clears do, so a resolve is the pass's own write: a pass whose last draw is the
+	 * facade's (after its hand-back) is not handed back a second time for it.
+	 */
 	private void resolveAndStore() {
 		final GlWriter writer = GlWriter.INSTANCE;
 		final List<Integer> discarded = new ArrayList<>();
-		for (int i = 0; i < this.desc.colors().size(); i++) {
-			final ColorAttachment color = this.desc.colors().get(i);
-			if (color.resolveTo() != null) {
-				// a blit is clipped by the scissor test
-				this.cache.flag(Flag.flag_scissorTest, false, writer);
-				final int target = this.device.framebuffers().get(GlRenderPass.key(color.resolveTo()), this.desc.label() + " resolve");
-				GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0 + i);
-				blit(target, GL11C.GL_COLOR_BUFFER_BIT);
-				if (i != 0) {
-					GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0);
+		final boolean scissorTest = this.cache.isFlagApplied(Flag.flag_scissorTest);
+		this.cache.beginOwnWrites();
+		try {
+			for (int i = 0; i < this.desc.colors().size(); i++) {
+				final ColorAttachment color = this.desc.colors().get(i);
+				if (color.resolveTo() != null) {
+					this.cache.flag(Flag.flag_scissorTest, false, writer);
+					final int target = this.device.framebuffers().get(GlRenderPass.key(color.resolveTo()), this.desc.label() + " resolve");
+					GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0 + i);
+					blit(target, GL11C.GL_COLOR_BUFFER_BIT);
+					if (i != 0) {
+						GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0);
+					}
+				}
+				if (color.store() == StoreOp.DONT_CARE) {
+					discarded.add(colorPoint(i));
 				}
 			}
-			if (color.store() == StoreOp.DONT_CARE) {
-				discarded.add(colorPoint(i));
+			final DepthAttachment depth = this.desc.depth();
+			if (depth != null) {
+				if (depth.resolveTo() != null) {
+					this.cache.flag(Flag.flag_scissorTest, false, writer);
+					final int target = this.device.framebuffers().get(GlRenderPass.key(depth.resolveTo()), this.desc.label() + " depth resolve");
+					// DepthResolve.ANY: a blit of the depth gives one value between the min and the max of the samples
+					blit(target, GL11C.GL_DEPTH_BUFFER_BIT);
+				}
+				if (depth.store() == StoreOp.DONT_CARE) {
+					discarded.add(depthPoint());
+				}
 			}
-		}
-		final DepthAttachment depth = this.desc.depth();
-		if (depth != null) {
-			if (depth.resolveTo() != null) {
-				this.cache.flag(Flag.flag_scissorTest, false, writer);
-				final int target = this.device.framebuffers().get(GlRenderPass.key(depth.resolveTo()), this.desc.label() + " depth resolve");
-				// DepthResolve.ANY: a blit of the depth gives one value between the min and the max of the samples
-				blit(target, GL11C.GL_DEPTH_BUFFER_BIT);
-			}
-			if (depth.store() == StoreOp.DONT_CARE) {
-				discarded.add(depthPoint());
-			}
+			this.cache.flag(Flag.flag_scissorTest, scissorTest, writer);
+		} finally {
+			this.cache.endOwnWrites();
 		}
 		invalidate(discarded);
 	}

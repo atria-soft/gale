@@ -36,6 +36,7 @@ import org.atriasoft.gale.render.ColorAttachment;
 import org.atriasoft.gale.render.CullMode;
 import org.atriasoft.gale.render.DepthAttachment;
 import org.atriasoft.gale.render.DepthBias;
+import org.atriasoft.gale.render.DepthResolve;
 import org.atriasoft.gale.render.DepthState;
 import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.FrontFace;
@@ -637,6 +638,50 @@ public final class GlDeviceSmoke {
 				GL11C.glDepthMask(true);
 				GL11C.glColorMask(true, true, true, true);
 				fresh.destroyLater(map);
+			}
+		});
+		check("passes: a resolve is the pass's own write, no hand-back, and the scissor test the facade had is back", () -> {
+			try (GlDevice fresh = new GlDevice(new GlStateCache())) {
+				final GlStateCache cache = fresh.cache();
+				final GpuTexture msaa = fresh.createTexture(new TextureDesc("scene", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 1, 4,
+						EnumSet.of(TextureUsage.COLOR_TARGET)));
+				final GpuTexture msaaDepth = fresh.createTexture(new TextureDesc("sceneDepth", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 16,
+						16, 1, 1, 4, EnumSet.of(TextureUsage.DEPTH_TARGET)));
+				final GpuTexture color = fresh.createTexture(new TextureDesc("sceneColor.resolved", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16,
+						16, 1, 1, 1, EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC)));
+				final GpuTexture depth = fresh.createTexture(new TextureDesc("sceneDepth.resolved", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24,
+						16, 16, 1, 1, 1, EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED)));
+				for (final boolean scissorTest : new boolean[] { false, true }) {
+					// the scissor test as the facade applied it (its box is the pass's: the area)
+					if (scissorTest) {
+						GL11C.glEnable(GL11C.GL_SCISSOR_TEST);
+					} else {
+						GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
+					}
+					cache.flagStates().get(Flag.flag_scissorTest).current = scissorTest;
+					final long handBacks = cache.handBackCount();
+					try (Frame frame = fresh.beginFrame()) {
+						try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("resolve",
+								List.of(new ColorAttachment(TextureView.of(msaa), LoadOp.CLEAR, StoreOp.DONT_CARE, Color.BLUE, TextureView.of(color))),
+								new DepthAttachment(TextureView.of(msaaDepth), LoadOp.CLEAR, StoreOp.DONT_CARE, 0.25f, TextureView.of(depth),
+										DepthResolve.ANY),
+								null))) {
+							require(!cache.isApiTouched(), "the clears are the pass's own writes");
+						}
+						require(!cache.isApiTouched(), "the resolves of the close are the pass's own writes (scissor test " + scissorTest + ")");
+						require(GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST) == scissorTest && cache.isFlagApplied(Flag.flag_scissorTest) == scissorTest,
+								"the scissor test the facade had is back: " + scissorTest);
+						require(cache.handBackCount() == handBacks, "no hand-back for a pass the API only cleared and resolved: "
+								+ (cache.handBackCount() - handBacks) + " (scissor test " + scissorTest + ")");
+						// a readback is a write of the API outside a pass (its read framebuffer, its pack alignment): not counted above
+						final PixelData pixels = frame.encoder().readback(TextureView.of(color), new PixelRect(0, 0, 16, 16)).await();
+						require((pixels.data()[0] & 0xFF) == 0 && (pixels.data()[2] & 0xFF) == 255, "the colour was resolved, blue");
+					}
+				}
+				GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
+				for (final GpuTexture texture : List.of(msaa, msaaDepth, color, depth)) {
+					fresh.destroyLater(texture);
+				}
 			}
 		});
 		check("facade: the attachment and storage entries get the facade's state back after the API wrote, the tracker follows OpenGL", () -> {
