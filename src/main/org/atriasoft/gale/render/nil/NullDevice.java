@@ -375,6 +375,7 @@ public final class NullDevice implements RenderDevice {
 	 * @param width new width
 	 * @param height new height
 	 */
+	@Override
 	public void setWindowSize(final int width, final int height) {
 		requireUsable("setWindowSize");
 		if (width <= 0 || height <= 0) {

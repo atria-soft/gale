@@ -572,6 +572,7 @@ public final class GlDevice implements RenderDevice {
 	 * @param width width in pixels
 	 * @param height height in pixels
 	 */
+	@Override
 	public void setWindowSize(final int width, final int height) {
 		requireUsable("setWindowSize");
 		if (width <= 0 || height <= 0) {

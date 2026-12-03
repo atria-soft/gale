@@ -22,11 +22,15 @@ The main loop (`ContextLWJGLAWT.run()`) uses a frame-rate-limited event loop:
 The `operatingSystemDraw()` call internally:
 1. Processes async message queue
 2. Locks OpenGL context
-3. Updates resources via `ResourceManager.updateContext()`
-4. Calls `application.onDraw()`
-5. Flushes OpenGL
-6. Cleans removed resources
-7. Unlocks OpenGL context
+3. When something must be redrawn, begins a frame of the render device (`GaleContext.getFrame()`; the window size first
+   when it changed): the clean-ups of the resources released two frames before run there
+4. Updates resources via `ResourceManager.updateContext()`
+5. Calls `application.onDraw()`
+6. Flushes OpenGL, asks the frame for a capture if one is pending (`FrameCapture`), closes the frame (after every draw)
+7. Cleans removed resources
+8. Unlocks OpenGL context
+
+A frame that draws nothing (no redraw needed) opens no frame of the device.
 
 ### Frame Rate Control
 

@@ -20,6 +20,8 @@ import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
 import org.atriasoft.gale.key.KeyType;
+import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.resource.ResourceManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -78,6 +80,13 @@ public abstract class GaleContext {
 	protected int monitorIndex = -1; //!< current monitor index where the window is located, -1 if unknown
 	// note: in the current mode, the management is not able to synchronize it good..
 	private final boolean requestSynchronousProcessing = true; //!< this permit to process the event in the global GUI thread instead of the local processing thread.
+	/** The render device of the window, null without one (an OpenGL context older than 4.5, a test that gives none). */
+	private volatile RenderDevice renderDevice = null;
+	/** The frame of the device gale is drawing, null between two frames. Render thread. */
+	private Frame currentFrame = null;
+	/** The window size last given to the device, 0 before. Render thread. */
+	private int deviceWidth = 0;
+	private int deviceHeight = 0;
 	/** Set by {@link #stop(int)}: the backend ends the application at its next loop. */
 	private volatile boolean stopRequested = false;
 	private volatile int exitCode = 0;
@@ -229,6 +238,53 @@ public abstract class GaleContext {
 
 	public ResourceManager getResourcesManager() {
 		return this.resourceManager;
+	}
+
+	/**
+	 * Give gale the render device of its window, made on the render thread with the context current (the backend does it
+	 * once its context exists). From then on each frame gale draws is a frame of the device, and the resources released
+	 * are cleaned up through its deferred destruction. Gale closes it at the end of the application. Render thread,
+	 * between two frames.
+	 * @param device the device, null to go back to none (the caller closes the one it had)
+	 */
+	public void setRenderDevice(final RenderDevice device) {
+		if (this.currentFrame != null) {
+			throw new IllegalStateException("setRenderDevice: frame " + this.currentFrame.index() + " is open");
+		}
+		this.renderDevice = device;
+		this.deviceWidth = 0;
+		this.deviceHeight = 0;
+		this.resourceManager.setRenderDevice(device);
+	}
+
+	/**
+	 * Take the render device away (no frame of it comes any more): the resources released stop waiting for its frames.
+	 * @return the device it had, null for none
+	 */
+	private RenderDevice detachRenderDevice() {
+		final RenderDevice device = this.renderDevice;
+		this.renderDevice = null;
+		this.deviceWidth = 0;
+		this.deviceHeight = 0;
+		this.resourceManager.setRenderDevice(null);
+		return device;
+	}
+
+	/**
+	 * The render device of the window.
+	 * @return the device, null when the backend has none
+	 */
+	public RenderDevice getRenderDevice() {
+		return this.renderDevice;
+	}
+
+	/**
+	 * The frame of the render device being drawn: what a caller migrated to the render API records into, from
+	 * {@link GaleApplication#onDraw}. Render thread.
+	 * @return the frame, null outside a frame or without a device
+	 */
+	public Frame getFrame() {
+		return this.currentFrame;
 	}
 
 	/**
@@ -425,51 +481,64 @@ public abstract class GaleContext {
 			if (this.displayFps) {
 				this.fpsSystemContext.tic();
 			}
-			if (needRedraw || displayEveryTime) {
-				//LOGGER.debug("  ==> real Draw");
-				try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
-					this.resourceManager.updateContext();
-				}
-				if (this.displayFps) {
-					this.fpsSystemContext.incrementCounter();
-				}
+			final boolean draw = needRedraw || displayEveryTime;
+			// A frame of the render device for each frame gale draws, none for a frame it skips (nothing to redraw): the
+			// deferred destructions wait for the next one drawn. It begins before the uploads (it deletes what the frames
+			// in flight no longer use) and closes after every draw of the frame, the facade's included.
+			final Frame frame;
+			try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
+				frame = draw ? beginDeviceFrame() : null;
 			}
-			if (this.displayFps) {
-				this.fpsSystemContext.toc();
-				this.fpsSystem.tic();
-			}
-			if (this.application != null) {
-				if (needRedraw || displayEveryTime) {
-					this.fpsSystem.incrementCounter();
-					// set the current interface :
+			this.currentFrame = frame;
+			try (frame) {
+				if (draw) {
+					//LOGGER.debug("  ==> real Draw");
 					try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
-						if (this.applicationState == ApplicationState.RUNNING) {
-							this.application.onDraw(this);
-						} else {
-							OpenGL.setViewPort(new Vector2f(0, 0), this.application.getSize());
-							final Color bgColor = new Color(0.8f, 0.5f, 0.8f, 1.0f);
-							OpenGL.clearColor(bgColor);
-							//LOGGER.info("==> appl clear ==> not created ...");
-						}
+						this.resourceManager.updateContext();
 					}
-					hasDisplayDone = true;
+					if (this.displayFps) {
+						this.fpsSystemContext.incrementCounter();
+					}
 				}
-			}
-			if (this.displayFps) {
-				this.fpsSystem.toc();
-				this.fpsFlush.tic();
-			}
-			if (hasDisplayDone) {
-				//LOGGER.info("lklklklklk " << displayEveryTime);
 				if (this.displayFps) {
-					this.fpsFlush.incrementCounter();
+					this.fpsSystemContext.toc();
+					this.fpsSystem.tic();
 				}
-				OpenGL.flush();
-				// A capture asked for the next frame (reference images): read it before the buffers are swapped.
-				FrameCapture.processPending((int) this.windowsSize.x(), (int) this.windowsSize.y());
-			}
-			if (this.displayFps) {
-				this.fpsFlush.toc();
+				if (this.application != null) {
+					if (draw) {
+						this.fpsSystem.incrementCounter();
+						// set the current interface :
+						try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
+							if (this.applicationState == ApplicationState.RUNNING) {
+								this.application.onDraw(this);
+							} else {
+								OpenGL.setViewPort(new Vector2f(0, 0), this.application.getSize());
+								final Color bgColor = new Color(0.8f, 0.5f, 0.8f, 1.0f);
+								OpenGL.clearColor(bgColor);
+								//LOGGER.info("==> appl clear ==> not created ...");
+							}
+						}
+						hasDisplayDone = true;
+					}
+				}
+				if (this.displayFps) {
+					this.fpsSystem.toc();
+					this.fpsFlush.tic();
+				}
+				if (hasDisplayDone) {
+					//LOGGER.info("lklklklklk " << displayEveryTime);
+					if (this.displayFps) {
+						this.fpsFlush.incrementCounter();
+					}
+					OpenGL.flush();
+					// A capture asked for the next frame (reference images): read before the buffers are swapped.
+					captureWindow(frame);
+				}
+				if (this.displayFps) {
+					this.fpsFlush.toc();
+				}
+			} finally {
+				this.currentFrame = null;
 			}
 			// release open GL Context
 			OpenGL.unLock();
@@ -494,6 +563,44 @@ public abstract class GaleContext {
 			}
 		}
 		return hasDisplayDone;
+	}
+
+	/**
+	 * Open the frame of the render device for a frame gale draws: the device learns the window size first when it
+	 * changed (it knows no size of 0: a window not sized yet keeps the one it had).
+	 * @return the frame, null without a device
+	 */
+	private Frame beginDeviceFrame() {
+		final RenderDevice device = this.renderDevice;
+		if (device == null) {
+			return null;
+		}
+		final int width = (int) this.windowsSize.x();
+		final int height = (int) this.windowsSize.y();
+		if (width > 0 && height > 0 && (width != this.deviceWidth || height != this.deviceHeight)) {
+			device.setWindowSize(width, height);
+			this.deviceWidth = width;
+			this.deviceHeight = height;
+		}
+		return device.beginFrame();
+	}
+
+	/**
+	 * Serve the frame captures asked for: through the frame of the device (read when it closes), through the facade
+	 * without one. Nothing while the window has no size.
+	 * @param frame the frame of the device, null without one
+	 */
+	private void captureWindow(final Frame frame) {
+		final int width = (int) this.windowsSize.x();
+		final int height = (int) this.windowsSize.y();
+		if (width <= 0 || height <= 0) {
+			return;
+		}
+		if (frame != null) {
+			FrameCapture.processPending(frame);
+		} else {
+			FrameCapture.processPending(width, height);
+		}
 	}
 
 	/**
@@ -572,6 +679,9 @@ public abstract class GaleContext {
 	 * The OS inform that the openGL ext has been destroy  == > use to automaticly reload the texture and other thinks ...
 	 */
 	public void operatingSystemOpenGlContextDestroy() {
+		// The device went with the context: detached, not closed (no OpenGL call on a lost context); the resources forget
+		// their OpenGL names, the released ones are cleaned up now. A backend that makes a new context gives a new device.
+		detachRenderDevice();
 		this.resourceManager.contextHasBeenDestroyed();
 	}
 
@@ -712,10 +822,12 @@ public abstract class GaleContext {
 	 * before the end of the process: the periodic thread stops, the application
 	 * is paused, stopped and destroyed ({@link GaleApplication#onPause},
 	 * {@link GaleApplication#onStop}, {@link GaleApplication#onDestroy}), then the
-	 * OpenGL objects of the resources it released are deleted and the resource
-	 * manager is closed.
+	 * OpenGL objects of the resources it released are deleted (those that waited
+	 * for the frames of the render device too: no frame comes any more), the
+	 * render device is closed and the resource manager is closed.
 	 * @param hasGlContext true when the OpenGL context is current on the caller
-	 *            (the OpenGL objects can be deleted), false when it is lost.
+	 *            (the OpenGL objects can be deleted), false when it is lost (the
+	 *            device is then dropped without being closed).
 	 */
 	protected void operatingSystemShutdown(final boolean hasGlContext) {
 		if (this.applicationState == ApplicationState.DIED) {
@@ -735,10 +847,20 @@ public abstract class GaleContext {
 				runLifeCycle("onStop", () -> appl.onStop(this));
 				runLifeCycle("onDestroy", () -> appl.onDestroy(this));
 			}
+			// No frame comes any more: what waits for the frames of the device is cleaned up by the updates below.
+			final RenderDevice device = detachRenderDevice();
 			if (hasGlContext) {
 				// The resources released by onDestroy, and those their clean-up released.
 				this.resourceManager.updateContext();
 				this.resourceManager.updateContext();
+				if (device != null) {
+					// Its own objects and what it still had to delete, on the render thread with the context current.
+					try {
+						device.close();
+					} catch (final RuntimeException ex) {
+						LOGGER.error("The render device failed to close", ex);
+					}
+				}
 			}
 			LOGGER.info("{} resources still alive at the end", this.resourceManager.getResourceCount());
 			this.resourceManager.applicationExiting();

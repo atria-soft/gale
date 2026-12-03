@@ -76,6 +76,15 @@ public interface RenderDevice extends AutoCloseable {
 	void upload(final GpuTexture target, final TextureRegion region, final MemorySegment pixels);
 
 	/**
+	 * Tell the device the size of the window it draws into (the window system knows it, the device does not): the window
+	 * target of the next frame has it.
+	 * @param width width in pixels, more than 0
+	 * @param height height in pixels, more than 0
+	 * @throws IllegalStateException when a frame is open
+	 */
+	void setWindowSize(final int width, final int height);
+
+	/**
 	 * Start a frame: waits for its slot, recycles its ring, destroys what is retired.
 	 * @return the frame, to close at the end
 	 */

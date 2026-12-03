@@ -47,6 +47,8 @@ import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
 import org.atriasoft.gale.key.KeyType;
+import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.render.gl.GlDevice;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.awt.AWTGLCanvas;
 //import org.lwjgl.Version;
@@ -160,6 +162,19 @@ public class ContextLWJGLAWT extends GaleContext
 		this.frame.setCursor(transparentCursor);
 	}
 
+	/**
+	 * The render device of the canvas, made in its context on the GUI thread, which draws every frame (the render
+	 * thread). A context older than OpenGL 4.5 has none: the facade draws alone and the resources are cleaned up as
+	 * before the device.
+	 */
+	private void makeRenderDevice() {
+		try {
+			setRenderDevice(new GlDevice());
+		} catch (final RenderException ex) {
+			LOGGER.error("No render device on this OpenGL context, the facade draws alone: {}", ex.getMessage());
+		}
+	}
+
 	private void initWindows() {
 		// Read startup preferences from the application BEFORE creating the window.
 		// This avoids the "create at 800x600 then resize" flash and lets the user pick
@@ -199,6 +214,7 @@ public class ContextLWJGLAWT extends GaleContext
 				GL.createCapabilities();
 				OpenGL.clearColor(new Color(0.3f, 0.4f, 0.5f, 1.0f));
 				OpenGL.blendFuncAuto();
+				makeRenderDevice();
 			}
 
 			@Override
