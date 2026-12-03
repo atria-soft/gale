@@ -622,6 +622,24 @@ public final class GlDeviceSmoke {
 			final GlInterop.Target clipped = GlInterop.currentTarget(device);
 			require(clipped.scissorTest() && clipped.clip().equals(new PixelRect(0, 2, 7, 6)), "the scissor box on: " + clipped.clip());
 			device.cache().tracker().setFlag(Flag.flag_scissorTest, scissorBefore);
+			// what a migrated caller pays per view and per frame (measure only: the time depends on the machine)
+			final int calls = 20000;
+			final long start = System.nanoTime();
+			for (int i = 0; i < calls; i++) {
+				GlInterop.currentTarget(device);
+			}
+			System.out.println("INFO GlInterop.currentTarget on a framebuffer of the facade: " + (System.nanoTime() - start) / calls
+					+ " ns per call" + (Boolean.getBoolean(GlDevice.DEBUG_PROPERTY) ? " (gale.glDebug: checked against OpenGL at each call)" : ""));
+			// the views are kept from call to call, until the facade changes what the framebuffer holds
+			final GlInterop.Target kept = GlInterop.currentTarget(device);
+			require(kept.color() == target.color() && kept.depth() == target.depth(), "the same views from call to call");
+			device.cache().renderbufferBound(depthBuffer);
+			GL45C.glNamedRenderbufferStorage(depthBuffer, GL14C.GL_DEPTH_COMPONENT24, 16, 8);
+			device.cache().renderbufferStorageSet();
+			final GlInterop.Target renewed = GlInterop.currentTarget(device);
+			require(renewed.depth() != target.depth() && renewed.depth().texture().desc().equals(target.depth().texture().desc()),
+					"the depth read again once the facade gave its renderbuffer a storage");
+			device.cache().renderbufferBound(0);
 			final GpuTexture own = device.createTexture(new TextureDesc("own", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 16, 8, 1, 1, 1,
 					EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED)));
 			try (Frame frame = device.beginFrame()) {
@@ -688,7 +706,10 @@ public final class GlDeviceSmoke {
 			GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
 			device.cache().tracker().setDrawFramebuffer(0);
 			device.cache().tracker().setReadFramebuffer(0);
+			require(device.foreignTargets().size() == 1, "the facade's framebuffer is kept");
+			device.cache().framebufferDeleted(framebuffer);
 			GL45C.glDeleteFramebuffers(framebuffer);
+			require(device.foreignTargets().size() == 0, "the facade deleting its framebuffer drops its views");
 			GL11C.glDeleteTextures(color);
 			GL30C.glDeleteRenderbuffers(depthBuffer);
 		});

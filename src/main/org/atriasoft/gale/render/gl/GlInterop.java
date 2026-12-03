@@ -400,29 +400,47 @@ public final class GlInterop {
 					: new PixelRect(set.x(), set.y(), set.width(), set.height());
 			return new Target(0, window.width(), window.height(), window.samples(), viewport, scissorTest, scissor, window.color(), window.depth());
 		}
-		final TextureView color = attachment(device, framebuffer, GL30C.GL_COLOR_ATTACHMENT0, TextureUsage.COLOR_TARGET);
-		final TextureView depth = attachment(device, framebuffer, GL30C.GL_DEPTH_ATTACHMENT, TextureUsage.DEPTH_TARGET);
-		final TextureView any = color != null ? color : depth;
+		// read from OpenGL once, then kept until the facade changes the framebuffer or what it holds (checked at each call in debug)
+		final ForeignTargets.Attachments attachments = device.foreignTargets().get(framebuffer, name -> GlInterop.attachments(device, name),
+				device.checksCreations());
+		final TextureView any = attachments.color() != null ? attachments.color() : attachments.depth();
 		if (any == null) {
 			throw new IllegalStateException("GlInterop.currentTarget: framebuffer " + framebuffer + " has no colour nor depth");
 		}
 		final TextureDesc desc = any.texture().desc();
 		final PixelRect viewport = set == null ? new PixelRect(0, 0, desc.width(), desc.height())
 				: new PixelRect(set.x(), set.y(), set.width(), set.height());
-		return new Target(framebuffer, desc.width(), desc.height(), desc.samples(), viewport, scissorTest, scissor, color, depth);
+		return new Target(framebuffer, desc.width(), desc.height(), desc.samples(), viewport, scissorTest, scissor, attachments.color(),
+				attachments.depth());
 	}
 
-	private static TextureView attachment(final GlDevice device, final int framebuffer, final int point, final TextureUsage usage) {
-		final int type = GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, point, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
-		if (type == GL11C.GL_NONE) {
-			return null;
-		}
-		final int name = GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, point, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+	/** The colour 0 and the depth of a framebuffer the device does not own, read from OpenGL. */
+	private static ForeignTargets.Attachments attachments(final GlDevice device, final int framebuffer) {
+		final int colorType = GlInterop.attached(framebuffer, GL30C.GL_COLOR_ATTACHMENT0, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+		final int depthType = GlInterop.attached(framebuffer, GL30C.GL_DEPTH_ATTACHMENT, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+		final int colorName = colorType == GL11C.GL_NONE ? 0
+				: GlInterop.attached(framebuffer, GL30C.GL_COLOR_ATTACHMENT0, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+		final int depthName = depthType == GL11C.GL_NONE ? 0
+				: GlInterop.attached(framebuffer, GL30C.GL_DEPTH_ATTACHMENT, GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+		final TextureView color = colorType == GL11C.GL_NONE ? null
+				: attachment(device, framebuffer, GL30C.GL_COLOR_ATTACHMENT0, colorName, colorType == GL30C.GL_RENDERBUFFER, TextureUsage.COLOR_TARGET);
+		final TextureView depth = depthType == GL11C.GL_NONE ? null
+				: attachment(device, framebuffer, GL30C.GL_DEPTH_ATTACHMENT, depthName, depthType == GL30C.GL_RENDERBUFFER, TextureUsage.DEPTH_TARGET);
+		return new ForeignTargets.Attachments(colorName, colorType == GL30C.GL_RENDERBUFFER, color, depthName, depthType == GL30C.GL_RENDERBUFFER,
+				depth);
+	}
+
+	private static int attached(final int framebuffer, final int point, final int parameter) {
+		return GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, point, parameter);
+	}
+
+	private static TextureView attachment(final GlDevice device, final int framebuffer, final int point, final int name,
+			final boolean renderbuffer, final TextureUsage usage) {
 		final int width;
 		final int height;
 		final int samples;
 		final int internalFormat;
-		if (type == GL30C.GL_RENDERBUFFER) {
+		if (renderbuffer) {
 			width = GL45C.glGetNamedRenderbufferParameteri(name, GL30C.GL_RENDERBUFFER_WIDTH);
 			height = GL45C.glGetNamedRenderbufferParameteri(name, GL30C.GL_RENDERBUFFER_HEIGHT);
 			samples = GL45C.glGetNamedRenderbufferParameteri(name, GL30C.GL_RENDERBUFFER_SAMPLES);

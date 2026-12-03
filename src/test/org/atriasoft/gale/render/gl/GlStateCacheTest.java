@@ -525,6 +525,41 @@ class GlStateCacheTest {
 	}
 
 	@Test
+	void whatTheFacadeChangesInAFramebufferIsToldToTheListeners() {
+		final GlStateCache cache = new GlStateCache();
+		final List<String> told = new ArrayList<>();
+		final GlStateCache.FramebufferListener listener = new GlStateCache.FramebufferListener() {
+			@Override
+			public void framebufferChanged(final int framebuffer) {
+				told.add("framebuffer " + framebuffer);
+			}
+
+			@Override
+			public void attachmentChanged(final int name, final boolean renderbuffer) {
+				told.add((renderbuffer ? "renderbuffer " : "texture ") + name);
+			}
+		};
+		cache.addFramebufferListener(listener);
+		cache.framebufferGenerated(4);
+		cache.tracker().setDrawFramebuffer(4);
+		cache.framebufferAttached();
+		cache.renderbufferBound(9);
+		cache.renderbufferStorageSet();
+		cache.tracker().setActiveTexture(2);
+		cache.tracker().setTexture2D(2, 12);
+		cache.textureImageSet();
+		cache.textureDeleted(12);
+		cache.renderbufferDeleted(9);
+		cache.renderbufferStorageSet();
+		cache.framebufferDeleted(4);
+		assertEquals(0, cache.tracker().getDrawFramebuffer(), "a framebuffer deleted is not bound any more");
+		cache.removeFramebufferListener(listener);
+		cache.framebufferDeleted(5);
+		assertEquals(List.of("framebuffer 4", "framebuffer 4", "renderbuffer 9", "texture 12", "texture 12", "renderbuffer 9", "renderbuffer 0",
+				"framebuffer 4"), told);
+	}
+
+	@Test
 	void theSharedCacheIsOneObject() {
 		assertSame(GlStateCache.shared(), GlStateCache.shared());
 		assertSame(GlStateCache.shared().tracker(), GlStateCache.shared().tracker());

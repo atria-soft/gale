@@ -603,7 +603,7 @@ public class OpenGL {
 
 	public static int glGenFramebuffers() {
 		final int fbo = FacadeMode.callsGl() ? GL30.glGenFramebuffers() : OpenGL.nullName();
-		OpenGL.STATE.framebufferGenerated(fbo);
+		OpenGL.CACHE.framebufferGenerated(fbo);
 		OpenGL.checkGlError("glGenFramebuffers");
 		return fbo;
 	}
@@ -627,6 +627,7 @@ public class OpenGL {
 			return;
 		}
 		GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, attachment, GL11.GL_TEXTURE_2D, textureId, 0);
+		OpenGL.CACHE.framebufferAttached();
 		OpenGL.checkGlError("glFramebufferTexture2D");
 	}
 
@@ -644,6 +645,7 @@ public class OpenGL {
 			return;
 		}
 		GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, renderbuffer);
+		OpenGL.CACHE.renderbufferBound(renderbuffer);
 		OpenGL.checkGlError("glBindRenderbuffer");
 	}
 
@@ -652,6 +654,7 @@ public class OpenGL {
 			return;
 		}
 		GL30.glRenderbufferStorage(GL30.GL_RENDERBUFFER, internalFormat, width, height);
+		OpenGL.CACHE.renderbufferStorageSet();
 		OpenGL.checkGlError("glRenderbufferStorage");
 	}
 
@@ -660,6 +663,7 @@ public class OpenGL {
 			return;
 		}
 		GL30.glFramebufferRenderbuffer(GL30.GL_FRAMEBUFFER, attachment, GL30.GL_RENDERBUFFER, renderbuffer);
+		OpenGL.CACHE.framebufferAttached();
 		OpenGL.checkGlError("glFramebufferRenderbuffer");
 	}
 
@@ -680,7 +684,7 @@ public class OpenGL {
 		if (gl) {
 			GL30.glDeleteFramebuffers(framebuffer);
 		}
-		OpenGL.STATE.framebufferDeleted(framebuffer);
+		OpenGL.CACHE.framebufferDeleted(framebuffer);
 		OpenGL.checkGlError("glDeleteFramebuffers");
 	}
 
@@ -689,6 +693,7 @@ public class OpenGL {
 			return;
 		}
 		GL30.glDeleteRenderbuffers(renderbuffer);
+		OpenGL.CACHE.renderbufferDeleted(renderbuffer);
 		OpenGL.checkGlError("glDeleteRenderbuffers");
 	}
 
@@ -943,6 +948,7 @@ public class OpenGL {
 		dataBuffer.flip();
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, level, internalFormat, width, height, border, format, sizeObject,
 				dataBuffer);
+		OpenGL.CACHE.textureImageSet();
 	}
 	
 	public static void glTexImage2D(
@@ -958,6 +964,7 @@ public class OpenGL {
 			return;
 		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, level, internalFormat, width, height, border, format, sizeObject, data);
+		OpenGL.CACHE.textureImageSet();
 	}
 
 	public static void glTexImage2D(
@@ -973,6 +980,7 @@ public class OpenGL {
 		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, level, internalFormat, width, height, border, format, type,
 				(ByteBuffer) null);
+		OpenGL.CACHE.textureImageSet();
 		OpenGL.checkGlError("glTexImage2D (empty)");
 	}
 
@@ -2520,6 +2528,7 @@ public class OpenGL {
 			return;
 		}
 		GL30.glRenderbufferStorageMultisample(GL30.GL_RENDERBUFFER, samples, format.internalFormat(), width, height);
+		OpenGL.CACHE.renderbufferStorageSet();
 		OpenGL.checkGlError("glRenderbufferStorageMultisample");
 	}
 
@@ -2611,6 +2620,7 @@ public class OpenGL {
 		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format.internalFormat(), width, height, 0, format.pixelFormat(),
 				format.pixelType(), (ByteBuffer) null);
+		OpenGL.CACHE.textureImageSet();
 		OpenGL.checkGlError("glTexImage2D");
 	}
 
@@ -2631,6 +2641,7 @@ public class OpenGL {
 		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format.internalFormat(), width, height, 0, format.pixelFormat(),
 				format.pixelType(), data);
+		OpenGL.CACHE.textureImageSet();
 		OpenGL.checkGlError("glTexImage2D");
 	}
 
@@ -2651,6 +2662,7 @@ public class OpenGL {
 		}
 		GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, format.internalFormat(), width, height, 0, format.pixelFormat(),
 				format.pixelType(), data);
+		OpenGL.CACHE.textureImageSet();
 		OpenGL.checkGlError("glTexImage2D");
 	}
 

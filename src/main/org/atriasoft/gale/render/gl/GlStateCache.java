@@ -273,6 +273,25 @@ public final class GlStateCache {
 	}
 
 	/** GL_ALWAYS, GL_KEEP and the full mask: the stencil state of the draws of the API (the OpenGL defaults too). */
+	/**
+	 * Told when the facade changes what a framebuffer is made of: the views {@link GlInterop#currentTarget} keeps of the
+	 * facade's framebuffers are read again from OpenGL after it. Render thread only.
+	 */
+	public interface FramebufferListener {
+		/**
+		 * A framebuffer got an attachment, or its name was generated or deleted: what it holds is to be read again.
+		 * @param framebuffer the framebuffer name
+		 */
+		void framebufferChanged(int framebuffer);
+
+		/**
+		 * A texture or a renderbuffer got a new storage, or was deleted: the framebuffers that hold it are to be read again.
+		 * @param name its name
+		 * @param renderbuffer true for a renderbuffer, false for a texture
+		 */
+		void attachmentChanged(int name, boolean renderbuffer);
+	}
+
 	private static final int STENCIL_ALWAYS = 0x0207;
 	private static final int STENCIL_KEEP = 0x1E00;
 	private static final int STENCIL_FULL = 0xFFFFFFFF;
@@ -320,6 +339,10 @@ public final class GlStateCache {
 	private boolean passOpen;
 	/** The devices that keep objects keyed by a texture name (their framebuffers). */
 	private final List<IntConsumer> textureListeners = new CopyOnWriteArrayList<>();
+	/** The devices that keep views of the facade's framebuffers ({@link GlInterop#currentTarget}). */
+	private final List<FramebufferListener> framebufferListeners = new CopyOnWriteArrayList<>();
+	/** The renderbuffer the facade bound (its storage calls name no renderbuffer), 0 for none. */
+	private int renderbuffer;
 	/* What the facade had when the API first wrote after it: given back by restoreForFacade. */
 	private final GlState facadeState = new GlState();
 	private final boolean[] facadeFlags = new boolean[GlStateCache.FLAGS.length];
@@ -928,6 +951,7 @@ public final class GlStateCache {
 		for (final IntConsumer listener : this.textureListeners) {
 			listener.accept(texture);
 		}
+		attachmentChanged(texture, false);
 		for (int unit = 0; unit < GlStateCache.UNITS; unit++) {
 			if (this.textureArray[unit] == texture) {
 				this.textureArray[unit] = 0;
@@ -952,6 +976,86 @@ public final class GlStateCache {
 	 */
 	public void removeTextureDeletedListener(final IntConsumer listener) {
 		this.textureListeners.remove(listener);
+	}
+
+	/**
+	 * Be told when the facade changes what a framebuffer is made of ({@link FramebufferListener}).
+	 * @param listener called on the thread that owns the context
+	 */
+	public void addFramebufferListener(final FramebufferListener listener) {
+		this.framebufferListeners.add(Objects.requireNonNull(listener, "listener"));
+	}
+
+	/**
+	 * Stop telling a listener.
+	 * @param listener the one added
+	 */
+	public void removeFramebufferListener(final FramebufferListener listener) {
+		this.framebufferListeners.remove(listener);
+	}
+
+	private void framebufferChanged(final int framebuffer) {
+		for (final FramebufferListener listener : this.framebufferListeners) {
+			listener.framebufferChanged(framebuffer);
+		}
+	}
+
+	private void attachmentChanged(final int name, final boolean renderbuffer) {
+		for (final FramebufferListener listener : this.framebufferListeners) {
+			listener.attachmentChanged(name, renderbuffer);
+		}
+	}
+
+	/**
+	 * A framebuffer name was generated (by the facade or a device): it is not a deleted one any more, and holds nothing yet.
+	 * @param framebuffer the name
+	 */
+	public void framebufferGenerated(final int framebuffer) {
+		this.tracker.framebufferGenerated(framebuffer);
+		framebufferChanged(framebuffer);
+	}
+
+	/**
+	 * A framebuffer is deleted (by the facade or a device): OpenGL binds the window where it was bound.
+	 * @param framebuffer the name
+	 */
+	public void framebufferDeleted(final int framebuffer) {
+		this.tracker.framebufferDeleted(framebuffer);
+		framebufferChanged(framebuffer);
+	}
+
+	/** The facade attached a texture or a renderbuffer to the framebuffer it binds to draw (glFramebufferTexture2D...). */
+	public void framebufferAttached() {
+		framebufferChanged(this.tracker.getDrawFramebuffer());
+	}
+
+	/**
+	 * Record the renderbuffer the facade binds (glBindRenderbuffer).
+	 * @param name the renderbuffer, 0 for none
+	 */
+	public void renderbufferBound(final int name) {
+		this.renderbuffer = name;
+	}
+
+	/** The facade gave the renderbuffer it bound a storage (glRenderbufferStorage, glRenderbufferStorageMultisample). */
+	public void renderbufferStorageSet() {
+		attachmentChanged(this.renderbuffer, true);
+	}
+
+	/**
+	 * The facade deletes a renderbuffer: OpenGL binds none where it was bound.
+	 * @param name the renderbuffer
+	 */
+	public void renderbufferDeleted(final int name) {
+		if (this.renderbuffer == name) {
+			this.renderbuffer = 0;
+		}
+		attachmentChanged(name, true);
+	}
+
+	/** The facade gave an image to a level of the texture 2D bound on its active unit (glTexImage2D). */
+	public void textureImageSet() {
+		attachmentChanged(this.tracker.getTexture2D(this.tracker.getActiveTexture()), false);
 	}
 
 	/**

@@ -41,7 +41,7 @@ final class GlFramebuffers {
 
 	private int create(final FramebufferKey key, final String label) {
 		final int name = GL45C.glCreateFramebuffers();
-		this.cache.tracker().framebufferGenerated(name);
+		this.cache.framebufferGenerated(name);
 		final List<FramebufferKey.Attachment> colors = key.colors();
 		final int[] drawBuffers = new int[colors.size()];
 		for (int i = 0; i < colors.size(); i++) {
@@ -77,7 +77,7 @@ final class GlFramebuffers {
 	}
 
 	private void delete(final int name) {
-		this.cache.tracker().framebufferDeleted(name);
+		this.cache.framebufferDeleted(name);
 		GL30C.glDeleteFramebuffers(name);
 	}
 

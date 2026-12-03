@@ -108,6 +108,8 @@ public final class GlDevice implements RenderDevice {
 	private final AtomicInteger pipelineIds = new AtomicInteger();
 	private final Map<VertexLayout, GlVertexInput> vertexInputs = new HashMap<>();
 	private final GlFramebuffers framebuffers;
+	/** The views of the facade's framebuffers GlInterop.currentTarget gave, kept until the facade changes them. */
+	private final ForeignTargets foreignTargets = new ForeignTargets();
 	private final Object lifecycleLock = new Object();
 	/** Names of facade textures destroyLater was called on from another thread: their framebuffers go on the render thread. */
 	private final ConcurrentLinkedQueue<Integer> borrowedGone = new ConcurrentLinkedQueue<>();
@@ -196,6 +198,7 @@ public final class GlDevice implements RenderDevice {
 		// a texture the facade deletes takes the framebuffers that use its name with it: the name may be a new texture tomorrow;
 		// listened to once the device is made (a context that is refused leaves nothing on the shared cache)
 		cache.addTextureDeletedListener(this.textureGone);
+		cache.addFramebufferListener(this.foreignTargets);
 	}
 
 	/** The depth format of the window, null when it has no depth buffer. */
@@ -615,6 +618,14 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
+	 * The views of the facade's framebuffers given by {@link GlInterop#currentTarget}, kept until the facade changes them.
+	 * @return the cache
+	 */
+	ForeignTargets foreignTargets() {
+		return this.foreignTargets;
+	}
+
+	/**
 	 * The framebuffers of the passes, blits and readbacks, made on first use per set of attachments.
 	 * @return the cache
 	 */
@@ -943,6 +954,8 @@ public final class GlDevice implements RenderDevice {
 			}
 			this.closed = true;
 			this.cache.removeTextureDeletedListener(this.textureGone);
+			this.cache.removeFramebufferListener(this.foreignTargets);
+			this.foreignTargets.clear();
 			final boolean onRenderThread = contextAlive && Thread.currentThread() == this.renderThread;
 			for (final GlObject object : this.live) {
 				object.markDestroyed();
