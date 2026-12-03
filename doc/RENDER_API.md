@@ -700,7 +700,7 @@ changé.
 | récepteurs d'ombres : `projCoords = projCoords * 0.5 + 0.5` devient `xy` seulement en [0, 1] | `eMapRender/…/terrain.frag:92`, dementia `terrain.frag:182`, `lampPalette.frag:181`, `surface.frag:166`, ege `lab/labLit.frag:62` | avec la passe d'ombres en [0, 1] |
 | brouillard : profondeur → position (`fogComposite.frag:160`, `depth * 2.0 - 1.0`), `gl_FragDepth` (`:158`), bruit sur `gl_FragCoord` (`:193`) | 2 | avec `SceneTarget` |
 | ciel et skybox : `z = 1` (`sky.frag:59`) et `xyww` (`skybox.vert:20`) valent le plan lointain dans les deux conventions | 4 | rien de spécial |
-| ewol : dialecte (`attribute`/`varying`/`gl_FragColor`/`texture2D`, `#ifdef GL_ES`) | 35, dont une dizaine vivants | réécrits avec la refonte d'ewol ; les morts (`theme/shape/round/*`) supprimés, pas portés |
+| ewol : dialecte (`attribute`/`varying`/`gl_FragColor`/`texture2D`, `#ifdef GL_ES`) | 16 (les morts, `theme/shape/round/*` et le `simple3D` d'ewol, sont déjà supprimés) | réécrits avec la refonte d'ewol |
 
 ## 6. Fenêtre et backend de rendu
 

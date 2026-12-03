@@ -371,7 +371,6 @@ public final class ShaderLint {
 		out.append("`gale/tools/shader-lint.sh`. It lists what each non-native shader (anything but `#version 450`) needs to become a native\n");
 		out.append("shader of the render API (`RENDER_API.md` section 5). Planning input for the porting lots (R4): it is a report, it\n");
 		out.append("never fails the build.\n\n");
-		out.append("`ewol/.../theme/shape/round/*` is dead code (RENDER_API.md 5.5): delete it with the ewol overhaul instead of porting it.\n\n");
 		out.append("- **mechanical**: only scriptable changes (version line, uniforms regrouped into `View` / `Draw` / push constants,\n");
 		out.append("  explicit locations, sampler sets, include prefix). The names stay.\n");
 		out.append("- **care**: at least one change a person must make (GLSL dialect of the oldest ewol shaders, removed built-ins, depth\n");

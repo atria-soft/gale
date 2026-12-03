@@ -46,8 +46,8 @@ ewolmaterialdesign, ege, loader3d, ephysics, eMapRender, eMapFactory, eMapFactor
 - **ewol** : un VBO dynamique par couche de *compositing*, réuploadé à chaque `flush()` ; uniforms par nom
   (`TextBase.java:378-383`) ; clipping **par viewport** (jamais `glScissor`) ; blend et profondeur basculés à
   chaque dessin dans une dizaine de fichiers ; deux `glFinish()` (`Widget.java:1007`, `Popover.java:442`).
-  35 shaders, dont une partie en `#version 400 core` et une partie **sans `#version`** (dialecte
-  `#ifdef GL_ES`) ; les shaders `theme/shape/round/*` semblent morts.
+  16 shaders, dont une partie en `#version 400 core` et une partie **sans `#version`** (dialecte
+  `#ifdef GL_ES`). (Les shaders morts `theme/shape/round/*` ont été supprimés.)
 - **ege** : passes dans l'ordre de la liste d'engines (`Environement.java:78-93`) : ombres (un FBO profondeur
   par cascade, `ShadowMapResources.java`), skybox (`glDepthFunc`), rendu, post-process (chaîne d'effets,
   `PostProcessResources.java:148-244`), GUI. Pas de frame graph, état restauré à la main. Un **ancien moteur**
