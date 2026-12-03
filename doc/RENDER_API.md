@@ -1279,7 +1279,7 @@ de `Target`), `b68bb6e` (cache de `currentTarget`) ; dementia `c5dac7ae` (le cie
 MSAA `COLOR_TARGET` `resolveTo` la texture couleur, profondeur `resolveTo` la profondeur en `ANY`), et la scène ouvre sa `ViewPass` dessus
 par `onTarget` en `CLEAR` (sans l'effacement de la façade, ni `bindScene`) ; la résolution se fait à la fermeture de la passe. (b) Les
 ombres avant la passe de vue (pilote 1 : la passe de profondeur d'`EngineShadow` sortie d'`env.render`), sinon fermer la passe de vue et
-la rouvrir en `LOAD`. (c) Le reste de la vue (`env.render`, obstacles, combat) dans la passe de l'API sur le FBO du périphérique
+la rouvrir en `LOAD` (**fait** par le pilote 1 : « Pilote 1, faits » ci-dessous). (c) Le reste de la vue (`env.render`, obstacles, combat) dans la passe de l'API sur le FBO du périphérique
 (règle « façade dans une passe » : permis tant que rien ne lie de framebuffer) ; aujourd'hui il est après elle. (d) `FogRenderer` par
 des sets (la couleur et la profondeur résolues échantillonnées) dans une passe de la fenêtre. (e) D'ici là, sans façade, une vue sous
 brouillard (scène ou inset) va dans la fenêtre à son rectangle, sans brouillard ; sous Vulkan la scène ne tourne de toute façon pas
@@ -1306,6 +1306,82 @@ module dans R4.
 3. **dementia, `SceneTarget` + `FogRenderer`** (MSAA, résolution couleur et profondeur, `gl_FragDepth`, plein écran) ;
    visible dans `night_fog` ;
 4. **eMapFactory, fil de fer** (`PolygonMode.LINE` et la capacité `wireframe`) ; hors images, vérifié à la main.
+
+**Pilote 1, faits (2026-12-03) : les cartes d'ombre d'ege.** ege `6348da1` (les passes sur l'API), `9ec4a46` (les cartes
+dessinées avant la vue), `48e296e` (une passe dont la mise en place lève est fermée ; pas de carte de taille nulle) ;
+dementia `9e0a17ae` (la scène et le labo les dessinent avant d'effacer leur vue). 5 scènes à
+**0 px (`REF_FUZZ=0 REF_MAX_PIXELS=0`)** après chaque commit de comportement ; `village_day` et `night_fog` de nouveau sous
+`-Dgale.glDebug=true` + `MESA_DEBUG=1` : aucune erreur GL.
+
+- **Cibles** : chaque `ShadowMapResources` (une par corps × cascade) tient un `RenderTarget` profondeur seule
+  (`RenderTargetDesc` sans couleur, `DEPTH24`, 1 échantillon : `DEPTH_TARGET` + `SAMPLED`), fait à la première passe, refait
+  par `ensureSize` quand la résolution change (l'ancienne texture part par `destroyLater` : une frame en vol peut encore
+  l'échantillonner) et sur un autre périphérique. Une texture 2D par cascade, pas un `TEXTURE_2D_ARRAY` : les récepteurs
+  déclarent `sampler2DShadow in_shadowMap[12]` (douze textures : le set 0 binding 1 de `gale:view_scene.glsl`) ; un tableau
+  changerait leurs shaders (`sampler2DArrayShadow`). L'ancien `ShadowMapResources.RenderTarget` (l'état de la façade
+  capturé) devient `CallerState`, son nom heurtant celui de gale.
+- **Passe** : `RenderPassDesc` sans couleur, profondeur `CLEAR 1.0` / `STORE`, aire nulle (toute la carte : viewport et
+  scissor de la passe), une par cascade et par frame (`village_day`, `night_fog` : 1 soleil × 3 cascades, 2048²), dans la
+  frame de gale (`Gale.getContext().getFrame()`). Hors frame (aucun cas aujourd'hui), pas d'ombre et un avertissement :
+  un moteur de bibliothèque qui dessine par l'API ne dessine plus hors d'une frame. La fermeture rend framebuffers,
+  viewport, scissor et programme ; ce que le propriétaire a demandé à la façade dans la passe (test de profondeur,
+  polygon offset, programme), `CallerState` le rend une fois après la dernière passe.
+- **Lanceurs** : inchangés, par la façade dans la passe (règle du §4) : maillages des entités, `ShadowCaster` du terrain
+  d'eMapRender, des arbres et des obstacles de dementia, du labo d'ege. Aucun ne lie de framebuffer.
+- **Récepteurs** : `EngineShadow.getShadowTextureId(i)` rend toujours un nom GL, lu **une fois par texture** (par génération
+  de la cible) par `GlInterop.glName(texture, SamplerDesc.SHADOW)` dans `ShadowMapResources`, qui pose sur la texture les
+  paramètres du sampler : linéaire, bord blanc, comparaison `LEQUAL`, ceux de l'ancien `ensureFbo` (plus `WRAP_R`, sans
+  effet en 2D). `ShadowRender` (ege, donc dementia), `ComponentRenderTerrain` d'eMapRender et les vignettes de débogage
+  n'ont pas changé. Sous le périphérique null : -1, les récepteurs de la façade n'y font rien.
+- **Écart 1 : ni `PipelineState` ni `DepthBias`.** Un dessin de la façade applique les drapeaux *demandés* à la façade
+  (`updateAllFlags`) ; le biais d'un pipeline n'atteint que les dessins de l'API (`GlStateCache.apply`). Tant que les
+  lanceurs passent par la façade, le propriétaire demande donc à la façade, dans la passe, le test de profondeur,
+  `polygonOffsetFill` et `polygonOffset(1, 1)`, comme avant ; un pipeline sans dessin de l'API serait du code mort. Il
+  viendra avec les lanceurs : `DepthBias(1, 1, 0)` (constante 1, pente 1) est le même `glPolygonOffset(1, 1)` en GL
+  (`GlPipelineState` : facteur = pente, unités = constante) ; en Vulkan l'unité dépend du format (D24 ici, §3).
+- **Écart 2 : cascades gardées en [-1, 1].** Un dessin de la façade se fait en `glClipControl` [-1, 1] (la restitution le
+  remet), même dans une passe de l'API, et la matrice lumière est partagée par les lanceurs (façade) et les récepteurs
+  (`projCoords * 0.5 + 0.5`). Une ortho ZO dessinée en [-1, 1] écrirait des profondeurs dans [0,5, 1] (moitié de la
+  précision) et les récepteurs compareraient faux : la décision « [0, 1] dessin par dessin » (§7, Q3) ne le permet pas
+  sans changer de pixels tant qu'un seul lanceur d'une passe est hérité. Le ZO vient quand **tous** les lanceurs
+  dessinent par l'API, avec les récepteurs (`z` gardé tel quel, lint §5.5) : même profondeur fenêtre (§7), 0 px attendu,
+  non vérifié.
+- **Hors d'`env.render`** : `EngineShadow.renderAhead(camera)` (`Environement.renderShadowMaps(nom)`) dessine les cartes
+  tout de suite ; le `render` suivant de la même caméra (dans `env.render`) ne dessine rien (une fois : celui d'après
+  redessine ; une autre caméra dessine les siennes). `GameSceneWidget` et `LabView` de dementia l'appellent avant
+  `clearFacadeView` : le point (b) du pilote 3 est levé, plus rien dans `env.render` ne lie de framebuffer pour ces vues
+  (dementia n'a pas de post-process d'ege). Les insets ne changent pas (sans ombres : `InsetShadows` appelle `render` avec
+  leur caméra, sans lanceur, donc sans passe). Le labo d'ege, `Ege3DSceneWidget` (eMapFactory) et les échantillons gardent
+  les ombres dans `env.render` (pas de passe de vue). Test : `TestEngineShadowPass` (gale sans écran, `NullDevice` : la
+  description des passes, une texture par cascade, la nouvelle résolution, hors frame, `release`, l'ordre).
+- **Cliquets** : ege `OpenGL.` 188 → 166, `GlInterop.` 0 → 1 (la lecture du nom, une pour tous les récepteurs) ; dementia
+  (227 / 1) et eMapRender (5 / 0, aucun changement de code) inchangés.
+- **Coût, mesuré** (sonde locale sur `GlStateCache.handBackCount()`, `village_day` et `night_fog`) : 7 restitutions par
+  frame au lieu de 1, **2 par passe d'ombre** : l'ouverture touche le suivi (framebuffer, scissor et masque de profondeur
+  de l'effacement), la première entrée de la façade dans la passe rend l'état, la fermeture le rend de nouveau. Chacune
+  est un diff du suivi, sans `glGet` ; non chronométrée seule. Enregistrement des 3 passes (temps CPU, llvmpipe, sous
+  `gale.glDebug`) : 14 ms (`village_day`), 8 ms (`night_fog`), sans point de comparaison mesuré d'avant (le dessin des
+  lanceurs y domine).
+
+**Ce que les pilotes 2–4 doivent savoir** : (1) **Un propriétaire migré dont le contenu reste hérité** ne gouverne pas ce
+contenu par un `PipelineState` : les dessins de la façade dans sa passe prennent les drapeaux demandés à la façade. Il
+les demande dans la passe et les rend lui-même : la fermeture ne rend que framebuffers, viewport, scissor, programme et
+l'état propre à l'API. (2) **Une passe coûte deux restitutions** dès qu'un dessin ou un réglage de la façade y entre ;
+pour la couche UI d'ewol (pilote 2), une passe par widget les multiplierait : une passe par fenêtre, ou des dessins de
+l'API seulement. Piste dans gale si cela se voit : que l'effacement de l'ouverture ne compte pas comme une écriture de
+l'API pour ce que la façade redemande à son prochain dessin. (3) **`glName(texture, sampler)` écrit des paramètres sur la
+texture** : à appeler une fois par texture (et par génération d'une cible), pas par frame ; ils durent, et les réglages
+de texture de la façade (bascule de comparaison des vignettes) n'ont toujours pas de restitution (R2.10). (4) **Boîte de
+scissor jamais posée** : `GlRenderPass` ne rend la boîte que si la façade en avait posé une ; sinon le suivi garde l'aire
+de la passe (pour les ombres 2048², plus grande que la fenêtre : sans effet). Une passe plus petite que la fenêtre, avant tout
+`setScissor`, laisserait une boîte réduite à un dessin de la façade qui active le scissor sans boîte. (5) **Pour le pilote
+3** : la passe de vue peut maintenant garder `env.render` (skybox, composants, `ShadowRender` sur les unités 2 et plus),
+puis les obstacles et le combat ; seule la résolution du brouillard (`sceneTarget.resolve`, `bindFramebuffer`) doit rester
+après sa fermeture. (6) **Récepteurs sur l'API** (avec leurs shaders) : `getCascade(c, k).getResources().getDepthTexture()`
+donne la `GpuTexture`, à lier au set 0 binding 1 avec `device.sampler(SamplerDesc.SHADOW)` ; les vignettes prendront
+`LINEAR_CLAMP` sur la même texture (§2.3) au lieu de basculer la comparaison ; la validation refusera une carte
+échantillonnée dans sa propre passe, ce que l'ordre « ombres d'abord » évite. Non vérifié : les deux labos (hors images,
+compilés, même schéma que la scène), eMapFactory (non lancé), Vulkan (non construit).
 
 ## 9. Questions
 

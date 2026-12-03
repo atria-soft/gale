@@ -238,6 +238,10 @@ Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
 
 ### R4 : migrer les appelants (gros, découpable en sous-lots parallèles)
 
+> **Pilote 1 fait le 2026-12-03** (ege, cartes d'ombre : `RENDER_API.md` §8, « Pilote 1, faits ») : cibles et passes
+> profondeur seule sur l'API, lanceurs encore par la façade (donc biais et [-1, 1] de la façade), récepteurs par
+> `GlInterop.glName` ; les ombres sont dessinées avant la passe de la vue.
+
 Du bas vers le haut, un sous-lot par module :
 
 1. **loader3d** : maillages → `GpuBuffer` + `VertexLayout`, matériaux → `PipelineState` + set 1.
