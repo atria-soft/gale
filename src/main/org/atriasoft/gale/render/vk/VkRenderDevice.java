@@ -933,6 +933,9 @@ public final class VkRenderDevice implements RenderDevice {
 				final MemorySegment out = this.device.scratch().allocate(ValueLayout.ADDRESS, 2);
 				VkErrors.check(vk.vkAllocateCommandBuffers(dev, info, out), VkRenderDevice.LABEL, "vkAllocateCommandBuffers");
 				this.slots[at] = new Slot(pool, out.getAtIndex(ValueLayout.ADDRESS, 0), out.getAtIndex(ValueLayout.ADDRESS, 1));
+				// the validation messages name the command buffer they come from
+				this.device.name(Vk.VK_OBJECT_TYPE_COMMAND_BUFFER, this.slots[at].uploads().address(), "gale frame slot " + at + " uploads");
+				this.device.name(Vk.VK_OBJECT_TYPE_COMMAND_BUFFER, this.slots[at].passes().address(), "gale frame slot " + at + " passes");
 			} catch (final RuntimeException | Error e) {
 				vk.vkDestroyCommandPool(dev, pool, MemorySegment.NULL);
 				throw e;

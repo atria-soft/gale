@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.vk.ffi.Vk;
+import org.atriasoft.gale.render.vk.ffi.VkDebugUtilsLabelEXT;
 import org.atriasoft.gale.render.vk.ffi.VkDebugUtilsMessengerCallbackDataEXT;
 import org.atriasoft.gale.render.vk.ffi.VkDebugUtilsMessengerCreateInfoEXT;
 import org.slf4j.Logger;
@@ -90,7 +91,7 @@ public final class VkDebugMessenger {
 			final MemorySegment info = VkDebugUtilsMessengerCallbackDataEXT.of(data);
 			final String id = Vk.string(VkDebugUtilsMessengerCallbackDataEXT.pMessageIdName(info));
 			final String message = Vk.string(VkDebugUtilsMessengerCallbackDataEXT.pMessage(info));
-			final String text = (id == null ? "" : "[" + id + "] ") + message;
+			final String text = (id == null ? "" : "[" + id + "] ") + message + VkDebugMessenger.groups(info);
 			if ((severity & Vk.VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0) {
 				this.errors.incrementAndGet();
 				this.keep(this.problems, VkDebugMessenger.KEPT_PROBLEMS, "ERROR " + text);
@@ -120,6 +121,29 @@ public final class VkDebugMessenger {
 			}
 		}
 		return Vk.VK_FALSE;
+	}
+
+	/**
+	 * The debug groups open in the command buffer a message comes from (CommandEncoder.pushDebugGroup), outermost first: the layer
+	 * gives them apart from the text, which names the objects (their labels) but not where in the frame.
+	 * @param info the callback data
+	 * @return " [in debug group a > b]", empty when none is open
+	 */
+	private static String groups(final MemorySegment info) {
+		final int count = VkDebugUtilsMessengerCallbackDataEXT.cmdBufLabelCount(info);
+		if (count <= 0) {
+			return "";
+		}
+		final MemorySegment labels = VkDebugUtilsMessengerCallbackDataEXT.pCmdBufLabels(info).reinterpret(count * VkDebugUtilsLabelEXT.SIZE);
+		final StringBuilder text = new StringBuilder(" [in debug group ");
+		// the layer lists the innermost group first
+		for (int i = count - 1; i >= 0; i--) {
+			text.append(Vk.string(VkDebugUtilsLabelEXT.pLabelName(VkDebugUtilsLabelEXT.at(labels, i))));
+			if (i > 0) {
+				text.append(" > ");
+			}
+		}
+		return text.append(']').toString();
 	}
 
 	private void keep(final List<String> list, final int kept, final String text) {
