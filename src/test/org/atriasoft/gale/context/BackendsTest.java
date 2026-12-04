@@ -45,7 +45,7 @@ class BackendsTest {
 
 	@Test
 	void theProvidersOfGaleAreFoundByServiceLoaderHighestPriorityFirst() {
-		assertEquals(List.of("gl", "null"), BackendsTest.backendNames());
+		assertEquals(List.of("gl", "vulkan", "null"), BackendsTest.backendNames());
 		assertEquals(List.of("awt", "headless"), BackendsTest.windowNames());
 	}
 
@@ -66,8 +66,17 @@ class BackendsTest {
 
 	@Test
 	void anUnknownBackendIsRefusedWithTheNamesAvailable() {
+		final String message = BackendsTest.refusal("metal", null);
+		assertTrue(message.contains("'metal'") && message.contains("-Dgale.backend") && message.contains("gl, vulkan, null"), message);
+	}
+
+	@Test
+	void vulkanIsShownByTheHeadlessWindowOnRequestOnly() {
 		final String message = BackendsTest.refusal("vulkan", null);
-		assertTrue(message.contains("'vulkan'") && message.contains("-Dgale.backend") && message.contains("gl, null"), message);
+		assertTrue(message.contains("VULKAN") && message.contains("-Dgale.window=NAME") && message.contains("headless"), message);
+		final Backends.Selection selection = BackendsTest.select("vulkan", "headless");
+		assertEquals("vulkan", selection.backend().name());
+		assertEquals("headless", selection.window().name());
 	}
 
 	@Test

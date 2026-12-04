@@ -6,8 +6,9 @@
 # and read back to the byte, depth targets cleared and read back, 1000 objects made and destroyed with the allocator back to
 # 0, the closed device, 0 validation message. Then (lot R6.3, VkFrameChecks) the frames: five on the timeline, the destruction
 # at n + 2, the frame ring that grows, the window cleared and captured to the byte, uploads inside a frame read back, the
-# order of the captures, abandon from another thread then close. Needs a build of the module with its test classes
-# (mvn -o test-compile). Run it under `lourd -c`.
+# order of the captures, abandon from another thread then close. Then an application that clears its window through
+# Gale.run, headless, -Dgale.backend=vulkan (VkClearRun): its last frame captured to the byte before onDestroy, 0 validation
+# message. Needs a build of the module with its test classes (mvn -o test-compile). Run it under `lourd -c`.
 #
 # Never on a real GPU (V6): only lavapipe is loaded (VK_DRIVER_FILES: the NVIDIA driver is not even opened), the implicit
 # layers are off (NVIDIA ships some), the device asked for is a CPU one, and the check refuses any other unless
@@ -43,6 +44,13 @@ for DEBUG in true false; do
 		-cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.vk.VkDeviceSmoke > "$OUT/debug-$DEBUG.log" 2>&1
 	RUN=$?
 	cat "$OUT/debug-$DEBUG.log"
+	[ "$RUN" -eq 0 ] || STATUS=1
+	echo "=== Gale.run headless, -Dgale.backend=vulkan, -Dgale.debug=$DEBUG"
+	timeout -k 5 60 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.debug=$DEBUG -Dgale.vk.device=cpu -Dgale.backend=vulkan -Dgale.window=headless \
+		--enable-native-access=ALL-UNNAMED -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.vk.VkClearRun \
+		> "$OUT/gale-run-$DEBUG.log" 2>&1
+	RUN=$?
+	cat "$OUT/gale-run-$DEBUG.log"
 	[ "$RUN" -eq 0 ] || STATUS=1
 done
 exit "$STATUS"
