@@ -20,20 +20,20 @@ never fails the build.
 | eMapFactory | 2 | 2 | 0 | 2 | 0 |
 | eMapFactoryZeroK | 2 | 2 | 0 | 2 | 0 |
 | eMapRender | 10 | 9 | 1 | 10 | 0 |
-| ege | 34 | 31 | 3 | 34 | 0 |
+| ege | 29 | 26 | 3 | 29 | 0 |
 | ewol | 16 | 0 | 16 | 4 | 10 |
 | gale | 12 | 12 | 0 | 12 | 0 |
-| **all** | 89 | 64 | 25 | 77 | 10 |
+| **all** | 84 | 59 | 25 | 72 | 10 |
 
 ## Top issues
 
 | Rule | Impact | Shaders | Occurrences | What to do |
 |---|---|---|---|---|
-| `gl-es` | mechanical | 82 | 82 | drop the precision block |
-| `old-version` | mechanical | 79 | 79 | write #version 450 |
-| `no-location` | mechanical | 69 | 223 | give every in/out a layout(location = N): vertex inputs keep 0 position, 1 uv, 2 normal, 3 colour |
-| `free-uniforms` | mechanical | 60 | 258 | move into View (per view pass), the Draw block (per draw) or the push constants (RENDER_API.md 2.7); the names stay |
-| `samplers` | mechanical | 34 | 40 | declare in set 1 (set 0 binding 1 for in_shadowMap) with layout(set, binding) |
+| `gl-es` | mechanical | 77 | 77 | drop the precision block |
+| `old-version` | mechanical | 74 | 74 | write #version 450 |
+| `no-location` | mechanical | 65 | 217 | give every in/out a layout(location = N): vertex inputs keep 0 position, 1 uv, 2 normal, 3 colour |
+| `free-uniforms` | mechanical | 57 | 251 | move into View (per view pass), the Draw block (per draw) or the push constants (RENDER_API.md 2.7); the names stay |
+| `samplers` | mechanical | 32 | 38 | declare in set 1 (set 0 binding 1 for in_shadowMap) with layout(set, binding) |
 | `dialect-attribute-varying` | care | 16 | 41 | rewrite as in / out with locations |
 | `no-version` | mechanical | 10 | 10 | add #version 450 (the file is read as GLSL 1.10) |
 | `dialect-fragment-output` | care | 8 | 10 | declare layout(location = 0) out vec4 |
@@ -117,11 +117,6 @@ never fails the build.
 | ege/data/lab/labLine.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x2; `gl-es` |
 | ege/data/lab/labLit.frag | 400 | care | yes | `old-version`; `no-location` x5; `free-uniforms` x12; `samplers`; `gl-es`; `shadow-depth-remap` |
 | ege/data/lab/labLit.vert | 400 | mechanical | yes | `old-version`; `no-location` x4; `free-uniforms` x2; `gl-es` |
-| ege/data/postprocess/fullscreenQuad.vert | 400 | mechanical | yes | `old-version`; `no-location`; `gl-es` |
-| ege/data/postprocess/maskOverlay.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `free-uniforms`; `samplers`; `gl-es` |
-| ege/data/postprocess/outline.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `free-uniforms` x3; `samplers`; `gl-es` |
-| ege/data/postprocess/silhouette.frag | 400 | mechanical | yes | `old-version`; `no-location`; `gl-es` |
-| ege/data/postprocess/silhouette.vert | 400 | mechanical | yes | `old-version`; `free-uniforms` x3; `gl-es` |
 | ege/data/shadow/debugDepth.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `samplers`; `gl-es` |
 | ege/data/shadow/depthPass.frag | 400 | mechanical | yes | `old-version` |
 | ege/data/shadow/depthPass.vert | 400 | mechanical | yes | `old-version`; `free-uniforms` x2; `gl-es` |
