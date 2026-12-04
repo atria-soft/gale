@@ -1003,6 +1003,7 @@ public final class VkRenderDevice implements RenderDevice {
 		Batch batch = null;
 		VkSwapchain.Acquisition shown = null;
 		boolean submitted = false;
+		final long acceptedBefore = this.device.acceptedSubmissions();
 		try {
 			frame.endOpenPass();
 			final VkWindow captured = frame.captures().isEmpty() ? null : this.window();
@@ -1087,7 +1088,9 @@ public final class VkRenderDevice implements RenderDevice {
 				for (final VkTicket ticket : frame.tickets()) {
 					ticket.drop("its frame " + index + " was not submitted");
 				}
-				if (shown != null) {
+				// not when the queue took the submission all the same (a fatal validation message made the call throw after VK_SUCCESS): it
+				// waits the semaphore of the acquisition, a second wait on a binary semaphore would never end
+				if (shown != null && this.device.acceptedSubmissions() == acceptedBefore) {
 					this.swapchain.abandon(shown);
 				}
 			}

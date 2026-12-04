@@ -54,6 +54,8 @@ public final class VulkanDevice implements AutoCloseable {
 	private final MemorySegment queue;
 	private final long commandPool;
 	private final long timeline;
+	/** The frame submissions the queue accepted (render thread). */
+	private long accepted;
 	private final Set<GpuFeature> features;
 	private final Set<String> extensions;
 	private final VkScratch scratch;
@@ -317,9 +319,24 @@ public final class VulkanDevice implements AutoCloseable {
 			VkSubmitInfo2.pCommandBufferInfos(submit, buffers);
 			VkSubmitInfo2.signalSemaphoreInfoCount(submit, rendered != 0 ? 2 : 1);
 			VkSubmitInfo2.pSignalSemaphoreInfos(submit, signals);
-			VkErrors.check(this.functions.vkQueueSubmit2(this.queue, 1, submit, 0), VulkanDevice.LABEL, "vkQueueSubmit2");
+			final int result = this.functions.vkQueueSubmit2(this.queue, 1, submit, 0);
+			if (result == Vk.VK_SUCCESS) {
+				// before raiseIfFatal can throw: the queue took the submission, so it will wait the semaphore of the acquisition
+				this.accepted++;
+			}
+			VkErrors.check(result, VulkanDevice.LABEL, "vkQueueSubmit2");
 			this.instance.raiseIfFatal("vkQueueSubmit2");
 		}
+	}
+
+	/**
+	 * How many frame submissions the queue accepted ({@link #submit(MemorySegment[], long, long, long)} got VK_SUCCESS from
+	 * vkQueueSubmit2), counted before a fatal validation message makes the call throw: a caller that sees an exception compares it
+	 * to the count it read before, to know whether the semaphores of the submission are consumed. Render thread.
+	 * @return the count
+	 */
+	public long acceptedSubmissions() {
+		return this.accepted;
 	}
 
 	/**
