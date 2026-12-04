@@ -1,8 +1,11 @@
 package org.atriasoft.gale;
 
+import java.nio.file.Path;
+
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
+import org.atriasoft.gale.render.RenderSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,6 +27,16 @@ public class Gale {
 
 	public static void init() {
 		Uri.addLibrary("gale", Gale.class, "/resources/gale/");
+	}
+
+	/**
+	 * Put the pipeline cache of the render backend in a folder of the application (a game under Steam keeps it in its own
+	 * folder): call it before {@link #run}. Without it the cache folder of the platform is used; OpenGL ignores it.
+	 * {@code -Dgale.vk.pipelineCache=off|FOLDER} wins over it (doc/RUNTIME.md).
+	 * @param directory the folder, null for the platform's
+	 */
+	public static void setPipelineCacheDirectory(final Path directory) {
+		RenderSettings.setPipelineCacheDirectory(directory);
 	}
 
 	/**
