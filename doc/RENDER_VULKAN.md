@@ -417,8 +417,6 @@ public interface VulkanSurface extends RenderSurface {
 	List<String> instanceExtensions();
 	/** The VkSurfaceKHR made from the instance; 0 when the window presents nothing (offscreen). */
 	long createSurface(final MemorySegment instance);
-	/** Whether a queue family presents to this window (SDL_Vulkan_GetPresentationSupport). */
-	boolean presentationSupported(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily);
 	/** Size in pixels of what is presented (SDL_GetWindowSizeInPixels). */
 	Vector2i pixelSize();
 	/** The vertical sync of the window now (WindowBackend.setVsync), read at each frame close (R6.7). */

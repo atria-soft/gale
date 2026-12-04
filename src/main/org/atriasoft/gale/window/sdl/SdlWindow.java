@@ -71,11 +71,6 @@ public final class SdlWindow implements WindowBackend {
 		}
 
 		@Override
-		public boolean presentationSupported(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily) {
-			return SdlWindow.this.sdl().vulkanPresentationSupport(instance, physicalDevice, queueFamily);
-		}
-
-		@Override
 		public Vector2i pixelSize() {
 			if (SdlWindow.this.minimized) {
 				return Vector2i.ZERO;

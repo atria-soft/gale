@@ -26,15 +26,6 @@ public interface VulkanSurface extends RenderSurface {
 	long createSurface(final MemorySegment instance);
 
 	/**
-	 * Whether a queue family presents to this window (SDL_Vulkan_GetPresentationSupport).
-	 * @param instance the VkInstance
-	 * @param physicalDevice the VkPhysicalDevice
-	 * @param queueFamily the index of the queue family
-	 * @return true when it does; false when nothing is presented
-	 */
-	boolean presentationSupported(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily);
-
-	/**
 	 * The size in pixels of what is presented (SDL_GetWindowSizeInPixels), or of the off-screen window.
 	 * @return the size, 0 x 0 while the window has none (minimised: nothing is presented then)
 	 */

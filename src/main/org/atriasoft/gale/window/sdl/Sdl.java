@@ -83,7 +83,6 @@ final class Sdl {
 	private final MethodHandle waitEventTimeout;
 	private final MethodHandle vulkanGetInstanceExtensions;
 	private final MethodHandle vulkanCreateSurface;
-	private final MethodHandle vulkanGetPresentationSupport;
 
 	private Sdl(final SymbolLookup library) {
 		final ValueLayout pointer = ValueLayout.ADDRESS;
@@ -108,7 +107,6 @@ final class Sdl {
 		this.waitEventTimeout = Sdl.link(library, "SDL_WaitEventTimeout", FunctionDescriptor.of(bool, pointer, int32));
 		this.vulkanGetInstanceExtensions = Sdl.link(library, "SDL_Vulkan_GetInstanceExtensions", FunctionDescriptor.of(pointer, pointer));
 		this.vulkanCreateSurface = Sdl.link(library, "SDL_Vulkan_CreateSurface", FunctionDescriptor.of(bool, pointer, pointer, pointer, pointer));
-		this.vulkanGetPresentationSupport = Sdl.link(library, "SDL_Vulkan_GetPresentationSupport", FunctionDescriptor.of(bool, pointer, pointer, int32));
 	}
 
 	/**
@@ -378,14 +376,6 @@ final class Sdl {
 				return 0L;
 			}
 			return out.get(ValueLayout.JAVA_LONG, 0);
-		} catch (final Throwable e) {
-			throw Sdl.rethrow(e);
-		}
-	}
-
-	boolean vulkanPresentationSupport(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily) {
-		try {
-			return (boolean) this.vulkanGetPresentationSupport.invokeExact(instance, physicalDevice, queueFamily);
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

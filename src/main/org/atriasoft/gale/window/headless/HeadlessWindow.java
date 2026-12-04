@@ -71,11 +71,6 @@ public final class HeadlessWindow implements WindowBackend {
 		}
 
 		@Override
-		public boolean presentationSupported(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily) {
-			return false;
-		}
-
-		@Override
 		public Vector2i pixelSize() {
 			final Vector2f current = HeadlessWindow.this.size;
 			return new Vector2i((int) current.x(), (int) current.y());
