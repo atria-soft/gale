@@ -150,9 +150,11 @@ class TransferRulesTest {
 			// an upload comes first on Vulkan, whatever the order of the calls: after a copy it is refused, before it is the same on both
 			assertDoesNotThrow(() -> this.device.upload(from, 0, bytes), "an upload before the copy");
 			frame.encoder().copyBuffer(from, 0, to, 0, 16);
-			final IllegalStateException sourceRefused = assertThrows(IllegalStateException.class, () -> this.device.upload(from, 16, bytes), "read by a copy");
+			final IllegalStateException sourceRefused = assertThrows(IllegalStateException.class, () -> this.device.upload(from, 8, bytes), "bytes 8..24, 8..16 read by a copy");
 			assertTrue(sourceRefused.getMessage().contains("copied"), sourceRefused.getMessage());
 			assertThrows(IllegalStateException.class, () -> this.device.upload(to, 0, bytes), "written by a copy");
+			assertDoesNotThrow(() -> this.device.upload(from, 16, bytes), "bytes 16..32: the copy read 0..16 only");
+			assertDoesNotThrow(() -> this.device.upload(to, 16, bytes), "bytes 16..32 of the target: not written by the copy");
 			frame.encoder().copyTexture(TextureView.of(tex), new PixelRect(0, 0, 16, 16), TextureView.of(dst), 16, 16);
 			assertDoesNotThrow(() -> this.device.upload(dst, new TextureRegion(0, 0, 16, 16, 0, 0), pixels), "texels the copy did not touch");
 			assertThrows(IllegalStateException.class, () -> this.device.upload(dst, new TextureRegion(16, 16, 16, 16, 0, 0), pixels), "texels the copy wrote");

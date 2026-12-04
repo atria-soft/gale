@@ -122,7 +122,7 @@ d'une copie ou d'un blit (en mémoire elle est à l'envers sous Vulkan, et sourc
 pas cette copie ; sans recouvrement elle est permise, la sous-ressource passe en `GENERAL` le temps de la copie ; **un blit `LINEAR` dans une même
 sous-ressource est refusé** même rectangles à l'écart, le filtre lisant au-delà du bord de la source, là où deux rectangles qui se touchent
 écrivent : utiliser `NEAREST` ou une autre texture) ; (3) **`UploadTracker` suit les
-copies** : un `upload` ne peut plus suivre, dans la même frame, une copie, un blit ou une chaîne qui a lu ou écrit ce buffer ou ces texels
+copies** : un `upload` ne peut plus suivre, dans la même frame, une copie, un blit ou une chaîne qui a lu ou écrit ces octets (la plage de la copie, pas le buffer entier) ou ces texels
 (Vulkan joue les envois avant toutes les commandes de la frame, GL à l'appel : l'ordre des appels ne serait pas le même). Un envoi *avant* la
 copie reste permis et se voit de la copie des deux côtés (créer, envoyer le niveau 0 puis `generateMipmaps` dans la même frame marche). Les
 copies, blits et chaînes se font **dans une frame, hors passe** (`requireNoPass`), sur le fil de rendu ; les groupes de débogage aussi (dans
@@ -170,7 +170,8 @@ public record TransientSlice(GpuBuffer buffer, long offset, long size, MemorySeg
 
 **Règle d'upload, la même partout.** Vulkan copie avant les passes de la frame : un `upload` est vu par toute la
 frame, y compris par les dessins enregistrés avant lui. GL, lui, le voit à partir du dessin suivant. D'où la règle :
-un buffer `DYNAMIC` change **au plus une fois par frame**, et jamais entre deux dessins qui doivent voir deux contenus ;
+un buffer `DYNAMIC` change **au plus une fois par frame, octet par octet** (deux `upload` à des plages qui ne se recouvrent pas sont
+permis, un recouvrement est refusé), et jamais entre deux dessins qui doivent voir deux contenus ;
 ce qui change entre deux dessins passe par l'anneau. Le backend GL vérifie la règle en mode debug (un `upload` sur un
 buffer déjà dessiné dans la frame lève une erreur), pour que GL échoue là où Vulkan dessinerait faux.
 

@@ -319,7 +319,7 @@ public final class RenderRules {
 			throw new IllegalArgumentException("upload: " + data.byteSize() + " bytes at " + offset + " go past buffer '" + desc.label()
 					+ "' (" + desc.size() + ")");
 		}
-		tracker.onUpload(target);
+		tracker.onUpload(target, offset, data.byteSize());
 	}
 
 	/**

@@ -2,6 +2,7 @@ package org.atriasoft.gale.render.nil;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.foreign.MemorySegment;
 import java.util.List;
@@ -45,6 +46,26 @@ class UploadRulesTest {
 		}
 		try (Frame frame = this.device.beginFrame()) {
 			assertDoesNotThrow(() -> this.device.upload(dynamic, 0, data), "next frame");
+		}
+	}
+
+	@Test
+	void aBufferIsUploadedOncePerRangeAndNeverAfterBeingDrawn() {
+		final GpuBuffer dynamic = this.fx.buffer("ranges", 256, BufferUpdate.DYNAMIC, BufferUsage.VERTEX);
+		final MemorySegment sixteen = MemorySegment.ofArray(new byte[16]);
+		try (Frame frame = this.device.beginFrame()) {
+			assertDoesNotThrow(() -> this.device.upload(dynamic, 0, sixteen));
+			assertDoesNotThrow(() -> this.device.upload(dynamic, 16, sixteen), "the next 16 bytes: another range of the buffer");
+			assertDoesNotThrow(() -> this.device.upload(dynamic, 128, sixteen), "a gap in between");
+			final IllegalStateException overlap = assertThrows(IllegalStateException.class, () -> this.device.upload(dynamic, 8, sixteen),
+					"bytes 8..24 overlap the first two");
+			assertTrue(overlap.getMessage().contains("overlap"), overlap.getMessage());
+			assertThrows(IllegalStateException.class, () -> this.device.upload(dynamic, 0, MemorySegment.ofArray(new byte[1])), "the first byte again");
+			assertDoesNotThrow(() -> this.device.upload(dynamic, 8, MemorySegment.ofArray(new byte[0])), "nothing written, nothing in the way, even inside a range");
+			assertDoesNotThrow(() -> this.device.upload(dynamic, 100, MemorySegment.ofArray(new byte[28])), "bytes 100..128 end where the third range starts");
+		}
+		try (Frame frame = this.device.beginFrame()) {
+			assertDoesNotThrow(() -> this.device.upload(dynamic, 0, sixteen), "a new frame, a new right to upload");
 		}
 	}
 

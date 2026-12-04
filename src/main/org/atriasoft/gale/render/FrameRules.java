@@ -163,8 +163,8 @@ public final class FrameRules {
 		if (source == target && sourceOffset < targetOffset + size && targetOffset < sourceOffset + size) {
 			throw new IllegalArgumentException("copyBuffer: the two ranges of '" + source.label() + "' overlap");
 		}
-		this.uploads.onCopy(source);
-		this.uploads.onCopy(target);
+		this.uploads.onCopy(source, sourceOffset, size);
+		this.uploads.onCopy(target, targetOffset, size);
 	}
 
 	/**
