@@ -65,8 +65,8 @@ public final class VulkanDevice implements AutoCloseable {
 	 * @param instance the instance
 	 * @param gpu the description of the chosen physical device ({@link GpuChoice#choose})
 	 * @param surface whether something is presented (enables VK_KHR_swapchain)
-	 * @throws RenderException when the device misses a requirement or vkCreateDevice fails, or when {@code surface} is true (not
-	 *         before R6.7)
+	 * @throws RenderException when the device misses a requirement (with {@code surface}: a queue family that presents to it,
+	 *         {@link GpuChoice#queueFamily}) or vkCreateDevice fails
 	 */
 	public VulkanDevice(final VulkanInstance instance, final GpuInfo gpu, final boolean surface) {
 		this(instance, gpu, surface, null);
@@ -91,7 +91,6 @@ public final class VulkanDevice implements AutoCloseable {
 		if (criticalCommands && instance.messenger() != null) {
 			throw new IllegalArgumentException("the vkCmd* functions cannot be critical with a debug messenger");
 		}
-		GpuChoice.refuseSurface(surface);
 		this.instance = instance;
 		this.gpu = gpu;
 		this.physicalDevice = instance.physicalDevices().get(gpu.index());
@@ -278,20 +277,46 @@ public final class VulkanDevice implements AutoCloseable {
 	 * @param signalValue the value of the timeline once they are done, above its current one
 	 */
 	public void submit(final MemorySegment[] commandBuffers, final long signalValue) {
+		this.submit(commandBuffers, signalValue, 0, 0);
+	}
+
+	/**
+	 * Submit command buffers that bring the timeline to a value once they are done, presenting an image of the swapchain
+	 * (RENDER_VULKAN.md section 5): they wait for its acquisition before they write the colour, and signal that it is rendered
+	 * for the presentation.
+	 * @param commandBuffers the command buffers, in order
+	 * @param signalValue the value of the timeline once they are done, above its current one
+	 * @param acquired the binary semaphore the acquisition signals, waited at the colour output; 0 for none
+	 * @param rendered the binary semaphore the presentation waits, signalled once they are done; 0 for none
+	 */
+	public void submit(final MemorySegment[] commandBuffers, final long signalValue, final long acquired, final long rendered) {
 		try (VkScratch.Mark mark = this.scratch.mark()) {
 			final MemorySegment buffers = VkCommandBufferSubmitInfo.allocateArray(this.scratch, commandBuffers.length);
 			for (int i = 0; i < commandBuffers.length; i++) {
 				VkCommandBufferSubmitInfo.commandBuffer(VkCommandBufferSubmitInfo.at(buffers, i), commandBuffers[i]);
 			}
-			final MemorySegment signal = VkSemaphoreSubmitInfo.allocate(this.scratch);
+			final MemorySegment signals = VkSemaphoreSubmitInfo.allocateArray(this.scratch, rendered != 0 ? 2 : 1);
+			final MemorySegment signal = VkSemaphoreSubmitInfo.at(signals, 0);
 			VkSemaphoreSubmitInfo.semaphore(signal, this.timeline);
 			VkSemaphoreSubmitInfo.value(signal, signalValue);
 			VkSemaphoreSubmitInfo.stageMask(signal, Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+			if (rendered != 0) {
+				final MemorySegment present = VkSemaphoreSubmitInfo.at(signals, 1);
+				VkSemaphoreSubmitInfo.semaphore(present, rendered);
+				VkSemaphoreSubmitInfo.stageMask(present, Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+			}
 			final MemorySegment submit = VkSubmitInfo2.allocate(this.scratch);
+			if (acquired != 0) {
+				final MemorySegment wait = VkSemaphoreSubmitInfo.allocate(this.scratch);
+				VkSemaphoreSubmitInfo.semaphore(wait, acquired);
+				VkSemaphoreSubmitInfo.stageMask(wait, Vk.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+				VkSubmitInfo2.waitSemaphoreInfoCount(submit, 1);
+				VkSubmitInfo2.pWaitSemaphoreInfos(submit, wait);
+			}
 			VkSubmitInfo2.commandBufferInfoCount(submit, commandBuffers.length);
 			VkSubmitInfo2.pCommandBufferInfos(submit, buffers);
-			VkSubmitInfo2.signalSemaphoreInfoCount(submit, 1);
-			VkSubmitInfo2.pSignalSemaphoreInfos(submit, signal);
+			VkSubmitInfo2.signalSemaphoreInfoCount(submit, rendered != 0 ? 2 : 1);
+			VkSubmitInfo2.pSignalSemaphoreInfos(submit, signals);
 			VkErrors.check(this.functions.vkQueueSubmit2(this.queue, 1, submit, 0), VulkanDevice.LABEL, "vkQueueSubmit2");
 			this.instance.raiseIfFatal("vkQueueSubmit2");
 		}
@@ -311,6 +336,25 @@ public final class VulkanDevice implements AutoCloseable {
 			final MemorySegment submit = VkSubmitInfo2.allocate(this.scratch);
 			VkSubmitInfo2.commandBufferInfoCount(submit, commandBuffers.length);
 			VkSubmitInfo2.pCommandBufferInfos(submit, buffers);
+			VkErrors.check(this.functions.vkQueueSubmit2(this.queue, 1, submit, 0), VulkanDevice.LABEL, "vkQueueSubmit2");
+			this.instance.raiseIfFatal("vkQueueSubmit2");
+		}
+		VkErrors.check(this.functions.vkQueueWaitIdle(this.queue), VulkanDevice.LABEL, "vkQueueWaitIdle");
+	}
+
+	/**
+	 * Wait for the signal of a binary semaphore on the queue (an empty submission), then until the queue is idle: the semaphore
+	 * may be signalled again (the acquisition of an image whose frame was not submitted).
+	 * @param semaphore the binary semaphore, signalled or with a signal pending
+	 */
+	public void consume(final long semaphore) {
+		try (VkScratch.Mark mark = this.scratch.mark()) {
+			final MemorySegment wait = VkSemaphoreSubmitInfo.allocate(this.scratch);
+			VkSemaphoreSubmitInfo.semaphore(wait, semaphore);
+			VkSemaphoreSubmitInfo.stageMask(wait, Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+			final MemorySegment submit = VkSubmitInfo2.allocate(this.scratch);
+			VkSubmitInfo2.waitSemaphoreInfoCount(submit, 1);
+			VkSubmitInfo2.pWaitSemaphoreInfos(submit, wait);
 			VkErrors.check(this.functions.vkQueueSubmit2(this.queue, 1, submit, 0), VulkanDevice.LABEL, "vkQueueSubmit2");
 			this.instance.raiseIfFatal("vkQueueSubmit2");
 		}

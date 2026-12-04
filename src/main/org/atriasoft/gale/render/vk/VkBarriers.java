@@ -50,6 +50,25 @@ final class VkBarriers {
 	 */
 	VkBarriers image(final VulkanTexture texture, final int level, final int layer, final long srcStage, final long srcAccess, final int oldLayout,
 			final long dstStage, final long dstAccess, final int newLayout) {
+		return this.image(texture.image(), texture.aspects(), level, layer, srcStage, srcAccess, oldLayout, dstStage, dstAccess, newLayout);
+	}
+
+	/**
+	 * A barrier of one level and one layer of an image that is not a texture of the device (an image of the swapchain).
+	 * @param image the VkImage
+	 * @param aspects its VkImageAspectFlags
+	 * @param level the mip level
+	 * @param layer the layer
+	 * @param srcStage VkPipelineStageFlags2 before
+	 * @param srcAccess VkAccessFlags2 before
+	 * @param oldLayout layout before (UNDEFINED drops the content)
+	 * @param dstStage VkPipelineStageFlags2 after
+	 * @param dstAccess VkAccessFlags2 after
+	 * @param newLayout layout after
+	 * @return this
+	 */
+	VkBarriers image(final long image, final int aspects, final int level, final int layer, final long srcStage, final long srcAccess, final int oldLayout,
+			final long dstStage, final long dstAccess, final int newLayout) {
 		if (this.count == this.capacity) {
 			throw new IllegalStateException("more than " + this.capacity + " image barriers");
 		}
@@ -62,9 +81,9 @@ final class VkBarriers {
 		VkImageMemoryBarrier2.newLayout(barrier, newLayout);
 		VkImageMemoryBarrier2.srcQueueFamilyIndex(barrier, Vk.VK_QUEUE_FAMILY_IGNORED);
 		VkImageMemoryBarrier2.dstQueueFamilyIndex(barrier, Vk.VK_QUEUE_FAMILY_IGNORED);
-		VkImageMemoryBarrier2.image(barrier, texture.image());
+		VkImageMemoryBarrier2.image(barrier, image);
 		final MemorySegment range = VkImageMemoryBarrier2.subresourceRange(barrier);
-		VkImageSubresourceRange.aspectMask(range, texture.aspects());
+		VkImageSubresourceRange.aspectMask(range, aspects);
 		VkImageSubresourceRange.baseMipLevel(range, level);
 		VkImageSubresourceRange.levelCount(range, 1);
 		VkImageSubresourceRange.baseArrayLayer(range, layer);

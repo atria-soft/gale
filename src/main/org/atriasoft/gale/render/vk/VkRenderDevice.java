@@ -62,6 +62,7 @@ import org.atriasoft.gale.render.vk.ffi.VkImageCreateInfo;
 import org.atriasoft.gale.render.vk.ffi.VkImageSubresourceRange;
 import org.atriasoft.gale.render.vk.ffi.VkImageViewCreateInfo;
 import org.atriasoft.gale.render.vk.ffi.VkSamplerCreateInfo;
+import org.atriasoft.gale.window.VulkanSurface;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -160,6 +161,8 @@ public final class VkRenderDevice implements RenderDevice {
 	/** A failure the next endFrame throws after recording the captures (the checks of the failure path), then forgets. */
 	private RuntimeException endFrameFailure;
 	private VkWindow window;
+	/** The swapchain of the window it presents to ({@link #presentTo}), null off screen. */
+	private VkSwapchain swapchain;
 	private int windowWidth;
 	private int windowHeight;
 	private VkRing frameRing;
@@ -726,6 +729,9 @@ public final class VkRenderDevice implements RenderDevice {
 		}
 		this.windowWidth = width;
 		this.windowHeight = height;
+		if (this.swapchain != null) {
+			this.swapchain.markStale();
+		}
 		if (this.window != null) {
 			this.retireInternal(this.window.colorTexture(), true);
 			this.retireInternal(this.window.depthTexture(), true);
@@ -734,6 +740,39 @@ public final class VkRenderDevice implements RenderDevice {
 			}
 			this.window = null;
 		}
+	}
+
+	/**
+	 * Present the window to a surface from now on (lot R6.7): at each frame close an image of its swapchain is acquired, the
+	 * colour of the window resolved into it and presented. The device owns the surface from this call: destroyed with it
+	 * (vkDestroySurfaceKHR), even when this call fails. Render thread, before the first frame.
+	 * @param window the window the surface is of (its pixel size, its vertical sync)
+	 * @param surface the VkSurfaceKHR made by the window on the instance of the device, a queue family of the device presenting to it
+	 */
+	void presentTo(final VulkanSurface window, final long surface) {
+		final VkSwapchain made = new VkSwapchain(this.device, window, surface, this.slots.length);
+		try {
+			this.requireUsable("presentTo");
+			this.requireNoFrame("presentTo");
+			if (this.swapchain != null) {
+				throw new IllegalStateException("presentTo: the device presents to a surface already");
+			}
+			if (!this.device.extensions().contains(Vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
+				throw new IllegalStateException("presentTo: the Vulkan device was made without a surface (VK_KHR_swapchain)");
+			}
+		} catch (final RuntimeException | Error e) {
+			made.close();
+			throw e;
+		}
+		this.swapchain = made;
+	}
+
+	/**
+	 * The swapchain, for the checks.
+	 * @return it, null off screen
+	 */
+	VkSwapchain swapchain() {
+		return this.swapchain;
 	}
 
 	/**
@@ -939,11 +978,13 @@ public final class VkRenderDevice implements RenderDevice {
 	}
 
 	/**
-	 * The end of a frame (its close, the rules checked): the pass left open ended, the captures recorded, then the uploads waiting
-	 * (those of the frame and those made since the previous one, the new textures included) recorded in the upload command
-	 * buffer and submitted before the passes; the submission brings the timeline to the index of the frame. A frame closed by an
-	 * exception is submitted all the same. When the submission fails, the GPU is waited for and what the frame held is given
-	 * back: its staging, its captures and readbacks (dropped).
+	 * The end of a frame (its close, the rules checked): the pass left open ended, the captures recorded; when the device presents
+	 * (lot R6.7), the image of the swapchain acquired now (late acquisition, the swapchain made again first when it must be) and
+	 * the window resolved into it; then the uploads waiting (those of the frame and those made since the previous one, the new
+	 * textures included) recorded in the upload command buffer and submitted before the passes; the submission brings the
+	 * timeline to the index of the frame (and waits for the acquisition, signals the presentation), then the image is presented.
+	 * A frame closed by an exception is submitted all the same. When the submission fails, the GPU is waited for and what the
+	 * frame held is given back: its staging, its captures and readbacks (dropped), the image acquired (its semaphore waited).
 	 */
 	void endFrame(final VkFrame frame) {
 		this.guard.require("Frame.close");
@@ -960,6 +1001,7 @@ public final class VkRenderDevice implements RenderDevice {
 		final VkDeviceFunctions vk = this.device.functions();
 		HostBuffer capture = null;
 		Batch batch = null;
+		VkSwapchain.Acquisition shown = null;
 		boolean submitted = false;
 		try {
 			frame.endOpenPass();
@@ -972,6 +1014,13 @@ public final class VkRenderDevice implements RenderDevice {
 				final RuntimeException forced = this.endFrameFailure;
 				this.endFrameFailure = null;
 				throw forced;
+			}
+			// a window never drawn has nothing to show
+			if (this.swapchain != null && this.window != null) {
+				shown = this.swapchain.acquire(index, (int) Math.floorMod(index, (long) this.slots.length), this.windowWidth, this.windowHeight);
+				if (shown != null) {
+					this.swapchain.record(slot.passes(), this.window, shown);
+				}
 			}
 			VkErrors.check(vk.vkEndCommandBuffer(slot.passes()), VkRenderDevice.LABEL, "vkEndCommandBuffer");
 			batch = this.pending.take();
@@ -989,7 +1038,7 @@ public final class VkRenderDevice implements RenderDevice {
 				VkErrors.check(vk.vkEndCommandBuffer(slot.uploads()), VkRenderDevice.LABEL, "vkEndCommandBuffer");
 				commandBuffers = new MemorySegment[] { slot.uploads(), slot.passes() };
 			}
-			this.device.submit(commandBuffers, index);
+			this.device.submit(commandBuffers, index, shown != null ? shown.acquired() : 0, shown != null ? shown.rendered() : 0);
 			submitted = true;
 			this.framesSubmitted++;
 			// what the frame holds first (no Vulkan call, nothing that throws), so that nothing of it leaks; the fence last
@@ -1014,6 +1063,9 @@ public final class VkRenderDevice implements RenderDevice {
 			this.fences.frameEnded(index);
 			// off the passes: the pipeline cache, when enough pipelines were made, is copied here and written by its own thread
 			this.pipelines.cache().endOfFrame();
+			if (shown != null) {
+				this.swapchain.present(index, shown);
+			}
 		} finally {
 			if (!submitted) {
 				// the GPU may still read what an earlier submission gave it: idle first, then everything of the frame goes
@@ -1033,6 +1085,9 @@ public final class VkRenderDevice implements RenderDevice {
 				}
 				for (final VkTicket ticket : frame.tickets()) {
 					ticket.drop("its frame " + index + " was not submitted");
+				}
+				if (shown != null) {
+					this.swapchain.abandon(shown);
 				}
 			}
 		}
@@ -1405,6 +1460,15 @@ public final class VkRenderDevice implements RenderDevice {
 			}
 			this.deletions.clear();
 		} finally {
+			// the swapchain before the device, the surface before the instance
+			if (this.swapchain != null) {
+				try {
+					this.swapchain.close();
+				} catch (final RuntimeException e) {
+					LOGGER.error("The destruction of the swapchain and its surface failed", e);
+				}
+				this.swapchain = null;
+			}
 			this.device.close();
 			if (this.closesInstance) {
 				this.device.instance().close();

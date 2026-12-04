@@ -251,20 +251,39 @@ public final class VulkanInstance implements AutoCloseable {
 	}
 
 	/**
-	 * Describe every physical device, without a surface: no queue family presents (TODO(R6.7): ask
-	 * vkGetPhysicalDeviceSurfaceSupportKHR per family once a surface exists; until then {@link GpuChoice} refuses a surface).
+	 * Describe every physical device, without a surface: no queue family presents.
 	 * @return the descriptions, by index
 	 */
 	public List<GpuInfo> describeDevices() {
+		return this.describeDevices(0);
+	}
+
+	/**
+	 * Describe every physical device, the queue families that present to a surface marked
+	 * ({@code vkGetPhysicalDeviceSurfaceSupportKHR}, lot R6.7).
+	 * @param surface the VkSurfaceKHR, 0 for none (no family presents)
+	 * @return the descriptions, by index
+	 */
+	public List<GpuInfo> describeDevices(final long surface) {
 		final List<MemorySegment> devices = this.physicalDevices();
 		final List<GpuInfo> out = new ArrayList<>();
 		for (int i = 0; i < devices.size(); i++) {
-			out.add(this.describe(i, devices.get(i)));
+			out.add(this.describe(i, devices.get(i), surface));
 		}
 		return out;
 	}
 
-	private GpuInfo describe(final int index, final MemorySegment device) {
+	/** Whether a queue family presents to a surface; false when the query fails (the device is then refused with its reason). */
+	private boolean presents(final MemorySegment device, final int family, final long surface, final Arena call) {
+		if (surface == 0) {
+			return false;
+		}
+		final MemorySegment supported = call.allocate(ValueLayout.JAVA_INT);
+		final int result = this.functions.vkGetPhysicalDeviceSurfaceSupportKHR(device, family, surface, supported);
+		return result == Vk.VK_SUCCESS && supported.get(ValueLayout.JAVA_INT, 0) == Vk.VK_TRUE;
+	}
+
+	private GpuInfo describe(final int index, final MemorySegment device, final long surface) {
 		try (Arena call = Arena.ofConfined()) {
 			final MemorySegment properties2 = VkPhysicalDeviceProperties2.allocate(call);
 			final MemorySegment vulkan12 = VkPhysicalDeviceVulkan12Properties.allocate(call);
@@ -307,7 +326,8 @@ public final class VulkanInstance implements AutoCloseable {
 			final List<QueueFamily> queueFamilies = new ArrayList<>();
 			for (int i = 0; i < count.get(ValueLayout.JAVA_INT, 0); i++) {
 				final MemorySegment family = VkQueueFamilyProperties2.queueFamilyProperties(VkQueueFamilyProperties2.at(families, i));
-				queueFamilies.add(new QueueFamily(VkQueueFamilyProperties.queueFlags(family), VkQueueFamilyProperties.queueCount(family), false)); // TODO(R6.7): presents
+				queueFamilies.add(new QueueFamily(VkQueueFamilyProperties.queueFlags(family), VkQueueFamilyProperties.queueCount(family),
+						this.presents(device, i, surface, call)));
 			}
 
 			final MemorySegment memory2 = VkPhysicalDeviceMemoryProperties2.allocate(call);

@@ -128,30 +128,14 @@ public final class GpuChoice {
 	}
 
 	/**
-	 * Refuse a device that presents to a window, which R6.1 cannot describe: {@link VulkanInstance#describeDevices} reports no queue
-	 * family that presents until the surface support of lot R6.7 (TODO(R6.7): query vkGetPhysicalDeviceSurfaceSupportKHR per
-	 * family, then drop this refusal).
-	 * @param surface whether something is presented
-	 * @throws RenderException naming R6.7 when it is
-	 */
-	static void refuseSurface(final boolean surface) {
-		if (surface) {
-			throw new RenderException("vulkan", "presenting to a window is not supported yet: the queue families that present are queried in lot R6.7 "
-					+ "(RENDER_VULKAN.md section 9)", "");
-		}
-	}
-
-	/**
 	 * Choose the device.
 	 * @param gpus every device of the instance
 	 * @param request the value of {@code -Dgale.vk.device}, null or blank for the default order
 	 * @param surface whether something is presented
 	 * @return the device
-	 * @throws RenderException when no device fits, or the requested one does not: the message lists every device and why; when
-	 *         something is presented (not before R6.7)
+	 * @throws RenderException when no device fits, or the requested one does not: the message lists every device and why
 	 */
 	public static GpuInfo choose(final List<GpuInfo> gpus, final String request, final boolean surface) {
-		GpuChoice.refuseSurface(surface);
 		final boolean requested = request != null && !request.isBlank();
 		final List<GpuInfo> eligible = new ArrayList<>();
 		boolean anyMatch = false;

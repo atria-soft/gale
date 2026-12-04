@@ -20,10 +20,10 @@ import org.slf4j.LoggerFactory;
  * <ul>
  * <li>{@code -Dgale.backend=NAME} ({@code gl}, {@code vulkan}, {@code null}); without it the backend of the highest priority
  * that draws (OpenGL, until Vulkan becomes the default in R6bis), never the null one;</li>
- * <li>{@code -Dgale.window=NAME} ({@code awt}, {@code headless}); without it the window of the highest priority that is a
- * default for the API of the backend ({@link WindowBackendProvider#defaultFor}): AWT for OpenGL, headless for the null
- * backend. Vulkan has no default window before the SDL3 window of R6.7: {@code -Dgale.window=headless} draws it off
- * screen.</li>
+ * <li>{@code -Dgale.window=NAME} ({@code awt}, {@code headless}, {@code sdl}); without it the window of the highest priority
+ * that is a default for the API of the backend ({@link WindowBackendProvider#defaultFor}): AWT for OpenGL, headless for the
+ * null backend, SDL3 for Vulkan when SDL3 is installed (lot R6.7; without it Vulkan has no default window and is skipped);
+ * {@code -Dgale.window=headless} draws Vulkan off screen.</li>
  * </ul>
  * A backend that cannot run on this machine ({@link RenderBackendProvider#unavailable()}, a cheap probe made before any window
  * exists) is skipped by the default choice, which takes the next one and announces it once in the log; asked for by name it is

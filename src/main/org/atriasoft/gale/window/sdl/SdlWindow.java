@@ -1,0 +1,359 @@
+package org.atriasoft.gale.window.sdl;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.util.List;
+import java.util.Objects;
+
+import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.context.MonitorInfo;
+import org.atriasoft.gale.render.RenderApi;
+import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.window.FrameDriver;
+import org.atriasoft.gale.window.RenderSurface;
+import org.atriasoft.gale.window.VulkanSurface;
+import org.atriasoft.gale.window.WindowBackend;
+import org.atriasoft.gale.window.WindowConfig;
+import org.atriasoft.gale.window.WindowListener;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The window of SDL3 ({@code -Dgale.window=sdl}, RENDER_VULKAN.md section 7, lot R6.7): it shows the Vulkan backend, the device
+ * presenting to its surface through a swapchain. Minimal: the window ({@code SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE}), its
+ * title, size and position, its surface and the instance extensions it needs, and a loop on the calling thread (as the headless
+ * window: the device first, then per loop the events, a frame, the events again) that reads the closing, the size in pixels,
+ * the moves, the minimisation (no pixel then: nothing is presented) and what asks to draw again. The inputs (keyboard, pointer),
+ * full screen, the monitors and the pointer grab are lot S1: asked, they are logged once and nothing happens. Its loop is the
+ * main thread of SDL.
+ */
+public final class SdlWindow implements WindowBackend {
+	/** Its name for {@code -Dgale.window}. */
+	public static final String NAME = "sdl";
+	private static final Logger LOGGER = LoggerFactory.getLogger(SdlWindow.class);
+	/** The longest wait for an event of the window system when nothing was drawn (the actions of the application wait as long). */
+	private static final int WAIT_SLICE_MS = 10;
+
+	private final VulkanSurface surface = new VulkanSurface() {
+		@Override
+		public RenderApi api() {
+			return RenderApi.VULKAN;
+		}
+
+		@Override
+		public boolean isValid() {
+			return SdlWindow.this.window != null;
+		}
+
+		@Override
+		public void runWithContext(final Runnable work) {
+			work.run();
+		}
+
+		@Override
+		public List<String> instanceExtensions() {
+			final List<String> extensions = SdlWindow.this.sdl().vulkanInstanceExtensions();
+			if (extensions == null) {
+				throw new RenderException(SdlWindow.NAME, "SDL_Vulkan_GetInstanceExtensions failed: " + SdlWindow.this.sdl().error(), "");
+			}
+			return extensions;
+		}
+
+		@Override
+		public long createSurface(final MemorySegment instance) {
+			final long made = SdlWindow.this.sdl().vulkanCreateSurface(SdlWindow.this.requireWindow(), instance);
+			if (made == 0L) {
+				throw new RenderException(SdlWindow.NAME, "SDL_Vulkan_CreateSurface failed: " + SdlWindow.this.sdl().error(), "");
+			}
+			return made;
+		}
+
+		@Override
+		public boolean presentationSupported(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily) {
+			return SdlWindow.this.sdl().vulkanPresentationSupport(instance, physicalDevice, queueFamily);
+		}
+
+		@Override
+		public Vector2i pixelSize() {
+			if (SdlWindow.this.minimized) {
+				return Vector2i.ZERO;
+			}
+			return new Vector2i(SdlWindow.this.pixelWidth, SdlWindow.this.pixelHeight);
+		}
+
+		@Override
+		public boolean vsync() {
+			return SdlWindow.this.vsync;
+		}
+	};
+
+	private Sdl library;
+	private MemorySegment window;
+	private int windowId;
+	private WindowListener listener;
+	private Arena arena;
+	private MemorySegment event;
+	private volatile int pixelWidth;
+	private volatile int pixelHeight;
+	private volatile boolean minimized;
+	private volatile boolean vsync;
+	private boolean laterLogged;
+	private boolean closed;
+
+	@Override
+	public String name() {
+		return SdlWindow.NAME;
+	}
+
+	private Sdl sdl() {
+		if (this.library == null) {
+			throw new IllegalStateException("the SDL window is not open");
+		}
+		return this.library;
+	}
+
+	private MemorySegment requireWindow() {
+		if (this.window == null) {
+			throw new IllegalStateException("the SDL window is not open");
+		}
+		return this.window;
+	}
+
+	/**
+	 * Open the window: SDL's video initialised (its signal handlers left to the JVM), the window made at the size asked, placed
+	 * at the position asked (else where the window system puts it), then the listener told where it is and its size in pixels.
+	 * @throws IllegalArgumentException for another API than Vulkan
+	 * @throws RenderException when SDL cannot initialise its video or make the window (the error of SDL in the message)
+	 */
+	@Override
+	public void open(final WindowConfig config, final RenderApi api, final WindowListener windowListener) {
+		if (this.window != null || this.closed) {
+			throw new IllegalStateException("the SDL window is open already");
+		}
+		if (api != RenderApi.VULKAN) {
+			throw new IllegalArgumentException("the SDL window shows the render API VULKAN only, not " + api);
+		}
+		this.listener = Objects.requireNonNull(windowListener, "listener");
+		final Sdl sdl = Sdl.get();
+		sdl.setHint(Sdl.HINT_NO_SIGNAL_HANDLERS, "1");
+		if (!sdl.init(Sdl.INIT_VIDEO)) {
+			throw new RenderException(SdlWindow.NAME, "SDL_Init(SDL_INIT_VIDEO) failed: " + sdl.error(), "");
+		}
+		this.library = sdl;
+		final int width = Math.max(1, (int) config.size().x());
+		final int height = Math.max(1, (int) config.size().y());
+		final MemorySegment made = sdl.createWindow(config.title(), width, height, Sdl.WINDOW_VULKAN | Sdl.WINDOW_RESIZABLE);
+		if (made.address() == 0) {
+			final String error = sdl.error();
+			sdl.quitSubSystem(Sdl.INIT_VIDEO);
+			this.library = null;
+			throw new RenderException(SdlWindow.NAME, "SDL_CreateWindow failed: " + error, "");
+		}
+		this.window = made;
+		this.windowId = sdl.windowId(made);
+		this.arena = Arena.ofConfined();
+		this.event = Sdl.allocateEvent(this.arena);
+		this.vsync = config.vsync();
+		if (config.position() != null) {
+			sdl.setWindowPosition(made, (int) config.position().x(), (int) config.position().y());
+		} else if (config.monitorIndex() >= 0) {
+			this.later("the monitor of the window");
+		}
+		this.readPixelSize();
+		this.minimized = (sdl.windowFlags(made) & Sdl.WINDOW_MINIMIZED) != 0;
+		LOGGER.info("SDL window {}x{} pixels on the video driver '{}'", this.pixelWidth, this.pixelHeight, sdl.currentVideoDriver());
+		final int[] position = sdl.windowPosition(made);
+		this.listener.placed(position == null ? Vector2f.ZERO : new Vector2f(position[0], position[1]), -1);
+		this.listener.resized(new Vector2f(this.pixelWidth, this.pixelHeight));
+	}
+
+	private void readPixelSize() {
+		final int[] size = this.sdl().windowSizeInPixels(this.requireWindow());
+		if (size != null) {
+			this.pixelWidth = size[0];
+			this.pixelHeight = size[1];
+		}
+	}
+
+	@Override
+	public RenderSurface surface() {
+		return this.window == null ? null : this.surface;
+	}
+
+	/**
+	 * Run the application on the calling thread until it stops, as the headless window: the device first, then per loop the
+	 * events of SDL and of the application, a frame (when the application needs a redraw), the events again; a loop that drew
+	 * nothing waits for an event of SDL at most {@value #WAIT_SLICE_MS} ms. A frame or a closing that fails ends the application
+	 * (exit code -1); the window is closed at the end.
+	 * @return the exit code of the application
+	 */
+	@Override
+	public int run(final FrameDriver driver) {
+		if (this.window == null) {
+			throw new IllegalStateException("the SDL window is not open");
+		}
+		try {
+			driver.surfaceCreated();
+			while (!driver.isStopRequested()) {
+				this.pollEvents();
+				driver.processEvents();
+				final boolean drawn = driver.drawFrame();
+				driver.processEvents();
+				if (!drawn && !driver.isStopRequested()) {
+					final int wait = (int) Math.max(1, Math.min(SdlWindow.WAIT_SLICE_MS, driver.frameTimeMs()));
+					if (this.sdl().waitEventTimeout(this.event, wait)) {
+						this.handle(this.event);
+					}
+				}
+			}
+		} catch (final Throwable ex) {
+			driver.frameFailed(ex);
+		}
+		try {
+			driver.shutdown(this.surface);
+		} catch (final Throwable ex) {
+			driver.frameFailed(ex);
+		} finally {
+			close();
+		}
+		return driver.finish();
+	}
+
+	/** Every event SDL holds. */
+	private void pollEvents() {
+		while (this.sdl().pollEvent(this.event)) {
+			this.handle(this.event);
+		}
+	}
+
+	/** One event of SDL: the window's own, the quit; the inputs are lot S1. */
+	private void handle(final MemorySegment current) {
+		final int type = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_TYPE);
+		if (type == Sdl.EVENT_QUIT) {
+			this.listener.closeRequested();
+			return;
+		}
+		if (type >= Sdl.EVENT_FIRST_INPUT && type < Sdl.EVENT_LAST_INPUT) {
+			this.later("the inputs (keyboard, pointer)");
+			return;
+		}
+		if (type < 0x200 || type >= 0x300 || current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID) != this.windowId) {
+			return;
+		}
+		final int data1 = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_DATA1);
+		final int data2 = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_DATA2);
+		switch (type) {
+			case Sdl.EVENT_WINDOW_CLOSE_REQUESTED -> this.listener.closeRequested();
+			case Sdl.EVENT_WINDOW_PIXEL_SIZE_CHANGED -> {
+				this.pixelWidth = data1;
+				this.pixelHeight = data2;
+				if (data1 > 0 && data2 > 0) {
+					this.listener.resized(new Vector2f(data1, data2));
+				}
+			}
+			case Sdl.EVENT_WINDOW_MOVED -> this.listener.moved(new Vector2f(data1, data2));
+			case Sdl.EVENT_WINDOW_MINIMIZED -> {
+				LOGGER.debug("SDL window minimised: nothing is presented");
+				this.minimized = true;
+			}
+			case Sdl.EVENT_WINDOW_RESTORED, Sdl.EVENT_WINDOW_MAXIMIZED -> {
+				if (this.minimized) {
+					LOGGER.debug("SDL window restored");
+				}
+				this.minimized = false;
+				this.readPixelSize();
+				this.listener.exposed();
+			}
+			case Sdl.EVENT_WINDOW_EXPOSED -> this.listener.exposed();
+			default -> {
+				// shown, hidden, focus, mouse enter and leave, display and scale changes: nothing to do before S1
+			}
+		}
+	}
+
+	/** What lot S1 brings: logged once per window. */
+	private void later(final String what) {
+		if (!this.laterLogged) {
+			this.laterLogged = true;
+			LOGGER.info("The SDL window does not handle {} yet (lot S1): ignored, as everything of S1", what);
+		}
+	}
+
+	@Override
+	public void setTitle(final String title) {
+		if (this.window != null) {
+			this.sdl().setWindowTitle(this.window, title);
+		}
+	}
+
+	@Override
+	public void setSize(final Vector2f size) {
+		if (size == null || size.x() <= 0 || size.y() <= 0) {
+			LOGGER.error("Invalid size requested: {}", size);
+			return;
+		}
+		if (this.window != null && !this.sdl().setWindowSize(this.window, (int) size.x(), (int) size.y())) {
+			LOGGER.warn("SDL_SetWindowSize({}x{}) failed: {}", (int) size.x(), (int) size.y(), this.sdl().error());
+		}
+	}
+
+	@Override
+	public void setPosition(final Vector2f position) {
+		if (position != null && this.window != null) {
+			this.sdl().setWindowPosition(this.window, (int) position.x(), (int) position.y());
+		}
+	}
+
+	@Override
+	public void setMonitor(final int index) {
+		this.later("the monitors");
+	}
+
+	/** The present mode of the swapchain, made again at the next frame close (decision V11). */
+	@Override
+	public void setVsync(final boolean status) {
+		this.vsync = status;
+	}
+
+	@Override
+	public void setFullScreen(final boolean status) {
+		this.later("full screen");
+	}
+
+	@Override
+	public void grabPointer(final boolean status) {
+		this.later("the pointer grab");
+	}
+
+	@Override
+	public boolean isPointerGrabbed() {
+		return false;
+	}
+
+	@Override
+	public List<MonitorInfo> monitors() {
+		return List.of();
+	}
+
+	/** Destroy the window and leave SDL's video; once. The surface was destroyed with the device before. */
+	@Override
+	public void close() {
+		if (this.closed) {
+			return;
+		}
+		this.closed = true;
+		if (this.window != null) {
+			this.library.destroyWindow(this.window);
+			this.window = null;
+		}
+		if (this.library != null) {
+			this.library.quitSubSystem(Sdl.INIT_VIDEO);
+		}
+		if (this.arena != null) {
+			this.arena.close();
+			this.arena = null;
+		}
+	}
+}

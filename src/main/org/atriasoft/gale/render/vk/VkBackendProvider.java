@@ -1,5 +1,6 @@
 package org.atriasoft.gale.render.vk;
 
+import java.lang.foreign.MemorySegment;
 import java.util.List;
 
 import org.atriasoft.etk.math.Vector2i;
@@ -16,9 +17,9 @@ import org.slf4j.LoggerFactory;
 /**
  * The Vulkan backend ({@code -Dgale.backend=vulkan}, RENDER_VULKAN.md section 2): a {@link VkRenderDevice} on an instance and a
  * device of its own, whose render thread is the thread of the window that makes it. Priority 50 until Vulkan becomes the
- * default (R6bis): {@code gl} (100) stays the default. No window shows it by default before R6.7 (the SDL3 window): ask for the
- * headless one, {@code -Dgale.window=headless}, which draws off screen (no swapchain, the window is an image of the device).
- * Debug ({@code -Dgale.debug=true}): the validation layer and its messenger. The device: {@code -Dgale.vk.device}
+ * default (R6bis): {@code gl} (100) stays the default. Its default window is {@code sdl} (lot R6.7) when SDL3 is installed: the
+ * device presents to it through a swapchain ({@link VkSwapchain}); the headless one, {@code -Dgale.window=headless}, draws off
+ * screen (no swapchain, the window is an image of the device). Debug ({@code -Dgale.debug=true}): the validation layer and its messenger. The device: {@code -Dgale.vk.device}
  * ({@link GpuChoice}). The instance closes with the device.
  */
 public final class VkBackendProvider implements RenderBackendProvider {
@@ -59,6 +60,12 @@ public final class VkBackendProvider implements RenderBackendProvider {
 		}
 	}
 
+	/**
+	 * The device of a window: an instance with the extensions the window asks, its surface (none off screen), the device chosen
+	 * among those whose queue family presents to it, then a {@link VkRenderDevice} that owns the instance, and the surface from
+	 * {@link VkRenderDevice#presentTo} (lot R6.7). A failure destroys what was made: the surface (vkDestroySurfaceKHR) before the
+	 * instance.
+	 */
 	@Override
 	public RenderDevice create(final WindowBackend window) {
 		final RenderSurface surface = window.surface();
@@ -67,28 +74,41 @@ public final class VkBackendProvider implements RenderBackendProvider {
 		}
 		final boolean debug = Boolean.getBoolean(VulkanInstance.DEBUG_PROPERTY);
 		final VulkanInstance instance = VulkanInstance.create("gale", vulkan.instanceExtensions(), debug);
+		// the surface while this method owns it
+		long owned = 0L;
+		final VkRenderDevice render;
 		try {
-			// R6.7 destroys a VkSurfaceKHR with the instance (vkDestroySurfaceKHR); none of the windows of today makes one
-			if (vulkan.createSurface(instance.handle()) != 0L) {
-				throw new RenderException(VkBackendProvider.NAME, "the window '" + window.name()
-						+ "' gives a VkSurfaceKHR: no swapchain before lot R6.7 of the Vulkan backend (RENDER_VULKAN.md section 9), use -Dgale.window=headless", "");
-			}
-			final GpuInfo gpu = GpuChoice.choose(instance.describeDevices(), System.getProperty(GpuChoice.DEVICE_PROPERTY), false);
-			LOGGER.info("Vulkan on {} ({}), off screen{}", gpu.name(), gpu.type(), debug ? ", validation layer on" : "");
-			final VulkanDevice device = new VulkanDevice(instance, gpu, false);
+			owned = vulkan.createSurface(instance.handle());
+			final boolean presents = owned != 0L;
+			final GpuInfo gpu = GpuChoice.choose(instance.describeDevices(owned), System.getProperty(GpuChoice.DEVICE_PROPERTY), presents);
+			LOGGER.info("Vulkan on {} ({}), {}{}", gpu.name(), gpu.type(), presents ? "presenting to the window '" + window.name() + "'" : "off screen",
+					debug ? ", validation layer on" : "");
+			final VulkanDevice device = new VulkanDevice(instance, gpu, presents);
 			try {
-				final VkRenderDevice render = new VkRenderDevice(device, true);
-				final Vector2i size = vulkan.pixelSize();
-				if (size.x() > 0 && size.y() > 0) {
-					render.setWindowSize(size.x(), size.y());
-				}
-				return render;
+				render = new VkRenderDevice(device, true);
 			} catch (final RuntimeException | Error e) {
 				device.close();
 				throw e;
 			}
 		} catch (final RuntimeException | Error e) {
+			if (owned != 0L) {
+				instance.functions().vkDestroySurfaceKHR(instance.handle(), owned, MemorySegment.NULL);
+			}
 			instance.close();
+			throw e;
+		}
+		// the device owns the instance now, and the surface from presentTo (even when it fails): its close destroys them
+		try {
+			if (owned != 0L) {
+				render.presentTo(vulkan, owned);
+			}
+			final Vector2i size = vulkan.pixelSize();
+			if (size.x() > 0 && size.y() > 0) {
+				render.setWindowSize(size.x(), size.y());
+			}
+			return render;
+		} catch (final RuntimeException | Error e) {
+			render.close();
 			throw e;
 		}
 	}

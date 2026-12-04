@@ -40,6 +40,13 @@ public interface WindowListener {
 	void closeRequested();
 
 	/**
+	 * The window system lost what the window showed (exposed, restored after a minimisation): the application is asked to draw
+	 * again. A window whose surface keeps its content never calls it.
+	 */
+	default void exposed() {
+	}
+
+	/**
 	 * A pointer event.
 	 * @param special the keys held
 	 * @param type the kind of pointer

@@ -100,10 +100,18 @@ class GpuChoiceTest {
 	}
 
 	@Test
-	void aDeviceThatPresentsIsRefusedUntilR67NamingTheLot() {
-		final RenderException error = assertThrows(RenderException.class, () -> GpuChoice.choose(List.of(GpuChoiceTest.LLVMPIPE), null, true));
-		assertTrue(error.getMessage().contains("R6.7"), error.getMessage());
+	void aDeviceThatPresentsToTheWindowIsChosenForIt() {
+		// lot R6.7: a surface exists, the device needs a graphics queue family that presents to it
+		assertEquals(GpuChoiceTest.LLVMPIPE, GpuChoice.choose(List.of(GpuChoiceTest.LLVMPIPE), null, true));
 		assertEquals(GpuChoiceTest.LLVMPIPE, GpuChoice.choose(List.of(GpuChoiceTest.LLVMPIPE), null, false));
+		final GpuInfo blind = new GpuInfo(1, "blind", GpuType.DISCRETE, Vk.API_VERSION_1_3, 1, "", "", Set.of(Vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME),
+				EnumSet.allOf(GpuFeature.class), List.of(new QueueFamily(GpuChoiceTest.GRAPHICS, 1, false)), EnumSet.allOf(GpuFormat.class), GpuChoiceTest.LIMITS,
+				8L << 30);
+		// the discrete device first off screen, the one that presents with a window
+		assertEquals(blind, GpuChoice.choose(List.of(GpuChoiceTest.LLVMPIPE, blind), null, false));
+		assertEquals(GpuChoiceTest.LLVMPIPE, GpuChoice.choose(List.of(GpuChoiceTest.LLVMPIPE, blind), null, true));
+		final RenderException error = assertThrows(RenderException.class, () -> GpuChoice.choose(List.of(blind), null, true));
+		assertTrue(error.getMessage().contains("no graphics queue that presents to the window"), error.getMessage());
 	}
 
 	@Test

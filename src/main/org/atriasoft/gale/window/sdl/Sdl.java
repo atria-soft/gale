@@ -1,0 +1,393 @@
+package org.atriasoft.gale.window.sdl;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SymbolLookup;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The few functions of SDL3 the {@code sdl} window calls (RENDER_VULKAN.md section 7, lot R6.7), bound by hand through the
+ * Foreign Function and Memory API: no LWJGL, no new Maven dependency. The library is the one of the system ({@code libSDL3.so.0}
+ * on Linux, {@code SDL3.dll} on Windows, {@code libSDL3.0.dylib} on macOS), loaded at the first {@link #get()}: nothing is loaded
+ * by the pure tests (decision V9). Every function returns what SDL returns; the window turns a failure into an exception with
+ * {@link #error()}. The main thread of SDL is the thread that runs the window.
+ */
+final class Sdl {
+	/** {@code SDL_INIT_VIDEO}. */
+	static final int INIT_VIDEO = 0x00000020;
+	/** {@code SDL_WINDOW_RESIZABLE}. */
+	static final long WINDOW_RESIZABLE = 0x0000000000000020L;
+	/** {@code SDL_WINDOW_MINIMIZED}. */
+	static final long WINDOW_MINIMIZED = 0x0000000000000040L;
+	/** {@code SDL_WINDOW_VULKAN}. */
+	static final long WINDOW_VULKAN = 0x0000000010000000L;
+	/** {@code SDL_EVENT_QUIT}. */
+	static final int EVENT_QUIT = 0x100;
+	/** {@code SDL_EVENT_WINDOW_EXPOSED}. */
+	static final int EVENT_WINDOW_EXPOSED = 0x204;
+	/** {@code SDL_EVENT_WINDOW_MOVED}: data1, data2 the position. */
+	static final int EVENT_WINDOW_MOVED = 0x205;
+	/** {@code SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED}: data1, data2 the size in pixels. */
+	static final int EVENT_WINDOW_PIXEL_SIZE_CHANGED = 0x207;
+	/** {@code SDL_EVENT_WINDOW_MINIMIZED}. */
+	static final int EVENT_WINDOW_MINIMIZED = 0x209;
+	/** {@code SDL_EVENT_WINDOW_MAXIMIZED}. */
+	static final int EVENT_WINDOW_MAXIMIZED = 0x20a;
+	/** {@code SDL_EVENT_WINDOW_RESTORED}. */
+	static final int EVENT_WINDOW_RESTORED = 0x20b;
+	/** {@code SDL_EVENT_WINDOW_CLOSE_REQUESTED}. */
+	static final int EVENT_WINDOW_CLOSE_REQUESTED = 0x210;
+	/** {@code SDL_EVENT_KEY_DOWN}: the first input event (keyboard, mouse, ... up to the sensors, lot S1). */
+	static final int EVENT_FIRST_INPUT = 0x300;
+	/** {@code SDL_EVENT_SENSOR_UPDATE + 1}: past the input events. */
+	static final int EVENT_LAST_INPUT = 0x1300;
+	/** {@code SDL_HINT_NO_SIGNAL_HANDLERS}: the JVM keeps its own handlers of SIGINT and SIGTERM. */
+	static final String HINT_NO_SIGNAL_HANDLERS = "SDL_NO_SIGNAL_HANDLERS";
+	/** Size of {@code SDL_Event} (a union of 128 bytes). */
+	static final long EVENT_SIZE = 128;
+	/** Offset of {@code type} in {@code SDL_Event}. */
+	static final long EVENT_TYPE = 0;
+	/** Offset of {@code windowID} in {@code SDL_WindowEvent}. */
+	static final long EVENT_WINDOW_ID = 16;
+	/** Offset of {@code data1} in {@code SDL_WindowEvent}. */
+	static final long EVENT_DATA1 = 20;
+	/** Offset of {@code data2} in {@code SDL_WindowEvent}. */
+	static final long EVENT_DATA2 = 24;
+
+	private static final Object LOCK = new Object();
+	private static Sdl loaded;
+	private static String failure;
+
+	private final MethodHandle setHint;
+	private final MethodHandle init;
+	private final MethodHandle quitSubSystem;
+	private final MethodHandle getError;
+	private final MethodHandle getCurrentVideoDriver;
+	private final MethodHandle createWindow;
+	private final MethodHandle destroyWindow;
+	private final MethodHandle getWindowId;
+	private final MethodHandle getWindowFlags;
+	private final MethodHandle getWindowSizeInPixels;
+	private final MethodHandle getWindowPosition;
+	private final MethodHandle setWindowTitle;
+	private final MethodHandle setWindowSize;
+	private final MethodHandle setWindowPosition;
+	private final MethodHandle pollEvent;
+	private final MethodHandle waitEventTimeout;
+	private final MethodHandle vulkanGetInstanceExtensions;
+	private final MethodHandle vulkanCreateSurface;
+	private final MethodHandle vulkanGetPresentationSupport;
+
+	private Sdl(final SymbolLookup library) {
+		final ValueLayout pointer = ValueLayout.ADDRESS;
+		final ValueLayout bool = ValueLayout.JAVA_BOOLEAN;
+		final ValueLayout int32 = ValueLayout.JAVA_INT;
+		final ValueLayout int64 = ValueLayout.JAVA_LONG;
+		this.setHint = Sdl.link(library, "SDL_SetHint", FunctionDescriptor.of(bool, pointer, pointer));
+		this.init = Sdl.link(library, "SDL_Init", FunctionDescriptor.of(bool, int32));
+		this.quitSubSystem = Sdl.link(library, "SDL_QuitSubSystem", FunctionDescriptor.ofVoid(int32));
+		this.getError = Sdl.link(library, "SDL_GetError", FunctionDescriptor.of(pointer));
+		this.getCurrentVideoDriver = Sdl.link(library, "SDL_GetCurrentVideoDriver", FunctionDescriptor.of(pointer));
+		this.createWindow = Sdl.link(library, "SDL_CreateWindow", FunctionDescriptor.of(pointer, pointer, int32, int32, int64));
+		this.destroyWindow = Sdl.link(library, "SDL_DestroyWindow", FunctionDescriptor.ofVoid(pointer));
+		this.getWindowId = Sdl.link(library, "SDL_GetWindowID", FunctionDescriptor.of(int32, pointer));
+		this.getWindowFlags = Sdl.link(library, "SDL_GetWindowFlags", FunctionDescriptor.of(int64, pointer));
+		this.getWindowSizeInPixels = Sdl.link(library, "SDL_GetWindowSizeInPixels", FunctionDescriptor.of(bool, pointer, pointer, pointer));
+		this.getWindowPosition = Sdl.link(library, "SDL_GetWindowPosition", FunctionDescriptor.of(bool, pointer, pointer, pointer));
+		this.setWindowTitle = Sdl.link(library, "SDL_SetWindowTitle", FunctionDescriptor.of(bool, pointer, pointer));
+		this.setWindowSize = Sdl.link(library, "SDL_SetWindowSize", FunctionDescriptor.of(bool, pointer, int32, int32));
+		this.setWindowPosition = Sdl.link(library, "SDL_SetWindowPosition", FunctionDescriptor.of(bool, pointer, int32, int32));
+		this.pollEvent = Sdl.link(library, "SDL_PollEvent", FunctionDescriptor.of(bool, pointer));
+		this.waitEventTimeout = Sdl.link(library, "SDL_WaitEventTimeout", FunctionDescriptor.of(bool, pointer, int32));
+		this.vulkanGetInstanceExtensions = Sdl.link(library, "SDL_Vulkan_GetInstanceExtensions", FunctionDescriptor.of(pointer, pointer));
+		this.vulkanCreateSurface = Sdl.link(library, "SDL_Vulkan_CreateSurface", FunctionDescriptor.of(bool, pointer, pointer, pointer, pointer));
+		this.vulkanGetPresentationSupport = Sdl.link(library, "SDL_Vulkan_GetPresentationSupport", FunctionDescriptor.of(bool, pointer, pointer, int32));
+	}
+
+	/**
+	 * The name of the library of the system.
+	 * @param osName the value of {@code os.name}
+	 * @return the file name the loader looks for
+	 */
+	static String libraryName(final String osName) {
+		final String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
+		if (os.contains("win")) {
+			return "SDL3.dll";
+		}
+		if (os.contains("mac") || os.contains("darwin")) {
+			return "libSDL3.0.dylib";
+		}
+		return "libSDL3.so.0";
+	}
+
+	/**
+	 * SDL3, loaded and bound at the first call (once: a failure is kept).
+	 * @return the functions
+	 * @throws IllegalStateException when the library cannot be loaded or lacks a function
+	 */
+	static Sdl get() {
+		synchronized (Sdl.LOCK) {
+			if (Sdl.loaded == null && Sdl.failure == null) {
+				final String name = Sdl.libraryName(System.getProperty("os.name"));
+				try {
+					Sdl.loaded = new Sdl(SymbolLookup.libraryLookup(name, Arena.global()));
+				} catch (final IllegalArgumentException | IllegalStateException | UnsatisfiedLinkError e) {
+					Sdl.failure = "SDL3 cannot be loaded (" + name + "): " + e.getMessage();
+				}
+			}
+			if (Sdl.loaded == null) {
+				throw new IllegalStateException(Sdl.failure);
+			}
+			return Sdl.loaded;
+		}
+	}
+
+	/**
+	 * Why SDL3 cannot be loaded.
+	 * @return the reason, null when it is loaded (it is loaded by this call when it was not)
+	 */
+	static String unavailable() {
+		try {
+			Sdl.get();
+			return null;
+		} catch (final IllegalStateException e) {
+			return e.getMessage();
+		}
+	}
+
+	private static MethodHandle link(final SymbolLookup library, final String name, final FunctionDescriptor descriptor) {
+		final MemorySegment address = library.find(name).orElseThrow(() -> new IllegalStateException(name + " is missing from the library (SDL 3.2 or later is needed)"));
+		return Linker.nativeLinker().downcallHandle(address, descriptor);
+	}
+
+	private static RuntimeException rethrow(final Throwable e) {
+		if (e instanceof final RuntimeException runtime) {
+			return runtime;
+		}
+		if (e instanceof final Error error) {
+			throw error;
+		}
+		return new IllegalStateException(e);
+	}
+
+	private static String string(final MemorySegment pointer) {
+		return pointer.address() == 0 ? "" : pointer.reinterpret(Long.MAX_VALUE).getString(0);
+	}
+
+	/**
+	 * A segment for one {@code SDL_Event}.
+	 * @param arena where it lives
+	 * @return the event, zeroed
+	 */
+	static MemorySegment allocateEvent(final Arena arena) {
+		return arena.allocate(MemoryLayout.paddingLayout(Sdl.EVENT_SIZE).withByteAlignment(8));
+	}
+
+	/**
+	 * {@code SDL_GetError}.
+	 * @return the last error of the thread, "" when none
+	 */
+	String error() {
+		try {
+			return Sdl.string((MemorySegment) this.getError.invokeExact());
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean setHint(final String name, final String value) {
+		try (Arena call = Arena.ofConfined()) {
+			return (boolean) this.setHint.invokeExact(call.allocateFrom(name), call.allocateFrom(value));
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean init(final int flags) {
+		try {
+			return (boolean) this.init.invokeExact(flags);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	void quitSubSystem(final int flags) {
+		try {
+			this.quitSubSystem.invokeExact(flags);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	String currentVideoDriver() {
+		try {
+			return Sdl.string((MemorySegment) this.getCurrentVideoDriver.invokeExact());
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	MemorySegment createWindow(final String title, final int width, final int height, final long flags) {
+		try (Arena call = Arena.ofConfined()) {
+			return (MemorySegment) this.createWindow.invokeExact(call.allocateFrom(title), width, height, flags);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	void destroyWindow(final MemorySegment window) {
+		try {
+			this.destroyWindow.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	int windowId(final MemorySegment window) {
+		try {
+			return (int) this.getWindowId.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	long windowFlags(final MemorySegment window) {
+		try {
+			return (long) this.getWindowFlags.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetWindowSizeInPixels}.
+	 * @param window the window
+	 * @return width and height, null when SDL fails
+	 */
+	int[] windowSizeInPixels(final MemorySegment window) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment width = call.allocate(ValueLayout.JAVA_INT);
+			final MemorySegment height = call.allocate(ValueLayout.JAVA_INT);
+			if (!(boolean) this.getWindowSizeInPixels.invokeExact(window, width, height)) {
+				return null;
+			}
+			return new int[] { width.get(ValueLayout.JAVA_INT, 0), height.get(ValueLayout.JAVA_INT, 0) };
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetWindowPosition}.
+	 * @param window the window
+	 * @return x and y, null when SDL fails
+	 */
+	int[] windowPosition(final MemorySegment window) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment x = call.allocate(ValueLayout.JAVA_INT);
+			final MemorySegment y = call.allocate(ValueLayout.JAVA_INT);
+			if (!(boolean) this.getWindowPosition.invokeExact(window, x, y)) {
+				return null;
+			}
+			return new int[] { x.get(ValueLayout.JAVA_INT, 0), y.get(ValueLayout.JAVA_INT, 0) };
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean setWindowTitle(final MemorySegment window, final String title) {
+		try (Arena call = Arena.ofConfined()) {
+			return (boolean) this.setWindowTitle.invokeExact(window, call.allocateFrom(title));
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean setWindowSize(final MemorySegment window, final int width, final int height) {
+		try {
+			return (boolean) this.setWindowSize.invokeExact(window, width, height);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean setWindowPosition(final MemorySegment window, final int x, final int y) {
+		try {
+			return (boolean) this.setWindowPosition.invokeExact(window, x, y);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean pollEvent(final MemorySegment event) {
+		try {
+			return (boolean) this.pollEvent.invokeExact(event);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean waitEventTimeout(final MemorySegment event, final int timeoutMs) {
+		try {
+			return (boolean) this.waitEventTimeout.invokeExact(event, timeoutMs);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_Vulkan_GetInstanceExtensions}: the extensions an instance needs for the surfaces of SDL.
+	 * @return their names, null when SDL fails
+	 */
+	List<String> vulkanInstanceExtensions() {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment count = call.allocate(ValueLayout.JAVA_INT);
+			final MemorySegment names = (MemorySegment) this.vulkanGetInstanceExtensions.invokeExact(count);
+			if (names.address() == 0) {
+				return null;
+			}
+			final int n = count.get(ValueLayout.JAVA_INT, 0);
+			final MemorySegment array = names.reinterpret(ValueLayout.ADDRESS.byteSize() * n);
+			final List<String> out = new ArrayList<>(n);
+			for (int i = 0; i < n; i++) {
+				out.add(Sdl.string(array.getAtIndex(ValueLayout.ADDRESS, i)));
+			}
+			return out;
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_Vulkan_CreateSurface}, without allocator.
+	 * @param window the window, made with {@link #WINDOW_VULKAN}
+	 * @param instance the VkInstance
+	 * @return the VkSurfaceKHR, 0 when SDL fails
+	 */
+	long vulkanCreateSurface(final MemorySegment window, final MemorySegment instance) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment out = call.allocate(ValueLayout.JAVA_LONG);
+			if (!(boolean) this.vulkanCreateSurface.invokeExact(window, instance, MemorySegment.NULL, out)) {
+				return 0L;
+			}
+			return out.get(ValueLayout.JAVA_LONG, 0);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean vulkanPresentationSupport(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily) {
+		try {
+			return (boolean) this.vulkanGetPresentationSupport.invokeExact(instance, physicalDevice, queueFamily);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+}
