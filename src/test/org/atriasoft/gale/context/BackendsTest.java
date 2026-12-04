@@ -37,8 +37,20 @@ class BackendsTest {
 		return names;
 	}
 
+	/**
+	 * The backends of gale with the vulkan one replaced by a fake of the same name, priority and API: the real one probes by
+	 * loading the Vulkan loader and the driver of the machine, which mvn test never does.
+	 */
+	private static List<RenderBackendProvider> backendsWithFakeVulkan() {
+		final List<RenderBackendProvider> backends = new ArrayList<>();
+		for (final RenderBackendProvider backend : Backends.renderBackends()) {
+			backends.add(backend.name().equals("vulkan") ? new FakeBackend("vulkan", backend.priority(), backend.api(), () -> null) : backend);
+		}
+		return backends;
+	}
+
 	private static Backends.Selection select(final String backend, final String window) {
-		return Backends.select(backend, window, Backends.renderBackends(), Backends.windowBackends());
+		return Backends.select(backend, window, BackendsTest.backendsWithFakeVulkan(), Backends.windowBackends());
 	}
 
 	private static String refusal(final String backend, final String window) {
@@ -47,7 +59,14 @@ class BackendsTest {
 
 	@Test
 	void theProvidersOfGaleAreFoundByServiceLoaderHighestPriorityFirst() {
+		// listed only: the probe (unavailable()) of the real vulkan loads the driver of the machine, it is never called here
 		assertEquals(List.of("gl", "vulkan", "null"), BackendsTest.backendNames());
+		final List<Integer> priorities = new ArrayList<>();
+		for (final RenderBackendProvider backend : Backends.renderBackends()) {
+			priorities.add(backend.priority());
+		}
+		assertEquals(3, priorities.size());
+		assertTrue(priorities.get(0) > priorities.get(1) && priorities.get(1) > priorities.get(2), priorities.toString());
 		assertEquals(List.of("awt", "headless"), BackendsTest.windowNames());
 	}
 
@@ -74,11 +93,7 @@ class BackendsTest {
 
 	@Test
 	void vulkanIsShownByTheHeadlessWindowOnRequestOnly() {
-		// the vulkan of gale is replaced by a fake of the same name and priority: its probe would load the Vulkan loader
-		final List<RenderBackendProvider> backends = new ArrayList<>();
-		for (final RenderBackendProvider backend : Backends.renderBackends()) {
-			backends.add(backend.name().equals("vulkan") ? new FakeBackend("vulkan", backend.priority(), backend.api(), () -> null) : backend);
-		}
+		final List<RenderBackendProvider> backends = BackendsTest.backendsWithFakeVulkan();
 		final String message = assertThrows(IllegalArgumentException.class, () -> Backends.select("vulkan", null, backends, Backends.windowBackends()))
 				.getMessage();
 		assertTrue(message.contains("VULKAN") && message.contains("-Dgale.window=NAME") && message.contains("headless"), message);
@@ -342,7 +357,7 @@ class BackendsTest {
 	@Test
 	void theBackendsOfGaleOtherThanVulkanNeedNoProbe() {
 		// gl has no context before its window opens, and the null backend draws nothing; the probe of vulkan makes an instance
-		// (never run here: no libvulkan in mvn test), tools/vk-fallback-check.sh runs it
+		// and loads the driver of the machine (never run here), tools/vk-fallback-check.sh runs it on lavapipe
 		for (final RenderBackendProvider backend : Backends.renderBackends()) {
 			if (!backend.name().equals("vulkan")) {
 				assertEquals(null, backend.unavailable(), backend.name());

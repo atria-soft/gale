@@ -952,6 +952,10 @@ du cache, les programmes et pipelines de `VkRenderDevice` avec leurs vérificati
 - **Pour R6bis** : passer `VkBackendProvider.PRIORITY` à 200 suffit au mécanisme ; il faut alors que le défaut ait une fenêtre
   (SDL3, R6.7, `defaultFor`), faute de quoi le choix donne le refus « No window shows the render API VULKAN ... by default » au lieu
   de se replier ; les éditeurs qui doivent rester en GL posent `gale.backend=gl` avant `Gale.run` (§2).
+  **Attention aux tests** : dès que Vulkan passe devant GL, le choix par défaut appelle la vraie sonde, et un `mvn test` ou un
+  test d'application qui choisit sans nom chargerait `libvulkan` et le pilote de la machine (le NVIDIA ici). Les tests de
+  `BackendsTest` prennent des fournisseurs factices (le vrai `vulkan` n'y est que listé, jamais sondé) ; tout autre test qui passe
+  par `Backends.select()` ou `Gale.run` sans `-Dgale.backend` devra poser `gale.backend=gl` ou `null`, ou une sonde factice.
 
 ## 10. Risques
 
