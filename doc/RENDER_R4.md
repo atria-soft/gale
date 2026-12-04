@@ -340,7 +340,8 @@ La phase `VIEW` est **une** `ege.render.ViewPass` (leçon (1) du pilote 4 : une 
 
 - **Un seul point de conversion** : le côté CPU reste en [-1, 1] (etk, `ProjectionPerspective`, picking `:45-46`, ajustement des
   cascades `ShadowCascade:205`, frustum de dementia) ; ege convertit là où un dessin de l'API reçoit une matrice : la projection du
-  bloc `View` (`ClipSpace.zeroToOne`), la matrice lumière des lanceurs de l'API. Même profondeur fenêtre à quelques bits près
+  bloc `View` (`ClipSpace.zeroToOne`), la matrice lumière des lanceurs de l'API (depuis 8.7 : convertie dans leur shader, après
+  le produit, pas sur le CPU). Même profondeur fenêtre à quelques bits près
   (`RENDER_API.md` §7), donc tampons partagés avec les dessins de la façade, et Vulkan reçoit ce qu'il attend.
 - **Récepteurs** : `in_lightSpaceMatrix` reste en [-1, 1] au set 0. Un récepteur ne rastérise pas : il calcule une position et la
   compare à une profondeur fenêtre, `z * 0.5 + 0.5` reste juste quelle que soit la convention du lanceur qui a écrit la carte. Les 7
@@ -635,7 +636,45 @@ Commit ege : `acc3378` (un seul : code, shaders, tests, `CLAUDE.md`, cliquet). R
 - **`EnginePhysics`** dessine par lui (projection de `SceneView.fromFacade`, vue = `camera.getConvertionMatrix()` comme en R4.3d), libéré par `Environement.release()`. **`ComponentPhysics.renderDebug(ShapeRenderer)`** : la signature change, le corps reste vide (il était vide : dessiner les formes de collision changerait toutes les scènes qui ont des corps ; à décider par l'utilisateur, ce qui se dessinerait est le contour de chaque `CollisionShape` du corps). La scène de débogage de scene-check dessine sa ligne jaune par `ShapeRenderer` (`ViewPass.current()`, vue de la caméra, projection de la scène).
 - **`render/DepthThumbnailDrawer`** : un quad de 6 sommets en tampon statique (`fullscreenQuadNative.vert` : position et coordonnée de texture, `shadow/debugDepthNative.frag` : l'arithmétique de `debugDepth`), pas de test ni d'écriture de profondeur, pas de mélange, un set 1 par carte (`SetCache`), le viewport de la passe posé par vignette et rendu par `finish` (le rectangle prend l'origine du viewport de la vue, ce que la façade ignorait : identique pour une vue à l'origine). Sans passe ou programme natif absent : rien de dessiné, un avertissement ; pas de repli. `EngineShadow` perd ses programme, VAO, uniforme et ses appels du compare (`setTexture2DCompareNone` / `ShadowCompare`).
 - **Écart avec la conception : l'échantillonneur.** Le plan dit `NEAREST_CLAMP`. La façade lisait la carte (1024 x 1024, montrée à 600 px) avec le filtre de la texture, **linéaire** (`SamplerDesc.SHADOW`), seul le mode de comparaison coupé pour le dessin. Mesure : avec `NEAREST_CLAMP`, scene-check `debug` donne **53 px** de différence (`compare -metric AE`; 9 581 pixels différents d'au moins 1 niveau, jusqu'à 22 niveaux, tous dans la vignette), avec `LINEAR_CLAMP` **0 px** et les 4 scènes identiques à l'octet à la sortie de R4.3d. Le code choisit donc `LINEAR_CLAMP` sur un `GlDevice` (là où la parité est mesurée) et `NEAREST_CLAMP` sur tout autre périphérique : un format de profondeur n'est pas garanti filtrable en linéaire ailleurs (Vulkan : fonctionnalité de format optionnelle ; `DeviceCapabilities` ne porte que « profondeur toujours NEAREST » pour les blits). **À trancher par l'utilisateur** si le plan doit l'emporter (alors la vignette change de pixels et la référence de scene-check `debug` serait à réenregistrer, ce que je n'ai pas fait).
-- **Outil de comparaison** : `compare -metric AE -fuzz 0%` d'ImageMagick 7 (Q16-HDRI) ne compte pas des pixels entiers : un écart de 1 niveau pèse environ 1/255 (100 pixels à +1 donnent 0,29, tronqué à 0 par `awk`). Le « 0 pixel » de `scene-check.sh` tolère donc quelques pixels à un niveau près. Mesuré : à la sortie de R4.3d déjà, **20 pixels** de la scène `debug` (texture du sol, écarts de 1 à 9 niveaux, mêmes en hérité et en natif) diffèrent de la référence commise sans que l'outil le dise ; la sortie de R4.3f est identique **à l'octet** à celle de R4.3d, pour les 4 scènes, hérité et natif. Je n'ai pas cherché d'où viennent ces 20 pixels (non liés à ce lot).
+- **Outil de comparaison** (corrigé en 8.7) : `compare -metric AE -fuzz 0%` d'ImageMagick 7 (Q16-HDRI) ne compte pas des pixels entiers : un écart de 1 niveau pèse environ 1/255 (100 pixels à +1 donnent 0,29, tronqué à 0 par `awk`). Le « 0 pixel » de `scene-check.sh` tolère donc quelques pixels à un niveau près. Mesuré : à la sortie de R4.3d déjà, **20 pixels** de la scène `debug` (texture du sol, écarts de 1 à 9 niveaux, mêmes en hérité et en natif) diffèrent de la référence commise sans que l'outil le dise ; la sortie de R4.3f est identique **à l'octet** à celle de R4.3d, pour les 4 scènes, hérité et natif. Je n'ai pas cherché d'où viennent ces 20 pixels (non liés à ce lot).
 - **Cliquet** : `OpenGL.` 158 → **145**, `GlInterop.` **2**, caché 151 → **143** (l'estimation du plan, ≈ 81, comptait aussi R4.3e et la sortie des replis ; ici les vignettes et les formes n'ont pas de repli, le reste est inchangé). `ResourceColored3DObject` : 3 → **0** dans les sources d'ege (restent les exemples `ege/samples`, hors du cliquet, et les éditeurs, R4.6). `debugDepth.frag` hérité n'est plus utilisé, gardé jusqu'à la sortie du dialecte hérité.
 - **Parité des pixels.** 6 scènes de dementia à **0 px** (`REF_FUZZ=0 REF_MAX_PIXELS=0`), 4 scènes de scene-check à **0 px** en hérité et en natif (journaux : « the debug shapes / the thumbnails of the shadow maps are drawn through the render API »). Aucune référence réenregistrée. Les éditeurs n'utilisent ni les vignettes ni `EnginePhysics` (grep) : pas de vérification à l'exécution de ce lot.
 - **Tests** : `ShapeRendererTest` (6 : dessins dans une passe, push constants, état et un pipeline par état, rien sans passe / projection / sommets avec un avertissement, nouveau périphérique et `release`, programme qui ne charge pas), `DepthThumbnailDrawerTest` (5 : un dessin par carte, état d'une surcouche, un set par carte, carte absente ou détruite, vue vide, nouveau périphérique, un avertissement). Suite d'ege : **264** tests verts (253 avant). ege installé ; `-o compile -Dexec.skip=true` d'eMapRender, eMapFactory, eMapFactoryZeroK et dementia verts, sans les modifier.
+
+### 8.7 Filet d'images exact (2026-12-04)
+
+Commits : ege `5cba32d` (scene-check), dementia `688467fc` (images de référence), ege `b3e9e19` (lanceurs d'ombre).
+
+- **Ce qui était faux.** `compare -metric AE -fuzz 0%` d'ImageMagick 7 (7.1.2, Q16-HDRI) pèse chaque pixel différent par son
+  écart : 20 pixels à 1 niveau donnent 0,026. `scene-check.sh` tronquait ce nombre (`printf "%d"`) : quelques pixels à quelques
+  niveaux passaient pour « 0 px », en `compare` comme dans les « deux dessins égaux » de `record`, depuis sa création (`9ea7f6e`).
+  `reference-images.sh` comparait le flottant à `REF_MAX_PIXELS` : strict à 0 (les « 0 px » de dementia de ce document sont
+  justes, recomptés : 6 × 0), mais il affichait le compte tronqué et son défaut de 100 voulait dire 100 pixels pondérés.
+- **Corrigé.** Les deux scripts comptent des pixels entiers : un pixel compte une fois quand un de ses canaux (RGBA) diffère de
+  plus de FUZZ % de l'étendue d'un canal (0 : un niveau suffit) ; la ligne donne aussi le plus grand écart en niveaux, l'image de
+  différence reste (la référence pâlie, les pixels différents en rouge). `selftest` vérifie le compte sur des images synthétiques
+  (1 et 255 niveaux, alpha, gris, fuzz 0 et 2, tailles différentes ; l'ancien compte y échoue partout).
+- **Ce qu'il cachait** (scene-check contre les références commises, hérité = natif). La sortie d'`ab8fdcd` (référence), rebâtie
+  aujourd'hui, est à 0 px exact : les écarts viennent des lots, pas de l'environnement. Bissection : R4.3a, R4.3d, R4.3f n'ajoutent rien.
+  - **R4.3b `519d931`** : `materials` 11 px, `skybox` 1, `postprocess` 10, `debug` 20 (1 à 9 niveaux : le sol, un pixel d'une
+    vignette). Cause : la matrice lumière poussée aux lanceurs de l'API, convertie sur le CPU (`ClipSpace.zeroToOne`), arrondit
+    autrement que la transformation du viewport de la façade (8.3 : jusqu'à 40 % des texels d'une cascade à une unité des 24 bits) ;
+    une unité bascule des échantillons du PCF. Preuve : programme natif retiré (lanceurs sur la façade), les trois scènes à 0.
+    **Corrigé** : la matrice des récepteurs, en [-1, 1], est poussée telle quelle et `depthPassNative.vert` convertit après le
+    produit, `z = (z + w) / 2` ; avec le w = 1 d'une lumière orthographique, c'est le `z * 0,5 + 0,5` de la façade, au bit.
+    L'essai de 8.3 (« ne change aucune image ») était mesuré avec l'outil tronqué.
+  - **R4.3c `51564fb`, visible depuis `dc2ab0f`** (avant lui, l'include `shadow/csm.glsl` des shaders hérités de scene-check ne se
+    résolvait pas dans le chargeur de l'API et les composants retombaient sur la façade) : `materials` 1 px, 23 niveaux, au coin d'un
+    cube. Cause : la vue en [0, 1] arrondit la profondeur autrement. `cube.png` a un alpha : ni la façade (mesuré dans le scratch :
+    `GL_CULL_FACE` coupé, `LESS`) ni l'API ne cullent, et au bord de la silhouette la face arrière, à profondeur quasi égale, passe
+    devant la face avant. Preuves : `CullMode.BACK` rend 0 px (ce n'est pas l'état de la façade : pas un correctif) ; la
+    conversion dans le shader (projection en [-1, 1], `z = (z + w) / 2`) laisse l'écart (en perspective, la façade fait
+    `z * rcp(w) * 0,5 + 0,5`, l'API `z' * rcp(w)` : pas les mêmes arrondis).
+- **Comptes après** : `materials` **1 px** (R4.3c), `skybox` 0, `postprocess` 0, `debug` **1 px** (1 niveau, la vignette d'une
+  carte : un sommet que le découpage du sol par le volume de la lumière crée est interpolé en [0, w], pas en [-w, w]), en hérité
+  et en natif ; dementia 6 × 0 px, avec l'ege corrigé. Suite d'ege verte.
+- **Non corrigé, à trancher** : ces 2 pixels ne se rattrapent pas dans ege. `GlRenderPass` pose `glClipControl(ZERO_TO_ONE)`
+  pour chaque dessin de l'API ; dans cette convention ni la profondeur d'une perspective ni un sommet né d'un découpage ne
+  retrouvent les arrondis de la façade. Seule une passe de l'API dessinée en [-1, 1] sur le périphérique GL (gale) les rendrait au
+  bit ; sinon, réenregistrer `materials` et `debug` en le disant. Rien n'a été réenregistré : scene-check échoue sur ces deux
+  scènes à 0 px tant que ce n'est pas décidé.
