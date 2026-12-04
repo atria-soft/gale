@@ -15,9 +15,9 @@ import org.atriasoft.gale.render.RenderException;
  */
 public final class Vk {
 	/** Fingerprint of tools/vk-subset.txt and of the sources of the generator (VkBindingsFreshTest). */
-	public static final String BINDINGS_FINGERPRINT = "50c0a6cb562bc4c9";
+	public static final String BINDINGS_FINGERPRINT = "b91d10be6a40b47f";
 	/** Hash of the content of the generated files, without this line (VkBindingsFreshTest). */
-	public static final String BINDINGS_CONTENT_HASH = "d94d686744f7c9b0";
+	public static final String BINDINGS_CONTENT_HASH = "b42e09d8429b74c7";
 	/** VK_HEADER_VERSION of the vk.xml these bindings come from. */
 	public static final int HEADER_VERSION = 363;
 	/** Version of the vk.xml these bindings come from. */
@@ -757,6 +757,9 @@ public final class Vk {
 	// VkPipelineCacheCreateFlagBits
 	public static final int VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT = 0x00000001;
 
+	// VkPipelineCacheHeaderVersion
+	public static final int VK_PIPELINE_CACHE_HEADER_VERSION_ONE = 1;
+
 	// VkPipelineCreateFlagBits
 	public static final int VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT = 0x00000001;
 	public static final int VK_PIPELINE_CREATE_ALLOW_DERIVATIVES_BIT = 0x00000002;
@@ -767,6 +770,11 @@ public final class Vk {
 	public static final int VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT = 0x00000200;
 	public static final int VK_PIPELINE_CREATE_NO_PROTECTED_ACCESS_BIT = 0x08000000;
 	public static final int VK_PIPELINE_CREATE_PROTECTED_ACCESS_ONLY_BIT = 0x40000000;
+
+	// VkPipelineCreationFeedbackFlagBits
+	public static final int VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT = 0x00000001;
+	public static final int VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT = 0x00000002;
+	public static final int VK_PIPELINE_CREATION_FEEDBACK_BASE_PIPELINE_ACCELERATION_BIT = 0x00000004;
 
 	// VkPipelineShaderStageCreateFlagBits
 	public static final int VK_PIPELINE_SHADER_STAGE_CREATE_ALLOW_VARYING_SUBGROUP_SIZE_BIT = 0x00000001;
@@ -1003,6 +1011,7 @@ public final class Vk {
 	public static final int VK_STRUCTURE_TYPE_SUBMIT_INFO_2 = 1000314004;
 	public static final int VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO = 1000314005;
 	public static final int VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO = 1000314006;
+	public static final int VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO = 1000192000;
 	public static final int VK_STRUCTURE_TYPE_RENDERING_INFO = 1000044000;
 	public static final int VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO = 1000044001;
 	public static final int VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO = 1000044002;

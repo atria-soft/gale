@@ -154,4 +154,8 @@ struct VkMemoryDedicatedRequirements
 struct VkMemoryDedicatedAllocateInfo
 struct VkSemaphoreTypeCreateInfo
 struct VkPipelineRenderingCreateInfo
+struct VkPipelineCreationFeedbackCreateInfo
 struct VkDebugUtilsMessengerCallbackDataEXT
+
+# The header of the data of a pipeline cache (RENDER_VULKAN.md section 6, the disk cache), read and checked by gale
+enum VkPipelineCacheHeaderVersion
