@@ -365,8 +365,8 @@ silencieuse ; l'ancien buffer part deux frames plus tard, son `Arena.ofShared()`
 | `RenderPassDesc` | `vkCmdBeginRendering` : vues, `loadOp`/`storeOp`, valeurs d'effacement, `resolveImageView` + `AVERAGE` (couleur) ou le mode de `DepthResolve` | `ANY` → `SAMPLE_ZERO` |
 | `clearColor`/`clearDepth` d'un rectangle | `vkCmdClearAttachments` | rectangle converti en Y pour la fenêtre |
 | viewport, scissor, blend constant | `vkCmdSetViewport/Scissor/BlendConstants` | scissor borné à la cible |
-| `copyBuffer`, `copyTexture`, `blit` | `vkCmdCopyBuffer`, `vkCmdCopyImage`, `vkCmdBlitImage`, hors passe, avec leurs transitions | — |
-| `generateMipmaps` | chaîne de `vkCmdBlitImage` `LINEAR`, niveau par niveau | images légèrement différentes de `glGenerateMipmap` (tolérance) |
+| `copyBuffer`, `copyTexture`, `blit` | `vkCmdCopyBuffer`, `vkCmdCopyImage`, `vkCmdBlitImage`, dans une frame hors passe, avec leurs transitions (`BarrierPlanner`, `VkTransfers`) | la fenêtre n'est ni source ni cible ; `LINEAR` seulement sur les formats `SAMPLED_IMAGE_FILTER_LINEAR` (`DeviceCapabilities`) |
+| `generateMipmaps` | chaîne de `vkCmdBlitImage` `LINEAR`, niveau par niveau, couche par couche | formats avec `BLIT_SRC`, `BLIT_DST` et filtre linéaire ; mêmes valeurs que `glGenerateMipmap` aux tailles qui se divisent par deux (mesuré) |
 | `readback` | `vkCmdCopyImageToBuffer` vers un buffer de relecture, ticket sur la timeline | lignes retournées pour une cible hors écran (voir Y) |
 | `pushDebugGroup` | `vkCmdBeginDebugUtilsLabelEXT` ; labels des objets par `vkSetDebugUtilsObjectNameEXT` sous debug | — |
 
@@ -1034,6 +1034,70 @@ dementia n'avaient pas à être recompilés).
   (1 échantillon : toutes les cellules au pixel hors l'alpha de la cellule 4, qui vaut 191/255 ; 0 message de validation, debug
   et sans) ; gale installé, ege, dementia, eMapFactory, eMapFactoryZeroK compilent ; `dementia/tools/reference-images.sh compare`
   `REF_MAX_PIXELS=0 REF_FUZZ=0` : 6 scènes, 0 px.
+
+**R6.6, faits (2026-12-04).** Trois commits de code dans gale, plus celui-ci : les règles et capacités communes, les copies de Vulkan avec leurs
+barrières, les noms. GL n'a pas changé de comportement (`gl-device-check.sh` : 27 PASS, les 25 d'avant et les 2 du lot ;
+`render-api-check.sh --backend vulkan` : GL à 0 px deux passages, Vulkan comme avant) ; gale installé, ege, dementia, eMapFactory,
+eMapFactoryZeroK compilent (`-o`), sans modification : aucun appel de l'API aux copies, blits ou mips dans ces modules (seul un
+enrobage de test d'ege, `TestEngineShadowPass`, les relaie).
+
+- **Capacités** (`DeviceCapabilities`, trois ensembles de plus) : `blitSourceFormats`, `blitTargetFormats` (`FORMAT_FEATURE_BLIT_SRC`/`_DST`),
+  `linearFilterFormats` (`SAMPLED_IMAGE_FILTER_LINEAR`), calculés par `VkCapabilities` des caractéristiques déjà lues ; GL les déclare
+  lui-même (tous les formats, filtre linéaire des formats couleur), le nul par le constructeur à dix-neuf composantes. `supportsBlit(de, vers,
+  filtre)` (jamais `LINEAR` sur une profondeur) et `supportsMipmaps(format)`. Lavapipe : tous les formats de l'API blittent et filtrent, sauf
+  ce que `VkCapabilitiesTest` fait varier ; les constructeurs plus courts restent (ege et dementia en font dans leurs tests).
+- **Règles communes** (`FrameRules`, messages qui nomment le format et le backend, sur GL, nul et Vulkan) : `blit` refuse un format source ou cible
+  non blittable, un `LINEAR` sans filtre (« use NEAREST »), la profondeur n'étant déjà permise qu'entre formats égaux en `NEAREST` ;
+  `generateMipmaps` refuse un format sans chaîne ; **la fenêtre n'est ni source ni cible** d'une copie ou d'un blit (GL l'acceptait ;
+  mémoire à l'envers sous Vulkan et source seulement sans multi-échantillonnage ; `captureWindow` et `readback` restent) ; **deux rectangles qui
+  se touchent dans une même sous-ressource** sont refusés (GL en acceptait une partie). Rien dans le code des autres modules ne tombe sous
+  ces refus (grep de `generateMipmaps`, `.blit(`, `copyTexture`, `copyBuffer` dans ege, dementia, eMapRender, loader3d, ewol : aucun appel).
+- **`UploadTracker` suit les copies** (écart de lot, non prévu au plan) : Vulkan joue les envois d'une frame avant ses commandes, GL à l'appel ;
+  un `upload` suivant, dans la même frame, une copie, un blit ou une chaîne qui lit ou écrit ce buffer (en entier) ou ces texels (par
+  rectangle, niveau et couche) donnerait deux résultats. Il est refusé (`IllegalStateException`, « already copied from or to in this
+  frame »). Un envoi avant la copie, le cas courant (niveau 0 puis `generateMipmaps`), marche et se voit de la copie des deux côtés.
+- **`BarrierPlanner`** (pur) : `beforeTransfer`/`afterTransfer` (copie ou blit : source de son repos à `TRANSFER_SRC_OPTIMAL`, cible à
+  `TRANSFER_DST_OPTIMAL` en gardant son contenu, retour au repos avec les écritures rendues disponibles ; étage `COPY` ou `BLIT` ; une même
+  sous-ressource source et cible, rectangles à l'écart, passe en `GENERAL`), `beforeMips`/`afterMipBlit` (par couche : niveau 0 du repos à
+  `TRANSFER_SRC`, les autres depuis `UNDEFINED` à `TRANSFER_DST` ; après le blit du niveau n : n − 1 revient au repos, n devient source du
+  suivant, ou revient au repos s'il est le dernier ; deux barrières par niveau, un `vkCmdPipelineBarrier2`), `beforeBufferCopy`/
+  `afterBufferCopy` (une barrière mémoire globale : lecteurs de tampons de la frame et des frames en vol, copies et envois d'avant → `COPY` ;
+  `COPY` → sommets, index, blocs, copies). `VkTransfers` (non pur) enregistre autour des `vkCmd*` ; `VkFrame.Encoder` appelle les règles,
+  puis `requireFrameLive`, puis lui.
+- **Détails de Vulkan** : une copie prend tous les aspects du format (profondeur et stencil), un blit seulement celui de profondeur ou de
+  couleur (le masque du blit de GL) ; les rectangles ne sont pas retournés (une cible hors écran a la mémoire de GL) ; les mips ne retournent
+  rien ; une chaîne de tableau ou de cube va couche par couche ; les niveaux 1 et suivants partent d'`UNDEFINED` (la chaîne les réécrit).
+- **Noms** : les objets de l'API étaient déjà nommés (buffers, images, vues, échantillonneurs, sets, pipelines, modules) ; s'y ajoutent les
+  deux tampons de commandes de chaque créneau (`gale frame slot N uploads|passes`). `VkDebugMessenger` ajoute aux messages les groupes de
+  débogage ouverts dans le tampon (« [in debug group a > b] »). La couche de validation, elle, cite déjà le nom des objets (`VkBuffer
+  0x..[nom]`) et, pour un aléa de synchronisation, le groupe (`[a::b]`) ; **elle ne cite pas** le nom du tampon de commandes dans ces
+  messages (non vérifié pour les autres).
+- **Vérifications** : `TransferScenarios` (test, API seule) tourne **à l'identique sous GL** (`GlDeviceSmoke`, Xvfb et llvmpipe) **et sous
+  Vulkan** (`VkTransferChecks`, lavapipe) et compare ce que chacun relit à des nombres calculés en Java (`MipReference`, boîte 2 × 2) :
+  la comparaison à GL est donc faite par ces nombres, et non par deux processus. Damier 64² de cases de 8 (7 niveaux), tableau de 3 couches
+  32 × 16 (deux couleurs par couche, 6 niveaux), 40 × 24 d'une couleur (5 × 3 puis 2 × 1 : tailles impaires), copies de texture dans
+  les trois repos (échantillonnée, cible, copiée seule) dont une copie dans la même texture, entre couches et entre niveaux, blits
+  `NEAREST` de même taille, doublé et 4 pour 1 sur des blocs égaux (ce que choisit le backend ne compte pas), `LINEAR` 2 pour 1, d'un
+  rectangle de la source et dans un rectangle de la cible. **Tolérance** : zéro quand la moyenne de 2 × 2 est entière (niveaux où les
+  cases sont plus larges qu'un texel : exacts partout), une unité de 8 bits quand elle tombe entre deux entiers (255 et 0 donnent 127,5 :
+  un backend arrondit vers l'un ou l'autre, ou passe par un flottant). **Mesuré, GL et Vulkan identiques** : écart 0 aux niveaux purs,
+  0,5 aux niveaux de moyenne (les deux donnent 127 ou 128 là où l'attendu est 127,5). Les tailles impaires ne se comparent pas à une
+  boîte (les backends échantillonnent leurs bords) : elles ne servent qu'à une couleur unie. Côté Vulkan seul (`VkTransferChecks`) :
+  buffers copiés à l'octet en chaîne (a → b → c → a, et dans le même buffer), un buffer de sommets recopié puis dessiné dans la même
+  frame et après le dessin de la frame d'avant (la bonne tranche à chaque fois) ; copies et blits de quatre formats de profondeur (sans
+  relecture, la profondeur ne se lit pas : seule la validation parle) ; **0 message de validation** avec la synchronisation, debug puis sans ;
+  noms visibles dans le message d'un aléa provoqué (deux copies brutes dans un buffer nommé « r66 named target », dans deux groupes
+  de la frame, sans barrière : le message cite le buffer et les groupes). **Contre-épreuves** (barrières retirées à la main puis remises) : sans la barrière
+  qui rend un buffer copié lisible par les sommets, `vkCmdDraw` lève `SYNC-HAZARD-READ-AFTER-WRITE` sur « copied vertices » ; sans celle
+  qui fait d'un niveau écrit la source du suivant, `SYNC-HAZARD-WRITE-AFTER-WRITE` à chaque transition.
+- **Tests purs** (`mvn test`) : `BarrierPlannerTest` (+5 : copie, blit, même sous-ressource en `GENERAL`, chaîne rejouée sur les layouts
+  de 2, 3 et 7 niveaux, buffers), `VkCapabilitiesTest` (+1), `TransferRulesTest` (5 : formats qui ne blittent pas ou ne filtrent pas, fenêtre,
+  rectangles qui se touchent, envois après copie, chaîne), `MipReferenceTest` (3). Le contrôle « les appels des lots suivants lèvent une
+  `RenderException` qui nomme le lot » de R6.2 a disparu avec `notYet`.
+- **Pour R6.7** : l'image de la swapchain n'est ni source ni cible d'une copie de l'API (la fenêtre est refusée) ; `endFrame` n'a pas bougé.
+- **Limites connues** : les copies ne passent pas par la file de transfert (une seule file) ; les envois (`VkUploads`) gardent leurs
+  barrières larges et ne passent pas par `BarrierPlanner` ; une copie de buffer met une barrière mémoire globale, pas une barrière par
+  buffer (plus simple, un peu plus large qu'il ne faut) ; une chaîne de mips de tableau pose deux barrières par couche et par niveau.
 
 **R6.8, faits (2026-12-04).** Trois commits dans gale (le mécanisme et ses tests purs, puis le script) ; GL n'a pas changé.
 

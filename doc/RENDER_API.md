@@ -89,7 +89,8 @@ public record DeviceCapabilities(String backend, String apiVersion, String devic
 		int maxTextureSize, int maxSamples, int maxPushConstantBytes, int maxUniformBlockBytes,
 		int uniformOffsetAlignment, int maxSamplersPerStage, boolean wireframe, boolean wideLines, boolean depthBiasClamp,
 		float maxAnisotropy, Set<TextureFormat> colorTargetFormats, Set<TextureFormat> depthFormats, Set<DepthResolve> depthResolves,
-		Set<Integer> sampleCounts, Set<TextureFormat> blendableFormats) {}
+		Set<Integer> sampleCounts, Set<TextureFormat> blendableFormats, Set<TextureFormat> blitSourceFormats,
+		Set<TextureFormat> blitTargetFormats, Set<TextureFormat> linearFilterFormats) {}
 ```
 
 **Nombres d'échantillons.** `sampleCounts` est l'ensemble des nombres que le périphérique accepte pour une cible, couleur et profondeur
@@ -107,6 +108,25 @@ caractéristiques ont `COLOR_ATTACHMENT_BLEND`. `RenderRules.checkBlendTarget` r
 dont un attachement couleur n'y est pas, à `PassRules.setPipeline` ; sans mélange, tout format va. Les constructeurs à dix-sept et dix-huit
 composantes restent : blendables = cibles couleur. **Signe des entrées** : `RenderRules.checkPipeline` compare aussi le signe d'un attribut
 entier à l'entrée du shader (`INT`, `INT2`..`INT4` ↔ `int`, `ivecN` ; `UINT` ↔ `uint`).
+
+**Copies, blits et chaînes de mips** (R6.6). `blitSourceFormats` et `blitTargetFormats` listent les formats qu'un `blit` lit et écrit,
+`linearFilterFormats` ceux qu'il lit en `Filter.LINEAR` : GL et le périphérique nul, tous les formats pour les deux premiers et les formats
+couleur pour le troisième (la profondeur se copie en `NEAREST`) ; Vulkan, `FORMAT_FEATURE_BLIT_SRC`, `BLIT_DST` et `SAMPLED_IMAGE_FILTER_LINEAR`.
+`caps.supportsBlit(de, vers, filtre)` et `caps.supportsMipmaps(format)` répondent (une chaîne est une suite de blits `LINEAR` d'un format sur
+lui-même : jamais une profondeur). `FrameRules` refuse, par une `IllegalArgumentException` qui nomme le format et le backend, un `blit` dont
+la source ou la cible n'est pas blittable ou dont la lecture `LINEAR` ne se filtre pas, et un `generateMipmaps` de format sans chaîne. Les
+constructeurs à dix-sept, dix-huit et dix-neuf composantes restent : blit de tous les formats, filtre linéaire des formats couleur.
+Les règles communes ajoutées par R6.6, pour que GL n'accepte rien que Vulkan ne sache faire : (1) **la fenêtre n'est ni source ni cible**
+d'une copie ou d'un blit (en mémoire elle est à l'envers sous Vulkan, et source seulement sans multi-échantillonnage ; `captureWindow` ou
+`readback` la lisent) ; (2) **deux rectangles d'une même texture, même niveau, même couche, qui se touchent** sont refusés (Vulkan ne définit
+pas cette copie ; sans contact elle est permise, la sous-ressource passe en `GENERAL` le temps de la copie) ; (3) **`UploadTracker` suit les
+copies** : un `upload` ne peut plus suivre, dans la même frame, une copie, un blit ou une chaîne qui a lu ou écrit ce buffer ou ces texels
+(Vulkan joue les envois avant toutes les commandes de la frame, GL à l'appel : l'ordre des appels ne serait pas le même). Un envoi *avant* la
+copie reste permis et se voit de la copie des deux côtés (créer, envoyer le niveau 0 puis `generateMipmaps` dans la même frame marche). Les
+copies, blits et chaînes se font **dans une frame, hors passe** (`requireNoPass`), sur le fil de rendu ; les groupes de débogage aussi (dans
+Vulkan, `vkCmdBeginDebugUtilsLabelEXT` : les messages de validation les citent, `VkDebugMessenger` les ajoute en fin de message). Les noms
+des objets (`label` des descriptions) vont à `vkSetDebugUtilsObjectNameEXT` sous `-Dgale.debug=true`, ainsi que ceux des tampons de commandes des
+frames (`gale frame slot N passes|uploads`).
 
 **Fermer et abandonner.** Contrat commun : après `close()` ou `abandon()` (le premier des deux), de n'importe quel fil, tout appel est
 refusé (`IllegalStateException`, `destroyLater` sans effet, `deferDestruction` retourne `false`) et les objets sont marqués détruits.
