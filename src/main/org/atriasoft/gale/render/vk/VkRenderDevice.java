@@ -965,10 +965,12 @@ public final class VkRenderDevice implements RenderDevice {
 				VkCommandBufferAllocateInfo.commandBufferCount(info, 2);
 				final MemorySegment out = this.device.scratch().allocate(ValueLayout.ADDRESS, 2);
 				VkErrors.check(vk.vkAllocateCommandBuffers(dev, info, out), VkRenderDevice.LABEL, "vkAllocateCommandBuffers");
-				this.slots[at] = new Slot(pool, out.getAtIndex(ValueLayout.ADDRESS, 0), out.getAtIndex(ValueLayout.ADDRESS, 1));
-				// the validation messages name the command buffer they come from
-				this.device.name(Vk.VK_OBJECT_TYPE_COMMAND_BUFFER, this.slots[at].uploads().address(), "gale frame slot " + at + " uploads");
-				this.device.name(Vk.VK_OBJECT_TYPE_COMMAND_BUFFER, this.slots[at].passes().address(), "gale frame slot " + at + " passes");
+				final Slot made = new Slot(pool, out.getAtIndex(ValueLayout.ADDRESS, 0), out.getAtIndex(ValueLayout.ADDRESS, 1));
+				// the validation messages name the command buffer they come from; the slot is kept once both names are set (a name()
+				// that throws leaves no slot behind: the pool is destroyed below, and a later call would reuse a dead one)
+				this.device.name(Vk.VK_OBJECT_TYPE_COMMAND_BUFFER, made.uploads().address(), "gale frame slot " + at + " uploads");
+				this.device.name(Vk.VK_OBJECT_TYPE_COMMAND_BUFFER, made.passes().address(), "gale frame slot " + at + " passes");
+				this.slots[at] = made;
 			} catch (final RuntimeException | Error e) {
 				vk.vkDestroyCommandPool(dev, pool, MemorySegment.NULL);
 				throw e;
