@@ -199,8 +199,7 @@ final class VkRenderDeviceChecks {
 	}
 
 	private static void later(final VkRenderDevice render) {
-		VkRenderDeviceChecks.expectLot(() -> render.loadProgram(null, null), "R6.4");
-		VkRenderDeviceChecks.expectLot(() -> render.pipeline(null, "pipeline"), "R6.4");
+		// the programs and pipelines came with R6.4 (VkPipelineChecks)
 		VkRenderDeviceChecks.expectLot(() -> render.createResourceSet(null, List.of()), "R6.5");
 		final Frame frame = render.beginFrame();
 		try {

@@ -3,6 +3,7 @@ package org.atriasoft.gale.render.vk;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -68,8 +69,9 @@ import org.slf4j.LoggerFactory;
  * The Vulkan {@link RenderDevice} (RENDER_VULKAN.md sections 4, 5 and 6), as far as lot R6.3: buffers, textures and their
  * views, samplers, uploads, deferred destruction, the capabilities, and the frames ({@link VkFrame}): the window (images of
  * the device, {@link VkWindow}), its captures, the readbacks, the transient slices, the passes that load, clear, store and
- * resolve. The programs and pipelines come with R6.4, what draws in a pass and the resource sets with R6.5, the copies with
- * R6.6: until then those calls throw a {@link RenderException} that names the lot.
+ * resolve; the programs and pipelines (R6.4, {@link VkPipelines}: native programs only, VkPipelines made per disposition of
+ * pass, the disk cache). What draws in a pass and the resource sets come with R6.5, the copies with R6.6: until then those
+ * calls throw a {@link RenderException} that names the lot.
  * <p>
  * Frames: two in flight, numbered from 1. Each slot has a command pool and two command buffers, the uploads then the passes,
  * submitted together by the close of the frame, which brings the timeline to the index of the frame. beginFrame(n) waits for
@@ -133,6 +135,8 @@ public final class VkRenderDevice implements RenderDevice {
 	private final DeferredDeletions deletions = new DeferredDeletions();
 	private final Map<SamplerDesc, VulkanSampler> samplers = new ConcurrentHashMap<>();
 	private final Object lifecycleLock = new Object();
+	/** The programs, the pipelines, their layouts and the disk cache. */
+	private final VkPipelines pipelines;
 	private volatile long lastBegun;
 	/** Set once, by the first close() or abandon(), from any thread: every later call is refused. */
 	private volatile boolean closed;
@@ -159,10 +163,22 @@ public final class VkRenderDevice implements RenderDevice {
 	 * A render device on a Vulkan device, which it owns from now on: {@link #close()} closes it (and its instance when asked).
 	 * The calling thread becomes the render thread. Nothing is created in Vulkan here (the formats and the memory types are
 	 * read): a failure leaves the device to the caller.
+	 * The pipeline cache is in the folder of {@link PipelineCacheFiles#configured()} ({@code -Dgale.vk.pipelineCache}, the folder
+	 * the application gave, the platform's).
 	 * @param device the device
 	 * @param closesInstance whether {@link #close()} closes the instance after the device
 	 */
 	public VkRenderDevice(final VulkanDevice device, final boolean closesInstance) {
+		this(device, closesInstance, PipelineCacheFiles.configured());
+	}
+
+	/**
+	 * A render device whose pipeline cache is in a given folder (the checks).
+	 * @param device the device
+	 * @param closesInstance whether {@link #close()} closes the instance after the device
+	 * @param pipelineCache the folder of the pipeline cache, null for none (off)
+	 */
+	VkRenderDevice(final VulkanDevice device, final boolean closesInstance, final Path pipelineCache) {
 		this.device = Objects.requireNonNull(device, "device");
 		this.closesInstance = closesInstance;
 		this.formats = VkCapabilities.of(device.gpu(), this::optimalFeatures);
@@ -176,6 +192,7 @@ public final class VkRenderDevice implements RenderDevice {
 		this.timeline = new TimelineSource(device::awaitTimeline);
 		this.fences = new FrameFences(this.timeline, this.caps.framesInFlight());
 		this.slots = new Slot[this.caps.framesInFlight()];
+		this.pipelines = new VkPipelines(this, this.live::add, pipelineCache);
 	}
 
 	private int optimalFeatures(final int vkFormat) {
@@ -493,12 +510,29 @@ public final class VkRenderDevice implements RenderDevice {
 
 	@Override
 	public ShaderProgram loadProgram(final Uri vertex, final Uri fragment) {
-		throw this.notYet("loadProgram", "R6.4");
+		this.requireUsable("loadProgram");
+		return this.track(this.pipelines.load(vertex, fragment));
 	}
 
 	@Override
 	public Pipeline pipeline(final PipelineState state, final String label) {
-		throw this.notYet("pipeline", "R6.4");
+		this.requireUsable("pipeline");
+		Objects.requireNonNull(label, "label");
+		this.owned(state.program(), "pipeline program");
+		RenderRules.checkPipeline(this.caps, state);
+		synchronized (this.lifecycleLock) {
+			// the program may have been sent to destroyLater from another thread since checkPipeline: look again under the lock
+			RenderRules.requireAlive(state.program(), "pipeline program");
+			return this.pipelines.pipeline(state, label);
+		}
+	}
+
+	/**
+	 * The programs and pipelines: the VkPipeline of a pipeline in a pass ({@link VkPipelines#specialise}), the layouts, the cache.
+	 * @return them
+	 */
+	VkPipelines pipelines() {
+		return this.pipelines;
 	}
 
 	@Override
@@ -1035,6 +1069,10 @@ public final class VkRenderDevice implements RenderDevice {
 				throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
 			}
 			this.retired.add(own, this.lastBegun);
+			// the pipelines of a program go with it (their VkPipelines are the program's)
+			for (final VulkanPipeline pipeline : this.pipelines.forget(own)) {
+				this.retired.add(pipeline, this.lastBegun);
+			}
 		}
 	}
 
@@ -1277,6 +1315,12 @@ public final class VkRenderDevice implements RenderDevice {
 				} catch (final RuntimeException e) {
 					LOGGER.error("The destruction of {} failed", object, e);
 				}
+			}
+			// the programs destroyed their VkPipelines: the cache (written by a close) and the layouts now
+			try {
+				this.pipelines.close(runDeletions);
+			} catch (final RuntimeException e) {
+				LOGGER.error("The destruction of the pipeline cache and layouts failed", e);
 			}
 			for (final VulkanSampler sampler : this.samplers.values()) {
 				vk.vkDestroySampler(dev, sampler.handle(), MemorySegment.NULL);

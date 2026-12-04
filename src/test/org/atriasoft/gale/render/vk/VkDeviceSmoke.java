@@ -46,8 +46,8 @@ import org.atriasoft.gale.render.vk.ffi.VkRenderingInfo;
  * (and a rectangle by vkCmdClearAttachments), copied to a host buffer, compared to the byte. Under {@code -Dgale.debug=true}
  * (the validation layer, with the synchronization validation the script sets) it requires 0 validation message, then
  * checks that the layer does see a missing barrier (two copies into one buffer, a control expected to be reported). Then
- * the checks of lot R6.2 ({@link VkRenderDeviceChecks}) on a {@link VkRenderDevice} of their own. Prints PASS/FAIL per
- * check; exit status 0 when all passed, 1 otherwise.
+ * the checks of lot R6.2 ({@link VkRenderDeviceChecks}), R6.3 ({@link VkFrameChecks}) and R6.4 ({@link VkPipelineChecks}) on
+ * {@link VkRenderDevice}s of their own. Prints PASS/FAIL per check; exit status 0 when all passed, 1 otherwise.
  */
 public final class VkDeviceSmoke {
 	private static final int SIZE = 64;
@@ -217,6 +217,8 @@ public final class VkDeviceSmoke {
 			VkRenderDeviceChecks.run(instance, gpu);
 			// lot R6.3: the frames, each check on a device of its own
 			VkFrameChecks.run(instance, gpu);
+			// lot R6.4: the programs, the pipelines and their disk cache, each check on a device of its own
+			VkPipelineChecks.run(instance, gpu);
 			if (messenger != null) {
 				final long own = messenger.problems().stream().filter(problem -> problem.contains(VkDeviceSmoke.OWN_LAYER_FILTER)).count();
 				System.out.println("validation: " + messenger.errorCount() + " errors and " + messenger.warningCount() + " warnings, of which the control's and " + own
