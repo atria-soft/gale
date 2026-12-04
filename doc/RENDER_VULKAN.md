@@ -421,6 +421,8 @@ public interface VulkanSurface extends RenderSurface {
 	boolean presentationSupported(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily);
 	/** Size in pixels of what is presented (SDL_GetWindowSizeInPixels). */
 	Vector2i pixelSize();
+	/** The vertical sync of the window now (WindowBackend.setVsync), read at each frame close (R6.7). */
+	boolean vsync();
 }
 ```
 
@@ -1098,6 +1100,110 @@ enrobage de test d'ege, `TestEngineShadowPass`, les relaie).
 - **Limites connues** : les copies ne passent pas par la file de transfert (une seule file) ; les envois (`VkUploads`) gardent leurs
   barrières larges et ne passent pas par `BarrierPlanner` ; une copie de buffer met une barrière mémoire globale, pas une barrière par
   buffer (plus simple, un peu plus large qu'il ne faut) ; une chaîne de mips de tableau pose deux barrières par couche et par niveau.
+
+**R6.7, faits (2026-12-04).** Quatre commits de code dans gale, plus celui-ci : le réglage neutre de la synchronisation
+verticale (et l'intervalle d'échange de GL), la fenêtre SDL3 et la swapchain, la vérification `vk-swapchain-check` (et la démo à
+la main), `vk-fallback-check` avec la vraie fenêtre `sdl`. GL n'a changé que par l'intervalle d'échange (ci-dessous).
+
+- **Synchronisation verticale (V11)** : `GaleApplication.setVsync(boolean)` / `isVsync()` ; avant `Gale.run`, lue à l'ouverture
+  (`WindowConfig.vsync`, le constructeur à quatre arguments reste : sans) ; après, `GaleContext.setVsync` → fil GUI →
+  `WindowBackend.setVsync` (défaut sans effet). `-Dgale.vsync=true|false` force (`window.VsyncSetting`, pur ; une autre valeur
+  est ignorée avec un `WARN`). GL : `AwtSurface.setVsync` → `GlAwtSurface` pose l'intervalle à la création du contexte et au
+  `paintGL` qui suit un changement (`GlSwapInterval` : `GLX_EXT_swap_control`, sinon `GLX_SGI_swap_control` pour 1 ;
+  `WGL_EXT_swap_control` ; `kCGLCPSwapInterval`). Vulkan : `VulkanSurface.vsync()`, lu à chaque fermeture de frame. La fenêtre
+  headless garde le réglage (`isVsync()`), testé de bout en bout dans `HeadlessWindowTest` (la propriété comprise).
+  **Écart** : « intervalle 0 comme aujourd'hui » ne tenait que sous Windows et macOS : lwjgl3-awt n'applique `GLData.swapInterval`
+  que là, la fenêtre GL de Linux tournait au défaut du pilote. gale pose maintenant 0 lui-même : sur un pilote qui synchronise
+  par défaut (NVIDIA « Sync to VBlank », Mesa), les frames GL ne sont plus bridées tant que l'application ne demande pas la
+  synchronisation (dementia ne la demande pas encore). Sous Xvfb (llvmpipe, ni `GLX_EXT_swap_control` ni moyen de poser 0) rien
+  ne change, une ligne `DEBUG`.
+- **Fenêtre SDL3** (`window.sdl`) : `Sdl`, 19 fonctions liées à la main par FFM, la bibliothèque chargée au premier usage
+  (`libSDL3.so.0`, `SDL3.dll`, `libSDL3.0.dylib`), `SDL_HINT_NO_SIGNAL_HANDLERS` (la JVM garde SIGINT et SIGTERM). `SdlWindow` :
+  `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE`, boucle de `HeadlessWindow` sur le fil de `Gale.run`, une attente d'événement SDL de
+  10 ms au plus quand rien n'est dessiné (les actions postées d'un autre fil attendent autant) ; fermeture et `SDL_EVENT_QUIT` →
+  `closeRequested`, `PIXEL_SIZE_CHANGED` → `resized`, déplacée → `moved`, réduite → taille en pixels 0×0 pour le périphérique
+  (rien n'est présenté, les frames continuent), rendue, maximisée ou exposée → `WindowListener.exposed()` (nouveau, défaut vide ;
+  `WindowContext` → `requestUpdateSize`). Titre, taille, position ; entrées, plein écran, écrans, capture du pointeur : une ligne
+  `INFO` « lot S1 » une fois. La taille en pixels et le réglage vsync sont des champs `volatile` mis à jour par les événements :
+  le périphérique les lit sans appel SDL. `SdlWindowProvider` : `sdl`, priorité 200, `VULKAN` seulement, `defaultFor(VULKAN)`
+  vrai quand la bibliothèque se charge (chargée, jamais initialisée par le choix ; GL et le backend nul ne la demandent jamais).
+- **Choix (R6.8 tient)** : la fenêtre par défaut de Vulkan est `sdl` quand SDL3 se charge ; sans SDL3 Vulkan reste sans fenêtre
+  par défaut, sauté sans sonde et annoncé. GL reste devant (100 > 50) et n'interroge jamais `sdl`
+  (`openGlStaysTheDefaultAndNeverAsksTheSdlWindow`). `BackendsTest` remplace la vraie `sdl` par une factice (son `defaultFor`
+  chargerait SDL, V9), installée ou non ; `VkFallbackRun` perd sa fenêtre factice et `vk-fallback-check` gagne A2 (Vulkan préféré,
+  rien demandé : `vulkan` + `sdl`). Le « Pour R6bis » de R6.8 est rempli : avec `PRIORITY = 200`, le défaut a sa fenêtre. Limite :
+  une machine qui a SDL3 sans affichage choisit `sdl` puis échoue à l'ouverture (`SDL_Init(SDL_INIT_VIDEO) failed: ...`), sans
+  repli : le choix ne teste que la bibliothèque.
+- **Surface et périphérique** : `VkBackendProvider.create` crée la surface (`SDL_Vulkan_CreateSurface`), décrit les GPU avec elle
+  (`VulkanInstance.describeDevices(surface)` : `vkGetPhysicalDeviceSurfaceSupportKHR` par famille ; un échec de la requête =
+  ne présente pas), choisit avec `surface = true` (`GpuChoice`), `VulkanDevice(…, true)` (`VK_KHR_swapchain`), puis
+  `VkRenderDevice.presentTo(window, surface)` qui prend la surface, même s'il échoue. Un échec avant détruit la surface
+  (`vkDestroySurfaceKHR`) puis l'instance. `GpuChoice.refuseSurface` et le TODO de `describeDevices` sont partis
+  (`GpuChoiceTest` : un GPU qui présente est choisi, un discret qui ne présente pas cède la place à lavapipe qui présente).
+- **Swapchain** (`VkSwapchain` ; décisions pures dans `SwapchainRules`, `SwapchainRulesTest`, 11 tests) : `B8G8R8A8_UNORM` +
+  `SRGB_NONLINEAR` (le format de la fenêtre, sans conversion sRGB, comme GL ; un seul `UNDEFINED` = libre ; refus nommé sinon),
+  mode V11, `minImageCount + 1` borné par `maxImageCount`, étendue = `currentExtent` sinon la taille de la fenêtre du
+  périphérique dans les bornes, `compositeAlpha` opaque si offert (sinon `INHERIT`, sinon le premier), `preTransform` courant,
+  usage `COLOR_ATTACHMENT` (+ `TRANSFER_DST` si offert : la fenêtre à 1 échantillon y est copiée, `vkCmdCopyImage`, au lieu
+  d'être résolue). Faite à la première fermeture ; refaite avant l'acquisition quand elle est périmée (`setWindowSize`,
+  `SUBOPTIMAL`, `OUT_OF_DATE`), que la taille de la fenêtre du périphérique a changé ou que `vsync()` a changé. lavapipe +
+  `offscreen` : `minImageCount` 4 (5 images), `currentExtent` indéfini, `MAILBOX` et `FIFO` seulement, alpha opaque ou prémultiplié.
+- **Fermeture de frame** (`VkRenderDevice.endFrame`) : passe ouverte fermée, captures enregistrées (comme hors écran), puis, si le
+  périphérique présente et que la fenêtre a été dessinée : acquisition (`acquired[créneau]`, 1 s au plus), résolution de
+  `VkWindow.colorTexture()` dans l'image (rendu dynamique sans dessin, `LOAD`, `AVERAGE`, aire = intersection des tailles), image
+  `UNDEFINED` → `ATTACHMENT_OPTIMAL` (étage `COLOR_ATTACHMENT_OUTPUT`, chaîné à l'attente du sémaphore) puis → `PRESENT_SRC_KHR`
+  (`VkBarriers.image(long, aspects, …)` : `BarrierPlanner` inchangé, la couleur de la fenêtre garde ses barrières) ; fin du
+  command buffer ; soumission qui attend `acquired` à `COLOR_ATTACHMENT_OUTPUT` et signale `rendered[image]` et la timeline
+  (`VulkanDevice.submit(…, acquired, rendered)`) ; présentation en dernier, après la comptabilité de la frame. `OUT_OF_DATE` à
+  l'acquisition : refaite, seconde acquisition, sinon frame non présentée ; `SUBOPTIMAL` : présentée puis refaite ;
+  `TIMEOUT`/`NOT_READY` : non présentée (`WARN`). Taille en pixels 0 : soumise sans acquisition. Une soumission qui échoue après
+  l'acquisition fait attendre le sémaphore par une soumission vide (`VulkanDevice.consume`) et périme la swapchain. Le
+  retournement Y de la fenêtre reste : ses lignes sont déjà de haut en bas, comme l'image présentée.
+- **Écart (§5, réfection)** : `vkQueueWaitIdle` à chaque réfection (pas seulement au redimensionnement), puis l'ancienne
+  swapchain (passée en `oldSwapchain`), ses vues et ses sémaphores `rendered` sont détruits aussitôt, sans file de destruction :
+  plus simple, et la seule attente sûre des sémaphores de présentation sans `VK_EXT_swapchain_maintenance1` ; une réfection est
+  rare (redimensionnement, vsync). La validation de synchronisation n'en dit rien.
+- **Écart (§5, étape 4 ; décision sur l'alpha)** : la capture ne lit jamais l'image de la swapchain ; elle passe toujours par la
+  résolution dans l'image à nous, enregistrée avant l'acquisition, comme hors écran : égale à l'octet à celle du hors écran, sans
+  dépendre de `TRANSFER_SRC` de la surface. `captureWindow` garde l'alpha de la fenêtre (191 dans la cellule 4 de l'apicheck) et
+  ne met pas 255 quand la swapchain est opaque : la capture dit ce que l'application a écrit, la même chose avec ou sans fenêtre ;
+  le compositeur, lui, ignore l'alpha (`compositeAlpha` opaque).
+- **Démontage et captures** : `teardown` détruit la swapchain (vues, swapchains, sémaphores) puis la surface (`vkDestroySurfaceKHR`)
+  dans son `finally`, avant le périphérique et l'instance. `flushCaptures` ne dépend pas de `hasGlContext` pour SDL : la surface
+  est valide tant que la fenêtre existe, `shutdown` passe `true` et les captures sont livrées avant `onDestroy` (la capture de
+  `VkSwapchainRun` en dépend) : rien à changer.
+- **`tools/vk-swapchain-check.sh`** (`VkSwapchainRun`, `lourd -c`, sans X ni affichage, `SDL_VIDEO_DRIVER=offscreen` +
+  `VK_EXT_headless_surface`, lavapipe seul, couches implicites coupées, validation de synchronisation) : 300 frames dans la
+  fenêtre `sdl` (fenêtre par défaut, aucun `-Dgale.window`), trois redimensionnements (80×60 → 96×64 → 120×90 → 72×56), une
+  réduction (frames 70 à 100 : `SDL_MinimizeWindow` répond « That operation is not supported » au pilote `offscreen`, les
+  événements `MINIMIZED`/`RESTORED` que SDL enverrait sont poussés par `SDL_PushEvent`), vsync activé une fois en cours (`MAILBOX`
+  → `FIFO`) : 270 présentées, 30 non présentées, refaite 4 fois, **0 message de validation** ; la même application sous
+  `-Dgale.window=headless` donne une capture égale à l'octet (16128 o) ; puis sans debug. La surface headless n'a pas de vblank :
+  `FIFO` n'y bride rien.
+- **Essai à la main sur l'écran (NVIDIA, par l'utilisateur ; jamais lancé ici)** : `VkWindowDemo` (sources de test), une
+  couleur qui dérive, un carré qui longe le bas de la fenêtre (l'orientation), vsync basculé toutes les 5 s avec les images par
+  seconde de chaque période ; un argument facultatif donne une durée en secondes. Depuis `gale/`, après
+  `. ../.island/manifest/java-home.sh`, `lourd -c mvn -o -q test-compile` et une fois `tools/vk-swapchain-check.sh` (qui écrit
+  `target/cp-test.txt`) :
+  `"$JAVA_HOME/bin/java" -Xmx256m --enable-native-access=ALL-UNNAMED -Dgale.backend=vulkan -Dgale.debug=true -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.vk.VkWindowDemo`
+  (`-Dgale.window=sdl` est le défaut ; `-Dgale.vsync=true` fige le réglage). Attendu : `Vulkan on NVIDIA ... presenting to the
+  window 'sdl', validation layer on`, `Vulkan swapchain WxH, N images, MAILBOX|IMMEDIATE`, avec vsync la fréquence de l'écran,
+  sans bien plus et sans déchirure en `MAILBOX` ; redimensionner, réduire, rendre : aucune erreur ni message de validation ; la
+  fermeture termine avec 0.
+- **Avec R6.6** (fait en parallèle, rebasé dessous) : rien de la swapchain ne touche les copies de l'API ; la copie de la fenêtre
+  à 1 échantillon dans l'image de la swapchain garde `beforeCopyOut`/`afterCopyOut` de `BarrierPlanner` pour la couleur de la
+  fenêtre et `VkBarriers.image(long, aspects, …)` pour l'image de la swapchain, qui n'est pas une texture du périphérique.
+- **Pour R6.9** : `RUNTIME.md` (fenêtre `sdl`, `-Dgale.vsync`, la vérification), `API.md` (`setVsync`) et `CLAUDE.md` sont à jour.
+- **Pour S1** : les entrées se branchent dans `SdlWindow.handle` (types `0x300` à `0x12FF`, aujourd'hui une ligne `INFO`), sur le
+  fil de la boucle, traduites en `WindowListener` comme `AwtWindow` ; plein écran, écrans et capture du pointeur aussi. L'attente
+  de 10 ms quand rien n'est dessiné pourra devenir un `SDL_WaitEventTimeout` réveillé par `SDL_PushEvent` d'un événement
+  utilisateur quand une action est postée. Pour un contexte GL dans SDL (`gale-gl`), `GlSwapInterval` cède la place à
+  `SDL_GL_SetSwapInterval`.
+  Vérifié : tests purs ciblés (`SwapchainRulesTest`, `VsyncSettingTest`, `SdlWindowProviderTest`, `BackendsTest`, `GpuChoiceTest`,
+  `HeadlessWindowTest`, `HeadlessFacadeTest`, `BackendSeamRatchetTest`, `VkBindingsFreshTest`) ; `vk-swapchain-check.sh`,
+  `vk-device-check.sh`, `vk-fallback-check.sh` (A à E et A2), `gl-device-check.sh`, `render-api-check.sh --backend vulkan` (GL
+  0 px, Vulkan au pixel, 0 message) ; gale installé, ege, dementia, eMapFactory, eMapFactoryZeroK compilent ;
+  `dementia/tools/reference-images.sh compare` `REF_MAX_PIXELS=0 REF_FUZZ=0` : 6 scènes, 0 px.
 
 **R6.8, faits (2026-12-04).** Trois commits dans gale (le mécanisme et ses tests purs, puis le script) ; GL n'a pas changé.
 

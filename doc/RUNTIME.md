@@ -18,13 +18,14 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 
 | Property | Values | Default |
 |---|---|---|
-| `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`, priority 100), `vulkan` (`render.vk.VkRenderDevice`, priority 50, off screen only until lot R6.7), `null` (`render.nil.NullDevice`, draws nothing) | `gl`: the highest priority that draws, never `null` |
-| `-Dgale.window` | `awt` (`window.awt.AwtWindow`), `headless` (`window.headless.HeadlessWindow`) | the highest priority that shows the API of the backend by default (`WindowBackendProvider.defaultFor`): `awt` for `gl`, `headless` for `null`; none for `vulkan` |
+| `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`, priority 100), `vulkan` (`render.vk.VkRenderDevice`, priority 50), `null` (`render.nil.NullDevice`, draws nothing) | `gl`: the highest priority that draws, never `null` |
+| `-Dgale.window` | `awt` (`window.awt.AwtWindow`, OpenGL), `headless` (`window.headless.HeadlessWindow`, null and Vulkan off screen), `sdl` (`window.sdl.SdlWindow`, Vulkan, priority 200) | the highest priority that shows the API of the backend by default (`WindowBackendProvider.defaultFor`): `awt` for `gl`, `headless` for `null`, `sdl` for `vulkan` when SDL3 is installed (none without it) |
+| `-Dgale.vsync` | `true`, `false` | what the application asks (`GaleApplication.setVsync`), off by default; the property forces it |
 
-**Vulkan** (`doc/RENDER_VULKAN.md`, lot R6 in progress): `-Dgale.backend=vulkan -Dgale.window=headless`. No window shows it by
-default before the SDL3 window (R6.7), so the window must be named; the headless one shows it off screen: its `VulkanSurface`
-makes no `VkSurfaceKHR`, the window is a pair of images of the device (BGRA8 and DEPTH24, 4 samples), read by
-`Frame.captureWindow`. The provider makes an instance and a device of its own (`-Dgale.debug=true`: validation layer;
+**Vulkan** (`doc/RENDER_VULKAN.md`, lot R6 in progress): `-Dgale.backend=vulkan`, shown by default in the SDL3 window
+(below) when SDL3 is installed, or off screen with `-Dgale.window=headless`: its `VulkanSurface` makes no `VkSurfaceKHR`. In both
+the window is a pair of images of the device (BGRA8 and DEPTH24, 4 samples), read by `Frame.captureWindow`; the SDL3 window
+presents it at each frame close. The provider makes an instance and a device of its own (`-Dgale.debug=true`: validation layer;
 `-Dgale.vk.device`: the device, `render.vk.GpuChoice`); `--enable-native-access=ALL-UNNAMED` on the command line. Programs
 load since lot R6.4, native only (`#version 450`; a legacy program throws a `RenderException` that points to
 `doc/SHADER_LINT.md`); what a pass draws comes with lot R6.5: an application can clear the window, read textures back and
@@ -61,16 +62,17 @@ choice of the device with the requirements of `RENDER_VULKAN.md` section 3 (no l
 
 Until Vulkan becomes the default (R6bis, priority 200), `gl` (100) is chosen first and Vulkan is never probed without
 `-Dgale.backend=vulkan`. The window is checked **before** the probe: a candidate whose API the window asked cannot show (or that
-has no default window: Vulkan before R6.7) is skipped without a probe and announced like the others; a backend named with
+has no default window: Vulkan without SDL3) is skipped without a probe and announced like the others; a backend named with
 `-Dgale.backend` and a window that cannot show it is refused without a probe, with the same message as ever. When nothing can
 run, the message lists every reason (the probes and the windows). Only what the probe sees without a surface falls back: a window that cannot present, a device lost at
 the start, stops the application (`stop(1)`). `tools/vk-fallback-check.sh` runs both cases with the real probe.
 
-An unknown name, or a window that cannot show the backend (`headless` with `gl`, `awt` with `null` or `vulkan`, no window named
-for `vulkan`), is refused before anything starts: `Gale.run` throws a `GaleStartException` (unchecked, the reason with the names available; a class path without
+An unknown name, or a window that cannot show the backend (`headless` or `sdl` with `gl`, `awt` with `null` or `vulkan`, no window
+named for `vulkan` without SDL3), is refused before anything starts: `Gale.run` throws a `GaleStartException` (unchecked, the reason with the names available; a class path without
 the `META-INF/services` files says so), so a `main` that ignores the result still dies with a failure. The window opens with the size,
 position and monitor the application asked (`GaleApplication.setSize` & co before `Gale.run`); the AWT window asks the
-backend for its canvas (`window.awt.AwtSurfaceFactory`: `render.gl.GlAwtSurface`, the `AWTGLCanvas`, 4 samples, no vsync).
+backend for its canvas (`window.awt.AwtSurfaceFactory`: `render.gl.GlAwtSurface`, the `AWTGLCanvas`, 4 samples, the swap
+interval of the vertical sync below).
 The render device is made each time the surface gets a context (`FrameDriver.surfaceCreated`, before the first
 `updateContext` of the resources); below OpenGL 4.5 (or with fewer than 32 combined texture units) the application logs the
 reason, with the OpenGL version and engine found, stops with code 1 and draws nothing in the meantime. A context that is lost (a
@@ -85,6 +87,37 @@ it calls nothing but tracks what it is told, under any other API it throws (`doc
 the OpenGL errors left by the facade are drained before each creation and the creation is checked, objects get a label
 (`glObjectLabel`), and the facade's framebuffer views are read again at each `GlInterop.currentTarget` and compared with the kept
 ones. A release run does none of it.
+
+**The SDL3 window** (`-Dgale.window=sdl`, lot R6.7; `window.sdl`): SDL3 3.2 or later from the system (`libSDL3.so.0`,
+`SDL3.dll`, `libSDL3.0.dylib`), bound by hand through FFM (`--enable-native-access=ALL-UNNAMED`), loaded only when Vulkan asks
+for its default window or `sdl` is named (never for OpenGL); the choice loads the library but does not initialise it, so a
+machine with SDL3 and no display fails at the opening with SDL's error (`SDL_Init(SDL_INIT_VIDEO) failed: ...`), without a
+fallback. It shows Vulkan only: a window `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE` of the size asked, placed where asked (else
+where the window system puts it), its loop on the thread of `Gale.run` like the headless one (it waits 10 ms at most for an
+event of SDL when nothing was drawn). It follows the closing (`onKillDemand`), the size in pixels (`resized`), the moves, the
+minimisation (nothing is presented while minimised, the frames are still drawn and submitted) and what asks to draw again
+(exposed, restored). Title, size and position change at run time; the inputs (keyboard, pointer), full screen, the monitors and
+the pointer grab are lot S1: asked, they log one `INFO` line and do nothing. SDL's signal handlers are off
+(`SDL_HINT_NO_SIGNAL_HANDLERS`): Ctrl+C ends the JVM as usual. The device presents through a swapchain made at the first frame
+close and made again when the window is resized, the vertical sync changes or the presentation engine says it is out of date
+(`B8G8R8A8_UNORM`, `minImageCount + 1` images, opaque). `SDL_VIDEO_DRIVER=offscreen` gives a window without a display (the
+checks); on a real screen the check is by hand, `render.vk.VkWindowDemo` of the test sources (the command is in the R6.7 facts
+of `RENDER_VULKAN.md`).
+
+**Vertical sync** (`GaleApplication.setVsync(boolean)`, `isVsync()`; decision V11 of `RENDER_VULKAN.md`): a setting of the
+application, off by default (editors, checks; a game turns it on in its own options). Set before `Gale.run`, the window opens
+with it; set after, it changes at once (posted to the GUI thread, `WindowBackend.setVsync`). OpenGL: the swap interval (1 or 0)
+of the canvas, set by gale when its context is made and at the next frame after a change (`GLX_EXT_swap_control`, else
+`GLX_SGI_swap_control` for 1; `WGL_EXT_swap_control`; `kCGLCPSwapInterval`); a driver without the extension (Xvfb) keeps its
+default. Before lot R6.7 lwjgl3-awt left the interval to the driver on Linux (it sets `GLData.swapInterval` on Windows and macOS
+only): gale now sets 0 itself, so a driver that synchronises by default (NVIDIA "Sync to VBlank", Mesa) no longer caps the frames
+of a GL application that does not ask for the vertical sync. Vulkan: the present mode (`FIFO` with, `MAILBOX` else `IMMEDIATE`
+else `FIFO` without), the swapchain made again at the next frame close. The headless window keeps it and presents nothing.
+`-Dgale.vsync=true|false` forces it whatever the application asks (another value is ignored with a `WARN`).
+
+```java
+application.setVsync(true);   // before Gale.run: the window opens with it; after: changed at the next frame
+```
 
 ### Render Loop
 
@@ -203,10 +236,12 @@ uniform vec4 in_colors;                             // Uniform color
 | `HeadlessApiCheckTest`, `HeadlessFacadeTest` | an application on the API, or on the facade, under `null` + `headless`, in `mvn test` | nothing |
 | `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none in `render` (outside `render.gl`), `window` or `context` | nothing |
 | `FacadeRatchetTest` (one per module) | the uses of `OpenGL.` and `GlInterop.` in `src/main` may only go down; a count below the ceiling asks to lower it; a static import of either class fails | nothing |
-| `tools/vk-fallback-check.sh` | the choice and the fallback of the render backend with the real Vulkan probe (`VkFallbackRun`): Vulkan preferred and available, `VK_DRIVER_FILES` on a missing file or `-Dgale.vk.device` that matches none: the named refusal when Vulkan is asked for, GL and one announcement otherwise; lavapipe or no driver, never the NVIDIA one, without X | `mvn -o test-compile`, `vulkan-swrast` |
+| `tools/vk-fallback-check.sh` | the choice and the fallback of the render backend with the real Vulkan probe (`VkFallbackRun`): Vulkan preferred and available (in the headless window, then in its default `sdl` window when SDL3 loads), `VK_DRIVER_FILES` on a missing file or `-Dgale.vk.device` that matches none: the named refusal when Vulkan is asked for, GL and one announcement otherwise; lavapipe or no driver, never the NVIDIA one, without X | `mvn -o test-compile`, `vulkan-swrast` |
 | `tools/vk-device-check.sh` | a Vulkan instance, the choice of the device, a raw `VulkanDevice`, an image cleared and read back to the byte, 0 validation message (synchronization included) and a control the layer reports (`VkDeviceSmoke`); then a `VkRenderDevice`: buffers and textures uploaded and read back to the byte, 1000 objects made and destroyed with the allocator back to 0 (`VkRenderDeviceChecks`); its frames: the timeline, the destruction at n + 2, the frame ring that grows, the window cleared and captured to the byte, uploads inside a frame read back, abandon from another thread (`VkFrameChecks`); its programs and pipelines: `litShadow` and the native programs of `apicheck` (built into `$OUT/shaders`) loaded, their layouts interned, their `VkPipeline`s made in two pass layouts, a legacy program refused, the pipeline cache written, read back, written every 64 pipelines, off when asked (`VkPipelineChecks`; every run under `-Dgale.vk.pipelineCache=off`, the cache checks use a temporary folder); an application cleared through `Gale.run` headless under `-Dgale.backend=vulkan`, captured to the byte before `onDestroy` (`VkClearRun`); on lavapipe, without X, with and without debug | `mvn -o test-compile`, `vulkan-swrast`, `vulkan-validation-layers`, `glslc`, `spirv-cross` |
 | `VkBindingsFreshTest` | the committed bindings `render.vk.ffi` are those `tools/vk-subset.txt` and `VkBindgen` give (fingerprint; full regeneration when `vk.xml` of the same version is installed) | nothing (`vulkan-headers` for the second test) |
-| `BackendsTest` | the choice of the backend and the window, the fallback and its announcement with fake providers (no `libvulkan`) | nothing |
+| `tools/vk-swapchain-check.sh` | the swapchain of the SDL3 window (`VkSwapchainRun`): SDL's `offscreen` driver (`VK_EXT_headless_surface`), 300 frames, three resizes, a minimisation (events pushed), the vertical sync turned on while it runs (MAILBOX, then FIFO), 0 validation message (synchronization included), a capture equal to the byte to the one of the headless window; lavapipe only, without X, with and without debug | `mvn -o test-compile`, `sdl3`, `vulkan-swrast`, `vulkan-validation-layers` |
+| `BackendsTest` | the choice of the backend and the window, the fallback and its announcement with fake providers (no `libvulkan`, no SDL3: the `sdl` window is a fake there) | nothing |
+| `SwapchainRulesTest`, `VsyncSettingTest`, `SdlWindowProviderTest` | the decisions of the swapchain (format, present mode, images, extent, alpha, what follows an acquisition or a presentation), the vertical sync and its property, the `sdl` provider (never loads SDL) | nothing |
 | `BackendSeamRatchetTest` | `render.vk` and `window.sdl` name neither `render.gl` nor `org.lwjgl`; `render.gl` does not name `render.vk` | nothing |
 | `tools/shader-lint.sh`, `tools/refresh-shader-fixtures.sh` | the lint report of the legacy shaders (`doc/SHADER_LINT.md`); the committed reflection fixtures | the shader tools |
 

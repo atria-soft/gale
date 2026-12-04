@@ -15,9 +15,9 @@
 ### Starting the application
 
 `Gale.run(application, args)` opens the window and the render backend that `-Dgale.window` and `-Dgale.backend` choose
-(AWT and OpenGL by default; `-Dgale.backend=null` runs without a screen in a headless window): see
-`RUNTIME.md#startup-the-window-and-the-render-backend`. Size, position and monitor set on the application before
-`Gale.run` are those of the window when it opens. `onCreate` may run before the render device exists (the AWT window makes
+(AWT and OpenGL by default; `-Dgale.backend=null` runs without a screen in a headless window; `-Dgale.backend=vulkan` in the
+SDL3 window): see `RUNTIME.md#startup-the-window-and-the-render-backend`. Size, position, monitor and vertical sync set on the
+application before `Gale.run` are those of the window when it opens. `onCreate` may run before the render device exists (the AWT window makes
 it at its first paint): objects of the device are made from the first `onDraw` on (`context.getRenderDevice()`).
 
 ### Closing the application
@@ -54,6 +54,7 @@ the exit code (the headless window returns it from `Gale.run`). Override
 | `setSize(Vector2f)` | Set window size |
 | `getSize()` | Get current window size |
 | `setTitle(String)` | Set window title |
+| `setVsync(boolean)`, `isVsync()` | Wait for the vertical blank at each frame or not: off by default, changed at run time (swap interval under OpenGL, present mode under Vulkan); `-Dgale.vsync=true\|false` forces it |
 | `getAspectRatio()` | Get width/height ratio |
 | `setCursor(CursorDisplay)` | Change cursor appearance |
 | `markDrawingIsNeeded()` | Request next frame redraw |
