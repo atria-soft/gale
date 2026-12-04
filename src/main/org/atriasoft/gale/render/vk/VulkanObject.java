@@ -39,6 +39,15 @@ abstract class VulkanObject implements GpuObject {
 	/** Destroy the Vulkan objects and give the memory back. Render thread only, once, when the GPU no longer uses them. */
 	abstract void release();
 
+	/**
+	 * Whether the device made the object for itself (a buffer of a ring, an image of the window): never given to destroyLater by
+	 * a caller.
+	 * @return true for the device's own
+	 */
+	boolean internal() {
+		return false;
+	}
+
 	@Override
 	public String label() {
 		return this.label;

@@ -32,7 +32,9 @@ class VkUploadsPlanTest {
 	private static final long COPY = Vk.VK_PIPELINE_STAGE_2_COPY_BIT;
 	private static final long RW = Vk.VK_ACCESS_2_MEMORY_READ_BIT | Vk.VK_ACCESS_2_MEMORY_WRITE_BIT;
 	private static final TextureRegion REGION = new TextureRegion(0, 0, 4, 4, 0, 0);
-	private static final HostBuffer STAGING = new HostBuffer(1, null, null);
+	private static final VkUploads.Staging STAGING = new VkUploads.Staging(1, 0, 16, new HostBuffer(1, null, null));
+	/** A slice of the staging ring: no buffer of its own to destroy. */
+	private static final VkUploads.Staging RING_SLICE = new VkUploads.Staging(2, 4096, 16, null);
 	private static final Set<TextureUsage> SAMPLED = EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST);
 
 	private static VulkanTexture texture(final String label, final Set<TextureUsage> usage) {
@@ -123,5 +125,13 @@ class VkUploadsPlanTest {
 		assertEquals(1, plan.steps().size());
 		assertFalse(plan.buffers(), "the only buffer copy is of a destroyed buffer");
 		assertEquals(3, batch.staging().size());
+	}
+
+	@Test
+	void theSlicesOfTheStagingRingAreNotReleasedWithTheBatch() {
+		final VulkanBuffer target = VkUploadsPlanTest.buffer("in frame");
+		final Batch batch = new Batch(List.of(), List.of(new BufferCopy(target, 0, 16, VkUploadsPlanTest.RING_SLICE), VkUploadsPlanTest.copy(target)));
+		assertEquals(List.of(VkUploadsPlanTest.STAGING.owned()), batch.staging(), "only the buffer of its own");
+		assertEquals(2, VkUploads.plan(batch).steps().size());
 	}
 }

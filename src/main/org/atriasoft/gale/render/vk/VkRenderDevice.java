@@ -1,23 +1,28 @@
 package org.atriasoft.gale.render.vk;
 
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.render.BufferDesc;
+import org.atriasoft.gale.render.BufferUpdate;
+import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.DeferredDeletions;
 import org.atriasoft.gale.render.DeviceCapabilities;
 import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.FrameFences;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.PixelData;
 import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.PipelineState;
 import org.atriasoft.gale.render.RenderDevice;
@@ -35,12 +40,14 @@ import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
 import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
+import org.atriasoft.gale.render.TransientSlice;
 import org.atriasoft.gale.render.UploadTracker;
 import org.atriasoft.gale.render.vk.BlockAllocator.Allocation;
 import org.atriasoft.gale.render.vk.VkMemory.HostBuffer;
 import org.atriasoft.gale.render.vk.VkUploads.Batch;
 import org.atriasoft.gale.render.vk.VkUploads.BufferCopy;
 import org.atriasoft.gale.render.vk.VkUploads.ImageCopy;
+import org.atriasoft.gale.render.vk.VkUploads.Staging;
 import org.atriasoft.gale.render.vk.ffi.Vk;
 import org.atriasoft.gale.render.vk.ffi.VkBufferCreateInfo;
 import org.atriasoft.gale.render.vk.ffi.VkCommandBufferAllocateInfo;
@@ -58,17 +65,24 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The Vulkan {@link RenderDevice} (RENDER_VULKAN.md sections 4 and 6), as far as lot R6.2: buffers, textures and their
- * views, samplers, uploads, deferred destruction and the capabilities. The frames and the window come with R6.3, the
- * programs and pipelines with R6.4, the resource sets with R6.5: until then those calls throw a {@link RenderException}
- * that names the lot.
+ * The Vulkan {@link RenderDevice} (RENDER_VULKAN.md sections 4, 5 and 6), as far as lot R6.3: buffers, textures and their
+ * views, samplers, uploads, deferred destruction, the capabilities, and the frames ({@link VkFrame}): the window (images of
+ * the device, {@link VkWindow}), its captures, the readbacks, the transient slices, the passes that load, clear, store and
+ * resolve. The programs and pipelines come with R6.4, what draws in a pass and the resource sets with R6.5, the copies with
+ * R6.6: until then those calls throw a {@link RenderException} that names the lot.
  * <p>
- * Memory: {@link VkMemory} and its {@link BlockAllocator}. An upload (the content of a STATIC buffer included) takes a
- * staging buffer in host memory, filled at once, and its copy waits ({@link VkUploads}), as does the move of a new texture
- * to its resting layout. R6.3 records what waits at the next beginFrame; until then {@link #flushUploads()} submits it and
- * waits for the queue, and so does any upload that brings more than {@link VkUploads#IMMEDIATE_BYTES} waiting (a big
- * load). destroyLater queues the object; it goes {@code framesInFlight} frames later (R6.3), or at {@link #collectIdle()},
- * or when the device closes.
+ * Frames: two in flight, numbered from 1. Each slot has a command pool and two command buffers, the uploads then the passes,
+ * submitted together by the close of the frame, which brings the timeline to the index of the frame. beginFrame(n) waits for
+ * the timeline to reach n - 2 ({@link FrameFences} on a {@link TimelineSource}), delivers the captures of the frames before
+ * (waiting for the last one), then destroys what destroyLater gave while frame n - 2 or before was the last begun, gives back
+ * the staging of frame n - 2, reads the readbacks left of it, runs the deletions due and trims the memory.
+ * <p>
+ * Memory: {@link VkMemory} and its {@link BlockAllocator}. An upload (the content of a STATIC buffer included) copies its data
+ * at once into staging, and its copy waits ({@link VkUploads}), as does the move of a new texture to its resting layout:
+ * inside a frame a slice of the staging ring (a buffer of its own when the region of the frame has no room), outside a frame a
+ * buffer of its own. The close of the next frame records what waits in its upload command buffer; outside a frame, more than
+ * {@link VkUploads#IMMEDIATE_BYTES} waiting (a big load) is submitted at once, waiting for the queue. The transient slices are
+ * taken from the frame ring ({@link VkRing}), which grows.
  * <p>
  * Render thread: the thread that makes the device; {@link #capabilities()}, {@link #destroyLater} and
  * {@link #deferDestruction} from any thread. {@link #close()} and {@link #abandon()} refuse every later call at once, from
@@ -80,8 +94,19 @@ import org.slf4j.LoggerFactory;
 public final class VkRenderDevice implements RenderDevice {
 	private static final Logger LOGGER = LoggerFactory.getLogger(VkRenderDevice.class);
 	private static final String LABEL = "vulkan";
+	/** Alignment of the transient vertices and indices, and of the staging slices (any texel, any copy). */
+	static final long TRANSIENT_ALIGNMENT = 16;
+	/** First region of one frame in the frame ring (RENDER_VULKAN.md section 4.3). */
+	static final long FRAME_RING_REGION = 4L << 20;
+	/** Region of one frame in the staging ring (section 4.4); it does not grow. */
+	static final long STAGING_RING_REGION = 8L << 20;
+	/** The samples of the window, as the framebuffer 0 of GL; the closest count the device has. */
+	static final int WINDOW_SAMPLES = 4;
+	/** The format of the window: the one of a swapchain, so that the pipelines are the same with a screen or without. */
+	static final TextureFormat WINDOW_FORMAT = TextureFormat.BGRA8;
 
-	private record Retired(VulkanObject object, long frame) {
+	/** The command pool of a slot of frames and its two command buffers. */
+	private record Slot(long pool, MemorySegment uploads, MemorySegment passes) {
 	}
 
 	private final VulkanDevice device;
@@ -93,7 +118,16 @@ public final class VkRenderDevice implements RenderDevice {
 	private final VkMemory memory;
 	private final VkUploads pending = new VkUploads();
 	private final Set<VulkanObject> live = ConcurrentHashMap.newKeySet();
-	private final ConcurrentLinkedQueue<Retired> retired = new ConcurrentLinkedQueue<>();
+	/** What destroyLater gave (any thread), and the objects of the device made again (ring, window), with the frame of then. */
+	private final FrameQueue<VulkanObject> retired;
+	/** The staging buffers of their own of the frames submitted. */
+	private final FrameQueue<HostBuffer> stagingDone;
+	private final PendingCaptures captures = new PendingCaptures();
+	/** The readbacks not read yet. */
+	private final List<VkTicket> tickets = new ArrayList<>();
+	private final TimelineSource timeline;
+	private final FrameFences fences;
+	private final Slot[] slots;
 	/** What the device deletes for others (deferDestruction). */
 	private final DeferredDeletions deletions = new DeferredDeletions();
 	private final Map<SamplerDesc, VulkanSampler> samplers = new ConcurrentHashMap<>();
@@ -108,6 +142,13 @@ public final class VkRenderDevice implements RenderDevice {
 	private long uploadPool;
 	private MemorySegment uploadCommands;
 	private int submissions;
+	private int framesSubmitted;
+	private VkFrame current;
+	private VkWindow window;
+	private int windowWidth;
+	private int windowHeight;
+	private VkRing frameRing;
+	private VkRing stagingRing;
 
 	/**
 	 * A render device on a Vulkan device, which it owns from now on: {@link #close()} closes it (and its instance when asked).
@@ -125,6 +166,11 @@ public final class VkRenderDevice implements RenderDevice {
 			LOGGER.info(substitution);
 		}
 		this.memory = new VkMemory(device);
+		this.retired = new FrameQueue<>(this.caps.framesInFlight());
+		this.stagingDone = new FrameQueue<>(this.caps.framesInFlight());
+		this.timeline = new TimelineSource(device::awaitTimeline);
+		this.fences = new FrameFences(this.timeline, this.caps.framesInFlight());
+		this.slots = new Slot[this.caps.framesInFlight()];
 	}
 
 	private int optimalFeatures(final int vkFormat) {
@@ -165,6 +211,22 @@ public final class VkRenderDevice implements RenderDevice {
 		return this.caps;
 	}
 
+	/**
+	 * The render thread.
+	 * @return its guard
+	 */
+	RenderThreadGuard guard() {
+		return this.guard;
+	}
+
+	/**
+	 * The rule of one upload per frame, shared by the frames.
+	 * @return the tracker
+	 */
+	UploadTracker uploads() {
+		return this.uploads;
+	}
+
 	private void requireUsable(final String operation) {
 		this.guard.require(operation);
 		if (this.closed) {
@@ -175,7 +237,7 @@ public final class VkRenderDevice implements RenderDevice {
 	}
 
 	/** The call of a later lot. */
-	private RenderException notYet(final String operation, final String lot) {
+	RenderException notYet(final String operation, final String lot) {
 		this.requireUsable(operation);
 		return new RenderException(VkRenderDevice.LABEL, operation + ": not before lot " + lot + " of the Vulkan backend (RENDER_VULKAN.md section 9)", "");
 	}
@@ -188,6 +250,13 @@ public final class VkRenderDevice implements RenderDevice {
 	void owned(final GpuObject object, final String what) {
 		if (!(object instanceof final VulkanObject own) || own.owner() != this) {
 			throw new IllegalArgumentException(what + ": " + object + " does not belong to this device");
+		}
+	}
+
+	/** Refuse what a frame forbids: a big load is submitted at once outside a frame only. */
+	private void requireNoFrame(final String operation) {
+		if (this.current != null) {
+			throw new IllegalStateException(operation + ": frame " + this.current.index() + " is open");
 		}
 	}
 
@@ -242,6 +311,16 @@ public final class VkRenderDevice implements RenderDevice {
 	@Override
 	public GpuTexture createTexture(final TextureDesc desc) {
 		this.requireUsable("createTexture");
+		return this.makeTexture(desc, false);
+	}
+
+	/**
+	 * Make a texture: an image, its memory, its sampled view; it leaves UNDEFINED with the next uploads submitted.
+	 * @param desc what to make
+	 * @param window whether it is an image of the window (the device's own)
+	 * @return the texture
+	 */
+	private VulkanTexture makeTexture(final TextureDesc desc, final boolean window) {
 		RenderRules.checkTexture(this.caps, desc);
 		final int vkFormat = this.formats.vkFormats().get(desc.format());
 		final int needed = VkFormats.features(desc.usage());
@@ -294,7 +373,7 @@ public final class VkRenderDevice implements RenderDevice {
 				cleanup.push("its view", () -> vk.vkDestroyImageView(dev, view, MemorySegment.NULL));
 				sampledView = view;
 			}
-			final VulkanTexture texture = new VulkanTexture(this, desc, vkFormat, image, allocation, sampledView);
+			final VulkanTexture texture = new VulkanTexture(this, desc, vkFormat, image, allocation, sampledView, window);
 			this.pending.fresh(texture);
 			return this.track(texture);
 		} catch (final RuntimeException | Error e) {
@@ -408,37 +487,56 @@ public final class VkRenderDevice implements RenderDevice {
 		this.owned(target, "upload");
 		VkRenderDevice.requireReadable(pixels);
 		RenderRules.checkTextureUpload(this.uploads, target, region, pixels);
-		final HostBuffer staging = this.staging(pixels, target.label());
+		final Staging staging = this.staging(pixels, target.label());
 		this.waiting(new ImageCopy((VulkanTexture) target, region, staging));
 	}
 
-	/** A staging buffer holding a copy of the data. */
-	private HostBuffer staging(final MemorySegment data, final String label) {
-		final HostBuffer staging = this.memory.createHostBuffer(data.byteSize(), Vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse.STAGING, label + " staging");
-		MemorySegment.copy(data, 0, staging.memory(), 0, data.byteSize());
-		return staging;
+	/**
+	 * A copy of the data in staging: a slice of the staging ring inside a frame when the region of the frame has room, else a
+	 * buffer of its own.
+	 */
+	private Staging staging(final MemorySegment data, final String label) {
+		final long size = data.byteSize();
+		if (this.current != null) {
+			if (this.stagingRing == null) {
+				this.stagingRing = new VkRing(this, "gale staging ring", EnumSet.of(BufferUsage.TRANSFER_SRC), Vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse.STAGING,
+						VkRenderDevice.STAGING_RING_REGION, this.caps.framesInFlight(), false, this.current.index());
+			}
+			final TransientSlice slice = this.stagingRing.allocate(this.current.index(), size, VkRenderDevice.TRANSIENT_ALIGNMENT);
+			if (slice != null) {
+				MemorySegment.copy(data, 0, slice.memory(), 0, size);
+				return new Staging(this.stagingRing.buffer().handle(), slice.offset(), size, null);
+			}
+		}
+		final HostBuffer staging = this.memory.createHostBuffer(size, Vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUse.STAGING, label + " staging");
+		MemorySegment.copy(data, 0, staging.memory(), 0, size);
+		return Staging.of(staging, size);
 	}
 
 	private void stage(final VulkanBuffer target, final long offset, final MemorySegment data) {
-		final HostBuffer staging = this.staging(data, target.label());
+		final Staging staging = this.staging(data, target.label());
 		this.waiting(new BufferCopy(target, offset, data.byteSize(), staging));
 	}
 
-	/** Queue a copy; above IMMEDIATE_BYTES waiting, everything is submitted now (a big load, outside a frame). */
+	/**
+	 * Queue a copy; outside a frame, above IMMEDIATE_BYTES of staging waiting, everything is submitted now (a big load). Inside
+	 * a frame the close records it, whatever the size.
+	 */
 	private void waiting(final VkUploads.Copy copy) {
 		this.pending.add(copy);
-		if (this.pending.bytes() > VkUploads.IMMEDIATE_BYTES) {
+		if (this.current == null && this.pending.bytes() > VkUploads.IMMEDIATE_BYTES) {
 			this.flushUploads();
 		}
 	}
 
 	/**
-	 * Submit what waits (copies, new textures to their resting layout) and wait for the queue: the uploads outside a frame
-	 * until R6.3 records them at beginFrame, and a big load at any time (RENDER_VULKAN.md section 4.4). Render thread, outside a
-	 * frame.
+	 * Submit what waits (copies, new textures to their resting layout) and wait for the queue: a big load outside a frame
+	 * (RENDER_VULKAN.md section 4.4), and the checks. Render thread, never inside a frame (the close of the frame records what
+	 * waits).
 	 */
 	void flushUploads() {
 		this.guard.require("flushUploads");
+		this.requireNoFrame("flushUploads");
 		if (this.pending.isEmpty()) {
 			return;
 		}
@@ -501,34 +599,356 @@ public final class VkRenderDevice implements RenderDevice {
 	}
 
 	/**
-	 * Destroy what destroyLater queued and run the deletions given by others, the GPU idle: R6.2's stand-in for the collection
-	 * of beginFrame (R6.3), for the checks.
-	 * What waits is submitted first (a copy may target an object queued since) and the upload rule starts again as at the end
-	 * of a frame, then the empty blocks but one per pool are given back. Render thread, outside a frame.
+	 * The size of the window for the next frames; its images are made again (the old ones destroyed once the frames in flight
+	 * are over). Render thread, between two frames.
 	 */
-	void collectIdle() {
-		this.requireUsable("collectIdle");
-		this.flushUploads();
-		this.uploads.frameEnded();
-		VkErrors.check(this.device.functions().vkDeviceWaitIdle(this.device.handle()), VkRenderDevice.LABEL, "vkDeviceWaitIdle");
-		Retired entry = this.retired.poll();
-		while (entry != null) {
-			this.live.remove(entry.object());
-			entry.object().release();
-			entry = this.retired.poll();
-		}
-		this.deletions.runAll();
-		this.memory.trim();
-	}
-
 	@Override
 	public void setWindowSize(final int width, final int height) {
-		throw this.notYet("setWindowSize", "R6.3");
+		this.requireUsable("setWindowSize");
+		if (width <= 0 || height <= 0) {
+			throw new IllegalArgumentException("window size " + width + "x" + height);
+		}
+		this.requireNoFrame("setWindowSize");
+		if (width == this.windowWidth && height == this.windowHeight) {
+			return;
+		}
+		this.windowWidth = width;
+		this.windowHeight = height;
+		if (this.window != null) {
+			this.retireInternal(this.window.colorTexture());
+			this.retireInternal(this.window.depthTexture());
+			if (this.window.capture() != null) {
+				this.retireInternal(this.window.capture());
+			}
+			this.window = null;
+		}
+	}
+
+	/**
+	 * The window as it is now, its images made on first use (a new image leaves UNDEFINED with the uploads of the frame).
+	 * @return the window
+	 */
+	VkWindow window() {
+		if (this.window == null) {
+			if (this.windowWidth <= 0) {
+				throw new IllegalStateException("the window of the Vulkan device has no size: setWindowSize first");
+			}
+			final int samples = this.caps.closestSupportedSamples(VkRenderDevice.WINDOW_SAMPLES);
+			// a single-sample colour is copied as it is by a capture
+			final Set<TextureUsage> colorUsage = samples > 1 ? EnumSet.of(TextureUsage.COLOR_TARGET) : EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC);
+			final VulkanTexture color = this.makeTexture(new TextureDesc("window.color", TextureKind.TEXTURE_2D, VkRenderDevice.WINDOW_FORMAT, this.windowWidth,
+					this.windowHeight, 1, 1, samples, colorUsage), true);
+			final VulkanTexture depth;
+			try {
+				depth = this.makeTexture(new TextureDesc("window.depth", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, this.windowWidth, this.windowHeight, 1, 1,
+						samples, EnumSet.of(TextureUsage.DEPTH_TARGET)), true);
+			} catch (final RuntimeException | Error e) {
+				this.retireInternal(color);
+				throw e;
+			}
+			this.window = new VkWindow(color, depth, this.windowWidth, this.windowHeight, samples);
+		}
+		return this.window;
+	}
+
+	/**
+	 * A slice of the frame ring (made on first use, grown when a frame needs more).
+	 * @param frame the frame
+	 * @param bytes size
+	 * @param alignment alignment of the offset
+	 * @return the slice
+	 */
+	TransientSlice transientSlice(final long frame, final long bytes, final long alignment) {
+		if (this.frameRing == null) {
+			this.frameRing = new VkRing(this, "gale frame ring", EnumSet.of(BufferUsage.VERTEX, BufferUsage.INDEX, BufferUsage.UNIFORM),
+					Vk.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | Vk.VK_BUFFER_USAGE_INDEX_BUFFER_BIT | Vk.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, MemoryUse.RING,
+					VkRenderDevice.FRAME_RING_REGION, this.caps.framesInFlight(), true, frame);
+		}
+		return this.frameRing.allocate(frame, bytes, alignment);
+	}
+
+	/**
+	 * A buffer of a ring: host memory mapped for good, seen through an arena of its own closed with the buffer. Render thread.
+	 * @param label its name
+	 * @param size its size
+	 * @param usage the usages it declares
+	 * @param vkUsage its VkBufferUsageFlags
+	 * @param use the memory it takes
+	 * @return the buffer, tracked with the objects of the device
+	 */
+	VulkanBuffer createRingBuffer(final String label, final long size, final Set<BufferUsage> usage, final int vkUsage, final MemoryUse use) {
+		final HostBuffer host = this.memory.createHostBuffer(size, vkUsage, use, label);
+		final Arena arena = Arena.ofShared();
+		final MemorySegment mapped = host.memory().reinterpret(arena, null);
+		return this.track(new VulkanBuffer(this, new BufferDesc(label, size, usage, BufferUpdate.DYNAMIC), host.buffer(), host.allocation(), arena, mapped));
+	}
+
+	/**
+	 * A buffer in host memory for a readback of the current frame.
+	 * @param size bytes
+	 * @param label what it is for
+	 * @return the buffer
+	 */
+	HostBuffer readbackBuffer(final long size, final String label) {
+		return this.memory.createHostBuffer(size, Vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUse.READBACK, label);
+	}
+
+	/**
+	 * Whether the timeline reached a frame.
+	 * @param frame the frame
+	 * @return true when the GPU finished it
+	 */
+	boolean timelineReached(final long frame) {
+		return this.device.timelineValue() >= frame;
+	}
+
+	/**
+	 * Wait until the GPU finished a frame (by steps, a lost device after 10 s).
+	 * @param frame the frame, submitted
+	 */
+	void waitFrame(final long frame) {
+		this.device.waitTimeline(frame);
 	}
 
 	@Override
 	public Frame beginFrame() {
-		throw this.notYet("beginFrame", "R6.3");
+		this.requireUsable("beginFrame");
+		if (this.current != null) {
+			throw new IllegalStateException("beginFrame: frame " + this.current.index() + " is still open");
+		}
+		final long index = this.lastBegun + 1;
+		// the captures of the frames before: by the return of this call at the latest (RENDER_API.md section 2.10)
+		this.deliverCaptures();
+		// the slot of frame index - framesInFlight: the timeline reaches it
+		this.fences.awaitSlot(index);
+		synchronized (this.lifecycleLock) {
+			this.lastBegun = index;
+		}
+		this.collect(index);
+		final Slot slot = this.slot(index);
+		final VkDeviceFunctions vk = this.device.functions();
+		VkErrors.check(vk.vkResetCommandPool(this.device.handle(), slot.pool(), 0), VkRenderDevice.LABEL, "vkResetCommandPool");
+		try (VkScratch.Mark mark = this.device.scratch().mark()) {
+			final MemorySegment begin = VkCommandBufferBeginInfo.allocate(this.device.scratch());
+			VkCommandBufferBeginInfo.flags(begin, Vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+			VkErrors.check(vk.vkBeginCommandBuffer(slot.passes(), begin), VkRenderDevice.LABEL, "vkBeginCommandBuffer");
+		}
+		if (this.frameRing != null) {
+			this.frameRing.beginFrame(index);
+		}
+		if (this.stagingRing != null) {
+			this.stagingRing.beginFrame(index);
+		}
+		this.current = new VkFrame(this, index, slot.passes());
+		return this.current;
+	}
+
+	/**
+	 * What the frames in flight held when frame {@code index} begins (the timeline reached {@code index - framesInFlight}): the
+	 * objects given to destroyLater by then, the staging and the readbacks of that frame, the deletions due; then the empty blocks
+	 * of memory but one per pool are given back.
+	 */
+	private void collect(final long index) {
+		for (final VulkanObject object : this.retired.takeDue(index)) {
+			this.live.remove(object);
+			try {
+				object.release();
+			} catch (final RuntimeException e) {
+				LOGGER.error("The destruction of {} failed", object, e);
+			}
+		}
+		for (final HostBuffer staging : this.stagingDone.takeDue(index)) {
+			this.memory.destroyHostBuffer(staging);
+		}
+		final long done = index - this.caps.framesInFlight();
+		this.tickets.removeIf(ticket -> {
+			if (ticket.settled()) {
+				return true;
+			}
+			if (ticket.frame() <= done) {
+				ticket.read();
+				return true;
+			}
+			return false;
+		});
+		this.deletions.runDue(index, this.caps.framesInFlight());
+		this.memory.trim();
+	}
+
+	/** The slot of a frame: its pool and command buffers, made on first use. */
+	private Slot slot(final long index) {
+		final int at = (int) Math.floorMod(index, (long) this.slots.length);
+		if (this.slots[at] != null) {
+			return this.slots[at];
+		}
+		final MemorySegment dev = this.device.handle();
+		final VkDeviceFunctions vk = this.device.functions();
+		try (VkScratch.Mark mark = this.device.scratch().mark()) {
+			final MemorySegment poolInfo = VkCommandPoolCreateInfo.allocate(this.device.scratch());
+			VkCommandPoolCreateInfo.flags(poolInfo, Vk.VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
+			VkCommandPoolCreateInfo.queueFamilyIndex(poolInfo, this.device.queueFamily());
+			final MemorySegment handle = this.device.scratch().allocate(ValueLayout.JAVA_LONG);
+			VkErrors.check(vk.vkCreateCommandPool(dev, poolInfo, MemorySegment.NULL, handle), VkRenderDevice.LABEL, "vkCreateCommandPool");
+			final long pool = handle.get(ValueLayout.JAVA_LONG, 0);
+			try {
+				this.device.instance().raiseIfFatal("vkCreateCommandPool");
+				this.device.name(Vk.VK_OBJECT_TYPE_COMMAND_POOL, pool, "gale frame pool " + at);
+				final MemorySegment info = VkCommandBufferAllocateInfo.allocate(this.device.scratch());
+				VkCommandBufferAllocateInfo.commandPool(info, pool);
+				VkCommandBufferAllocateInfo.level(info, Vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY);
+				VkCommandBufferAllocateInfo.commandBufferCount(info, 2);
+				final MemorySegment out = this.device.scratch().allocate(ValueLayout.ADDRESS, 2);
+				VkErrors.check(vk.vkAllocateCommandBuffers(dev, info, out), VkRenderDevice.LABEL, "vkAllocateCommandBuffers");
+				this.slots[at] = new Slot(pool, out.getAtIndex(ValueLayout.ADDRESS, 0), out.getAtIndex(ValueLayout.ADDRESS, 1));
+			} catch (final RuntimeException | Error e) {
+				vk.vkDestroyCommandPool(dev, pool, MemorySegment.NULL);
+				throw e;
+			}
+		}
+		return this.slots[at];
+	}
+
+	/**
+	 * The end of a frame (its close, the rules checked): the pass left open ended, the captures recorded, then the uploads waiting
+	 * (those of the frame and those made since the previous one, the new textures included) recorded in the upload command
+	 * buffer and submitted before the passes; the submission brings the timeline to the index of the frame. A frame closed by an
+	 * exception is submitted all the same. When the submission fails, the GPU is waited for and what the frame held is given
+	 * back: its staging, its captures and readbacks (dropped).
+	 */
+	void endFrame(final VkFrame frame) {
+		// closed by another thread: the teardown sees the frame still open (its readbacks are dropped with it)
+		this.requireUsable("Frame.close");
+		this.current = null;
+		final long index = frame.index();
+		final Slot slot = this.slot(index);
+		final VkDeviceFunctions vk = this.device.functions();
+		HostBuffer capture = null;
+		Batch batch = null;
+		boolean submitted = false;
+		try {
+			frame.endOpenPass();
+			final VkWindow captured = frame.captures().isEmpty() ? null : this.window();
+			if (captured != null) {
+				capture = this.readbackBuffer((long) captured.width() * captured.height() * 4, "window capture " + index);
+				this.recordCapture(frame, captured, capture);
+			}
+			VkErrors.check(vk.vkEndCommandBuffer(slot.passes()), VkRenderDevice.LABEL, "vkEndCommandBuffer");
+			batch = this.pending.take();
+			final VkUploads.Plan plan = VkUploads.plan(batch);
+			final MemorySegment[] commandBuffers;
+			if (batch.isEmpty()) {
+				commandBuffers = new MemorySegment[] { slot.passes() };
+			} else {
+				try (VkScratch.Mark mark = this.device.scratch().mark()) {
+					final MemorySegment begin = VkCommandBufferBeginInfo.allocate(this.device.scratch());
+					VkCommandBufferBeginInfo.flags(begin, Vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+					VkErrors.check(vk.vkBeginCommandBuffer(slot.uploads(), begin), VkRenderDevice.LABEL, "vkBeginCommandBuffer");
+				}
+				VkUploads.record(plan, vk, slot.uploads(), this.device.scratch());
+				VkErrors.check(vk.vkEndCommandBuffer(slot.uploads()), VkRenderDevice.LABEL, "vkEndCommandBuffer");
+				commandBuffers = new MemorySegment[] { slot.uploads(), slot.passes() };
+			}
+			this.device.submit(commandBuffers, index);
+			submitted = true;
+			this.framesSubmitted++;
+			this.timeline.submitted(index);
+			this.fences.frameEnded(index);
+			// only now: a recording or a submission that failed leaves the layouts as they were
+			for (final VulkanTexture texture : plan.touched()) {
+				texture.layoutReached();
+			}
+			for (final HostBuffer staging : batch.staging()) {
+				this.stagingDone.add(staging, index);
+			}
+			if (capture != null) {
+				final HostBuffer read = capture;
+				final int width = captured.width();
+				final int height = captured.height();
+				this.captures.add(index, frame.captures(), () -> VkRenderDevice.readCapture(read, width, height), () -> this.memory.destroyHostBuffer(read));
+			}
+			for (final VkTicket ticket : frame.tickets()) {
+				ticket.markSubmitted();
+				this.tickets.add(ticket);
+			}
+		} finally {
+			if (!submitted) {
+				// the GPU may still read what an earlier submission gave it: idle first, then everything of the frame goes
+				vk.vkDeviceWaitIdle(this.device.handle());
+				if (batch != null) {
+					for (final HostBuffer staging : batch.staging()) {
+						this.memory.destroyHostBuffer(staging);
+					}
+					// the copies are lost, but a new texture must still leave UNDEFINED before a pass takes it
+					for (final VulkanTexture texture : batch.fresh()) {
+						this.pending.fresh(texture);
+					}
+				}
+				if (capture != null) {
+					this.memory.destroyHostBuffer(capture);
+				}
+				for (final VkTicket ticket : frame.tickets()) {
+					ticket.drop("its frame " + index + " was not submitted");
+				}
+			}
+		}
+	}
+
+	/**
+	 * Record the capture of the window at the end of the frame: its colour resolved into the single-sample image of the captures
+	 * (made on the first capture), or taken as it is with a single sample, then copied whole into a host buffer.
+	 */
+	private void recordCapture(final VkFrame frame, final VkWindow captured, final HostBuffer buffer) {
+		VulkanTexture source = captured.colorTexture();
+		if (captured.samples() > 1) {
+			if (captured.capture() == null) {
+				captured.capture(this.makeTexture(new TextureDesc("window.capture", TextureKind.TEXTURE_2D, VkRenderDevice.WINDOW_FORMAT, captured.width(),
+						captured.height(), 1, 1, 1, EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC)), true));
+			}
+			source = captured.capture();
+			frame.recordResolve(captured, source);
+		}
+		frame.recordCopyOut(source, 0, 0, 0, 0, captured.width(), captured.height(), buffer);
+	}
+
+	/** The pixels of a capture: the window's rows are top-down already, BGRA8 becomes RGBA8. */
+	private static PixelData readCapture(final HostBuffer buffer, final int width, final int height) {
+		final byte[] bytes = buffer.memory().asSlice(0, (long) width * height * 4).toArray(ValueLayout.JAVA_BYTE);
+		if (VkRenderDevice.WINDOW_FORMAT == TextureFormat.BGRA8) {
+			VkReadbacks.bgraToRgba(bytes);
+		}
+		return new PixelData(width, height, TextureFormat.RGBA8, bytes);
+	}
+
+	/** Deliver the captures of the frames submitted, after waiting for the last of them. Render thread, outside a frame. */
+	private void deliverCaptures() {
+		if (this.captures.isEmpty()) {
+			return;
+		}
+		this.device.waitTimeline(this.captures.lastFrame());
+		this.captures.deliverAll();
+	}
+
+	/**
+	 * Deliver the captures still waiting for the GPU (RENDER_API.md section 2.10): gale calls it before onDestroy. Render thread,
+	 * outside a frame; nothing on a closed device (its close delivered them, its abandon dropped them).
+	 */
+	@Override
+	public void flushCaptures() {
+		this.guard.require("flushCaptures");
+		if (this.closed) {
+			this.teardown();
+			return;
+		}
+		this.requireNoFrame("flushCaptures");
+		this.deliverCaptures();
+	}
+
+	/**
+	 * Whether window captures wait for the GPU (frames submitted, not delivered yet).
+	 * @return true when some do
+	 */
+	boolean capturesWaiting() {
+		return !this.captures.isEmpty();
 	}
 
 	@Override
@@ -539,10 +959,26 @@ public final class VkRenderDevice implements RenderDevice {
 			}
 			this.owned(object, "destroyLater");
 			final VulkanObject own = (VulkanObject) object;
+			if (own.internal()) {
+				throw new IllegalArgumentException("destroyLater: " + object + " belongs to the device (the window, a ring)");
+			}
 			if (!own.markDestroyed()) {
 				throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
 			}
-			this.retired.add(new Retired(own, this.lastBegun));
+			this.retired.add(own, this.lastBegun);
+		}
+	}
+
+	/**
+	 * Destroy an object of the device once the frames in flight are over (a ring that grew, the window made again). Render thread.
+	 * @param object the object
+	 */
+	void retireInternal(final VulkanObject object) {
+		synchronized (this.lifecycleLock) {
+			if (this.closed || !object.markDestroyed()) {
+				return; // the teardown releases it with the live objects
+			}
+			this.retired.add(object, this.lastBegun);
 		}
 	}
 
@@ -582,11 +1018,59 @@ public final class VkRenderDevice implements RenderDevice {
 	}
 
 	/**
-	 * Number of submissions of the waiting uploads so far.
+	 * Number of submissions of the waiting uploads outside a frame so far (big loads, flushUploads).
 	 * @return the count
 	 */
 	int uploadSubmissions() {
 		return this.submissions;
+	}
+
+	/**
+	 * Number of frames submitted so far.
+	 * @return the count
+	 */
+	int framesSubmitted() {
+		return this.framesSubmitted;
+	}
+
+	/**
+	 * Number of staging buffers of their own waiting for the end of their frame.
+	 * @return the count
+	 */
+	int stagingInFlight() {
+		return this.stagingDone.size();
+	}
+
+	/**
+	 * Number of readbacks of the frames submitted not read yet.
+	 * @return the count
+	 */
+	int ticketCount() {
+		return (int) this.tickets.stream().filter(ticket -> !ticket.settled()).count();
+	}
+
+	/**
+	 * The frame ring.
+	 * @return it, null before the first transient slice
+	 */
+	VkRing frameRing() {
+		return this.frameRing;
+	}
+
+	/**
+	 * The staging ring.
+	 * @return it, null before the first upload inside a frame
+	 */
+	VkRing stagingRing() {
+		return this.stagingRing;
+	}
+
+	/**
+	 * The value of the timeline now.
+	 * @return the last frame the GPU finished
+	 */
+	long timelineValue() {
+		return this.device.timelineValue();
 	}
 
 	/**
@@ -598,8 +1082,9 @@ public final class VkRenderDevice implements RenderDevice {
 	}
 
 	/**
-	 * Refuse every later call, from any thread; then, on the render thread, wait for the GPU, destroy every object, the samplers,
-	 * the pool of the uploads and the memory, run the deletions given by others, close the Vulkan device (and the instance when
+	 * Refuse every later call, from any thread; then, on the render thread, wait for the GPU, deliver the window captures waiting
+	 * and read the readbacks of the frames submitted, destroy every object (the window and the rings included), the samplers,
+	 * the command pools and the memory, run the deletions given by others, close the Vulkan device (and the instance when
 	 * asked). From another thread nothing is destroyed here: the next {@code close()} on the render thread (or the next call of
 	 * the device on it) does it, and the caller owes it that call.
 	 */
@@ -675,10 +1160,32 @@ public final class VkRenderDevice implements RenderDevice {
 		final Batch waiting = this.pending.take();
 		final MemorySegment dev = this.device.handle();
 		final VkDeviceFunctions vk = this.device.functions();
+		final VkFrame open = this.current;
+		this.current = null;
 		try {
 			// the GPU first: nothing it may still use is destroyed under it
 			vk.vkDeviceWaitIdle(dev);
+			// the captures and the readbacks of the frames submitted before the memory: delivered by a close, dropped by an abandon
+			if (runDeletions) {
+				this.captures.deliverAll();
+			} else {
+				this.captures.dropAll();
+			}
+			if (open != null) {
+				this.tickets.addAll(open.tickets());
+			}
+			for (final VkTicket ticket : this.tickets) {
+				if (runDeletions && ticket.submitted()) {
+					ticket.read();
+				} else {
+					ticket.drop("the device was " + (runDeletions ? "closed before its frame was submitted" : "abandoned"));
+				}
+			}
+			this.tickets.clear();
 			for (final HostBuffer staging : waiting.staging()) {
+				this.memory.destroyHostBuffer(staging);
+			}
+			for (final HostBuffer staging : this.stagingDone.takeAll()) {
 				this.memory.destroyHostBuffer(staging);
 			}
 			for (final VulkanObject object : objects) {
@@ -692,6 +1199,15 @@ public final class VkRenderDevice implements RenderDevice {
 				vk.vkDestroySampler(dev, sampler.handle(), MemorySegment.NULL);
 			}
 			this.samplers.clear();
+			this.window = null;
+			this.frameRing = null;
+			this.stagingRing = null;
+			for (int i = 0; i < this.slots.length; i++) {
+				if (this.slots[i] != null) {
+					vk.vkDestroyCommandPool(dev, this.slots[i].pool(), MemorySegment.NULL);
+					this.slots[i] = null;
+				}
+			}
 			if (this.uploadPool != 0) {
 				vk.vkDestroyCommandPool(dev, this.uploadPool, MemorySegment.NULL);
 				this.uploadPool = 0;

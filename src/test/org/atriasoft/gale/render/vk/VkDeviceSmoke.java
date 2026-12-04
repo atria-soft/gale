@@ -215,6 +215,8 @@ public final class VkDeviceSmoke {
 			}
 			// lot R6.2: the RenderDevice on a device of its own, the validation counted from here
 			VkRenderDeviceChecks.run(instance, gpu);
+			// lot R6.3: the frames, each check on a device of its own
+			VkFrameChecks.run(instance, gpu);
 			if (messenger != null) {
 				final long own = messenger.problems().stream().filter(problem -> problem.contains(VkDeviceSmoke.OWN_LAYER_FILTER)).count();
 				System.out.println("validation: " + messenger.errorCount() + " errors and " + messenger.warningCount() + " warnings, of which the control's and " + own

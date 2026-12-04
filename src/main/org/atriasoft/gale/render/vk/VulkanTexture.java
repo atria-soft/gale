@@ -24,9 +24,19 @@ final class VulkanTexture extends VulkanObject implements GpuTexture {
 	private final long sampledView;
 	private final int restLayout;
 	private final Map<Long, Long> views = new HashMap<>();
+	private final boolean window;
 	private boolean layoutKnown;
 
 	VulkanTexture(final VkRenderDevice owner, final TextureDesc desc, final int vkFormat, final long image, final Allocation allocation, final long sampledView) {
+		this(owner, desc, vkFormat, image, allocation, sampledView, false);
+	}
+
+	/**
+	 * @param window whether it is an image of the window of the device (its colour, its depth, the single sample copy of a
+	 *        capture): the device's own
+	 */
+	VulkanTexture(final VkRenderDevice owner, final TextureDesc desc, final int vkFormat, final long image, final Allocation allocation, final long sampledView,
+			final boolean window) {
 		super(owner, desc.label());
 		this.desc = desc;
 		this.vkFormat = vkFormat;
@@ -34,11 +44,24 @@ final class VulkanTexture extends VulkanObject implements GpuTexture {
 		this.allocation = allocation;
 		this.sampledView = sampledView;
 		this.restLayout = VkFormats.restLayout(desc.usage());
+		this.window = window;
 	}
 
 	@Override
 	public TextureDesc desc() {
 		return this.desc;
+	}
+
+	/** The images of the window: a pass draws into them alone (PassRules), never with textures of the device. */
+	@Override
+	public boolean isWindow() {
+		return this.window;
+	}
+
+	/** The images of the window belong to the device. */
+	@Override
+	boolean internal() {
+		return this.window;
 	}
 
 	/**

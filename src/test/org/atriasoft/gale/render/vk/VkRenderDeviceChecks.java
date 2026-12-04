@@ -21,6 +21,7 @@ import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.DepthResolve;
 import org.atriasoft.gale.render.DeviceCapabilities;
 import org.atriasoft.gale.render.Filter;
+import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.MipFilter;
@@ -117,7 +118,7 @@ final class VkRenderDeviceChecks {
 			VkDeviceSmoke.require(kept[0] != null && kept[0].isDestroyed(), "the buffer kept until close is not destroyed");
 			render.destroyLater(kept[0]);
 			VkDeviceSmoke.require(!render.deferDestruction(() -> deferred[0] += 10), "deferDestruction accepted a deletion after close");
-			VkDeviceSmoke.require(deferred[0] == 2, "the deletions given by others ran " + deferred[0] + " times, not 2 (at collectIdle and at close)");
+			VkDeviceSmoke.require(deferred[0] == 2, "the deletions given by others ran " + deferred[0] + " times, not 2 (two frames later and at close)");
 			try {
 				render.createBuffer(new BufferDesc("after close", 16, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.DYNAMIC), null);
 				throw new IllegalArgumentException("createBuffer worked after close");
@@ -198,11 +199,28 @@ final class VkRenderDeviceChecks {
 	}
 
 	private static void later(final VkRenderDevice render) {
-		VkRenderDeviceChecks.expectLot(render::beginFrame, "R6.3");
-		VkRenderDeviceChecks.expectLot(() -> render.setWindowSize(64, 64), "R6.3");
 		VkRenderDeviceChecks.expectLot(() -> render.loadProgram(null, null), "R6.4");
 		VkRenderDeviceChecks.expectLot(() -> render.pipeline(null, "pipeline"), "R6.4");
 		VkRenderDeviceChecks.expectLot(() -> render.createResourceSet(null, List.of()), "R6.5");
+		final Frame frame = render.beginFrame();
+		try {
+			VkRenderDeviceChecks.expectLot(() -> frame.encoder().copyBuffer(null, 0, null, 0, 0), "R6.6");
+			VkRenderDeviceChecks.expectLot(() -> frame.encoder().generateMipmaps(null), "R6.6");
+		} finally {
+			frame.close();
+		}
+	}
+
+	/**
+	 * What collectIdle did in R6.2, by the rule of the frames (RENDER_VULKAN.md section 4.5): three empty frames. The first
+	 * records what waits, the second destroys what destroyLater gave before it (n + 2), the third gives back the staging of the
+	 * first; each trims the memory.
+	 * @param render the device, no frame open
+	 */
+	static void settle(final VkRenderDevice render) {
+		for (int i = 0; i < 3; i++) {
+			render.beginFrame().close();
+		}
 	}
 
 	private static byte[] pattern(final int size, final long seed) {
@@ -381,7 +399,7 @@ final class VkRenderDeviceChecks {
 		VkDeviceSmoke.require(((VulkanBuffer) big).allocation().dedicated(), "not dedicated: " + ((VulkanBuffer) big).allocation());
 		VkDeviceSmoke.require(render.memory().memoryObjects() == memories + 1, (render.memory().memoryObjects() - memories) + " VkDeviceMemory more, not 1");
 		render.destroyLater(big);
-		render.collectIdle();
+		VkRenderDeviceChecks.settle(render);
 		VkDeviceSmoke.require(render.memory().memoryObjects() == memories, (render.memory().memoryObjects() - memories) + " VkDeviceMemory left");
 	}
 
@@ -412,7 +430,7 @@ final class VkRenderDeviceChecks {
 		render.destroyLater(buffer);
 		render.destroyLater(texture);
 		render.destroyLater(target);
-		render.collectIdle();
+		VkRenderDeviceChecks.settle(render);
 		VkDeviceSmoke.require(render.memory().memoryObjects() <= memories + 1, (render.memory().memoryObjects() - memories) + " VkDeviceMemory left");
 		System.out.println("  maxMemoryAllocationCount " + render.raw().gpu().limits().maxMemoryAllocationCount());
 	}
@@ -434,7 +452,7 @@ final class VkRenderDeviceChecks {
 		VkRenderDeviceChecks.same("24 MiB", content, VkRenderDeviceChecks.read(render, second));
 		render.destroyLater(first);
 		render.destroyLater(second);
-		render.collectIdle();
+		VkRenderDeviceChecks.settle(render);
 	}
 
 	private static void stagingPool(final VkRenderDevice render) {
@@ -446,7 +464,7 @@ final class VkRenderDeviceChecks {
 					EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST))));
 		}
 		// the images and their move out of UNDEFINED are done: what follows is the staging alone
-		render.collectIdle();
+		VkRenderDeviceChecks.settle(render);
 		final long calls = render.memory().allocateCalls();
 		final int submissions = render.uploadSubmissions();
 		final long bytes = 4L * side * side;
@@ -456,7 +474,7 @@ final class VkRenderDeviceChecks {
 				render.upload(texture, new TextureRegion(0, 0, side, side, 0, 0), pixels);
 			}
 		}
-		render.collectIdle();
+		VkRenderDeviceChecks.settle(render);
 		final long made = render.memory().allocateCalls() - calls;
 		System.out.println("  " + count + " uploads of " + (bytes >> 20) + " MiB: " + made + " vkAllocateMemory for the staging, " + (render.uploadSubmissions() - submissions)
 				+ " submissions");
@@ -464,7 +482,7 @@ final class VkRenderDeviceChecks {
 		for (final GpuTexture texture : textures) {
 			render.destroyLater(texture);
 		}
-		render.collectIdle();
+		VkRenderDeviceChecks.settle(render);
 	}
 
 	/** A render device on a device of the instance. */
@@ -602,7 +620,7 @@ final class VkRenderDeviceChecks {
 									32, 1, 1, 1, VkRenderDeviceChecks.COPIED));
 							render.upload(texture, new TextureRegion(0, 0, 32, 32, 0, 0), MemorySegment.ofArray(new byte[32 * 32 * 4]));
 							if (i % 7 == 6) {
-								render.collectIdle();
+								render.beginFrame().close();
 							}
 							render.destroyLater(buffer);
 						}
@@ -672,13 +690,13 @@ final class VkRenderDeviceChecks {
 			// refused
 		}
 		final int live = render.liveObjectCount();
-		render.collectIdle();
-		VkDeviceSmoke.require(render.liveObjectCount() == live - 1 && render.pendingDestroyCount() == 0, "the buffer was not destroyed at collectIdle");
-		VkDeviceSmoke.require(deferred[0] == 1, "the deletion given by the other thread ran " + deferred[0] + " times at collectIdle");
+		VkRenderDeviceChecks.settle(render);
+		VkDeviceSmoke.require(render.liveObjectCount() == live - 1 && render.pendingDestroyCount() == 0, "the buffer was not destroyed two frames later");
+		VkDeviceSmoke.require(deferred[0] == 1, "the deletion given by the other thread ran " + deferred[0] + " times two frames later");
 	}
 
 	private static void thousand(final VkRenderDevice render) {
-		render.collectIdle();
+		VkRenderDeviceChecks.settle(render);
 		VkDeviceSmoke.require(render.liveObjectCount() == 0, render.liveObjectCount() + " objects of the earlier checks still alive");
 		final long calls = render.memory().allocateCalls();
 		final int submissions = render.uploadSubmissions();
@@ -697,10 +715,10 @@ final class VkRenderDeviceChecks {
 			render.destroyLater(buffer);
 			render.destroyLater(texture);
 			if (i % 100 == 99) {
-				render.collectIdle();
+				VkRenderDeviceChecks.settle(render);
 			}
 		}
-		render.collectIdle();
+		VkRenderDeviceChecks.settle(render);
 		final Stats stats = render.memory().allocator().stats();
 		System.out.println("  peak " + peak + " allocations; " + (render.memory().allocateCalls() - calls) + " vkAllocateMemory for 2000 objects and their staging, "
 				+ (render.uploadSubmissions() - submissions) + " submissions; after: " + stats + ", " + render.memory().memoryObjects() + " VkDeviceMemory");

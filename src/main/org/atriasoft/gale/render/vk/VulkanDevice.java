@@ -312,6 +312,24 @@ public final class VulkanDevice implements AutoCloseable {
 	 * @throws DeviceLostException when the wait lasts too long or the device is lost
 	 */
 	public void waitTimeline(final long value) {
+		long waited = 0;
+		while (!this.awaitTimeline(value, FrameFences.WAIT_STEP_NANOS)) {
+			waited += FrameFences.WAIT_STEP_NANOS;
+			if (waited >= FrameFences.LOST_AFTER_NANOS) {
+				throw new DeviceLostException("the timeline did not reach " + value + " in " + waited / 1_000_000_000L + " s (it is at " + this.timelineValue() + ")",
+						"");
+			}
+		}
+	}
+
+	/**
+	 * Wait once for a value of the timeline (one step of {@link #waitTimeline}, the wait of {@link FrameFences} for the frames).
+	 * @param value the value
+	 * @param timeoutNanos the longest wait
+	 * @return true once the timeline reached it, false when the time ran out
+	 * @throws DeviceLostException when the device is lost
+	 */
+	public boolean awaitTimeline(final long value, final long timeoutNanos) {
 		try (VkScratch.Mark mark = this.scratch.mark()) {
 			final MemorySegment semaphores = this.scratch.allocateFrom(ValueLayout.JAVA_LONG, this.timeline);
 			final MemorySegment values = this.scratch.allocateFrom(ValueLayout.JAVA_LONG, value);
@@ -319,21 +337,14 @@ public final class VulkanDevice implements AutoCloseable {
 			VkSemaphoreWaitInfo.semaphoreCount(info, 1);
 			VkSemaphoreWaitInfo.pSemaphores(info, semaphores);
 			VkSemaphoreWaitInfo.pValues(info, values);
-			long waited = 0;
-			while (true) {
-				final int result = this.functions.vkWaitSemaphores(this.device, info, FrameFences.WAIT_STEP_NANOS);
-				if (result == Vk.VK_SUCCESS) {
-					return;
-				}
-				if (result != Vk.VK_TIMEOUT) {
-					throw VkErrors.error(result, VulkanDevice.LABEL, "vkWaitSemaphores");
-				}
-				waited += FrameFences.WAIT_STEP_NANOS;
-				if (waited >= FrameFences.LOST_AFTER_NANOS) {
-					throw new DeviceLostException("the timeline did not reach " + value + " in " + waited / 1_000_000_000L + " s (it is at " + this.timelineValue()
-							+ ")", "");
-				}
+			final int result = this.functions.vkWaitSemaphores(this.device, info, timeoutNanos);
+			if (result == Vk.VK_SUCCESS) {
+				return true;
 			}
+			if (result != Vk.VK_TIMEOUT) {
+				throw VkErrors.error(result, VulkanDevice.LABEL, "vkWaitSemaphores");
+			}
+			return false;
 		}
 	}
 

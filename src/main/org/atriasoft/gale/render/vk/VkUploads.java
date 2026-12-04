@@ -24,10 +24,12 @@ import org.atriasoft.gale.render.vk.ffi.VkMemoryBarrier2;
 import org.atriasoft.gale.render.vk.ffi.VkOffset3D;
 
 /**
- * The uploads made outside a frame, waiting for a submission (RENDER_VULKAN.md section 4.4): a staging buffer each, filled
- * at once, and the copy to record; plus the new textures, whose image must leave UNDEFINED for its resting layout before
- * any use. {@link #take()} hands everything over as a {@link Batch}, which {@link #plan} turns into barriers and copies (pure)
- * and {@link #record} writes into one command buffer: a barrier in front
+ * The uploads waiting for a submission (RENDER_VULKAN.md section 4.4): their staging, filled at once (a buffer of their own
+ * outside a frame or when the staging ring of the frame has no room, a slice of that ring inside a frame), and the copy to
+ * record; plus the new textures, whose image must leave UNDEFINED for its resting layout before any use. The device records
+ * them in the upload command buffer of the next frame that closes, submitted before its passes (or at once for a big load
+ * outside a frame). {@link #take()} hands everything over as a {@link Batch}, which {@link #plan} turns into barriers and
+ * copies (pure) and {@link #record} writes into one command buffer: a barrier in front
  * (what the earlier submissions did, writes included, before the copies; the textures to TRANSFER_DST_OPTIMAL, or to their
  * resting layout for a new texture not copied), the copies (a barrier between two copies into one object), a barrier at the
  * end (the copies before anything that follows; the textures back to their resting layout). Render thread only.
@@ -36,13 +38,33 @@ final class VkUploads {
 	/** Bytes waiting above which they are submitted at once (a big load), RENDER_VULKAN.md section 4.4. */
 	static final long IMMEDIATE_BYTES = 64L << 20;
 
+	/**
+	 * Where the bytes of a copy wait.
+	 * @param buffer the VkBuffer (TRANSFER_SRC, host memory)
+	 * @param offset where they start in it
+	 * @param size how many
+	 * @param owned the buffer of their own, destroyed once the copy is done; null for a slice of the staging ring, which the
+	 *        ring recycles
+	 */
+	record Staging(long buffer, long offset, long size, HostBuffer owned) {
+		/**
+		 * A host buffer of its own, from its start.
+		 * @param host the buffer
+		 * @param size the bytes used
+		 * @return the staging
+		 */
+		static Staging of(final HostBuffer host, final long size) {
+			return new Staging(host.buffer(), 0L, size, host);
+		}
+	}
+
 	/** A copy waiting. */
 	sealed interface Copy permits BufferCopy, ImageCopy {
 		/**
-		 * Its staging buffer.
-		 * @return the buffer
+		 * Where its bytes are.
+		 * @return the staging
 		 */
-		HostBuffer staging();
+		Staging staging();
 
 		/**
 		 * The object it writes.
@@ -58,7 +80,7 @@ final class VkUploads {
 	 * @param size how many
 	 * @param staging where they are
 	 */
-	record BufferCopy(VulkanBuffer target, long offset, long size, HostBuffer staging) implements Copy {
+	record BufferCopy(VulkanBuffer target, long offset, long size, Staging staging) implements Copy {
 	}
 
 	/**
@@ -67,7 +89,7 @@ final class VkUploads {
 	 * @param region the region
 	 * @param staging where they are
 	 */
-	record ImageCopy(VulkanTexture target, TextureRegion region, HostBuffer staging) implements Copy {
+	record ImageCopy(VulkanTexture target, TextureRegion region, Staging staging) implements Copy {
 	}
 
 	/**
@@ -77,13 +99,16 @@ final class VkUploads {
 	 */
 	record Batch(List<VulkanTexture> fresh, List<Copy> copies) {
 		/**
-		 * The staging buffers, to destroy once the submission is done (the copies of a destroyed object included).
+		 * The staging buffers of their own, to destroy once the submission is done (the copies of a destroyed object included);
+		 * the slices of the staging ring are not among them.
 		 * @return them
 		 */
 		List<HostBuffer> staging() {
 			final List<HostBuffer> out = new ArrayList<>();
 			for (final Copy copy : this.copies) {
-				out.add(copy.staging());
+				if (copy.staging().owned() != null) {
+					out.add(copy.staging().owned());
+				}
 			}
 			return out;
 		}
@@ -115,11 +140,13 @@ final class VkUploads {
 	 */
 	void add(final Copy copy) {
 		this.copies.add(copy);
-		this.bytes += copy.staging().allocation().size();
+		if (copy.staging().owned() != null) {
+			this.bytes += copy.staging().owned().allocation().size();
+		}
 	}
 
 	/**
-	 * Bytes of staging waiting.
+	 * Bytes of staging of their own waiting (the slices of the staging ring are not counted: the ring is recycled).
 	 * @return the count
 	 */
 	long bytes() {
@@ -267,6 +294,7 @@ final class VkUploads {
 				switch (step.copy()) {
 				case final BufferCopy buffer -> {
 					final MemorySegment region = VkBufferCopy.allocate(scratch);
+					VkBufferCopy.srcOffset(region, buffer.staging().offset());
 					VkBufferCopy.dstOffset(region, buffer.offset());
 					VkBufferCopy.size(region, buffer.size());
 					vk.vkCmdCopyBuffer(commandBuffer, buffer.staging().buffer(), buffer.target().handle(), 1, region);
@@ -274,6 +302,7 @@ final class VkUploads {
 				case final ImageCopy image -> {
 					final TextureRegion area = image.region();
 					final MemorySegment region = VkBufferImageCopy.allocate(scratch);
+					VkBufferImageCopy.bufferOffset(region, image.staging().offset());
 					final MemorySegment layers = VkBufferImageCopy.imageSubresource(region);
 					VkImageSubresourceLayers.aspectMask(layers, Vk.VK_IMAGE_ASPECT_COLOR_BIT);
 					VkImageSubresourceLayers.mipLevel(layers, area.mipLevel());
