@@ -18,11 +18,20 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 
 | Property | Values | Default |
 |---|---|---|
-| `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`), `null` (`render.nil.NullDevice`, draws nothing) | `gl`: the highest priority that draws, never `null` |
-| `-Dgale.window` | `awt` (`window.awt.AwtWindow`), `headless` (`window.headless.HeadlessWindow`) | the highest priority that shows the API of the backend: `awt` for `gl`, `headless` for `null` |
+| `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`, priority 100), `vulkan` (`render.vk.VkRenderDevice`, priority 50, off screen only until lot R6.7), `null` (`render.nil.NullDevice`, draws nothing) | `gl`: the highest priority that draws, never `null` |
+| `-Dgale.window` | `awt` (`window.awt.AwtWindow`), `headless` (`window.headless.HeadlessWindow`) | the highest priority that shows the API of the backend by default (`WindowBackendProvider.defaultFor`): `awt` for `gl`, `headless` for `null`; none for `vulkan` |
 
-An unknown name, or a window that cannot show the backend (`headless` with `gl`, `awt` with `null`), is refused before
-anything starts: `Gale.run` throws a `GaleStartException` (unchecked, the reason with the names available; a class path without
+**Vulkan** (`doc/RENDER_VULKAN.md`, lot R6 in progress): `-Dgale.backend=vulkan -Dgale.window=headless`. No window shows it by
+default before the SDL3 window (R6.7), so the window must be named; the headless one shows it off screen: its `VulkanSurface`
+makes no `VkSurfaceKHR`, the window is a pair of images of the device (BGRA8 and DEPTH24, 4 samples), read by
+`Frame.captureWindow`. The provider makes an instance and a device of its own (`-Dgale.debug=true`: validation layer;
+`-Dgale.vk.device`: the device, `render.vk.GpuChoice`); `--enable-native-access=ALL-UNNAMED` on the command line. What a pass
+draws comes with lots R6.4 and R6.5: an application can clear the window, read textures back and capture it, nothing more yet.
+Captures are delivered late (once the GPU ran the frame): by the next `beginFrame`, and before `onDestroy` at the latest
+(`RenderDevice.flushCaptures`). No automatic fallback to OpenGL before R6.8.
+
+An unknown name, or a window that cannot show the backend (`headless` with `gl`, `awt` with `null` or `vulkan`, no window named
+for `vulkan`), is refused before anything starts: `Gale.run` throws a `GaleStartException` (unchecked, the reason with the names available; a class path without
 the `META-INF/services` files says so), so a `main` that ignores the result still dies with a failure. The window opens with the size,
 position and monitor the application asked (`GaleApplication.setSize` & co before `Gale.run`); the AWT window asks the
 backend for its canvas (`window.awt.AwtSurfaceFactory`: `render.gl.GlAwtSurface`, the `AWTGLCanvas`, 4 samples, no vsync).
@@ -158,7 +167,7 @@ uniform vec4 in_colors;                             // Uniform color
 | `HeadlessApiCheckTest`, `HeadlessFacadeTest` | an application on the API, or on the facade, under `null` + `headless`, in `mvn test` | nothing |
 | `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none in `render` (outside `render.gl`), `window` or `context` | nothing |
 | `FacadeRatchetTest` (one per module) | the uses of `OpenGL.` and `GlInterop.` in `src/main` may only go down; a count below the ceiling asks to lower it; a static import of either class fails | nothing |
-| `tools/vk-device-check.sh` | a Vulkan instance, the choice of the device, a raw `VulkanDevice`, an image cleared and read back to the byte, 0 validation message (synchronization included) and a control the layer reports (`VkDeviceSmoke`); then a `VkRenderDevice`: buffers and textures uploaded and read back to the byte, 1000 objects made and destroyed with the allocator back to 0 (`VkRenderDeviceChecks`), on lavapipe, without X | `mvn -o test-compile`, `vulkan-swrast`, `vulkan-validation-layers` |
+| `tools/vk-device-check.sh` | a Vulkan instance, the choice of the device, a raw `VulkanDevice`, an image cleared and read back to the byte, 0 validation message (synchronization included) and a control the layer reports (`VkDeviceSmoke`); then a `VkRenderDevice`: buffers and textures uploaded and read back to the byte, 1000 objects made and destroyed with the allocator back to 0 (`VkRenderDeviceChecks`); its frames: the timeline, the destruction at n + 2, the frame ring that grows, the window cleared and captured to the byte, uploads inside a frame read back, abandon from another thread (`VkFrameChecks`); an application cleared through `Gale.run` headless under `-Dgale.backend=vulkan`, captured to the byte before `onDestroy` (`VkClearRun`); on lavapipe, without X, with and without debug | `mvn -o test-compile`, `vulkan-swrast`, `vulkan-validation-layers` |
 | `VkBindingsFreshTest` | the committed bindings `render.vk.ffi` are those `tools/vk-subset.txt` and `VkBindgen` give (fingerprint; full regeneration when `vk.xml` of the same version is installed) | nothing (`vulkan-headers` for the second test) |
 | `BackendSeamRatchetTest` | `render.vk` and `window.sdl` name neither `render.gl` nor `org.lwjgl`; `render.gl` does not name `render.vk` | nothing |
 | `tools/shader-lint.sh`, `tools/refresh-shader-fixtures.sh` | the lint report of the legacy shaders (`doc/SHADER_LINT.md`); the committed reflection fixtures | the shader tools |

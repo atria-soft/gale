@@ -704,6 +704,90 @@ table qui échouait laissait le périphérique), l'allocateur pur, puis `VkRende
   dans une frame (soumission immédiate des gros chargements : hors frame seulement) ; `close()` doit encore vider les captures en
   attente (contrat de R6.0).
 
+**R6.3, faits (2026-12-04).** Huit commits de code dans gale, plus celui-ci : la fenêtre headless montre Vulkan
+(`VulkanSurface`, `defaultFor`), `GaleContext` (captures avant `onDestroy`, fermeture des abandonnés), la comptabilité pure des
+frames, les frames de `VkRenderDevice`, le fournisseur, puis trois corrections après relecture (l'ancien buffer d'un anneau gardé
+utilisable dans sa frame, les abandonnés fermés à la fin même sans contexte, une frame gardée entière quand une capture est
+refusée). GL n'est pas touché : `gl-device-check.sh` et `render-api-check.sh`
+passent (0 px), ege et dementia compilent sur le gale installé.
+
+- **Frames** (§5, comme prévu) : numérotées de 1, deux en vol ; par créneau un pool `TRANSIENT` remis à zéro au `beginFrame` et
+  deux command buffers, envois puis passes, soumis ensemble par un `vkQueueSubmit2` qui porte la timeline à l'index de la frame.
+  `beginFrame(n)` : `FrameFences.awaitSlot(n)` sur une `TimelineSource` (valeur de la frame n = n, attente n − 2 par pas d'1 s,
+  `DeviceLostException` après 10 s, `VulkanDevice.awaitTimeline` = un pas) ; puis la collecte de n − 2 (`FrameQueue`, pure) : ce
+  que `destroyLater` a reçu quand n − 2 ou avant était la dernière commencée (la règle de GL), les staging à elles de la frame
+  n − 2, ses relectures non lues (lues alors), `deletions.runDue(n, 2)`, `trim()`. `collectIdle()` a disparu (les vérifications
+  de R6.2 passent par trois frames vides). `UploadTracker.frameEnded()` par `FrameRules.close()`.
+- **Envois** (§4.4) : tout ce qui attend (copies et textures neuves, même créées dans la frame) est enregistré à la fermeture
+  dans le command buffer d'envois, soumis avant celui des passes : une passe trouve donc toute texture à son layout de repos.
+  Dans une frame, le staging est une tranche de l'**anneau de staging** (8 Mio par frame, ne grandit pas ; au-delà, un buffer à
+  lui, rendu deux frames plus tard) ; hors frame, un buffer à lui (comme R6.2) ; `VkUploads.Staging` porte buffer, décalage et
+  propriétaire. `flushUploads()` (la soumission immédiate au-delà de 64 Mio) est **refusé dans une frame**.
+- **Anneau de la frame** (§4.3) : 4 Mio par frame, doublé jusqu'à 256 Mio (`VkRing.place`, pur) ; l'ancien buffer part par la
+  file des destructions (n + 2), utilisable jusque-là comme sous GL (les tranches prises avant la croissance restent valides dans
+  leur frame), marqué détruit à sa libération ; ses tranches passent par une `Arena.ofShared()` à lui (`reinterpret` du mappage du bloc), fermée
+  à sa destruction : une tranche périmée lève `IllegalStateException` (vérifié). Mémoire `RING` ; alignement 16, ou
+  `uniformOffsetAlignment` pour les blocs. Les deux anneaux naissent au premier usage.
+- **Fenêtre** (`VkWindow`) : images du périphérique, BGRA8 et `DEPTH24`, `closestSupportedSamples(4)` échantillons (4 sur
+  lavapipe), `isWindow()` vrai, faites au premier `frame.window()` ou `captureWindow` (une frame vide ne fait rien), refaites par
+  `setWindowSize` (les anciennes par la file des destructions). `destroyLater` refuse les objets du périphérique (fenêtre,
+  anneaux). Taille initiale : `VulkanSurface.pixelSize()`.
+- **Passes** : `vkCmdBeginRendering` avec `load`/`store`, valeurs d'effacement, résolution couleur `AVERAGE` et profondeur par
+  `DepthResolve` (`ANY` → `SAMPLE_ZERO`), `renderArea` converti en Y pour la fenêtre (`VkReadbacks.memoryY`). **Barrières
+  larges** (`VkBarriers`) : chaque attachement de son repos à `ATTACHMENT_OPTIMAL` (jamais depuis `UNDEFINED`), retour au repos
+  à la fin, `ALL_COMMANDS` / `MEMORY_WRITE` → `ALL_COMMANDS` / `MEMORY_READ|WRITE`. Dans une passe, tout lève « R6.5 » ;
+  `copyBuffer`, `copyTexture`, `blit`, `generateMipmaps` lèvent « R6.6 ». **Écart** : les groupes de débogage sont faits ici
+  (`vkCmdBeginDebugUtilsLabelEXT` quand l'extension est là), triviaux.
+- **Captures** : à la fermeture, résolution de la couleur dans une image mono-échantillon à nous (faite à la première capture ;
+  copie directe si la fenêtre n'a qu'un échantillon), copie vers un buffer de relecture, BGRA → RGBA, lignes déjà de haut en
+  bas. **Écart** avec « attente de la timeline n à la fermeture » : la livraison est au `beginFrame` suivant (qui attend la
+  dernière frame capturée), ou à `flushCaptures()` (nouveau dans `RenderDevice`, sans effet par défaut, appelé par `GaleContext`
+  avant `onPause`/`onStop`/`onDestroy`), ou à `close()` ; `abandon()` les jette (`PendingCaptures`, pur : ordre des frames puis des
+  consommateurs, un consommateur qui lève n'arrête rien, buffer rendu quoi qu'il arrive). Le contrat de R2.10 le permet, et la
+  fermeture n'arrête pas le CPU.
+- **Relectures** (`VkTicket`) : copie dans la frame, buffer `READBACK`, lignes d'une cible hors écran retournées sur le CPU ;
+  `await()` avant la fermeture de sa frame lève (comme le nul), après : attend la timeline ; fil de rendu seulement (`isReady`
+  compris). Une relecture jamais attendue est lue au `beginFrame(n + 2)`, puis rendue. `captureWindow` et `window()` sans
+  taille de fenêtre lèvent sans rien garder : la frame est soumise quand même (vérifié).
+- **Échec** : une frame dont la soumission échoue attend la file, rend ses staging, jette ses captures et relectures, remet ses
+  textures neuves en attente. Une frame fermée par une exception est soumise (la timeline avance).
+- **Fermer et abandonner** : `close()` livre les captures et lit les relectures des frames soumises avant de tout détruire (pools
+  des créneaux compris) ; `abandon()` les jette. **Écart** avec « le fournisseur fait suivre d'un `close()` » : c'est
+  `GaleContext` qui garde les périphériques abandonnés par une perte de contexte et les ferme sur le fil de rendu (au
+  périphérique suivant ou à la fin, avec ou sans contexte) ; le fournisseur n'est pas appelé à la fin. Sans effet sur GL et le
+  nul. Limites : ce `close()` ne détruit que sur le fil de rendu du périphérique abandonné (ailleurs il journalise, et le
+  périphérique reste au processus) ; `flushCaptures()` n'est appelé que si la surface est valide (`hasGlContext`) ; sinon le
+  périphérique est abandonné à la fin et ses captures en attente sont perdues.
+- **Fournisseur** (`VkBackendProvider`, `vulkan`, priorité 50, `META-INF/services`) : instance et périphérique à lui (fermés avec
+  le périphérique de rendu), `-Dgale.debug`, `-Dgale.vk.device` ; une `VkSurfaceKHR` non nulle est refusée jusqu'à R6.7 (sans
+  être détruite : aucune fenêtre d'aujourd'hui n'en fait).
+  `headless` montre Vulkan, `defaultFor(VULKAN)` faux : `-Dgale.backend=vulkan` sans `-Dgale.window=headless` est refusé avec le
+  nom de la fenêtre à demander.
+- **vk-device-check** (lavapipe, debug puis sans, 0 message de validation avec la synchronisation) : 5 frames, la timeline à
+  chaque index ; `destroyLater` et `deferDestruction` dans la frame n gardés au `beginFrame(n + 1)`, faits au `beginFrame(n + 2)` ;
+  anneau 4 → 8 Mio sur une frame de 6 Mio, ancien buffer détruit deux frames plus tard, tranche périmée qui lève ; fenêtre 64×48
+  ×4 BGRA8 effacée par une passe, capture RGBA8 à l'octet, non livrée à la fermeture, livrée par le `beginFrame` suivant ; deux
+  passes de suite sur la fenêtre ; ordre des captures (deux dans une frame, `flushCaptures`, `close`) ; envois dans une frame
+  (anneau, un 4 Mio au-delà de la région avec son buffer rendu à n + 2, une texture créée dans la frame) relus à l'octet, rectangle
+  compris ; une cible créée, effacée et relue dans la même frame, une résolution MSAA 4 relue ; abandon d'un autre fil puis
+  `close()` du fil de rendu : captures jetées, relecture refusée, rien de resté. Puis **`VkClearRun`** par `Gale.run`, headless,
+  `-Dgale.backend=vulkan` : quatre frames effacées, la dernière capturée à l'octet **avant `onDestroy`**, 0 message de l'instance
+  à sa destruction.
+- **Limite connue** : `VkUploads.plan` saute une texture neuve déjà détruite (sa copie pourrait tourner après sa libération si
+  elle a été détruite entre deux frames) ; une texture créée, attachée puis détruite dans la même frame reste donc `UNDEFINED`
+  et la barrière de sa passe (depuis le repos) est fausse. À traiter avec le planificateur de R6.5.
+- **Pour R6.4** : la disposition de passe de la fenêtre est BGRA8 + `DEPTH24` (ou `D32_SFLOAT`, V8) à
+  `closestSupportedSamples(4)` ; un pipeline part avec son programme par la file des destructions (n + 2).
+- **Pour R6.5** : `VkFrame.Pass` tient les `PassRules` et les attachements ; le viewport négatif de la fenêtre et la conversion Y
+  des rectangles (`VkReadbacks.memoryY`) sont à poser ; `BarrierPlanner` remplace les barrières larges de `recordBegin`/
+  `recordEnd` (et peut prendre `UNDEFINED` quand la passe ne charge pas toute l'image) ; les sets d'anneau suivent le buffer
+  courant de `frameRing()` (il change quand l'anneau grandit : une variante par buffer) ; les tranches sont des `TransientSlice`
+  dont `buffer()` est un `VulkanBuffer` interne.
+- **Pour R6.7** : l'acquisition tardive et la présentation vont dans `endFrame` (après `endOpenPass`, avant la soumission) ; la
+  résolution vers l'image de la swapchain part de `VkWindow.colorTexture()` ; le fournisseur refuse aujourd'hui une
+  `VkSurfaceKHR` sans la détruire (`vkDestroySurfaceKHR` à ajouter, avant l'instance) ; la fenêtre SDL3 sera la fenêtre par
+  défaut de Vulkan (`defaultFor`) ; décider si `flushCaptures` dépend de `hasGlContext` pour une surface Vulkan.
+
 ## 10. Risques
 
 1. **Synchronisation fausse et invisible** : lavapipe exécute en série, une barrière manquante y passe souvent. Contre :
