@@ -75,6 +75,12 @@ final class VkSwapchain {
 	private boolean madeVsync;
 	private int presentMode = -1;
 	private boolean stale;
+	/** The presentation engine answered VK_SUBOPTIMAL_KHR: made again when the surface changed or after a while ({@link SwapchainRules#suboptimalDue}). */
+	private boolean suboptimal;
+	/** The current extent and the transform of the surface when it was made. */
+	private Extent madeSurfaceExtent = new Extent(0, 0);
+	private int madeTransform;
+	private long madeFrame;
 	private int remakes;
 	private int presented;
 	private int skipped;
@@ -149,8 +155,9 @@ final class VkSwapchain {
 			return null;
 		}
 		final boolean vsync = this.window.vsync();
-		if (SwapchainRules.mustRemake(this.swapchain != 0, this.stale, this.madeVsync, vsync, this.madeFor, windowExtent)) {
-			if (!this.make(vsync, windowExtent, windowSamples)) {
+		final boolean suboptimalDue = this.suboptimal && this.swapchain != 0 && SwapchainRules.suboptimalDue(this.surfaceChanged(), frame - this.madeFrame);
+		if (SwapchainRules.mustRemake(this.swapchain != 0, this.stale || suboptimalDue, this.madeVsync, vsync, this.madeFor, windowExtent)) {
+			if (!this.make(frame, vsync, windowExtent, windowSamples)) {
 				this.skipped++;
 				return null;
 			}
@@ -167,13 +174,13 @@ final class VkSwapchain {
 			this.device.instance().raiseIfFatal("vkAcquireNextImageKHR");
 			switch (SwapchainRules.afterAcquire(result)) {
 				case PRESENT_THEN_REMAKE:
-					this.stale = true;
+					this.suboptimal = true;
 					return new Acquisition(index, this.images[index], this.views[index], this.extent, semaphore, this.rendered[index]);
 				case PRESENT:
 					return new Acquisition(index, this.images[index], this.views[index], this.extent, semaphore, this.rendered[index]);
 				case REMAKE_AND_RETRY:
 					LOGGER.debug("Frame {}: the swapchain is out of date at the acquisition, made again", frame);
-					if (attempt > 0 || !this.make(vsync, windowExtent, windowSamples)) {
+					if (attempt > 0 || !this.make(frame, vsync, windowExtent, windowSamples)) {
 						this.stale = true;
 						this.skipped++;
 						return null;
@@ -267,7 +274,8 @@ final class VkSwapchain {
 
 	/**
 	 * Present an image once its frame is submitted (the submission signals its rendered semaphore). An answer
-	 * {@code VK_SUBOPTIMAL_KHR} or {@code VK_ERROR_OUT_OF_DATE_KHR} makes the swapchain again at the next close.
+	 * {@code VK_ERROR_OUT_OF_DATE_KHR} (the image is not presented) makes the swapchain again at the next close; {@code VK_SUBOPTIMAL_KHR}
+	 * (presented) when the surface changed or after a while ({@link SwapchainRules#suboptimalDue}).
 	 * @param frame the index of the frame
 	 * @param image the image
 	 */
@@ -288,9 +296,14 @@ final class VkSwapchain {
 			case DONE:
 				this.presented++;
 				return;
-			case REMAKE:
-				LOGGER.debug("Frame {}: the presentation answered {}, the swapchain is made again at the next close", frame, Vk.resultName(result));
+			case SUBOPTIMAL:
+				LOGGER.debug("Frame {}: the presentation answered {}, the swapchain is made again when the surface changes", frame, Vk.resultName(result));
 				this.presented++;
+				this.suboptimal = true;
+				return;
+			case OUT_OF_DATE:
+				LOGGER.debug("Frame {}: the presentation answered {}, the image is not shown, the swapchain is made again at the next close", frame, Vk.resultName(result));
+				this.skipped++;
 				this.stale = true;
 				return;
 			case FAIL:
@@ -318,7 +331,7 @@ final class VkSwapchain {
 	 * @return false when nothing can be presented at this size (the surface has no pixel: minimised)
 	 * @throws RenderException when the window has 1 sample and the surface does not offer TRANSFER_DST usage
 	 */
-	private boolean make(final boolean vsync, final Extent windowExtent, final int windowSamples) {
+	private boolean make(final long frame, final boolean vsync, final Extent windowExtent, final int windowSamples) {
 		final VkInstanceFunctions instance = this.device.instance().functions();
 		final MemorySegment physical = this.device.physicalDevice();
 		final VkScratch scratch = this.device.scratch();
@@ -328,6 +341,7 @@ final class VkSwapchain {
 		final int alpha;
 		final int transform;
 		final int usage;
+		final Extent current;
 		final SurfaceFormat format;
 		final List<Integer> modes = new ArrayList<>();
 		try (VkScratch.Mark mark = scratch.mark()) {
@@ -340,6 +354,7 @@ final class VkSwapchain {
 					VkSwapchain.extent(VkSurfaceCapabilitiesKHR.minImageExtent(caps)), VkSwapchain.extent(VkSurfaceCapabilitiesKHR.maxImageExtent(caps)), windowExtent);
 			alpha = SwapchainRules.compositeAlpha(VkSurfaceCapabilitiesKHR.supportedCompositeAlpha(caps));
 			transform = VkSurfaceCapabilitiesKHR.currentTransform(caps);
+			current = VkSwapchain.extent(VkSurfaceCapabilitiesKHR.currentExtent(caps));
 			usage = VkSurfaceCapabilitiesKHR.supportedUsageFlags(caps);
 
 			final MemorySegment count = scratch.allocate(ValueLayout.JAVA_INT);
@@ -427,6 +442,10 @@ final class VkSwapchain {
 		}
 		final boolean modeChanged = mode != this.presentMode;
 		this.extent = wanted;
+		this.madeSurfaceExtent = current;
+		this.madeTransform = transform;
+		this.madeFrame = frame;
+		this.suboptimal = false;
 		this.madeFor = windowExtent;
 		this.madeVsync = vsync;
 		this.presentMode = mode;
@@ -438,6 +457,16 @@ final class VkSwapchain {
 			LOGGER.debug("Vulkan swapchain made again: {}x{}, {} images, {}", wanted.width(), wanted.height(), this.images.length, SwapchainRules.modeName(mode));
 		}
 		return true;
+	}
+
+	/** Whether the current extent or the transform of the surface differ from the ones the swapchain was made with. */
+	private boolean surfaceChanged() {
+		try (VkScratch.Mark mark = this.device.scratch().mark()) {
+			final MemorySegment caps = VkSurfaceCapabilitiesKHR.allocate(this.device.scratch());
+			VkErrors.check(this.device.instance().functions().vkGetPhysicalDeviceSurfaceCapabilitiesKHR(this.device.physicalDevice(), this.surface, caps), VkSwapchain.LABEL,
+					"vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+			return !this.madeSurfaceExtent.equals(VkSwapchain.extent(VkSurfaceCapabilitiesKHR.currentExtent(caps))) || this.madeTransform != VkSurfaceCapabilitiesKHR.currentTransform(caps);
+		}
 	}
 
 	/** The images of the new swapchain, a view and a presentation semaphore each. */

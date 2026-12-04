@@ -113,9 +113,20 @@ class SwapchainRulesTest {
 	@Test
 	void whatFollowsAPresentation() {
 		assertEquals(Presented.DONE, SwapchainRules.afterPresent(Vk.VK_SUCCESS));
-		assertEquals(Presented.REMAKE, SwapchainRules.afterPresent(Vk.VK_SUBOPTIMAL_KHR));
-		assertEquals(Presented.REMAKE, SwapchainRules.afterPresent(Vk.VK_ERROR_OUT_OF_DATE_KHR));
+		assertEquals(Presented.SUBOPTIMAL, SwapchainRules.afterPresent(Vk.VK_SUBOPTIMAL_KHR));
+		assertEquals(Presented.OUT_OF_DATE, SwapchainRules.afterPresent(Vk.VK_ERROR_OUT_OF_DATE_KHR));
 		assertEquals(Presented.FAIL, SwapchainRules.afterPresent(Vk.VK_ERROR_SURFACE_LOST_KHR));
+	}
+
+	@Test
+	void aSuboptimalSwapchainIsNotMadeAgainAtEachFrame() {
+		// the surface changed (extent, transform): made again at once
+		assertTrue(SwapchainRules.suboptimalDue(true, 0));
+		// the surface is as it was: not at each frame, once the retry delay is over
+		assertFalse(SwapchainRules.suboptimalDue(false, 0));
+		assertFalse(SwapchainRules.suboptimalDue(false, 1));
+		assertFalse(SwapchainRules.suboptimalDue(false, SwapchainRules.SUBOPTIMAL_RETRY_FRAMES - 1));
+		assertTrue(SwapchainRules.suboptimalDue(false, SwapchainRules.SUBOPTIMAL_RETRY_FRAMES));
 	}
 
 	@Test

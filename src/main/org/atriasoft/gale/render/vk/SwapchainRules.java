@@ -13,6 +13,8 @@ import org.atriasoft.gale.render.vk.ffi.Vk;
 final class SwapchainRules {
 	/** The value of {@code currentExtent} that lets the swapchain decide the size of the surface (Wayland, headless). */
 	static final int UNDEFINED_EXTENT = 0xFFFFFFFF;
+	/** The frames between two remakes that answer {@code VK_SUBOPTIMAL_KHR} alone (the surface unchanged): about 2 s at 60 Hz. */
+	static final long SUBOPTIMAL_RETRY_FRAMES = 120;
 
 	/**
 	 * A width and a height in pixels.
@@ -55,8 +57,10 @@ final class SwapchainRules {
 	enum Presented {
 		/** Presented. */
 		DONE,
-		/** Presented or not, the swapchain is made again at the next frame close. */
-		REMAKE,
+		/** Presented, but the swapchain no longer matches the surface exactly: made again when {@link #suboptimalDue} says so. */
+		SUBOPTIMAL,
+		/** Not presented, the swapchain is out of date: made again at the next frame close, always. */
+		OUT_OF_DATE,
 		/** An error: thrown. */
 		FAIL
 	}
@@ -170,6 +174,19 @@ final class SwapchainRules {
 	}
 
 	/**
+	 * Whether a swapchain that answered {@code VK_SUBOPTIMAL_KHR} is made again now. The answer can come again after each remake
+	 * (a window system that wants another transform or size it does not report, a rotated display): remaking at each frame costs a
+	 * vkQueueWaitIdle each time. It is made again when the surface changed since (its current extent or its transform), else at
+	 * most once per {@link #SUBOPTIMAL_RETRY_FRAMES} frames. {@code VK_ERROR_OUT_OF_DATE_KHR} is not concerned: always made again.
+	 * @param surfaceChanged whether the current extent or the transform of the surface differs from the ones of the swapchain
+	 * @param framesSinceMade the frames closed since the swapchain was made
+	 * @return true when it is made again now
+	 */
+	static boolean suboptimalDue(final boolean surfaceChanged, final long framesSinceMade) {
+		return surfaceChanged || framesSinceMade >= SwapchainRules.SUBOPTIMAL_RETRY_FRAMES;
+	}
+
+	/**
 	 * What follows {@code vkAcquireNextImageKHR}.
 	 * @param result its VkResult
 	 * @return the decision
@@ -192,7 +209,8 @@ final class SwapchainRules {
 	static Presented afterPresent(final int result) {
 		return switch (result) {
 			case Vk.VK_SUCCESS -> Presented.DONE;
-			case Vk.VK_SUBOPTIMAL_KHR, Vk.VK_ERROR_OUT_OF_DATE_KHR -> Presented.REMAKE;
+			case Vk.VK_SUBOPTIMAL_KHR -> Presented.SUBOPTIMAL;
+			case Vk.VK_ERROR_OUT_OF_DATE_KHR -> Presented.OUT_OF_DATE;
 			default -> Presented.FAIL;
 		};
 	}
