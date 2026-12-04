@@ -20,10 +20,10 @@ never fails the build.
 | eMapFactory | 2 | 2 | 0 | 2 | 0 |
 | eMapFactoryZeroK | 2 | 2 | 0 | 2 | 0 |
 | eMapRender | 10 | 9 | 1 | 10 | 0 |
-| ege | 29 | 26 | 3 | 29 | 0 |
+| ege | 25 | 23 | 2 | 25 | 0 |
 | ewol | 16 | 0 | 16 | 4 | 10 |
 | gale | 12 | 12 | 0 | 12 | 0 |
-| **all** | 84 | 59 | 25 | 72 | 10 |
+| **all** | 80 | 56 | 24 | 68 | 10 |
 
 ## Top issues
 
@@ -113,10 +113,6 @@ never fails the build.
 | samples/testDataLoxelEngine/data/basic.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x3; `gl-es` |
 | samples/testDataLoxelEngine/data/basicMaterial.frag | 400 | mechanical | yes | `old-version`; `no-location` x6; `free-uniforms` x2; `samplers`; `gl-es` |
 | samples/testDataLoxelEngine/data/basicMaterial.vert | 400 | mechanical | yes | `old-version`; `no-location` x5; `free-uniforms` x4; `gl-es` |
-| ege/data/lab/labLine.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `gl-es` |
-| ege/data/lab/labLine.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x2; `gl-es` |
-| ege/data/lab/labLit.frag | 400 | care | yes | `old-version`; `no-location` x5; `free-uniforms` x12; `samplers`; `gl-es`; `shadow-depth-remap` |
-| ege/data/lab/labLit.vert | 400 | mechanical | yes | `old-version`; `no-location` x4; `free-uniforms` x2; `gl-es` |
 | ege/data/shadow/debugDepth.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `samplers`; `gl-es` |
 | ege/data/shadow/depthPass.frag | 400 | mechanical | yes | `old-version` |
 | ege/data/shadow/depthPass.vert | 400 | mechanical | yes | `old-version`; `free-uniforms` x2; `gl-es` |
