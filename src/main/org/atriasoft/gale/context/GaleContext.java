@@ -946,8 +946,21 @@ public abstract class GaleContext {
 			final boolean wasRunning = this.applicationState == ApplicationState.RUNNING;
 			this.applicationState = ApplicationState.DIED;
 			final RenderDevice ending = this.renderDevice;
+			final Frame open = this.currentFrame;
+			if (hasGlContext && ending != null && open != null) {
+				// A frame still open (the render loop did not finish it): closed here, so that the captures it holds are delivered before
+				// onDestroy like the others (flushCaptures refuses to run inside a frame). The loop closing it later does nothing.
+				LOGGER.warn("Frame {} is still open at the end of the application: closed before the window captures are delivered", open.index());
+				try {
+					open.close();
+				} catch (final RuntimeException ex) {
+					LOGGER.error("The render device failed to close the frame that was open at the end", ex);
+				}
+				this.currentFrame = null;
+			}
 			if (hasGlContext && ending != null) {
 				// A backend that delivers the window captures late (Vulkan) delivers them now: before onDestroy (Frame.captureWindow).
+				// The consumers run under the lock like the ones delivered by beginFrame (the render thread, as onDraw).
 				try {
 					ending.flushCaptures();
 				} catch (final RuntimeException ex) {
