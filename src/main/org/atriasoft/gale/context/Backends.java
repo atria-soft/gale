@@ -5,11 +5,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.ServiceLoader;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
 import org.atriasoft.gale.window.WindowBackendProvider;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The choice of the render backend and of the window at the start of an application (RENDER_API.md section 6). Both are
@@ -22,11 +25,15 @@ import org.atriasoft.gale.window.WindowBackendProvider;
  * backend. Vulkan has no default window before the SDL3 window of R6.7: {@code -Dgale.window=headless} draws it off
  * screen.</li>
  * </ul>
- * An unknown name, or a window that cannot show the API of the backend, is refused with the names available.
+ * A backend that cannot run on this machine ({@link RenderBackendProvider#unavailable()}, a cheap probe made before any window
+ * exists) is skipped by the default choice, which takes the next one and announces it once in the log; asked for by name it is
+ * refused with the reason, never replaced (RENDER_VULKAN.md section 2). An unknown name, or a window that cannot show the API
+ * of the backend, is refused with the names available.
  */
 public final class Backends {
 	/** The system property that names the render backend. */
 	public static final String BACKEND_PROPERTY = "gale.backend";
+	private static final Logger LOGGER = LoggerFactory.getLogger(Backends.class);
 	/** The system property that names the window. */
 	public static final String WINDOW_PROPERTY = "gale.window";
 
@@ -84,20 +91,74 @@ public final class Backends {
 	 */
 	public static Selection select(final String backendName, final String windowName, final List<RenderBackendProvider> backends,
 			final List<WindowBackendProvider> windows) {
-		final RenderBackendProvider backend = Backends.chooseBackend(backendName, backends);
+		return Backends.select(backendName, windowName, backends, windows, LOGGER::warn);
+	}
+
+	/**
+	 * Choose among given providers, handing the announcement of a fallback to a consumer instead of the log.
+	 * @param backendName the name asked for the backend, null or blank for the default
+	 * @param windowName the name asked for the window, null or blank for the default
+	 * @param backends the render backends, the highest priority first
+	 * @param windows the windows, the highest priority first
+	 * @param announcement receives the one line that tells a backend of a higher priority was skipped for it cannot run, called
+	 *        at most once and only for the default choice
+	 * @return the backend and the window
+	 * @throws IllegalArgumentException for an unknown name, a backend asked for that cannot run (the reason in the message), no
+	 *         backend that can run, or a window that cannot show the backend, with the names available
+	 */
+	public static Selection select(final String backendName, final String windowName, final List<RenderBackendProvider> backends,
+			final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
+		final RenderBackendProvider backend = Backends.chooseBackend(backendName, backends, announcement);
 		return new Selection(backend, Backends.chooseWindow(windowName, backend, windows));
 	}
 
-	private static RenderBackendProvider chooseBackend(final String name, final List<RenderBackendProvider> backends) {
+	/**
+	 * Why a backend cannot run, null when it can: a probe that throws counts as a reason, and a blank reason is made readable.
+	 */
+	private static String probe(final RenderBackendProvider backend) {
+		String reason;
+		try {
+			reason = backend.unavailable();
+		} catch (final RuntimeException | LinkageError e) {
+			reason = "the probe of the backend failed: " + e;
+		}
+		if (reason != null && reason.isBlank()) {
+			reason = "no reason given";
+		}
+		return reason;
+	}
+
+	/** A reason on one line (the report of a probe may list the devices, one per line). */
+	private static String oneLine(final String reason) {
+		return reason.strip().replaceAll("\\s*\\R\\s*", "; ");
+	}
+
+	private static RenderBackendProvider chooseBackend(final String name, final List<RenderBackendProvider> backends,
+			final Consumer<String> announcement) {
 		if (backends.isEmpty()) {
 			throw new IllegalArgumentException("No render backend found on the class path: the service file META-INF/services/"
 					+ RenderBackendProvider.class.getName() + " is missing (a shaded or jlinked jar that dropped it?)");
 		}
 		if (Backends.isBlank(name)) {
+			final List<String> skipped = new ArrayList<>();
+			boolean draws = false;
 			for (final RenderBackendProvider backend : backends) {
-				if (backend.api() != RenderApi.NONE) {
+				if (backend.api() == RenderApi.NONE) {
+					continue;
+				}
+				draws = true;
+				final String reason = Backends.probe(backend);
+				if (reason == null) {
+					if (!skipped.isEmpty()) {
+						announcement.accept(String.join("; ", skipped) + "; the render backend '" + backend.name() + "' (" + backend.api()
+								+ ") is used instead (ask for one with -D" + Backends.BACKEND_PROPERTY + "=NAME to refuse any replacement)");
+					}
 					return backend;
 				}
+				skipped.add("the render backend '" + backend.name() + "' cannot run (" + Backends.oneLine(reason) + ")");
+			}
+			if (draws) {
+				throw new IllegalArgumentException("No render backend can run: " + String.join("; ", skipped));
 			}
 			throw new IllegalArgumentException("No render backend draws: available " + Backends.names(backends, RenderBackendProvider::name)
 					+ " (the null backend draws nothing: ask for it with -D" + Backends.BACKEND_PROPERTY + "=null)");
@@ -105,6 +166,11 @@ public final class Backends {
 		final String wanted = Backends.normalized(name);
 		for (final RenderBackendProvider backend : backends) {
 			if (backend.name().equals(wanted)) {
+				final String reason = Backends.probe(backend);
+				if (reason != null) {
+					throw new IllegalArgumentException("The render backend '" + backend.name() + "' (-D" + Backends.BACKEND_PROPERTY
+							+ ") cannot run, and no other is taken in its place: " + reason);
+				}
 				return backend;
 			}
 		}

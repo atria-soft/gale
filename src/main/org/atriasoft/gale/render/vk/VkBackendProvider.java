@@ -1,5 +1,7 @@
 package org.atriasoft.gale.render.vk;
 
+import java.util.List;
+
 import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
@@ -39,6 +41,22 @@ public final class VkBackendProvider implements RenderBackendProvider {
 	@Override
 	public RenderApi api() {
 		return RenderApi.VULKAN;
+	}
+
+	/**
+	 * The probe of the choice (RENDER_VULKAN.md section 2): an instance of its own without surface extension, the device chosen
+	 * with the requirements of section 3 outside any presentation (no surface exists yet), then the instance is destroyed. The
+	 * presentation is checked by {@link #create}, whose failure stops the application.
+	 * @return the reason (no loader, no device, the requirement that fails with the list of devices), null when a device fits
+	 */
+	@Override
+	public String unavailable() {
+		try (VulkanInstance instance = VulkanInstance.create("gale", List.of(), false)) {
+			GpuChoice.choose(instance.describeDevices(), System.getProperty(GpuChoice.DEVICE_PROPERTY), false);
+			return null;
+		} catch (final RenderException e) {
+			return e.getMessage();
+		}
 	}
 
 	@Override

@@ -1,11 +1,13 @@
 package org.atriasoft.gale.context;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
@@ -72,9 +74,15 @@ class BackendsTest {
 
 	@Test
 	void vulkanIsShownByTheHeadlessWindowOnRequestOnly() {
-		final String message = BackendsTest.refusal("vulkan", null);
+		// the vulkan of gale is replaced by a fake of the same name and priority: its probe would load the Vulkan loader
+		final List<RenderBackendProvider> backends = new ArrayList<>();
+		for (final RenderBackendProvider backend : Backends.renderBackends()) {
+			backends.add(backend.name().equals("vulkan") ? new FakeBackend("vulkan", backend.priority(), backend.api(), () -> null) : backend);
+		}
+		final String message = assertThrows(IllegalArgumentException.class, () -> Backends.select("vulkan", null, backends, Backends.windowBackends()))
+				.getMessage();
 		assertTrue(message.contains("VULKAN") && message.contains("-Dgale.window=NAME") && message.contains("headless"), message);
-		final Backends.Selection selection = BackendsTest.select("vulkan", "headless");
+		final Backends.Selection selection = Backends.select("vulkan", "headless", backends, Backends.windowBackends());
 		assertEquals("vulkan", selection.backend().name());
 		assertEquals("headless", selection.window().name());
 	}
@@ -155,5 +163,190 @@ class BackendsTest {
 				() -> Backends.select("null", null, Backends.renderBackends(), List.of())).getMessage();
 		assertTrue(noWindow.contains("No window found on the class path")
 				&& noWindow.contains("META-INF/services/org.atriasoft.gale.window.WindowBackendProvider"), noWindow);
+	}
+
+	/** A backend with its priority and a probe that gives a reason (null: it can run) and counts its calls. */
+	private static final class FakeBackend implements RenderBackendProvider {
+		private final String name;
+		private final int priority;
+		private final RenderApi api;
+		private final Supplier<String> probe;
+		private int probes;
+
+		FakeBackend(final String name, final int priority, final RenderApi api, final Supplier<String> probe) {
+			this.name = name;
+			this.priority = priority;
+			this.api = api;
+			this.probe = probe;
+		}
+
+		@Override
+		public String name() {
+			return this.name;
+		}
+
+		@Override
+		public int priority() {
+			return this.priority;
+		}
+
+		@Override
+		public RenderApi api() {
+			return this.api;
+		}
+
+		@Override
+		public String unavailable() {
+			this.probes++;
+			return this.probe.get();
+		}
+
+		@Override
+		public RenderDevice create(final WindowBackend window) {
+			throw new UnsupportedOperationException("never opened here");
+		}
+	}
+
+	/** What R6bis will do: vulkan above gl, the null backend last (in the order renderBackends gives). */
+	private static List<RenderBackendProvider> preferred(final FakeBackend vulkan, final FakeBackend gl) {
+		return List.of(vulkan, gl, BackendsTest.nullBackend());
+	}
+
+	private static RenderBackendProvider nullBackend() {
+		for (final RenderBackendProvider backend : Backends.renderBackends()) {
+			if (backend.name().equals("null")) {
+				return backend;
+			}
+		}
+		throw new AssertionError("the null backend is declared");
+	}
+
+	private static Backends.Selection choose(final String backend, final List<RenderBackendProvider> backends, final List<String> announced) {
+		return Backends.select(backend, null, backends, Backends.windowBackends(), announced::add);
+	}
+
+	@Test
+	void aBackendOfTheHighestPriorityThatCanRunIsChosenWithoutAnnouncement() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		// vulkan has no default window before R6.7: the usual refusal comes after the choice of the backend, which is the one probed
+		final String message = assertThrows(IllegalArgumentException.class, () -> BackendsTest.choose(null, BackendsTest.preferred(vulkan, gl), announced))
+				.getMessage();
+		assertTrue(message.contains("VULKAN") && message.contains("by default"), message);
+		assertEquals(List.of(), announced);
+		assertEquals(1, vulkan.probes);
+		// the backends below are never probed: a probe costs an instance
+		assertEquals(0, gl.probes);
+		final Backends.Selection selection = Backends.select(null, "headless", BackendsTest.preferred(vulkan, gl), Backends.windowBackends(), announced::add);
+		assertEquals("vulkan", selection.backend().name());
+		assertEquals("headless", selection.window().name());
+	}
+
+	@Test
+	void aBackendThatCannotRunIsSkippedAndTheFallbackAnnouncedOnce() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN,
+				() -> "vulkan: no Vulkan device fits\n  llvmpipe (CPU): no timelineSemaphore\n  other (GPU): apiVersion 1.2");
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = BackendsTest.choose(" ", BackendsTest.preferred(vulkan, gl), announced);
+		assertEquals("gl", selection.backend().name());
+		assertEquals("awt", selection.window().name());
+		assertEquals(1, announced.size(), announced.toString());
+		final String line = announced.get(0);
+		assertFalse(line.contains("\n"), line);
+		assertTrue(line.contains("'vulkan' cannot run") && line.contains("no Vulkan device fits") && line.contains("no timelineSemaphore")
+				&& line.contains("'gl' (OPENGL) is used instead") && line.contains("-Dgale.backend=NAME"), line);
+		assertEquals(1, vulkan.probes);
+		assertEquals(1, gl.probes);
+	}
+
+	@Test
+	void theLogCarriesTheAnnouncementWhenNoConsumerIsGiven() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> "no loader");
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final Backends.Selection selection = Backends.select(null, null, BackendsTest.preferred(vulkan, gl), Backends.windowBackends());
+		assertEquals("gl", selection.backend().name());
+	}
+
+	@Test
+	void aBackendAskedForThatCannotRunIsRefusedWithTheReasonAndNeverReplaced() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> "vulkan: no Vulkan loader: libvulkan.so.1 (not found)");
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final String message = assertThrows(IllegalArgumentException.class,
+				() -> BackendsTest.choose("Vulkan", BackendsTest.preferred(vulkan, gl), announced)).getMessage();
+		assertTrue(message.contains("'vulkan'") && message.contains("-Dgale.backend") && message.contains("cannot run")
+				&& message.contains("no other is taken in its place") && message.contains("no Vulkan loader: libvulkan.so.1 (not found)"), message);
+		assertEquals(List.of(), announced);
+		assertEquals(0, gl.probes);
+	}
+
+	@Test
+	void aBackendAskedForThatCanRunIsChosenWithoutAnnouncementNorOtherProbe() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> "no display");
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = Backends.select("vulkan", "headless", BackendsTest.preferred(vulkan, gl), Backends.windowBackends(),
+				announced::add);
+		assertEquals("vulkan", selection.backend().name());
+		assertEquals("headless", selection.window().name());
+		assertEquals(List.of(), announced);
+		assertEquals(0, gl.probes);
+		// the null backend has nothing to probe: asking for it never fails on a probe
+		assertEquals("null", BackendsTest.choose("null", BackendsTest.preferred(vulkan, gl), announced).backend().name());
+	}
+
+	@Test
+	void noBackendThatCanRunListsEveryReason() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> "no loader");
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> "no display");
+		final List<String> announced = new ArrayList<>();
+		final String message = assertThrows(IllegalArgumentException.class, () -> BackendsTest.choose(null, BackendsTest.preferred(vulkan, gl), announced))
+				.getMessage();
+		assertTrue(message.contains("No render backend can run") && message.contains("'vulkan' cannot run (no loader)")
+				&& message.contains("'gl' cannot run (no display)"), message);
+		assertEquals(List.of(), announced);
+	}
+
+	@Test
+	void aProbeThatThrowsOrSaysNothingIsAReason() {
+		final FakeBackend broken = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> {
+			throw new IllegalStateException("native access denied");
+		});
+		final FakeBackend blank = new FakeBackend("blank", 150, RenderApi.VULKAN, () -> "  ");
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		assertEquals("gl", BackendsTest.choose(null, List.of(broken, blank, gl), announced).backend().name());
+		assertEquals(1, announced.size(), announced.toString());
+		assertTrue(announced.get(0).contains("the probe of the backend failed: java.lang.IllegalStateException: native access denied")
+				&& announced.get(0).contains("'blank' cannot run (no reason given)"), announced.get(0));
+		final String refusal = assertThrows(IllegalArgumentException.class, () -> BackendsTest.choose("vulkan", List.of(broken, gl), announced)).getMessage();
+		assertTrue(refusal.contains("the probe of the backend failed"), refusal);
+	}
+
+	@Test
+	void theWindowIsChosenForTheBackendOfTheFallback() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> "no loader");
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final Backends.Selection selection = Backends.select(null, "AWT", BackendsTest.preferred(vulkan, gl), Backends.windowBackends(), line -> {
+		});
+		assertEquals("awt", selection.window().name());
+		// headless cannot show OpenGL: the usual refusal, the fallback does not bend the window asked for
+		final String message = assertThrows(IllegalArgumentException.class,
+				() -> Backends.select(null, "headless", BackendsTest.preferred(vulkan, gl), Backends.windowBackends(), line -> {
+				})).getMessage();
+		assertTrue(message.contains("cannot show the render API OPENGL"), message);
+	}
+
+	@Test
+	void theBackendsOfGaleOtherThanVulkanNeedNoProbe() {
+		// gl has no context before its window opens, and the null backend draws nothing; the probe of vulkan makes an instance
+		// (never run here: no libvulkan in mvn test), tools/vk-fallback-check.sh runs it
+		for (final RenderBackendProvider backend : Backends.renderBackends()) {
+			if (!backend.name().equals("vulkan")) {
+				assertEquals(null, backend.unavailable(), backend.name());
+			}
+		}
 	}
 }

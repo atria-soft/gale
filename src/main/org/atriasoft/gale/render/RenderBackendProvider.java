@@ -6,7 +6,8 @@ import org.atriasoft.gale.window.WindowBackend;
  * A render backend (RENDER_API.md section 6), found by {@link java.util.ServiceLoader} (declared in
  * {@code META-INF/services/org.atriasoft.gale.render.RenderBackendProvider}) and chosen by {@code -Dgale.backend=NAME}: it
  * names the graphic API whose surface the window opens, then makes the device on that surface. Without the property the
- * backend of the highest priority that draws (not {@link RenderApi#NONE}) is chosen.
+ * backend of the highest priority that draws (not {@link RenderApi#NONE}) and that can run ({@link #unavailable()}) is
+ * chosen; a backend asked for by name that cannot run is refused, never replaced.
  */
 public interface RenderBackendProvider {
 	/**
@@ -26,6 +27,17 @@ public interface RenderBackendProvider {
 	 * @return the API whose surface the window must open
 	 */
 	RenderApi api();
+
+	/**
+	 * Why this backend cannot run on this machine, found before any window exists (RENDER_VULKAN.md section 2): no loader, no
+	 * suitable device, a missing feature. A cheap probe (an instance made and destroyed), called by the choice of the
+	 * backend ({@link org.atriasoft.gale.context.Backends}) on the main thread, once per start for the backends it looks at;
+	 * it must not throw (an exception is taken as the reason) nor open a window.
+	 * @return the reason, null when nothing is known against the backend (the default: a backend that needs no probe)
+	 */
+	default String unavailable() {
+		return null;
+	}
 
 	/**
 	 * Make the device on the surface of the window: on the render thread, with the context of the surface current (OpenGL),
