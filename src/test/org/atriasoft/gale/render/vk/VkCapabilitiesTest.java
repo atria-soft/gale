@@ -47,6 +47,8 @@ class VkCapabilitiesTest {
 		assertEquals("1.4.318 (llvmpipe Mesa 25)", caps.apiVersion());
 		assertEquals(2, caps.framesInFlight());
 		assertEquals(8, caps.maxSamples());
+		assertEquals(List.of(1, 4, 8), List.copyOf(caps.sampleCounts()), "lavapipe has no 2 samples: 0xD is 1, 4 and 8");
+		assertEquals(1, caps.closestSupportedSamples(2));
 		assertEquals(128, caps.maxPushConstantBytes(), "the range every layout declares, not the 256 of the device");
 		assertEquals(65536, caps.maxUniformBlockBytes());
 		assertEquals(16, caps.uniformOffsetAlignment());
@@ -92,6 +94,7 @@ class VkCapabilitiesTest {
 		final DeviceCapabilities caps = VkCapabilities
 				.of(VkCapabilitiesTest.gpu(discrete, EnumSet.of(GpuFeature.FILL_MODE_NON_SOLID)), VkCapabilitiesTest::everything).capabilities();
 		assertEquals(8, caps.maxSamples(), "the largest count colour and depth both have");
+		assertEquals(List.of(1, 2, 4, 8), List.copyOf(caps.sampleCounts()), "colour 0x7F and depth 0x0F share 1, 2, 4 and 8");
 		assertEquals(65536, caps.maxUniformBlockBytes(), "capped: what GL announces too");
 		assertEquals(256, caps.uniformOffsetAlignment());
 		assertEquals(4, caps.maxSamplersPerStage());

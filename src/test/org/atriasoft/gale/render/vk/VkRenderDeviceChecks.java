@@ -151,6 +151,22 @@ final class VkRenderDeviceChecks {
 		VkDeviceSmoke.require(caps.framesInFlight() == 2, "framesInFlight " + caps.framesInFlight());
 		VkDeviceSmoke.require(caps.maxPushConstantBytes() == 128, "maxPushConstantBytes " + caps.maxPushConstantBytes());
 		VkDeviceSmoke.require(caps.maxSamples() >= 1 && Integer.bitCount(caps.maxSamples()) == 1, "maxSamples " + caps.maxSamples());
+		System.out.println("  sample counts " + caps.sampleCounts());
+		VkDeviceSmoke.require(caps.sampleCounts().contains(1) && caps.sampleCounts().contains(4) && caps.sampleCounts().contains(caps.maxSamples()),
+				"sample counts " + caps.sampleCounts());
+		for (final int samples : new int[] { 2, 8, 16 }) {
+			if (!caps.supportsSamples(samples)) {
+				// a count the device lacks (lavapipe: 2): refused with the helper's answer, not left to the validation layer
+				try {
+					render.createTexture(new TextureDesc("unsupported " + samples, TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 8, 8, 1, 1, samples,
+							EnumSet.of(TextureUsage.COLOR_TARGET)));
+					throw new IllegalArgumentException(samples + " samples were accepted: the counts are " + caps.sampleCounts());
+				} catch (final RenderException expected) {
+					VkDeviceSmoke.require(expected.getMessage().contains("closestSupportedSamples(" + samples + ") = " + caps.closestSupportedSamples(samples)),
+							expected.getMessage());
+				}
+			}
+		}
 		VkDeviceSmoke.require(caps.maxTextureSize() >= 4096, "maxTextureSize " + caps.maxTextureSize());
 		VkDeviceSmoke.require(caps.maxUniformBlockBytes() >= 16384 && caps.maxUniformBlockBytes() <= 65536, "maxUniformBlockBytes " + caps.maxUniformBlockBytes());
 		VkDeviceSmoke.require(caps.uniformOffsetAlignment() > 0 && Integer.bitCount(caps.uniformOffsetAlignment()) == 1,

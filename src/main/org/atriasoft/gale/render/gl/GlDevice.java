@@ -232,11 +232,13 @@ public final class GlDevice implements RenderDevice {
 		// glPolygonOffsetClamp: core in 4.6, the same entry point in ARB_polygon_offset_clamp
 		final boolean biasClamp = GL.getCapabilities().OpenGL46 || GL.getCapabilities().GL_ARB_polygon_offset_clamp;
 		final float maxAnisotropy = anisotropy ? Math.max(1f, Math.min(16f, GL11C.glGetFloat(GlDevice.MAX_TEXTURE_MAX_ANISOTROPY))) : 1f;
+		// every power of two up to GL_MAX_SAMPLES: a renderbuffer takes any count the implementation has below its maximum
+		final int maxSamples = Integer.highestOneBit(Math.max(1, GL30C.glGetInteger(GL30C.GL_MAX_SAMPLES)));
 		return new DeviceCapabilities("gl", GL11C.glGetString(GL11C.GL_VERSION), GL11C.glGetString(GL11C.GL_RENDERER),
-				GlDevice.FRAMES_IN_FLIGHT, GL11C.glGetInteger(GL11C.GL_MAX_TEXTURE_SIZE), GL30C.glGetInteger(GL30C.GL_MAX_SAMPLES), 128,
+				GlDevice.FRAMES_IN_FLIGHT, GL11C.glGetInteger(GL11C.GL_MAX_TEXTURE_SIZE), maxSamples, 128,
 				GL11C.glGetInteger(GL31C.GL_MAX_UNIFORM_BLOCK_SIZE), GL11C.glGetInteger(GL31C.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT),
 				Math.min(16, GL11C.glGetInteger(GL20C.GL_MAX_TEXTURE_IMAGE_UNITS)), true, lineRange[1] > 1f, biasClamp, maxAnisotropy, color,
-				depth, EnumSet.of(DepthResolve.ANY));
+				depth, EnumSet.of(DepthResolve.ANY), DeviceCapabilities.powersOfTwoUpTo(maxSamples));
 	}
 
 	/**

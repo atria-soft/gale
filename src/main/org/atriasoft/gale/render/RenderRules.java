@@ -107,8 +107,10 @@ public final class RenderRules {
 				throw new IllegalArgumentException("texture " + label
 						+ ": a multisample texture is a single 2D level, neither sampled nor a copy target (resolve it in a pass)");
 			}
-			if (desc.samples() > caps.maxSamples()) {
-				throw new RenderException(label, desc.samples() + " samples, the device has " + caps.maxSamples() + " at most", "");
+			if (!caps.supportsSamples(desc.samples())) {
+				throw new RenderException(label, desc.samples() + " samples is not supported by this device (" + caps.backend() + " has the counts "
+						+ caps.sampleCounts() + "; ask for DeviceCapabilities.closestSupportedSamples(" + desc.samples() + ") = "
+						+ caps.closestSupportedSamples(desc.samples()) + ")", "");
 			}
 		}
 	}

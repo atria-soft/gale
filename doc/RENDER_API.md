@@ -87,9 +87,19 @@ public interface RenderDevice extends AutoCloseable {
 /** What a backend can do; a caller branches on these, never on the backend's name. */
 public record DeviceCapabilities(String backend, String apiVersion, String deviceName, int framesInFlight,
 		int maxTextureSize, int maxSamples, int maxPushConstantBytes, int maxUniformBlockBytes,
-		int uniformOffsetAlignment, int maxSamplersPerStage, boolean wireframe, boolean wideLines,
-		Set<TextureFormat> colorTargetFormats, Set<TextureFormat> depthFormats, Set<DepthResolve> depthResolves) {}
+		int uniformOffsetAlignment, int maxSamplersPerStage, boolean wireframe, boolean wideLines, boolean depthBiasClamp,
+		float maxAnisotropy, Set<TextureFormat> colorTargetFormats, Set<TextureFormat> depthFormats, Set<DepthResolve> depthResolves,
+		Set<Integer> sampleCounts) {}
 ```
+
+**Nombres d'échantillons.** `sampleCounts` est l'ensemble des nombres que le périphérique accepte pour une cible, couleur et profondeur
+ensemble : toujours 1, puis des puissances de deux, **avec des trous possibles** (Vulkan ne garantit que 1 et 4 ; lavapipe a 1, 4 et 8,
+pas 2) ; `maxSamples` en est le plus grand. GL déclare toutes les puissances de deux jusqu'à `GL_MAX_SAMPLES`, le périphérique nul jusqu'à 8.
+`RenderRules.checkTexture` refuse un autre nombre par une `RenderException` qui donne l'ensemble et la réponse de l'assistant
+`caps.closestSupportedSamples(n)` : le plus grand nombre accepté qui ne dépasse pas `n` (1 en dessous de 1 ; on arrondit vers le bas : une
+fenêtre à 2 échantillons sur un périphérique qui a 1 et 4 donne 1, jamais 4). `caps.supportsSamples(n)` répond par oui ou non. Un appelant
+qui tire son nombre d'une fenêtre ou d'un réglage passe par `closestSupportedSamples` avant de faire sa cible. Le constructeur à dix-sept
+composantes (sans `sampleCounts`) reste : il prend toutes les puissances de deux jusqu'à `maxSamples`.
 
 ### 2.2 Buffers et modèle d'upload
 

@@ -7,6 +7,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.IntUnaryOperator;
 
 import org.atriasoft.gale.render.DepthResolve;
@@ -104,13 +105,14 @@ final class VkCapabilities {
 		final float anisotropy = gpu.features().contains(GpuFeature.SAMPLER_ANISOTROPY)
 				? Math.max(1f, Math.min(VkCapabilities.MAX_ANISOTROPY, limits.maxSamplerAnisotropy()))
 				: 1f;
+		final Set<Integer> counts = VkCapabilities.commonSampleCounts(limits);
 		final DeviceCapabilities capabilities = new DeviceCapabilities("vulkan",
 				Vk.versionText(gpu.apiVersion()) + " (" + gpu.driverName() + (gpu.driverInfo().isEmpty() ? "" : " " + gpu.driverInfo()) + ")", gpu.name(),
-				VkCapabilities.FRAMES_IN_FLIGHT, limits.maxImageDimension2D(), VkCapabilities.maxSamples(limits), VkCapabilities.PUSH_CONSTANT_BYTES,
+				VkCapabilities.FRAMES_IN_FLIGHT, limits.maxImageDimension2D(), Collections.max(counts), VkCapabilities.PUSH_CONSTANT_BYTES,
 				(int) Math.min(limits.maxUniformBufferRange(), VkCapabilities.MAX_UNIFORM_BLOCK_BYTES), (int) limits.minUniformBufferOffsetAlignment(),
 				Math.min(VkCapabilities.MAX_SAMPLERS_PER_STAGE, Math.min(limits.maxPerStageDescriptorSamplers(), limits.maxPerStageDescriptorSampledImages())),
 				gpu.features().contains(GpuFeature.FILL_MODE_NON_SOLID), gpu.features().contains(GpuFeature.WIDE_LINES),
-				gpu.features().contains(GpuFeature.DEPTH_BIAS_CLAMP), anisotropy, color, depth, resolves);
+				gpu.features().contains(GpuFeature.DEPTH_BIAS_CLAMP), anisotropy, color, depth, resolves, counts);
 		return new Result(capabilities, vkFormats, features, substitutions);
 	}
 
@@ -124,8 +126,19 @@ final class VkCapabilities {
 		return depth ? limits.framebufferDepthSampleCounts() : limits.framebufferColorSampleCounts();
 	}
 
-	/** The largest count both a colour and a depth target have. */
-	private static int maxSamples(final GpuLimits limits) {
-		return Math.max(1, Integer.highestOneBit(limits.framebufferColorSampleCounts() & limits.framebufferDepthSampleCounts() & 0x7F));
+	/**
+	 * The counts both a colour and a depth target have, 1 included: Vulkan guarantees 1 and 4 only, so the set may have holes (lavapipe
+	 * has 1, 4 and 8, no 2).
+	 */
+	static Set<Integer> commonSampleCounts(final GpuLimits limits) {
+		final int flags = limits.framebufferColorSampleCounts() & limits.framebufferDepthSampleCounts() & 0x7F | Vk.VK_SAMPLE_COUNT_1_BIT;
+		final Set<Integer> counts = new TreeSet<>();
+		for (int bit = 1; bit <= 0x40; bit <<= 1) {
+			if ((flags & bit) != 0) {
+				// the bit of a count is the count
+				counts.add(bit);
+			}
+		}
+		return counts;
 	}
 }
