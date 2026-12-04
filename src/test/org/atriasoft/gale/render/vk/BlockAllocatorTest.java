@@ -1,0 +1,399 @@
+package org.atriasoft.gale.render.vk;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.render.vk.BlockAllocator.Allocation;
+import org.atriasoft.gale.render.vk.BlockAllocator.Heap;
+import org.atriasoft.gale.render.vk.BlockAllocator.MemoryType;
+import org.atriasoft.gale.render.vk.BlockAllocator.Range;
+import org.atriasoft.gale.render.vk.BlockAllocator.Request;
+import org.atriasoft.gale.render.vk.BlockAllocator.Stats;
+import org.atriasoft.gale.render.vk.ffi.Vk;
+import org.junit.jupiter.api.Test;
+
+/** The sub-allocator of the Vulkan memory, without Vulkan (RENDER_VULKAN.md section 4.2, decision V9). */
+class BlockAllocatorTest {
+	private static final long MIB = 1L << 20;
+	private static final int DL = Vk.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+	private static final int HV = Vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+	private static final int HC = Vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+	private static final int CACHED = Vk.VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+	private static final int HEAP_DL = Vk.VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
+	/** A discrete GPU: VRAM, host memory, the 256 MiB BAR. */
+	private static final List<Heap> DISCRETE_HEAPS = List.of(new Heap(8192 * BlockAllocatorTest.MIB, BlockAllocatorTest.HEAP_DL),
+			new Heap(16384 * BlockAllocatorTest.MIB, 0), new Heap(256 * BlockAllocatorTest.MIB, BlockAllocatorTest.HEAP_DL));
+	private static final List<MemoryType> DISCRETE_TYPES = List.of(new MemoryType(BlockAllocatorTest.DL, 0),
+			new MemoryType(BlockAllocatorTest.HV | BlockAllocatorTest.HC, 1), new MemoryType(BlockAllocatorTest.HV | BlockAllocatorTest.HC | BlockAllocatorTest.CACHED, 1),
+			new MemoryType(BlockAllocatorTest.DL | BlockAllocatorTest.HV | BlockAllocatorTest.HC, 2));
+	/** lavapipe: one heap, one type with every flag. */
+	private static final List<Heap> CPU_HEAPS = List.of(new Heap(31744 * BlockAllocatorTest.MIB, BlockAllocatorTest.HEAP_DL));
+	private static final List<MemoryType> CPU_TYPES = List
+			.of(new MemoryType(BlockAllocatorTest.DL | BlockAllocatorTest.HV | BlockAllocatorTest.HC | BlockAllocatorTest.CACHED, 0));
+	private static final int ALL = 0xF;
+
+	/** Memory without Vulkan: handles from 1, a capacity per heap (exhaustion), a budget per heap. */
+	private static final class FakeSource implements BlockAllocator.Source {
+		private final Map<Long, Long> live = new HashMap<>();
+		private final Map<Long, Boolean> mapped = new HashMap<>();
+		private final Map<Long, Integer> heapOf = new HashMap<>();
+		private final List<Long> freed = new ArrayList<>();
+		private final long[] capacity;
+		private final long[] used;
+		private final long[] budget;
+		private final List<MemoryType> types;
+		private long next = 1;
+		private int attempts;
+
+		FakeSource(final List<MemoryType> types, final int heaps) {
+			this.types = types;
+			this.capacity = new long[heaps];
+			this.used = new long[heaps];
+			this.budget = new long[heaps];
+			Arrays.fill(this.capacity, Long.MAX_VALUE);
+			Arrays.fill(this.budget, -1);
+		}
+
+		@Override
+		public long allocate(final int type, final long size, final boolean map, final String label) {
+			this.attempts++;
+			final int heap = this.types.get(type).heap();
+			if (this.used[heap] + size > this.capacity[heap]) {
+				return 0;
+			}
+			this.used[heap] += size;
+			final long handle = this.next++;
+			this.live.put(handle, size);
+			this.mapped.put(handle, map);
+			this.heapOf.put(handle, heap);
+			return handle;
+		}
+
+		@Override
+		public void free(final long memory) {
+			final Long size = this.live.remove(memory);
+			assertTrue(size != null, "memory " + memory + " freed but not allocated (or twice)");
+			this.used[this.heapOf.get(memory)] -= size;
+			this.freed.add(memory);
+		}
+
+		@Override
+		public long budget(final int heap) {
+			return this.budget[heap];
+		}
+	}
+
+	private static Request request(final long size, final long alignment, final MemoryUse use, final boolean linear) {
+		return new Request("test", size, alignment, BlockAllocatorTest.ALL, use, linear);
+	}
+
+	@Test
+	void eachUseTakesTheMemoryTypeOfTheTable() {
+		// section 4.1: GPU in VRAM (not the BAR), the ring in the BAR, staging in host memory, readback in cached host memory
+		assertArrayEquals(new int[] { 0, 3, 1, 2 }, BlockAllocator.candidates(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.ALL, MemoryUse.GPU));
+		assertEquals(3, BlockAllocator.candidates(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.ALL, MemoryUse.RING)[0]);
+		assertArrayEquals(new int[] { 1, 2, 3 }, BlockAllocator.candidates(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.ALL, MemoryUse.STAGING));
+		assertArrayEquals(new int[] { 2, 1, 3 }, BlockAllocator.candidates(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.ALL, MemoryUse.READBACK));
+		for (final MemoryUse use : MemoryUse.values()) {
+			assertArrayEquals(new int[] { 0 }, BlockAllocator.candidates(BlockAllocatorTest.CPU_TYPES, 1, use), use.name());
+		}
+		// the types the object accepts first: a GPU object without a DEVICE_LOCAL type goes to any type
+		assertArrayEquals(new int[] { 1, 2 }, BlockAllocator.candidates(BlockAllocatorTest.DISCRETE_TYPES, 0b0110, MemoryUse.GPU));
+		// staging needs host-visible coherent memory
+		assertEquals(0, BlockAllocator.candidates(BlockAllocatorTest.DISCRETE_TYPES, 0b0001, MemoryUse.STAGING).length);
+		final List<MemoryType> withProtected = List.of(new MemoryType(BlockAllocatorTest.DL | Vk.VK_MEMORY_PROPERTY_PROTECTED_BIT, 0),
+				new MemoryType(BlockAllocatorTest.DL | Vk.VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT, 0), new MemoryType(BlockAllocatorTest.DL, 0));
+		assertArrayEquals(new int[] { 2 }, BlockAllocator.candidates(withProtected, 0b111, MemoryUse.GPU));
+	}
+
+	@Test
+	void aRequestNoTypeSuitsIsRefusedWithItsLabel() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS, source);
+		final RenderException error = assertThrows(RenderException.class,
+				() -> allocator.allocate(new Request("staging of glyphs", 64, 4, 0b0001, MemoryUse.STAGING, true)));
+		assertTrue(error.getMessage().contains("staging of glyphs"), error.getMessage());
+		assertThrows(IllegalArgumentException.class, () -> new Request("x", 64, 3, 1, MemoryUse.GPU, true));
+		assertThrows(IllegalArgumentException.class, () -> new Request("x", 0, 4, 1, MemoryUse.GPU, true));
+	}
+
+	@Test
+	void blocksAre64MiBInVram16MiBInHostMemoryAndAtMostAnEighthOfTheHeap() {
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS,
+				new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3));
+		assertEquals(64 * BlockAllocatorTest.MIB, allocator.blockSize(0));
+		assertEquals(16 * BlockAllocatorTest.MIB, allocator.blockSize(1));
+		assertEquals(32 * BlockAllocatorTest.MIB, allocator.blockSize(3), "the BAR heap of 256 MiB: an eighth");
+	}
+
+	@Test
+	void theSmallestFreeRangeThatFitsIsTaken() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final Allocation a = allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		final Allocation b = allocator.allocate(BlockAllocatorTest.request(4 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		final Allocation c = allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		final Allocation d = allocator.allocate(BlockAllocatorTest.request(2 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		final Allocation e = allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertEquals(List.of(0L, BlockAllocatorTest.MIB, 5 * BlockAllocatorTest.MIB, 6 * BlockAllocatorTest.MIB, 8 * BlockAllocatorTest.MIB),
+				List.of(a.offset(), b.offset(), c.offset(), d.offset(), e.offset()));
+		allocator.free(b);
+		allocator.free(d);
+		// holes of 4 MiB (at 1) and 2 MiB (at 6), and the tail: 2 MiB goes to the 2 MiB hole, 3 MiB to the 4 MiB one
+		final Allocation two = allocator.allocate(BlockAllocatorTest.request(2 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertEquals(6 * BlockAllocatorTest.MIB, two.offset());
+		final Allocation three = allocator.allocate(BlockAllocatorTest.request(3 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertEquals(BlockAllocatorTest.MIB, three.offset());
+		assertEquals(1, allocator.stats().blocks());
+		assertEquals(1, source.live.size());
+	}
+
+	@Test
+	void aFreedRangeMergesWithItsFreeNeighbours() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final long quarter = 16 * BlockAllocatorTest.MIB;
+		final List<Allocation> parts = new ArrayList<>();
+		for (int i = 0; i < 4; i++) {
+			parts.add(allocator.allocate(BlockAllocatorTest.request(quarter, 4096, MemoryUse.GPU, false)));
+		}
+		assertEquals(List.of(), allocator.freeRanges(parts.get(0)), "the block is full");
+		allocator.free(parts.get(1));
+		allocator.free(parts.get(3));
+		assertEquals(List.of(new Range(quarter, quarter), new Range(3 * quarter, quarter)), allocator.freeRanges(parts.get(0)));
+		allocator.free(parts.get(2));
+		assertEquals(List.of(new Range(quarter, 3 * quarter)), allocator.freeRanges(parts.get(0)), "merged with the range before and the one after");
+		allocator.free(parts.get(0));
+		assertEquals(List.of(new Range(0, 4 * quarter)), allocator.freeRanges(parts.get(0)));
+		// the whole block is one range again: half of it fits at offset 0, in the same memory
+		final Allocation half = allocator.allocate(BlockAllocatorTest.request(2 * quarter, 4096, MemoryUse.GPU, false));
+		assertEquals(0, half.offset());
+		assertEquals(parts.get(0).memory(), half.memory());
+		assertEquals(1, allocator.stats().blocks());
+		assertThrows(IllegalStateException.class, () -> allocator.free(parts.get(0)), "freed twice");
+	}
+
+	@Test
+	void aRequestAboveHalfABlockHasItsOwnMemoryFreedWithIt() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final Allocation big = allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB + 1, 256, MemoryUse.GPU, true));
+		assertTrue(big.dedicated());
+		assertEquals(0, big.offset());
+		assertEquals(32 * BlockAllocatorTest.MIB + 1, source.live.get(big.memory()));
+		assertEquals(new Stats(1, 32 * BlockAllocatorTest.MIB + 1, 0, 0, 1, 32 * BlockAllocatorTest.MIB + 1), allocator.stats());
+		final Allocation half = allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertFalse(half.dedicated(), "exactly half a block is sub-allocated");
+		allocator.free(big);
+		assertFalse(source.live.containsKey(big.memory()), "a dedicated memory goes at once");
+		assertEquals(0, allocator.stats().dedicated());
+	}
+
+	@Test
+	void buffersAndImagesNeverShareABlockSoTheGranularityNeverApplies() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final Allocation buffer = allocator.allocate(BlockAllocatorTest.request(1000, 16, MemoryUse.GPU, true));
+		final Allocation image = allocator.allocate(BlockAllocatorTest.request(1000, 16, MemoryUse.GPU, false));
+		final Allocation staging = allocator.allocate(BlockAllocatorTest.request(1000, 16, MemoryUse.STAGING, true));
+		assertNotEquals(buffer.memory(), image.memory());
+		assertEquals(0, image.offset());
+		assertEquals(buffer.memory(), staging.memory(), "one type, one tiling: one pool, whatever the use");
+		assertEquals(2, allocator.stats().blocks());
+		// a linear block of coherent host-visible memory is mapped once, an optimal one never
+		assertTrue(source.mapped.get(buffer.memory()));
+		assertFalse(source.mapped.get(image.memory()));
+		assertTrue(buffer.mapped());
+		assertFalse(image.mapped());
+		final FakeSource discrete = new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3);
+		final BlockAllocator vram = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS, discrete);
+		assertFalse(vram.allocate(BlockAllocatorTest.request(1000, 16, MemoryUse.GPU, true)).mapped(), "VRAM is not mapped");
+		assertTrue(vram.allocate(BlockAllocatorTest.request(1000, 16, MemoryUse.STAGING, true)).mapped());
+	}
+
+	@Test
+	void offsetsAreAlignedByPaddingAndNeverOverlap() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final Allocation small = allocator.allocate(BlockAllocatorTest.request(100, 1, MemoryUse.GPU, true));
+		final Allocation aligned = allocator.allocate(BlockAllocatorTest.request(64, 256, MemoryUse.GPU, true));
+		assertEquals(0, small.offset());
+		assertEquals(256, aligned.offset());
+		assertEquals(100 + 256 - 100 + 64, allocator.stats().bytesInUse(), "the padding goes with the allocation");
+		allocator.free(small);
+		allocator.free(aligned);
+		final Random random = new Random(42);
+		final List<Allocation> held = new ArrayList<>();
+		for (int i = 0; i < 2000; i++) {
+			if (!held.isEmpty() && random.nextInt(3) == 0) {
+				allocator.free(held.remove(random.nextInt(held.size())));
+				continue;
+			}
+			final long alignment = 1L << random.nextInt(17);
+			final long size = 1 + random.nextInt(256 * 1024);
+			final Allocation allocation = allocator.allocate(BlockAllocatorTest.request(size, alignment, MemoryUse.GPU, random.nextBoolean()));
+			assertEquals(0, allocation.offset() % alignment, "aligned on " + alignment);
+			held.add(allocation);
+		}
+		final List<Allocation> sorted = new ArrayList<>(held);
+		sorted.sort(Comparator.comparingLong(Allocation::memory).thenComparingLong(Allocation::offset));
+		for (int i = 1; i < sorted.size(); i++) {
+			final Allocation before = sorted.get(i - 1);
+			final Allocation after = sorted.get(i);
+			if (before.memory() == after.memory()) {
+				assertTrue(before.offset() + before.size() <= after.offset(), before + " overlaps " + after);
+			}
+		}
+		for (final Allocation allocation : held) {
+			allocator.free(allocation);
+		}
+		final Stats stats = allocator.stats();
+		assertEquals(0, stats.allocations());
+		assertEquals(0, stats.bytesInUse());
+		assertEquals(stats.blocks(), stats.emptyBlocks());
+		// every block is one free range again
+		final Allocation probe = allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 1, MemoryUse.GPU, true));
+		assertEquals(List.of(new Range(32 * BlockAllocatorTest.MIB, 32 * BlockAllocatorTest.MIB)), allocator.freeRanges(probe));
+	}
+
+	@Test
+	void fragmentedFreeSpaceDoesNotTakeABiggerRequestAndMergesBackWhenFreed() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final List<Allocation> parts = new ArrayList<>();
+		for (int i = 0; i < 64; i++) {
+			parts.add(allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		}
+		assertEquals(1, allocator.stats().blocks());
+		for (int i = 0; i < 64; i += 2) {
+			allocator.free(parts.get(i));
+		}
+		// 32 MiB free in holes of 1 MiB: 2 MiB fits in none, a second block is made
+		final Allocation two = allocator.allocate(BlockAllocatorTest.request(2 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertNotEquals(parts.get(1).memory(), two.memory());
+		assertEquals(2, allocator.stats().blocks());
+		assertEquals(32, allocator.freeRanges(parts.get(1)).size());
+		for (int i = 1; i < 64; i += 2) {
+			allocator.free(parts.get(i));
+		}
+		assertEquals(List.of(new Range(0, 64 * BlockAllocatorTest.MIB)), allocator.freeRanges(parts.get(1)));
+		allocator.free(two);
+		assertEquals(2, allocator.stats().emptyBlocks());
+	}
+
+	@Test
+	void trimGivesBackTheEmptyBlocksButOnePerPool() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final List<Allocation> parts = new ArrayList<>();
+		for (int i = 0; i < 3; i++) {
+			parts.add(allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+			parts.add(allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		}
+		final Allocation image = allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, false));
+		assertEquals(4, allocator.stats().blocks());
+		assertEquals(0, allocator.trim(), "no empty block");
+		for (final Allocation part : parts) {
+			allocator.free(part);
+		}
+		allocator.free(image);
+		assertEquals(4, allocator.stats().emptyBlocks(), "freeing does not give blocks back");
+		assertEquals(2, allocator.trim(), "three empty linear blocks: one kept; the optimal one kept");
+		assertEquals(new Stats(0, 0, 2, 2, 0, 128 * BlockAllocatorTest.MIB), allocator.stats());
+		assertEquals(2, source.live.size());
+		assertEquals(0, allocator.trim());
+	}
+
+	@Test
+	void outOfMemoryGivesBackTheEmptyBlocksAndAsksOnceMore() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		source.capacity[0] = 128 * BlockAllocatorTest.MIB;
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		// an empty block of the optimal pool (kept as its pool's spare), a full linear one
+		allocator.free(allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, false)));
+		allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertEquals(2, source.live.size());
+		final int before = source.attempts;
+		final Allocation third = allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertEquals(2, source.attempts - before, "refused, then asked once more");
+		assertEquals(1, source.freed.size(), "the empty spare was given back in between");
+		assertEquals(2, allocator.stats().blocks());
+		assertTrue(source.live.containsKey(third.memory()));
+		// nothing left to give back: exhausted, the label, the size and the heap in the message
+		final RenderException error = assertThrows(RenderException.class,
+				() -> allocator.allocate(new Request("terrain chunk 12", 40 * BlockAllocatorTest.MIB, 256, 1, MemoryUse.GPU, true)));
+		assertTrue(error.getMessage().contains("terrain chunk 12") && error.getMessage().contains(Long.toString(40 * BlockAllocatorTest.MIB))
+				&& error.getMessage().contains("heap 0") && error.getMessage().contains("budget unknown"), error.getMessage());
+		assertEquals(3, allocator.stats().allocations(), "the failed request holds nothing");
+	}
+
+	@Test
+	void anExhaustedTypeFallsBackToTheNextOneTheUseAccepts() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3);
+		source.capacity[2] = 32 * BlockAllocatorTest.MIB;
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS, source);
+		// the ring: the BAR (type 3) while it has room, then host memory (type 1)
+		final Allocation first = allocator.allocate(BlockAllocatorTest.request(16 * BlockAllocatorTest.MIB, 256, MemoryUse.RING, true));
+		assertEquals(3, first.memoryType());
+		final Allocation second = allocator.allocate(BlockAllocatorTest.request(20 * BlockAllocatorTest.MIB, 256, MemoryUse.RING, true));
+		assertEquals(1, second.memoryType());
+		assertEquals(1, allocator.fallbacks());
+		assertEquals(32 * BlockAllocatorTest.MIB, allocator.heapBytes(2));
+		assertEquals(20 * BlockAllocatorTest.MIB, allocator.heapBytes(1), "above half a 16 MiB host block: dedicated");
+	}
+
+	@Test
+	void aHeapAboveNinetyPercentOfItsBudgetIsReportedOnce() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3);
+		source.budget[0] = 160 * BlockAllocatorTest.MIB;
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS, source);
+		final List<Allocation> blocks = new ArrayList<>();
+		blocks.add(allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		blocks.add(allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		blocks.add(allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		assertEquals(0, allocator.budgetWarnings(), "128 MiB of 160: 80 %");
+		blocks.add(allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		blocks.add(allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		assertEquals(1, allocator.budgetWarnings(), "192 MiB of 160");
+		blocks.add(allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		blocks.add(allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		assertEquals(1, allocator.budgetWarnings(), "once, while it stays above");
+		for (final Allocation block : blocks) {
+			allocator.free(block);
+		}
+		allocator.trim();
+		allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, false));
+		allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, false));
+		allocator.allocate(BlockAllocatorTest.request(32 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, false));
+		assertEquals(2, allocator.budgetWarnings(), "below, then above again: a new warning");
+	}
+
+	@Test
+	void closeFreesEveryMemoryAndCountsWhatWasStillHeld() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, false));
+		allocator.allocate(BlockAllocatorTest.request(48 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, false));
+		allocator.free(allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.READBACK, true)));
+		assertEquals(3, source.live.size());
+		assertEquals(3, allocator.close());
+		assertEquals(0, source.live.size());
+		assertEquals(new Stats(0, 0, 0, 0, 0, 0), allocator.stats());
+		assertEquals(0, allocator.heapBytes(0));
+	}
+}
