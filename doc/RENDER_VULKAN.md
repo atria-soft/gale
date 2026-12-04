@@ -1049,13 +1049,14 @@ enrobage de test d'ege, `TestEngineShadowPass`, les relaie).
 - **Règles communes** (`FrameRules`, messages qui nomment le format et le backend, sur GL, nul et Vulkan) : `blit` refuse un format source ou cible
   non blittable, un `LINEAR` sans filtre (« use NEAREST »), la profondeur n'étant déjà permise qu'entre formats égaux en `NEAREST` ;
   `generateMipmaps` refuse un format sans chaîne ; **la fenêtre n'est ni source ni cible** d'une copie ou d'un blit (GL l'acceptait ;
-  mémoire à l'envers sous Vulkan et source seulement sans multi-échantillonnage ; `captureWindow` et `readback` restent) ; **deux rectangles qui
+  mémoire à l'envers sous Vulkan et source seulement sans multi-échantillonnage ; `captureWindow` et `readback` restent ; **cible d'un blit
+  permise ensuite, voir « Après relecture »**) ; **deux rectangles qui
   se touchent dans une même sous-ressource** sont refusés (GL en acceptait une partie). Rien dans le code des autres modules ne tombe sous
   ces refus (grep de `generateMipmaps`, `.blit(`, `copyTexture`, `copyBuffer` dans ege, dementia, eMapRender, loader3d, ewol : aucun appel).
 - **`UploadTracker` suit les copies** (écart de lot, non prévu au plan) : Vulkan joue les envois d'une frame avant ses commandes, GL à l'appel ;
   un `upload` suivant, dans la même frame, une copie, un blit ou une chaîne qui lit ou écrit ce buffer (en entier) ou ces texels (par
-  rectangle, niveau et couche) donnerait deux résultats. Il est refusé (`IllegalStateException`, « already copied from or to in this
-  frame »). Un envoi avant la copie, le cas courant (niveau 0 puis `generateMipmaps`), marche et se voit de la copie des deux côtés.
+  rectangle, niveau et couche) donnerait deux résultats. Il était refusé (`IllegalStateException`, « already copied from or to in this
+  frame ») ; **il est enregistré à sa place depuis la relecture** (voir « Après relecture »). Un envoi avant la copie, le cas courant (niveau 0 puis `generateMipmaps`), marche et se voit de la copie des deux côtés.
 - **`BarrierPlanner`** (pur) : `beforeTransfer`/`afterTransfer` (copie ou blit : source de son repos à `TRANSFER_SRC_OPTIMAL`, cible à
   `TRANSFER_DST_OPTIMAL` en gardant son contenu, retour au repos avec les écritures rendues disponibles ; étage `COPY` ou `BLIT` ; une même
   sous-ressource source et cible, rectangles à l'écart, passe en `GENERAL`), `beforeMips`/`afterMipBlit` (par couche : niveau 0 du repos à
@@ -1097,7 +1098,55 @@ enrobage de test d'ege, `TestEngineShadowPass`, les relaie).
 - **Pour R6.7** : l'image de la swapchain n'est ni source ni cible d'une copie de l'API (la fenêtre est refusée) ; `endFrame` n'a pas bougé.
 - **Limites connues** : les copies ne passent pas par la file de transfert (une seule file) ; les envois (`VkUploads`) gardent leurs
   barrières larges et ne passent pas par `BarrierPlanner` ; une copie de buffer met une barrière mémoire globale, pas une barrière par
-  buffer (plus simple, un peu plus large qu'il ne faut) ; une chaîne de mips de tableau pose deux barrières par couche et par niveau.
+  buffer (plus simple, un peu plus large qu'il ne faut) ; une chaîne de mips de tableau pose deux barrières par couche et par niveau
+  (corrigé : voir « Après relecture »).
+- **Après relecture (2026-12-04).** Sept corrections de la relecture, des commits de gale seul (rien dans les autres modules). Règles dans `RENDER_API.md` (paragraphe « Copies, blits et chaînes de mips »).
+  - **Blit et sRGB** (`GlFrame.blit`) : GL forçait `GL_FRAMEBUFFER_SRGB` à faux et recopiait les octets, `vkCmdBlitImage` décode une source
+    sRGB et encode une cible sRGB. **Décision : le blit de l'API est correct en couleur, partout** (pas de refus des croisements sRGB/UNORM) :
+    `GL_FRAMEBUFFER_SRGB` est allumé le temps du `glBlitNamedFramebuffer` par le cache d'état (`flag`, remis à sa valeur d'avant ; la
+    façade rend son état à la fermeture comme d'habitude ; `GlDeviceSmoke` vérifie que le drapeau est éteint avant et après). Mesuré
+    sur llvmpipe, **GL et lavapipe donnent les mêmes octets** : avant, GL rendait sRGB vers UNORM « 0 17 34 51… » (les octets) là où
+    Vulkan rendait « 0 1 4 8 15… » (décodé), et un damier sRGB 2 pour 1 donnait 127 contre 187. `glGenerateMipmap` d'une texture sRGB
+    fait déjà la moyenne en lumière linéaire sous llvmpipe (aucun changement). Scénarios `TransferScenarios.srgbBlits` (sRGB vers UNORM,
+    UNORM vers sRGB, sRGB vers sRGB à la même taille, `LINEAR` 2 pour 1 d'un damier ROUGE/BLEU alpha 255/0) et `srgbMips` (32 × 32,
+    5 niveaux), lancés par `GlDeviceSmoke` et `VkTransferChecks`, contre un modèle (`MipReference.levelsSrgb`, `decoded`, `encoded` :
+    décoder, moyenner, encoder, l'alpha jamais). **Écarts mesurés au modèle (unités de 8 bits), identiques des deux côtés** : décodé 0,70,
+    encodé 0,52, aller et retour 0,00, `LINEAR` en lumière linéaire 0,52, chaîne : 0,0 aux niveaux 0 et 1, 0,5 aux suivants. Tolérance :
+    0 là où le modèle donne un entier, un octet sinon (le modèle ne s'arrondit pas d'un niveau à l'autre, un backend si). Non mesuré sur un
+    GPU réel : c'est la règle de la spécification (§18.3.1).
+  - **Fenêtre cible d'un blit** (`FrameRules.checkTransferViews`, `GlFrame.blit`, `VkTransfers.blit`) : permise comme **cible d'un `blit`
+    seulement** (ni source, ni cible d'une copie). GL : le framebuffer 0 (`GlTexture.framebuffer()`), rectangle compté depuis le bas ;
+    Vulkan : `VkWindow.colorTexture()`, dont part la swapchain, avec les coins en Y échangés (`y = H - y`, `H - y - h`, un blit qui
+    s'écrit en miroir), barrières de `BarrierPlanner` (la fenêtre repose en `ATTACHMENT_OPTIMAL`, comme une cible, son `TRANSFER_DST`
+    déclaré quand elle a un seul échantillon). **Limite qui compte pour R4 : la fenêtre doit avoir un seul échantillon.** Vulkan ne
+    blitte pas dans une image multi-échantillon et GL n'y blitte qu'à la même taille ; avec les 4 échantillons par défaut le blit est
+    refusé (`IllegalArgumentException` qui nomme les échantillons) : le « rendre petit puis blitter dans la fenêtre » demande une fenêtre
+    sans multi-échantillonnage ou une passe qui dessine un rectangle plein. `TransferScenarios.blitIntoTheWindow` : une texture de texels
+    tous différents blittée `NEAREST` à la même taille et doublée, la fenêtre capturée, **égale à l'octet à un modèle sur les deux
+    backends** (donc entre eux) ; `VkTransferChecks` contrôle aussi le refus de la fenêtre à 4 échantillons et de la copie
+    (`VkRenderDevice.windowSamples`, réglage de test, avant la première fenêtre).
+  - **Envois et copies** (`UploadTracker`, `VkFrame.recordUpload`) : le suivi des **buffers est par plage** (comme les rectangles d'une texture :
+    deux envois à des octets qui ne se recouvrent pas sont permis ; les copies de buffers déclarent leur plage). Un `upload` qui suit, dans
+    la frame, une copie, un blit ou une chaîne sur les mêmes octets ou texels n'est plus refusé : `onUpload` rend vrai et Vulkan
+    l'enregistre **dans le tampon des passes à sa place** (staging déjà rempli, une copie entre `beforeUpload`/`afterUpload` de
+    `BarrierPlanner`, ou les barrières mémoire des copies de buffers ; le staging à soi est libéré avec les autres) : le glyphe, la chaîne,
+    le glyphe suivant, la chaîne marchent. **Aucune passe ouverte** (règle commune, `IllegalStateException`, rien n'est enregistré). Restent
+    refusés l'envoi sur une texture déjà échantillonnée ou un buffer déjà dessiné (règle de §2.2, pour une autre raison). Scénarios :
+    `TransferScenarios.uploadsBetweenChains` (envoyer la moitié gauche du niveau 0, chaîne, relire le niveau 1, envoyer la moitié droite,
+    chaîne, tout relire ; GL et Vulkan, même modèle ; **sans l'enregistrement en ligne le scénario échoue** : « the upload of the right half
+    came before the chain ») et `VkTransferChecks.uploadsBetweenCopies` (un buffer `DYNAMIC` copié avant et après un envoi : deux contenus).
+  - **`LINEAR` dans une sous-ressource** (`FrameRules.blit`) : refusé quel que soit l'écart des rectangles (le filtre lit au-delà du bord de
+    la source) ; `NEAREST` à l'écart reste.
+  - **Chaîne de mips** (`VkTransfers.generateMipmaps`) : une région à `layerCount` = couches par niveau, une barrière par niveau
+    (`BarrierPlanner.Barrier.layerCount`) au lieu d'un blit et de deux barrières par couche et par niveau.
+  - **`slot()`** (`VkRenderDevice`) : le créneau est gardé après le nom de ses deux tampons de commandes ; **`MipReference`** : la
+    tolérance est par valeur (`tolerance`, `maxExcess` : 0 là où la moyenne du canal est entière, un octet sinon, même si un autre canal du
+    même texel a une fraction).
+  - Vérifié : `BarrierPlannerTest`, `VkCapabilitiesTest`, `TransferRulesTest`, `MipReferenceTest`, `UploadTrackerTest`, `UploadRulesTest` et
+    les tests du module qui touchent aux règles (66 classes, 0 échec) ; `vk-device-check.sh` (137 PASS, 0 message de validation, synchronisation
+    comprise), `gl-device-check.sh` (30 PASS), `render-api-check.sh --backend vulkan` (GL 0 px, Vulkan comme avant), `vk-swapchain-check.sh` ;
+    gale installé, ege, dementia, eMapFactory, eMapFactoryZeroK compilent ; `dementia/tools/reference-images.sh compare`
+    `REF_MAX_PIXELS=0 REF_FUZZ=0` : 6 scènes, 0 px.
 
 **R6.7, faits (2026-12-04).** Quatre commits de code dans gale, plus celui-ci : le réglage neutre de la synchronisation
 verticale (et l'intervalle d'échange de GL), la fenêtre SDL3 et la swapchain, la vérification `vk-swapchain-check` (et la démo à
