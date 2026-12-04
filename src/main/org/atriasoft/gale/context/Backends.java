@@ -15,10 +15,12 @@ import org.atriasoft.gale.window.WindowBackendProvider;
  * The choice of the render backend and of the window at the start of an application (RENDER_API.md section 6). Both are
  * found by {@link ServiceLoader} (each module declares its own in {@code META-INF/services}) and chosen by name:
  * <ul>
- * <li>{@code -Dgale.backend=NAME} ({@code gl}, {@code null}); without it the backend of the highest priority that draws,
- * never the null one;</li>
- * <li>{@code -Dgale.window=NAME} ({@code awt}, {@code headless}); without it the window of the highest priority that shows
- * the API of the backend: AWT for OpenGL, headless for the null backend.</li>
+ * <li>{@code -Dgale.backend=NAME} ({@code gl}, {@code vulkan}, {@code null}); without it the backend of the highest priority
+ * that draws (OpenGL, until Vulkan becomes the default in R6bis), never the null one;</li>
+ * <li>{@code -Dgale.window=NAME} ({@code awt}, {@code headless}); without it the window of the highest priority that is a
+ * default for the API of the backend ({@link WindowBackendProvider#defaultFor}): AWT for OpenGL, headless for the null
+ * backend. Vulkan has no default window before the SDL3 window of R6.7: {@code -Dgale.window=headless} draws it off
+ * screen.</li>
  * </ul>
  * An unknown name, or a window that cannot show the API of the backend, is refused with the names available.
  */
@@ -123,11 +125,17 @@ public final class Backends {
 			}
 		}
 		if (Backends.isBlank(name)) {
+			for (final WindowBackendProvider window : showing) {
+				if (window.defaultFor(backend.api())) {
+					return window;
+				}
+			}
 			if (showing.isEmpty()) {
 				throw new IllegalArgumentException("No window shows the render API " + backend.api() + " of the backend '" + backend.name()
 						+ "': windows available " + Backends.names(windows, WindowBackendProvider::name));
 			}
-			return showing.get(0);
+			throw new IllegalArgumentException("No window shows the render API " + backend.api() + " of the backend '" + backend.name()
+					+ "' by default: ask for one with -D" + Backends.WINDOW_PROPERTY + "=NAME, windows for it " + Backends.names(showing, WindowBackendProvider::name));
 		}
 		final String wanted = Backends.normalized(name);
 		for (final WindowBackendProvider window : windows) {

@@ -7,7 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
+import org.atriasoft.gale.render.RenderDevice;
+import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowBackendProvider;
 import org.junit.jupiter.api.Test;
 
@@ -79,6 +82,45 @@ class BackendsTest {
 		assertTrue(headlessGl.contains("OPENGL") && headlessGl.contains("windows for it awt"), headlessGl);
 		final String awtNull = BackendsTest.refusal("null", "awt");
 		assertTrue(awtNull.contains("NONE") && awtNull.contains("windows for it headless"), awtNull);
+	}
+
+	/** A backend that names an API and makes nothing: the choice depends on its API only. */
+	private static RenderBackendProvider backendOf(final String name, final RenderApi api) {
+		return new RenderBackendProvider() {
+			@Override
+			public String name() {
+				return name;
+			}
+
+			@Override
+			public int priority() {
+				return 50;
+			}
+
+			@Override
+			public RenderApi api() {
+				return api;
+			}
+
+			@Override
+			public RenderDevice create(final WindowBackend window) {
+				throw new UnsupportedOperationException("never opened here");
+			}
+		};
+	}
+
+	@Test
+	void aVulkanBackendHasNoDefaultWindowButTheHeadlessOneOnRequest() {
+		final List<RenderBackendProvider> vulkan = List.of(BackendsTest.backendOf("vk-test", RenderApi.VULKAN));
+		final String message = assertThrows(IllegalArgumentException.class, () -> Backends.select("vk-test", null, vulkan, Backends.windowBackends()))
+				.getMessage();
+		assertTrue(message.contains("VULKAN") && message.contains("by default") && message.contains("-Dgale.window") && message.contains("windows for it headless"),
+				message);
+		assertEquals("headless", Backends.select("vk-test", "headless", vulkan, Backends.windowBackends()).window().name());
+		final String awt = assertThrows(IllegalArgumentException.class, () -> Backends.select("vk-test", "awt", vulkan, Backends.windowBackends())).getMessage();
+		assertTrue(awt.contains("cannot show the render API VULKAN") && awt.contains("windows for it headless"), awt);
+		// the null backend keeps the headless window as its default
+		assertEquals("headless", Backends.select("null", null, Backends.renderBackends(), Backends.windowBackends()).window().name());
 	}
 
 	@Test

@@ -1,23 +1,28 @@
 package org.atriasoft.gale.window.headless;
 
+import java.lang.foreign.MemorySegment;
 import java.util.List;
 import java.util.Objects;
 
 import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
+import org.atriasoft.gale.window.VulkanSurface;
 import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowListener;
 
 /**
  * A window without a screen ({@code -Dgale.window=headless}, the default of the null backend; RENDER_API.md section 6): no
- * window, no input, its surface has no graphic API. Its loop runs on the thread that calls {@link #run} (the GUI thread and
- * the render thread of the application): the device is made first, then the events and a frame when the application asks
- * one, until it stops itself; then the application is closed and {@link #run} returns its exit code, without ending the
- * process. With the null backend an application runs in {@code mvn test}.
+ * window, no input. Its surface has no graphic API for the null backend; for Vulkan it is a {@link VulkanSurface} that needs
+ * no instance extension and makes no surface, so the device draws its window off screen (RENDER_VULKAN.md section 7:
+ * {@code -Dgale.backend=vulkan -Dgale.window=headless} runs an application without an X server). Its loop runs on the thread
+ * that calls {@link #run} (the GUI thread and the render thread of the application): the device is made first, then the events
+ * and a frame when the application asks one, until it stops itself; then the application is closed and {@link #run} returns
+ * its exit code, without ending the process. With the null backend an application runs in {@code mvn test}.
  */
 public final class HeadlessWindow implements WindowBackend {
 	/** The surface: nothing to draw into, nothing to make current. */
@@ -38,7 +43,47 @@ public final class HeadlessWindow implements WindowBackend {
 		}
 	};
 
+	/** The surface for Vulkan: no extension, no VkSurfaceKHR, the size of the window. */
+	private final VulkanSurface vulkanSurface = new VulkanSurface() {
+		@Override
+		public RenderApi api() {
+			return RenderApi.VULKAN;
+		}
+
+		@Override
+		public boolean isValid() {
+			return true;
+		}
+
+		@Override
+		public void runWithContext(final Runnable work) {
+			work.run();
+		}
+
+		@Override
+		public List<String> instanceExtensions() {
+			return List.of();
+		}
+
+		@Override
+		public long createSurface(final MemorySegment instance) {
+			return 0L;
+		}
+
+		@Override
+		public boolean presentationSupported(final MemorySegment instance, final MemorySegment physicalDevice, final int queueFamily) {
+			return false;
+		}
+
+		@Override
+		public Vector2i pixelSize() {
+			final Vector2f current = HeadlessWindow.this.size;
+			return new Vector2i((int) current.x(), (int) current.y());
+		}
+	};
+
 	private WindowListener listener;
+	private RenderSurface surface;
 	private String title = "";
 	private Vector2f size = Vector2f.ZERO;
 	private boolean pointerGrabbed = false;
@@ -51,17 +96,18 @@ public final class HeadlessWindow implements WindowBackend {
 
 	/**
 	 * Open the window: its size is reported at once (the application gets it with its first events).
-	 * @throws IllegalArgumentException for a graphic API: a headless window shows none
+	 * @throws IllegalArgumentException for OpenGL: a headless window has no context to give
 	 */
 	@Override
 	public void open(final WindowConfig config, final RenderApi api, final WindowListener windowListener) {
-		if (api != RenderApi.NONE) {
+		if (api != RenderApi.NONE && api != RenderApi.VULKAN) {
 			throw new IllegalArgumentException("the headless window has no surface for the render API " + api);
 		}
 		if (this.listener != null) {
 			throw new IllegalStateException("the headless window is open already");
 		}
 		this.listener = Objects.requireNonNull(windowListener, "listener");
+		this.surface = api == RenderApi.VULKAN ? this.vulkanSurface : HeadlessWindow.SURFACE;
 		this.title = config.title();
 		this.listener.placed(Vector2f.ZERO, -1);
 		setSize(config.size());
@@ -69,7 +115,7 @@ public final class HeadlessWindow implements WindowBackend {
 
 	@Override
 	public RenderSurface surface() {
-		return this.listener == null ? null : HeadlessWindow.SURFACE;
+		return this.listener == null ? null : this.surface;
 	}
 
 	/**
@@ -98,7 +144,7 @@ public final class HeadlessWindow implements WindowBackend {
 			driver.frameFailed(ex);
 		}
 		try {
-			driver.shutdown(HeadlessWindow.SURFACE);
+			driver.shutdown(this.surface);
 		} catch (final Throwable ex) {
 			// As the AWT window: the failure of the closing ends the application with -1, it does not escape from run.
 			driver.frameFailed(ex);

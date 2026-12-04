@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.foreign.MemorySegment;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.context.GaleContext;
@@ -20,6 +22,8 @@ import org.atriasoft.gale.render.nil.NullBackendProvider;
 import org.atriasoft.gale.render.nil.NullDevice;
 import org.atriasoft.gale.test.FacadeModeGuard;
 import org.atriasoft.gale.window.FrameDriver;
+import org.atriasoft.gale.window.RenderSurface;
+import org.atriasoft.gale.window.VulkanSurface;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowListener;
 import org.junit.jupiter.api.Test;
@@ -150,9 +154,32 @@ class HeadlessWindowTest {
 	}
 
 	@Test
-	void aGraphicApiIsRefused() {
+	void openGlIsRefused() {
 		final HeadlessWindow window = new HeadlessWindow();
 		assertThrows(IllegalArgumentException.class,
 				() -> window.open(new WindowConfig("t", new Vector2f(10, 10), null, -1), RenderApi.OPENGL, null));
+	}
+
+	@Test
+	void vulkanIsShownOffScreenThroughASurfaceThatPresentsNothing() {
+		final HeadlessWindow window = new HeadlessWindow();
+		window.open(new WindowConfig("t", new Vector2f(30, 20), null, -1), RenderApi.VULKAN, (WindowListener) Proxy.newProxyInstance(
+				WindowListener.class.getClassLoader(), new Class<?>[] { WindowListener.class }, (proxy, method, args) -> null));
+		final RenderSurface surface = window.surface();
+		assertTrue(surface instanceof VulkanSurface, "a Vulkan surface: " + surface);
+		final VulkanSurface vulkan = (VulkanSurface) surface;
+		assertEquals(RenderApi.VULKAN, vulkan.api());
+		assertTrue(vulkan.instanceExtensions().isEmpty(), "no instance extension: nothing is presented");
+		assertEquals(0L, vulkan.createSurface(MemorySegment.NULL), "no VkSurfaceKHR: the device draws off screen");
+		assertEquals(new Vector2i(30, 20), vulkan.pixelSize());
+		window.setSize(new Vector2f(64, 48));
+		assertEquals(new Vector2i(64, 48), vulkan.pixelSize(), "the size follows the window");
+		final HeadlessWindow none = new HeadlessWindow();
+		none.open(new WindowConfig("t", new Vector2f(10, 10), null, -1), RenderApi.NONE, (WindowListener) Proxy.newProxyInstance(
+				WindowListener.class.getClassLoader(), new Class<?>[] { WindowListener.class }, (proxy, method, args) -> null));
+		assertEquals(RenderApi.NONE, none.surface().api());
+		assertTrue(new HeadlessWindowProvider().supports(RenderApi.VULKAN) && !new HeadlessWindowProvider().defaultFor(RenderApi.VULKAN),
+				"Vulkan on request only");
+		assertTrue(new HeadlessWindowProvider().defaultFor(RenderApi.NONE));
 	}
 }
