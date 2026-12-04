@@ -58,13 +58,22 @@ public final class VulkanDevice implements AutoCloseable {
 	private boolean closed;
 
 	/**
-	 * Create the device of a physical device.
+	 * Create the device of a physical device. A failure after vkCreateDevice destroys what was created, in the reverse order.
 	 * @param instance the instance
 	 * @param gpu the description of the chosen physical device ({@link GpuChoice#choose})
 	 * @param surface whether something is presented (enables VK_KHR_swapchain)
 	 * @throws RenderException when the device misses a requirement or vkCreateDevice fails
 	 */
 	public VulkanDevice(final VulkanInstance instance, final GpuInfo gpu, final boolean surface) {
+		this(instance, gpu, surface, null);
+	}
+
+	/**
+	 * Same, failing on purpose after a step, for the check of the cleanup (VkDeviceSmoke).
+	 * @param failAfter {@code vkCreateDevice}, {@code vkCreateCommandPool}, {@code vkCreateSemaphore} or {@code name}: the step
+	 *        after which a {@link RenderException} is thrown; null for none
+	 */
+	VulkanDevice(final VulkanInstance instance, final GpuInfo gpu, final boolean surface, final String failAfter) {
 		this.instance = instance;
 		this.gpu = gpu;
 		this.physicalDevice = instance.physicalDevices().get(gpu.index());
@@ -83,69 +92,98 @@ public final class VulkanDevice implements AutoCloseable {
 			wanted.add(Vk.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 		}
 		this.extensions = Set.copyOf(wanted);
-		this.scratch = new VkScratch(this.arena, VkScratch.DEFAULT_BYTES);
-		try (VkScratch.Mark mark = this.scratch.mark()) {
-			final MemorySegment priority = this.scratch.allocateFrom(ValueLayout.JAVA_FLOAT, 1.0f);
-			final MemorySegment queueInfo = VkDeviceQueueCreateInfo.allocate(this.scratch);
-			VkDeviceQueueCreateInfo.queueFamilyIndex(queueInfo, family);
-			VkDeviceQueueCreateInfo.queueCount(queueInfo, 1);
-			VkDeviceQueueCreateInfo.pQueuePriorities(queueInfo, priority);
+		final CleanupStack cleanup = new CleanupStack();
+		try {
+			this.scratch = new VkScratch(this.arena, VkScratch.DEFAULT_BYTES);
+			cleanup.push("the arena", this.arena::close);
+			final MemorySegment vkDevice;
+			try (VkScratch.Mark mark = this.scratch.mark()) {
+				final MemorySegment priority = this.scratch.allocateFrom(ValueLayout.JAVA_FLOAT, 1.0f);
+				final MemorySegment queueInfo = VkDeviceQueueCreateInfo.allocate(this.scratch);
+				VkDeviceQueueCreateInfo.queueFamilyIndex(queueInfo, family);
+				VkDeviceQueueCreateInfo.queueCount(queueInfo, 1);
+				VkDeviceQueueCreateInfo.pQueuePriorities(queueInfo, priority);
 
-			final MemorySegment features2 = VkPhysicalDeviceFeatures2.allocate(this.scratch);
-			final MemorySegment core = VkPhysicalDeviceFeatures2.features(features2);
-			VkPhysicalDeviceFeatures.shaderSampledImageArrayDynamicIndexing(core, Vk.VK_TRUE);
-			VkPhysicalDeviceFeatures.fillModeNonSolid(core, this.flag(GpuFeature.FILL_MODE_NON_SOLID));
-			VkPhysicalDeviceFeatures.wideLines(core, this.flag(GpuFeature.WIDE_LINES));
-			VkPhysicalDeviceFeatures.depthBiasClamp(core, this.flag(GpuFeature.DEPTH_BIAS_CLAMP));
-			VkPhysicalDeviceFeatures.samplerAnisotropy(core, this.flag(GpuFeature.SAMPLER_ANISOTROPY));
-			final MemorySegment features12 = VkPhysicalDeviceVulkan12Features.allocate(this.scratch);
-			VkPhysicalDeviceVulkan12Features.timelineSemaphore(features12, Vk.VK_TRUE);
-			final MemorySegment features13 = VkPhysicalDeviceVulkan13Features.allocate(this.scratch);
-			VkPhysicalDeviceVulkan13Features.dynamicRendering(features13, Vk.VK_TRUE);
-			VkPhysicalDeviceVulkan13Features.synchronization2(features13, Vk.VK_TRUE);
-			Vk.chain(features2, features12, features13);
+				final MemorySegment features2 = VkPhysicalDeviceFeatures2.allocate(this.scratch);
+				final MemorySegment core = VkPhysicalDeviceFeatures2.features(features2);
+				VkPhysicalDeviceFeatures.shaderSampledImageArrayDynamicIndexing(core, Vk.VK_TRUE);
+				VkPhysicalDeviceFeatures.fillModeNonSolid(core, this.flag(GpuFeature.FILL_MODE_NON_SOLID));
+				VkPhysicalDeviceFeatures.wideLines(core, this.flag(GpuFeature.WIDE_LINES));
+				VkPhysicalDeviceFeatures.depthBiasClamp(core, this.flag(GpuFeature.DEPTH_BIAS_CLAMP));
+				VkPhysicalDeviceFeatures.samplerAnisotropy(core, this.flag(GpuFeature.SAMPLER_ANISOTROPY));
+				final MemorySegment features12 = VkPhysicalDeviceVulkan12Features.allocate(this.scratch);
+				VkPhysicalDeviceVulkan12Features.timelineSemaphore(features12, Vk.VK_TRUE);
+				final MemorySegment features13 = VkPhysicalDeviceVulkan13Features.allocate(this.scratch);
+				VkPhysicalDeviceVulkan13Features.dynamicRendering(features13, Vk.VK_TRUE);
+				VkPhysicalDeviceVulkan13Features.synchronization2(features13, Vk.VK_TRUE);
+				Vk.chain(features2, features12, features13);
 
-			final MemorySegment names = this.scratch.allocate(ValueLayout.ADDRESS, Math.max(1, wanted.size()));
-			int i = 0;
-			for (final String name : wanted) {
-				names.setAtIndex(ValueLayout.ADDRESS, i++, this.scratch.allocateFrom(name));
+				final MemorySegment names = this.scratch.allocate(ValueLayout.ADDRESS, Math.max(1, wanted.size()));
+				int i = 0;
+				for (final String name : wanted) {
+					names.setAtIndex(ValueLayout.ADDRESS, i++, this.scratch.allocateFrom(name));
+				}
+				final MemorySegment info = VkDeviceCreateInfo.allocate(this.scratch);
+				VkDeviceCreateInfo.queueCreateInfoCount(info, 1);
+				VkDeviceCreateInfo.pQueueCreateInfos(info, queueInfo);
+				VkDeviceCreateInfo.enabledExtensionCount(info, wanted.size());
+				VkDeviceCreateInfo.ppEnabledExtensionNames(info, names);
+				Vk.chain(info, features2);
+				final MemorySegment out = this.scratch.allocate(ValueLayout.ADDRESS);
+				VkErrors.check(instance.functions().vkCreateDevice(this.physicalDevice, info, MemorySegment.NULL, out), VulkanDevice.LABEL, "vkCreateDevice");
+				vkDevice = out.get(ValueLayout.ADDRESS, 0);
 			}
-			final MemorySegment info = VkDeviceCreateInfo.allocate(this.scratch);
-			VkDeviceCreateInfo.queueCreateInfoCount(info, 1);
-			VkDeviceCreateInfo.pQueueCreateInfos(info, queueInfo);
-			VkDeviceCreateInfo.enabledExtensionCount(info, wanted.size());
-			VkDeviceCreateInfo.ppEnabledExtensionNames(info, names);
-			Vk.chain(info, features2);
-			final MemorySegment out = this.scratch.allocate(ValueLayout.ADDRESS);
-			VkErrors.check(instance.functions().vkCreateDevice(this.physicalDevice, info, MemorySegment.NULL, out), VulkanDevice.LABEL, "vkCreateDevice");
-			this.device = out.get(ValueLayout.ADDRESS, 0);
+			// The table first: it holds vkDestroyDevice. (A driver that lacks a required function fails here, with the device
+			// made and no way to destroy it: nothing to do about it.)
+			final VkDeviceFunctions vkFunctions = new VkDeviceFunctions(instance.global(), instance.handle(), instance.functions(), vkDevice,
+					instance.messenger() == null);
+			cleanup.push("the device", () -> vkFunctions.vkDestroyDevice(vkDevice, MemorySegment.NULL));
 			instance.raiseIfFatal("vkCreateDevice");
-		}
-		this.functions = new VkDeviceFunctions(instance.global(), instance.handle(), instance.functions(), this.device, instance.messenger() == null);
-		try (VkScratch.Mark mark = this.scratch.mark()) {
-			final MemorySegment queueInfo = VkDeviceQueueInfo2.allocate(this.scratch);
-			VkDeviceQueueInfo2.queueFamilyIndex(queueInfo, family);
-			final MemorySegment queueOut = this.scratch.allocate(ValueLayout.ADDRESS);
-			this.functions.vkGetDeviceQueue2(this.device, queueInfo, queueOut);
-			this.queue = queueOut.get(ValueLayout.ADDRESS, 0);
+			VulkanDevice.step(failAfter, "vkCreateDevice");
+			this.device = vkDevice;
+			this.functions = vkFunctions;
+			try (VkScratch.Mark mark = this.scratch.mark()) {
+				final MemorySegment queueInfo = VkDeviceQueueInfo2.allocate(this.scratch);
+				VkDeviceQueueInfo2.queueFamilyIndex(queueInfo, family);
+				final MemorySegment queueOut = this.scratch.allocate(ValueLayout.ADDRESS);
+				vkFunctions.vkGetDeviceQueue2(vkDevice, queueInfo, queueOut);
+				this.queue = queueOut.get(ValueLayout.ADDRESS, 0);
 
-			final MemorySegment poolInfo = VkCommandPoolCreateInfo.allocate(this.scratch);
-			VkCommandPoolCreateInfo.flags(poolInfo, Vk.VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
-			VkCommandPoolCreateInfo.queueFamilyIndex(poolInfo, family);
-			final MemorySegment handleOut = this.scratch.allocate(ValueLayout.JAVA_LONG);
-			VkErrors.check(this.functions.vkCreateCommandPool(this.device, poolInfo, MemorySegment.NULL, handleOut), VulkanDevice.LABEL, "vkCreateCommandPool");
-			this.commandPool = handleOut.get(ValueLayout.JAVA_LONG, 0);
+				final MemorySegment poolInfo = VkCommandPoolCreateInfo.allocate(this.scratch);
+				VkCommandPoolCreateInfo.flags(poolInfo, Vk.VK_COMMAND_POOL_CREATE_TRANSIENT_BIT);
+				VkCommandPoolCreateInfo.queueFamilyIndex(poolInfo, family);
+				final MemorySegment handleOut = this.scratch.allocate(ValueLayout.JAVA_LONG);
+				VkErrors.check(vkFunctions.vkCreateCommandPool(vkDevice, poolInfo, MemorySegment.NULL, handleOut), VulkanDevice.LABEL, "vkCreateCommandPool");
+				final long pool = handleOut.get(ValueLayout.JAVA_LONG, 0);
+				cleanup.push("the command pool", () -> vkFunctions.vkDestroyCommandPool(vkDevice, pool, MemorySegment.NULL));
+				this.commandPool = pool;
+				VulkanDevice.step(failAfter, "vkCreateCommandPool");
 
-			final MemorySegment typeInfo = VkSemaphoreTypeCreateInfo.allocate(this.scratch);
-			VkSemaphoreTypeCreateInfo.semaphoreType(typeInfo, Vk.VK_SEMAPHORE_TYPE_TIMELINE);
-			VkSemaphoreTypeCreateInfo.initialValue(typeInfo, 0);
-			final MemorySegment semaphoreInfo = Vk.chain(VkSemaphoreCreateInfo.allocate(this.scratch), typeInfo);
-			VkErrors.check(this.functions.vkCreateSemaphore(this.device, semaphoreInfo, MemorySegment.NULL, handleOut), VulkanDevice.LABEL, "vkCreateSemaphore");
-			this.timeline = handleOut.get(ValueLayout.JAVA_LONG, 0);
-			instance.raiseIfFatal("vkCreateSemaphore");
+				final MemorySegment typeInfo = VkSemaphoreTypeCreateInfo.allocate(this.scratch);
+				VkSemaphoreTypeCreateInfo.semaphoreType(typeInfo, Vk.VK_SEMAPHORE_TYPE_TIMELINE);
+				VkSemaphoreTypeCreateInfo.initialValue(typeInfo, 0);
+				final MemorySegment semaphoreInfo = Vk.chain(VkSemaphoreCreateInfo.allocate(this.scratch), typeInfo);
+				VkErrors.check(vkFunctions.vkCreateSemaphore(vkDevice, semaphoreInfo, MemorySegment.NULL, handleOut), VulkanDevice.LABEL, "vkCreateSemaphore");
+				final long semaphore = handleOut.get(ValueLayout.JAVA_LONG, 0);
+				cleanup.push("the timeline semaphore", () -> vkFunctions.vkDestroySemaphore(vkDevice, semaphore, MemorySegment.NULL));
+				this.timeline = semaphore;
+				instance.raiseIfFatal("vkCreateSemaphore");
+				VulkanDevice.step(failAfter, "vkCreateSemaphore");
+			}
+			this.name(Vk.VK_OBJECT_TYPE_COMMAND_POOL, this.commandPool, "gale command pool");
+			this.name(Vk.VK_OBJECT_TYPE_SEMAPHORE, this.timeline, "gale frame timeline");
+			VulkanDevice.step(failAfter, "name");
+		} catch (final RuntimeException | Error e) {
+			cleanup.unwind(e);
+			throw e;
 		}
-		this.name(Vk.VK_OBJECT_TYPE_COMMAND_POOL, this.commandPool, "gale command pool");
-		this.name(Vk.VK_OBJECT_TYPE_SEMAPHORE, this.timeline, "gale frame timeline");
+	}
+
+	/** The failure on purpose of the check of the cleanup. */
+	private static void step(final String failAfter, final String step) {
+		if (step.equals(failAfter)) {
+			throw new RenderException(VulkanDevice.LABEL, "failure on purpose after " + step + " (check of the cleanup)", "");
+		}
 	}
 
 	private int flag(final GpuFeature feature) {

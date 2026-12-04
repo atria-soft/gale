@@ -67,7 +67,8 @@ public final class VulkanInstance implements AutoCloseable {
 	private boolean closed;
 
 	private VulkanInstance(final Arena arena, final VkGlobalFunctions global, final MemorySegment instance, final VkDebugMessenger messenger,
-			final int loaderVersion, final Set<String> extensions, final Set<String> offeredExtensions, final Set<String> layers) {
+			final int loaderVersion, final Set<String> extensions, final Set<String> offeredExtensions, final Set<String> layers,
+			final boolean failAtMessenger) {
 		this.arena = arena;
 		this.global = global;
 		this.instance = instance;
@@ -78,6 +79,9 @@ public final class VulkanInstance implements AutoCloseable {
 		this.offeredExtensions = Set.copyOf(offeredExtensions);
 		this.layers = Set.copyOf(layers);
 		long handle = 0;
+		if (failAtMessenger) {
+			throw new RenderException(VulkanInstance.LABEL, "failure on purpose when the messenger is made (check of the cleanup)", "");
+		}
 		if (messenger != null) {
 			try (Arena call = Arena.ofConfined()) {
 				final MemorySegment out = call.allocate(ValueLayout.JAVA_LONG);
@@ -99,6 +103,19 @@ public final class VulkanInstance implements AutoCloseable {
 	 * @throws RenderException without a loader, below Vulkan 1.3, without a surface extension, or when vkCreateInstance fails
 	 */
 	public static VulkanInstance create(final String applicationName, final List<String> surfaceExtensions, final boolean debug) {
+		return VulkanInstance.create(applicationName, surfaceExtensions, debug, false);
+	}
+
+	/**
+	 * Same, failing on purpose when the messenger is made (after vkCreateInstance), for the check of the cleanup
+	 * (VkDeviceSmoke).
+	 * @param applicationName name given to the drivers
+	 * @param surfaceExtensions instance extensions the surface needs
+	 * @param debug whether the validation layer and the messenger are wanted
+	 * @param failAtMessenger whether to throw a {@link RenderException} once vkCreateInstance succeeded
+	 * @return the instance
+	 */
+	static VulkanInstance create(final String applicationName, final List<String> surfaceExtensions, final boolean debug, final boolean failAtMessenger) {
 		final Arena arena = Arena.ofShared();
 		try {
 			final VkGlobalFunctions global = VulkanLoader.load(arena);
@@ -155,7 +172,17 @@ public final class VulkanInstance implements AutoCloseable {
 				}
 				VkErrors.check(result, VulkanInstance.LABEL, "vkCreateInstance");
 				final MemorySegment instance = instanceOut.get(ValueLayout.ADDRESS, 0);
-				return new VulkanInstance(arena, global, instance, messenger, loaderVersion, extensions, available, layers);
+				try {
+					return new VulkanInstance(arena, global, instance, messenger, loaderVersion, extensions, available, layers, failAtMessenger);
+				} catch (final RuntimeException | Error e) {
+					// The instance exists but nothing owns it: destroy it before the arena (and its messenger stub) goes.
+					try {
+						new VkInstanceFunctions(global, instance).vkDestroyInstance(instance, MemorySegment.NULL);
+					} catch (final RuntimeException | Error cleanup) {
+						e.addSuppressed(cleanup);
+					}
+					throw e;
+				}
 			}
 		} catch (final RuntimeException | Error e) {
 			arena.close();

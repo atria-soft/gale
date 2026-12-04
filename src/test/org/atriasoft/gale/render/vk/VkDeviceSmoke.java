@@ -157,6 +157,7 @@ public final class VkDeviceSmoke {
 					VkDeviceSmoke.require(enabled.contains("Synchronization"), "the layer does not say it checks the synchronization");
 				});
 			}
+			VkDeviceSmoke.checkCleanupOnFailure(instance, gpu, debug);
 			final int[] mark = { 0 };
 			try (VulkanDevice device = new VulkanDevice(instance, gpu, false); Owned owned = new Owned(); Arena arena = Arena.ofConfined()) {
 				System.out.println("device: queue family " + device.queueFamily() + ", features " + device.features() + ", extensions " + device.extensions()
@@ -199,6 +200,38 @@ public final class VkDeviceSmoke {
 		}
 		System.out.println(VkDeviceSmoke.failures == 0 ? "vk-device-check: all passed" : "vk-device-check: " + VkDeviceSmoke.failures + " failed");
 		System.exit(VkDeviceSmoke.failures == 0 ? 0 : 1);
+	}
+
+	/**
+	 * The partial-init cleanup (R6.1 review): a device that fails after each of its steps, then an instance that fails when
+	 * its messenger is made, throw their failure, leave nothing registered and leave the validation layer silent, and a
+	 * device is still made after them.
+	 */
+	private static void checkCleanupOnFailure(final VulkanInstance instance, final GpuInfo gpu, final boolean debug) {
+		final VkDebugMessenger messenger = instance.messenger();
+		final int before = messenger == null ? 0 : messenger.errorCount() + messenger.warningCount();
+		for (final String step : List.of("vkCreateDevice", "vkCreateCommandPool", "vkCreateSemaphore", "name")) {
+			VkDeviceSmoke.check("a device that fails after " + step + " throws its failure and destroys what it made", () -> {
+				try (VulkanDevice device = new VulkanDevice(instance, gpu, false, step)) {
+					throw new IllegalStateException("the device was made: " + device);
+				} catch (final RenderException e) {
+					VkDeviceSmoke.require(e.getMessage().contains("failure on purpose after " + step), "another failure: " + e.getMessage());
+				}
+			});
+		}
+		VkDeviceSmoke.check("an instance that fails when its messenger is made throws its failure and destroys the instance", () -> {
+			try (VulkanInstance failed = VulkanInstance.create("gale vk-device-check", List.of(), debug, true)) {
+				throw new IllegalStateException("the instance was made: " + failed);
+			} catch (final RenderException e) {
+				VkDeviceSmoke.require(e.getMessage().contains("failure on purpose"), "another failure: " + e.getMessage());
+			}
+		});
+		if (messenger != null) {
+			VkDeviceSmoke.check("0 validation message of the instance from the failed device creations", () -> {
+				final int found = messenger.errorCount() + messenger.warningCount() - before;
+				VkDeviceSmoke.require(found == 0, found + " messages after the failed creations: " + messenger.problems());
+			});
+		}
 	}
 
 	/** What RENDER_VULKAN.md section 12 assumed of lavapipe, and what the capabilities of R6.2 will read. */
