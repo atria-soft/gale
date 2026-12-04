@@ -40,6 +40,17 @@ public interface WindowBackendProvider {
 	}
 
 	/**
+	 * Why the window cannot open on this machine for an API (a cheap probe, made before the window opens, so that a machine
+	 * without display falls back to another backend instead of failing at the opening). The choice shows the reason when it skips
+	 * the backend because no window is a default for it. By default nothing is known to be missing.
+	 * @param api the API of the render backend
+	 * @return the reason, null when the window can open (or does not concern this API)
+	 */
+	default String unavailable(final RenderApi api) {
+		return null;
+	}
+
+	/**
 	 * A new window, not open yet.
 	 * @return the window
 	 */

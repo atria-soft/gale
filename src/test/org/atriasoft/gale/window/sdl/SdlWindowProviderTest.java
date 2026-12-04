@@ -2,6 +2,7 @@ package org.atriasoft.gale.window.sdl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.atriasoft.gale.render.RenderApi;
@@ -23,7 +24,20 @@ class SdlWindowProviderTest {
 		// answered before SDL is looked for
 		assertFalse(provider.defaultFor(RenderApi.OPENGL));
 		assertFalse(provider.defaultFor(RenderApi.NONE));
+		assertNull(provider.unavailable(RenderApi.OPENGL));
+		assertNull(provider.unavailable(RenderApi.NONE));
 		assertTrue(provider.priority() > new AwtWindowProvider().priority());
+	}
+
+	@Test
+	void theProbeNamesWhatIsMissing() {
+		// the library first, then the video, else nothing is wrong
+		assertEquals("SDL3 cannot be loaded (libSDL3.so.0): not found", Sdl.reason("SDL3 cannot be loaded (libSDL3.so.0): not found", null));
+		assertEquals("SDL3 cannot be loaded", Sdl.reason("SDL3 cannot be loaded", "ignored"));
+		assertNull(Sdl.reason(null, null));
+		final String video = Sdl.reason(null, "No available video device");
+		assertTrue(video.contains("No available video device") && video.contains("display") && video.contains("offscreen") && video.contains("headless"), video);
+		assertTrue(Sdl.reason(null, "").contains("no reason given"));
 	}
 
 	@Test

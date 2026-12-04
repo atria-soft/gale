@@ -62,10 +62,22 @@ class BackendsTest {
 	 */
 	private static final class FakeSdlWindow implements WindowBackendProvider {
 		private final boolean installed;
+		private final String reason;
 		private int asked;
 
 		FakeSdlWindow(final boolean installed) {
+			this(installed, null);
+		}
+
+		/** @param reason why it cannot open (SDL3 without a display), null for none */
+		FakeSdlWindow(final boolean installed, final String reason) {
 			this.installed = installed;
+			this.reason = reason;
+		}
+
+		@Override
+		public String unavailable(final RenderApi api) {
+			return api == RenderApi.VULKAN ? this.reason : null;
 		}
 
 		@Override
@@ -215,6 +227,25 @@ class BackendsTest {
 		assertEquals(1, vulkan.probes);
 		assertEquals(1, announced.size(), announced.toString());
 		assertTrue(announced.get(0).contains("'vulkan' (VULKAN) is skipped, no window shows it by default"), announced.get(0));
+	}
+
+	@Test
+	void aMachineWithoutDisplayFallsBackAndTheAnnouncementGivesTheReasonOfTheWindow() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final String why = "SDL3 cannot initialise its video (No available video device)";
+		// sdl3 is installed but cannot show a window: defaultFor says no, the reason follows it
+		final Backends.Selection selection = Backends.select(null, null, BackendsTest.preferred(vulkan, gl),
+				BackendsTest.windows(new FakeSdlWindow(false, why)), announced::add);
+		assertEquals("gl", selection.backend().name());
+		assertEquals(0, vulkan.probes);
+		assertEquals(1, announced.size(), announced.toString());
+		assertTrue(announced.get(0).contains("no window shows it by default (the window 'sdl' cannot open (" + why + "))"), announced.get(0));
+		// vulkan asked for by name: the refusal gives the reason too
+		final String refused = assertThrows(IllegalArgumentException.class,
+				() -> Backends.select("vulkan", null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(new FakeSdlWindow(false, why)), announced::add)).getMessage();
+		assertTrue(refused.contains("by default") && refused.contains(why), refused);
 	}
 
 	@Test

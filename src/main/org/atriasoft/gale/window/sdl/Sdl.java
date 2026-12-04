@@ -64,6 +64,8 @@ final class Sdl {
 	private static final Object LOCK = new Object();
 	private static Sdl loaded;
 	private static String failure;
+	private static boolean probed;
+	private static String videoFailure;
 
 	private final MethodHandle setHint;
 	private final MethodHandle init;
@@ -158,6 +160,50 @@ final class Sdl {
 		} catch (final IllegalStateException e) {
 			return e.getMessage();
 		}
+	}
+
+	/**
+	 * Why SDL3 cannot show a window on this machine: not loaded, or its video does not initialise (no display, a driver of
+	 * {@code SDL_VIDEO_DRIVER} that fails). Probed once per process: the library is loaded, then {@code SDL_Init(SDL_INIT_VIDEO)}
+	 * and {@code SDL_QuitSubSystem(SDL_INIT_VIDEO)} are called (cheap: a connection to the window system, closed at once).
+	 * @return the reason, null when a window can be opened
+	 */
+	static String videoUnavailable() {
+		synchronized (Sdl.LOCK) {
+			if (!Sdl.probed) {
+				Sdl.probed = true;
+				final String library = Sdl.unavailable();
+				String initError = null;
+				if (library == null) {
+					final Sdl sdl = Sdl.get();
+					sdl.setHint(Sdl.HINT_NO_SIGNAL_HANDLERS, "1");
+					if (sdl.init(Sdl.INIT_VIDEO)) {
+						sdl.quitSubSystem(Sdl.INIT_VIDEO);
+					} else {
+						initError = sdl.error();
+					}
+				}
+				Sdl.videoFailure = Sdl.reason(library, initError);
+			}
+			return Sdl.videoFailure;
+		}
+	}
+
+	/**
+	 * The decision of the probe, without SDL.
+	 * @param libraryFailure why the library cannot be loaded, null when it is
+	 * @param initError the error of {@code SDL_Init(SDL_INIT_VIDEO)}, null when it succeeded (or was not tried)
+	 * @return the reason a window cannot open, null when it can
+	 */
+	static String reason(final String libraryFailure, final String initError) {
+		if (libraryFailure != null) {
+			return libraryFailure;
+		}
+		if (initError != null) {
+			return "SDL3 cannot initialise its video (" + (initError.isBlank() ? "no reason given" : initError)
+					+ "): is there a display? SDL_VIDEO_DRIVER=offscreen opens windows without one, -Dgale.window=headless draws off screen";
+		}
+		return null;
 	}
 
 	private static MethodHandle link(final SymbolLookup library, final String name, final FunctionDescriptor descriptor) {

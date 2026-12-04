@@ -189,7 +189,8 @@ public final class Backends {
 					windowRefused = backend;
 				}
 				skipped.add("the render backend '" + backend.name() + "' (" + backend.api() + ") is skipped, "
-						+ (Backends.isBlank(windowName) ? "no window shows it by default" : "the window '" + Backends.normalized(windowName) + "' cannot show it"));
+						+ (Backends.isBlank(windowName) ? "no window shows it by default" + Backends.windowReasons(backend, windows)
+								: "the window '" + Backends.normalized(windowName) + "' cannot show it"));
 				continue;
 			}
 			final String reason = Backends.probe(backend);
@@ -212,6 +213,29 @@ public final class Backends {
 			Backends.chooseWindow(windowName, windowRefused, windows);
 		}
 		throw new IllegalArgumentException("No render backend can run: " + String.join("; ", skipped));
+	}
+
+	/**
+	 * Why the windows that show the API of the backend cannot open on this machine ({@link WindowBackendProvider#unavailable}), as a
+	 * suffix for a message: empty when none gives a reason. A probe that throws counts as a reason.
+	 */
+	private static String windowReasons(final RenderBackendProvider backend, final List<WindowBackendProvider> windows) {
+		final List<String> reasons = new ArrayList<>();
+		for (final WindowBackendProvider window : windows) {
+			if (!window.supports(backend.api())) {
+				continue;
+			}
+			String reason;
+			try {
+				reason = window.unavailable(backend.api());
+			} catch (final RuntimeException | LinkageError e) {
+				reason = "the probe of the window failed: " + e;
+			}
+			if (reason != null) {
+				reasons.add("the window '" + window.name() + "' cannot open (" + Backends.oneLine(reason.isBlank() ? "no reason given" : reason) + ")");
+			}
+		}
+		return reasons.isEmpty() ? "" : " (" + String.join("; ", reasons) + ")";
 	}
 
 	/** The window that shows the API of the backend for the name asked (blank: its default), null when there is none. */
@@ -261,7 +285,8 @@ public final class Backends {
 						+ "': windows available " + Backends.names(windows, WindowBackendProvider::name));
 			}
 			throw new IllegalArgumentException("No window shows the render API " + backend.api() + " of the backend '" + backend.name()
-					+ "' by default: ask for one with -D" + Backends.WINDOW_PROPERTY + "=NAME, windows for it " + Backends.names(showing, WindowBackendProvider::name));
+					+ "' by default: ask for one with -D" + Backends.WINDOW_PROPERTY + "=NAME, windows for it " + Backends.names(showing, WindowBackendProvider::name)
+					+ Backends.windowReasons(backend, windows));
 		}
 		final String wanted = Backends.normalized(name);
 		for (final WindowBackendProvider window : windows) {
