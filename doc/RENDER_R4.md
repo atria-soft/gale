@@ -675,7 +675,10 @@ Commits : ege `5cba32d` (scene-check), dementia `688467fc` (images de référenc
 - **Comptes après** : `materials` **1 px** (R4.3c), `skybox` 0, `postprocess` 0, `debug` **1 px** (1 niveau, la vignette d'une
   carte : un sommet que le découpage du sol par le volume de la lumière crée est interpolé en [0, w], pas en [-w, w]), en hérité
   et en natif ; dementia 6 × 0 px, avec l'ege corrigé. Suite d'ege verte.
-- **Non corrigé, à trancher** : ces 2 pixels ne se rattrapent pas dans ege. `GlRenderPass` pose `glClipControl(ZERO_TO_ONE)`
+- **Tranché le 2026-12-04 (l'utilisateur) : réenregistrés** (ege `bf47b40`, deux dessins égaux ; les 4 scènes à 0 px en hérité et en
+  natif). L'arrondi de la profondeur [0, 1] des passes de l'API est accepté : c'est la convention de l'API, la même sous GL et Vulkan.
+  Ce qui suit est le constat d'avant la décision.
+- **Constat** : ces 2 pixels ne se rattrapent pas dans ege. `GlRenderPass` pose `glClipControl(ZERO_TO_ONE)`
   pour chaque dessin de l'API ; dans cette convention ni la profondeur d'une perspective ni un sommet né d'un découpage ne
   retrouvent les arrondis de la façade. Seule une passe de l'API dessinée en [-1, 1] sur le périphérique GL (gale) les rendrait au
   bit ; sinon, réenregistrer `materials` et `debug` en le disant. Rien n'a été réenregistré : scene-check échoue sur ces deux
