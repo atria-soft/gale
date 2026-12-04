@@ -4,9 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
+import org.atriasoft.gale.render.BlendState;
 import org.atriasoft.gale.render.ColorAttachment;
 import org.atriasoft.gale.render.DeviceCapabilities;
 import org.atriasoft.gale.render.RenderPassDesc;
+import org.atriasoft.gale.render.RenderRules;
 import org.atriasoft.gale.render.TextureFormat;
 
 /**
@@ -81,6 +83,19 @@ record PassLayout(List<TextureFormat> colors, TextureFormat depth, int samples) 
 		if (!caps.supportsSamples(this.samples)) {
 			throw new IllegalArgumentException("pass layout " + this + ": " + this.samples + " samples, this device has " + caps.sampleCounts());
 		}
+	}
+
+	/**
+	 * Refuse what {@link #check(DeviceCapabilities)} does, and a blending pipeline into a colour format the device cannot blend into.
+	 * @param caps the capabilities of the device
+	 * @param blend the blending of the pipeline
+	 * @param label what is checked, for the message
+	 * @throws IllegalArgumentException when the disposition cannot be drawn into
+	 * @throws org.atriasoft.gale.render.RenderException when the blending cannot go into a colour attachment
+	 */
+	void check(final DeviceCapabilities caps, final BlendState blend, final String label) {
+		this.check(caps);
+		RenderRules.checkBlendTarget(caps, blend, this.colors, label + " [" + this + "]");
 	}
 
 	@Override

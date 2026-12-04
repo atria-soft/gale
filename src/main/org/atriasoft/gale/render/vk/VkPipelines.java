@@ -254,7 +254,7 @@ final class VkPipelines {
 		if (known != null) {
 			return known;
 		}
-		pass.check(this.caps);
+		pass.check(this.caps, key.blend(), pipeline.label());
 		final long handle = this.create(program, key, pipeline.label());
 		program.addPipeline(key, handle);
 		return handle;

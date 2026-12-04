@@ -166,6 +166,29 @@ public final class RenderRules {
 	}
 
 	/**
+	 * Refuse a blending pipeline in a pass whose colour attachment the device cannot blend into (Vulkan: a format without
+	 * FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND, whose pipeline creation is invalid; GL and the null backend blend into every colour
+	 * target). A pipeline that does not blend is accepted anywhere.
+	 * @param caps limits of the device
+	 * @param blend the blending of the pipeline
+	 * @param colors the formats of the colour attachments of the pass
+	 * @param label what is checked, for the message (the pipeline or its program)
+	 * @throws RenderException when the blending is enabled and a colour attachment is of a format the device does not blend into
+	 */
+	public static void checkBlendTarget(final DeviceCapabilities caps, final BlendState blend, final List<TextureFormat> colors, final String label) {
+		if (!blend.enabled()) {
+			return;
+		}
+		for (final TextureFormat color : colors) {
+			if (!caps.supportsBlend(color)) {
+				throw new RenderException(label, "blending into a " + color + " target, which this device (" + caps.backend()
+						+ ") cannot blend into (DeviceCapabilities.supportsBlend): draw without blending (BlendState.OPAQUE) or into a target of another format "
+						+ "among " + caps.blendableFormats(), "");
+			}
+		}
+	}
+
+	/**
 	 * Check the bindings given for a set against its layout.
 	 * @param caps limits of the device
 	 * @param layout layout of the set

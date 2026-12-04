@@ -1,5 +1,6 @@
 package org.atriasoft.gale.render.vk;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -21,6 +22,7 @@ import org.atriasoft.gale.render.CullMode;
 import org.atriasoft.gale.render.DepthAttachment;
 import org.atriasoft.gale.render.DepthBias;
 import org.atriasoft.gale.render.DepthState;
+import org.atriasoft.gale.render.DeviceCapabilities;
 import org.atriasoft.gale.render.FrontFace;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.LoadOp;
@@ -28,6 +30,7 @@ import org.atriasoft.gale.render.PipelineState;
 import org.atriasoft.gale.render.PolygonMode;
 import org.atriasoft.gale.render.ProgramReflection;
 import org.atriasoft.gale.render.RasterState;
+import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.RenderPassDesc;
 import org.atriasoft.gale.render.ShaderProgram;
 import org.atriasoft.gale.render.StoreOp;
@@ -145,5 +148,26 @@ class VkPipelineKeyTest {
 		final IllegalArgumentException samples = assertThrows(IllegalArgumentException.class,
 				() -> new PassLayout(List.of(TextureFormat.RGBA8), null, 16).check(this.device.capabilities()));
 		assertTrue(samples.getMessage().contains("16 samples"), samples.getMessage());
+	}
+
+	@Test
+	void aBlendingPipelineIsRefusedIntoATargetThatDoesNotBlend() {
+		final DeviceCapabilities base = this.device.capabilities();
+		final EnumSet<TextureFormat> blendable = EnumSet.copyOf(base.colorTargetFormats());
+		blendable.remove(TextureFormat.R32F);
+		final DeviceCapabilities caps = new DeviceCapabilities(base.backend(), base.apiVersion(), base.deviceName(), base.framesInFlight(), base.maxTextureSize(),
+				base.maxSamples(), base.maxPushConstantBytes(), base.maxUniformBlockBytes(), base.uniformOffsetAlignment(), base.maxSamplersPerStage(),
+				base.wireframe(), base.wideLines(), base.depthBiasClamp(), base.maxAnisotropy(), base.colorTargetFormats(), base.depthFormats(),
+				base.depthResolves(), base.sampleCounts(), blendable);
+		final PassLayout single = new PassLayout(List.of(TextureFormat.R32F), null, 1);
+		final RenderException refused = assertThrows(RenderException.class, () -> single.check(caps, BlendState.ALPHA, "lit"));
+		assertTrue(refused.getMessage().contains("R32F") && refused.getMessage().contains("lit") && refused.getMessage().contains("cannot blend"),
+				refused.getMessage());
+		assertDoesNotThrow(() -> single.check(caps, BlendState.OPAQUE, "lit"), "no blending into it is fine");
+		assertDoesNotThrow(() -> VkPipelineKeyTest.TARGET.check(caps, BlendState.ALPHA, "lit"));
+		// a mix: the first attachment blends, the second does not
+		assertThrows(RenderException.class, () -> new PassLayout(List.of(TextureFormat.RGBA8, TextureFormat.R32F), null, 1).check(caps, BlendState.ADDITIVE, "lit"));
+		// the layout itself is still checked first
+		assertThrows(IllegalArgumentException.class, () -> new PassLayout(List.of(TextureFormat.RGBA8), null, 16).check(caps, BlendState.OPAQUE, "lit"));
 	}
 }

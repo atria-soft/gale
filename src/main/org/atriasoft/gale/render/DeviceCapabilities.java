@@ -26,12 +26,15 @@ import java.util.TreeSet;
  * @param sampleCounts the sample counts of a target (colour and depth alike): always 1, and the powers of two the device
  *            supports, ascending. Vulkan guarantees 1 and 4 only (a device may lack 2 or 8), GL takes every power of two up to
  *            GL_MAX_SAMPLES; a texture of another count is refused ({@link RenderRules}), see {@link #closestSupportedSamples}
+ * @param blendableFormats the colour target formats a blending pipeline may draw into (a subset of {@code colorTargetFormats}): GL
+ *            and the null backend: every colour target (there is no integer target format); Vulkan: those whose features have
+ *            FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND; see {@link #supportsBlend}, {@link RenderRules#checkBlendTarget}
  */
 public record DeviceCapabilities(String backend, String apiVersion, String deviceName, int framesInFlight,
 		int maxTextureSize, int maxSamples, int maxPushConstantBytes, int maxUniformBlockBytes,
 		int uniformOffsetAlignment, int maxSamplersPerStage, boolean wireframe, boolean wideLines, boolean depthBiasClamp,
 		float maxAnisotropy, Set<TextureFormat> colorTargetFormats, Set<TextureFormat> depthFormats, Set<DepthResolve> depthResolves,
-		Set<Integer> sampleCounts) {
+		Set<Integer> sampleCounts, Set<TextureFormat> blendableFormats) {
 	public DeviceCapabilities {
 		if (!(maxAnisotropy >= 1f)) {
 			throw new IllegalArgumentException("maxAnisotropy must be at least 1, got " + maxAnisotropy);
@@ -39,6 +42,10 @@ public record DeviceCapabilities(String backend, String apiVersion, String devic
 		colorTargetFormats = Set.copyOf(colorTargetFormats);
 		depthFormats = Set.copyOf(depthFormats);
 		depthResolves = Set.copyOf(depthResolves);
+		blendableFormats = Set.copyOf(blendableFormats);
+		if (!colorTargetFormats.containsAll(blendableFormats)) {
+			throw new IllegalArgumentException("blendableFormats " + blendableFormats + " are not all colour targets " + colorTargetFormats);
+		}
 		final TreeSet<Integer> counts = new TreeSet<>(sampleCounts);
 		for (final int count : counts) {
 			if (count < 1 || Integer.bitCount(count) != 1) {
@@ -49,6 +56,38 @@ public record DeviceCapabilities(String backend, String apiVersion, String devic
 			throw new IllegalArgumentException("sampleCounts must hold 1 and end at maxSamples " + maxSamples + ", got " + sampleCounts);
 		}
 		sampleCounts = Collections.unmodifiableSortedSet(counts);
+	}
+
+	/**
+	 * Capabilities of a device that blends into every colour target it draws into (GL, the null backend, a test that changes one
+	 * limit of them).
+	 * @param backend name of the backend
+	 * @param apiVersion version of the underlying API
+	 * @param deviceName name of the GPU
+	 * @param framesInFlight number of frames recorded while the GPU works
+	 * @param maxTextureSize largest width or height
+	 * @param maxSamples largest sample count of a target, a power of two
+	 * @param maxPushConstantBytes size of the push constants
+	 * @param maxUniformBlockBytes largest uniform block
+	 * @param uniformOffsetAlignment alignment of block offsets
+	 * @param maxSamplersPerStage textures per stage
+	 * @param wireframe true when PolygonMode.LINE works
+	 * @param wideLines true when a line width other than 1 works
+	 * @param depthBiasClamp true when DepthBias.clamp other than 0 works
+	 * @param maxAnisotropy largest SamplerDesc.maxAnisotropy
+	 * @param colorTargetFormats formats usable as colour attachments, all of them blendable
+	 * @param depthFormats formats usable as depth attachments
+	 * @param depthResolves depth resolve modes of a pass
+	 * @param sampleCounts the sample counts of a target
+	 */
+	public DeviceCapabilities(final String backend, final String apiVersion, final String deviceName, final int framesInFlight, final int maxTextureSize,
+			final int maxSamples, final int maxPushConstantBytes, final int maxUniformBlockBytes, final int uniformOffsetAlignment,
+			final int maxSamplersPerStage, final boolean wireframe, final boolean wideLines, final boolean depthBiasClamp, final float maxAnisotropy,
+			final Set<TextureFormat> colorTargetFormats, final Set<TextureFormat> depthFormats, final Set<DepthResolve> depthResolves,
+			final Set<Integer> sampleCounts) {
+		this(backend, apiVersion, deviceName, framesInFlight, maxTextureSize, maxSamples, maxPushConstantBytes, maxUniformBlockBytes,
+				uniformOffsetAlignment, maxSamplersPerStage, wireframe, wideLines, depthBiasClamp, maxAnisotropy, colorTargetFormats, depthFormats,
+				depthResolves, sampleCounts, colorTargetFormats);
 	}
 
 	/**
@@ -67,7 +106,7 @@ public record DeviceCapabilities(String backend, String apiVersion, String devic
 	 * @param wideLines true when a line width other than 1 works
 	 * @param depthBiasClamp true when DepthBias.clamp other than 0 works
 	 * @param maxAnisotropy largest SamplerDesc.maxAnisotropy
-	 * @param colorTargetFormats formats usable as colour attachments
+	 * @param colorTargetFormats formats usable as colour attachments, all of them blendable
 	 * @param depthFormats formats usable as depth attachments
 	 * @param depthResolves depth resolve modes of a pass
 	 */
@@ -92,6 +131,15 @@ public record DeviceCapabilities(String backend, String apiVersion, String devic
 			counts.add(count);
 		}
 		return counts;
+	}
+
+	/**
+	 * Whether a blending pipeline may draw into a colour target of this format.
+	 * @param format the format of the target
+	 * @return true when the device blends into it ({@code blendableFormats})
+	 */
+	public boolean supportsBlend(final TextureFormat format) {
+		return this.blendableFormats.contains(format);
 	}
 
 	/**

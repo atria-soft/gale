@@ -88,6 +88,24 @@ class VkCapabilitiesTest {
 	}
 
 	@Test
+	void aTargetBlendsWhenItsFormatHasTheBlendFeature() {
+		final IntUnaryOperator noBlendOnFloat = format -> format == Vk.VK_FORMAT_R16G16B16A16_SFLOAT || format == Vk.VK_FORMAT_R32_SFLOAT
+				? VkCapabilitiesTest.COLOR : VkCapabilitiesTest.everything(format) | (VkCapabilitiesTest.everything(format) == VkCapabilitiesTest.COLOR
+						? Vk.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT : 0);
+		final DeviceCapabilities caps = VkCapabilities
+				.of(VkCapabilitiesTest.gpu(VkCapabilitiesTest.LAVAPIPE, EnumSet.allOf(GpuFeature.class)), noBlendOnFloat).capabilities();
+		assertTrue(caps.colorTargetFormats().contains(TextureFormat.RGBA16F) && caps.colorTargetFormats().contains(TextureFormat.R32F), "still colour targets");
+		assertFalse(caps.supportsBlend(TextureFormat.RGBA16F));
+		assertFalse(caps.supportsBlend(TextureFormat.R32F));
+		assertTrue(caps.supportsBlend(TextureFormat.RGBA8) && caps.supportsBlend(TextureFormat.BGRA8) && caps.supportsBlend(TextureFormat.R8));
+		assertFalse(caps.blendableFormats().contains(TextureFormat.DEPTH24));
+		// everything() has no blend feature: a device that announces none blends into nothing
+		final DeviceCapabilities none = VkCapabilities
+				.of(VkCapabilitiesTest.gpu(VkCapabilitiesTest.LAVAPIPE, EnumSet.allOf(GpuFeature.class)), VkCapabilitiesTest::everything).capabilities();
+		assertTrue(none.blendableFormats().isEmpty());
+	}
+
+	@Test
 	void limitsAndOptionalFeaturesFollowTheDevice() {
 		final GpuLimits discrete = new GpuLimits(32768, 128, 32, 4, 64, 8, 1 << 30, 256, 128, 8.0f, 0x7F, 0x0F,
 				Vk.VK_RESOLVE_MODE_SAMPLE_ZERO_BIT | Vk.VK_RESOLVE_MODE_MIN_BIT | Vk.VK_RESOLVE_MODE_MAX_BIT);

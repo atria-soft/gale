@@ -33,6 +33,8 @@ final class VkCapabilities {
 	static final float MAX_ANISOTROPY = 16f;
 	/** The features a colour target format needs: drawn into, then sampled. */
 	static final int COLOR_TARGET = Vk.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | Vk.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+	/** The feature a colour target format needs for a pipeline to blend into it (decision V8, RENDER_VULKAN.md section 6). */
+	static final int BLENDABLE = Vk.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
 	/** The features a depth target format needs: drawn into, then sampled (shadow maps). */
 	static final int DEPTH_TARGET = Vk.VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | Vk.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
 
@@ -66,6 +68,7 @@ final class VkCapabilities {
 		final List<String> substitutions = new ArrayList<>();
 		final Set<TextureFormat> color = EnumSet.noneOf(TextureFormat.class);
 		final Set<TextureFormat> depth = EnumSet.noneOf(TextureFormat.class);
+		final Set<TextureFormat> blendable = EnumSet.noneOf(TextureFormat.class);
 		for (final TextureFormat format : TextureFormat.values()) {
 			final int wanted = format.isDepth() ? VkCapabilities.DEPTH_TARGET : Vk.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
 			final int[] candidates = VkFormats.candidates(format);
@@ -87,6 +90,9 @@ final class VkCapabilities {
 				depth.add(format);
 			} else if (!format.isDepth() && (formatFeatures & VkCapabilities.COLOR_TARGET) == VkCapabilities.COLOR_TARGET) {
 				color.add(format);
+				if ((formatFeatures & VkCapabilities.BLENDABLE) != 0) {
+					blendable.add(format);
+				}
 			}
 		}
 		final GpuLimits limits = gpu.limits();
@@ -112,7 +118,7 @@ final class VkCapabilities {
 				(int) Math.min(limits.maxUniformBufferRange(), VkCapabilities.MAX_UNIFORM_BLOCK_BYTES), (int) limits.minUniformBufferOffsetAlignment(),
 				Math.min(VkCapabilities.MAX_SAMPLERS_PER_STAGE, Math.min(limits.maxPerStageDescriptorSamplers(), limits.maxPerStageDescriptorSampledImages())),
 				gpu.features().contains(GpuFeature.FILL_MODE_NON_SOLID), gpu.features().contains(GpuFeature.WIDE_LINES),
-				gpu.features().contains(GpuFeature.DEPTH_BIAS_CLAMP), anisotropy, color, depth, resolves, counts);
+				gpu.features().contains(GpuFeature.DEPTH_BIAS_CLAMP), anisotropy, color, depth, resolves, counts, blendable);
 		return new Result(capabilities, vkFormats, features, substitutions);
 	}
 

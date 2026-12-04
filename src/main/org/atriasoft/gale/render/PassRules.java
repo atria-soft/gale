@@ -246,6 +246,13 @@ public final class PassRules {
 		if (this.pipeline != newPipeline) {
 			this.pushSentVersion = -1;
 		}
+		if (newPipeline.state().blend().enabled()) {
+			final List<TextureFormat> colors = new ArrayList<>();
+			for (final ColorAttachment color : this.desc.colors()) {
+				colors.add(color.view().texture().desc().format());
+			}
+			RenderRules.checkBlendTarget(this.frame.caps(), newPipeline.state().blend(), colors, "pipeline '" + newPipeline.label() + "'");
+		}
 		this.pipeline = newPipeline;
 		final ProgramReflection reflection = newPipeline.state().program().reflection();
 		for (int set = 0; set < this.sets.length; set++) {
