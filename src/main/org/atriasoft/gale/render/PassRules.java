@@ -426,9 +426,19 @@ public final class PassRules {
 		if (layout == null) {
 			return;
 		}
-		if (!layout.hasRingBlock() || !layout.binding(0).block().equals(block.layout())) {
+		checkDrawAlone(layout);
+		if (!layout.binding(0).block().equals(block.layout())) {
 			throw new IllegalArgumentException("setDrawUniforms: '" + block.layout().name() + "' is not the Draw block of program '"
 					+ this.pipeline.state().program().label() + "'");
+		}
+	}
+
+	/** The Draw block shortcut serves a set 2 that holds its ring block alone: any other set 2 needs a ResourceSet (bindSet). */
+	private void checkDrawAlone(final SetLayout layout) {
+		if (layout.bindings().size() != 1 || !layout.hasRingBlock()) {
+			throw new IllegalArgumentException("setDrawUniforms: set 2 of program '" + this.pipeline.state().program().label()
+					+ "' holds more than its Draw block (" + layout.bindings().size()
+					+ " bindings): bind a ResourceSet made for it with bindSet(2, set, data)");
 		}
 	}
 
@@ -651,6 +661,7 @@ public final class PassRules {
 		for (final SetLayout layout : reflection.sets()) {
 			final int set = layout.set();
 			if (set == 2 && this.drawBlock != null) {
+				checkDrawAlone(layout);
 				continue;
 			}
 			final ResourceSet bound = this.sets[set];

@@ -215,6 +215,7 @@ final class VkDescriptors {
 	 */
 	long drawSet(final long setLayout, final SetLayout layout, final VulkanBuffer ring) {
 		if (layout.bindings().size() != 1 || !layout.hasRingBlock()) {
+			// a backstop: PassRules refuses it first, on every backend
 			throw new IllegalStateException("setDrawUniforms: set 2 of the program holds more than its Draw block (" + layout.bindings().size()
 					+ " bindings): bind a ResourceSet made for it with bindSet(2, set, data)");
 		}

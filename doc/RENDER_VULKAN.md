@@ -955,7 +955,7 @@ dementia n'avaient pas à être recompilés).
   tranche que rend `RingBlockCache`, un par frame, même règle que GL), le décalage dynamique étant celui de la tranche ; les
   variantes d'un buffer détruit sont libérées à la variante suivante ou avec le set. **Set 2 seul** (`setDrawUniforms`) : un set
   du périphérique par (disposition, buffer d'anneau, taille du bloc), libéré par le `beginFrame` qui détruit le buffer. Un set 2
-  qui porte plus que son bloc Draw refuse `setDrawUniforms` au dessin (`IllegalStateException`) : GL ne le peut pas non plus.
+  qui porte plus que son bloc Draw refuse `setDrawUniforms` (`IllegalArgumentException`, de `PassRules`).
 - **Re-liaison** : à partir du plus petit set dont la poignée ou le décalage change, ou dont la disposition de liaison n'est plus
   compatible (dispositions de sets égales jusqu'à lui : `VkPass.compatible`), tous les sets suivants que le programme utilise
   sont reliés (un appel par suite), les autres oubliés. Plus simple que la règle exacte de perturbation ; un changement du set 1

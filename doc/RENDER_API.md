@@ -262,7 +262,10 @@ sans changement dans la frame réutilise la même tranche de l'anneau. Le même 
 `RingBlockCache`, clé (donnée, `version()`)) les blocs des sets que le pipeline courant utilise, et envoie les push
 constants si leur version a changé depuis le dernier envoi (ou si le pipeline a changé). Lier une fois, changer les
 lumières par chunk, dessiner : chaque dessin voit les valeurs du moment (motif de `ComponentRenderTerrain`). Un bloc
-inchangé coûte une comparaison de version, pas une copie. `UniformData.data()` est en lecture seule : toute écriture passe
+inchangé coûte une comparaison de version, pas une copie. **`setDrawUniforms` ne sert que le set 2 qui porte son bloc Draw seul** :
+un set 2 qui porte autre chose (une texture) veut un `ResourceSet` et `bindSet(2, set, data)`. `PassRules` le refuse pareil sur
+tous les backends (`IllegalArgumentException` à `setDrawUniforms` si le pipeline est connu, au dessin sinon, « holds more than its
+Draw block »), la garde de Vulkan (`VkDescriptors.drawSet`) n'est plus qu'un filet. `UniformData.data()` est en lecture seule : toute écriture passe
 par `set(...)`, qui tient `version()` à jour. Les foulées d'un tableau et d'une colonne de matrice viennent de la
 disposition du bloc : std140 pour les blocs des sets, **std430 pour des push constants** écrites comme un bloc
 `push_constant` de GLSL Vulkan (`float w[4]` : foulée 4 en std430, 16 en std140) ; la réflexion les donne, et
