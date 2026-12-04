@@ -75,10 +75,14 @@ final class VkTransfers {
 	}
 
 	private static void subresource(final MemorySegment layers, final int aspects, final TextureView view) {
+		VkTransfers.subresource(layers, aspects, view.mipLevel(), view.layer(), 1);
+	}
+
+	private static void subresource(final MemorySegment layers, final int aspects, final int level, final int firstLayer, final int layerCount) {
 		VkImageSubresourceLayers.aspectMask(layers, aspects);
-		VkImageSubresourceLayers.mipLevel(layers, view.mipLevel());
-		VkImageSubresourceLayers.baseArrayLayer(layers, view.layer());
-		VkImageSubresourceLayers.layerCount(layers, 1);
+		VkImageSubresourceLayers.mipLevel(layers, level);
+		VkImageSubresourceLayers.baseArrayLayer(layers, firstLayer);
+		VkImageSubresourceLayers.layerCount(layers, layerCount);
 	}
 
 	/**
@@ -153,31 +157,29 @@ final class VkTransfers {
 	}
 
 	/**
-	 * Make every level of a texture from the level 0, layer by layer: level n is a LINEAR blit of the whole of level n - 1, with the
-	 * barriers of {@link BarrierPlanner#beforeMips} and {@link BarrierPlanner#afterMipBlit} between the blits.
+	 * Make every level of a texture from the level 0: level n is a LINEAR blit of the whole of level n - 1, every layer in one region
+	 * (the array layers are blitted together), with the barriers of {@link BarrierPlanner#beforeMips} and
+	 * {@link BarrierPlanner#afterMipBlit} between the blits.
 	 * @param texture the texture, at least two levels, a colour format that blits and filters (the rules)
 	 */
 	void generateMipmaps(final VulkanTexture texture) {
 		final TextureDesc desc = texture.desc();
 		final int levels = desc.levelCount();
+		final int layers = desc.layers();
 		final int aspect = VkFormats.readAspect(texture.vkFormat());
-		for (int layer = 0; layer < desc.layers(); layer++) {
+		try (VkScratch.Mark mark = this.scratch.mark()) {
+			this.barriers(BarrierPlanner.beforeMips(texture, layers, levels, texture.restLayout()));
+		}
+		for (int level = 1; level < levels; level++) {
 			try (VkScratch.Mark mark = this.scratch.mark()) {
-				this.barriers(BarrierPlanner.beforeMips(texture, layer, levels, texture.restLayout()));
-			}
-			for (int level = 1; level < levels; level++) {
-				try (VkScratch.Mark mark = this.scratch.mark()) {
-					final MemorySegment region = VkImageBlit.allocate(this.scratch);
-					final TextureView from = new TextureView(texture, level - 1, layer);
-					final TextureView to = new TextureView(texture, level, layer);
-					VkTransfers.subresource(VkImageBlit.srcSubresource(region), aspect, from);
-					VkTransfers.subresource(VkImageBlit.dstSubresource(region), aspect, to);
-					VkTransfers.corners(region, true, new PixelRect(0, 0, desc.levelWidth(level - 1), desc.levelHeight(level - 1)));
-					VkTransfers.corners(region, false, new PixelRect(0, 0, desc.levelWidth(level), desc.levelHeight(level)));
-					this.vk.vkCmdBlitImage(this.commands, texture.image(), Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, texture.image(),
-							Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, region, Vk.VK_FILTER_LINEAR);
-					this.barriers(BarrierPlanner.afterMipBlit(texture, layer, level, levels, texture.restLayout()));
-				}
+				final MemorySegment region = VkImageBlit.allocate(this.scratch);
+				VkTransfers.subresource(VkImageBlit.srcSubresource(region), aspect, level - 1, 0, layers);
+				VkTransfers.subresource(VkImageBlit.dstSubresource(region), aspect, level, 0, layers);
+				VkTransfers.corners(region, true, new PixelRect(0, 0, desc.levelWidth(level - 1), desc.levelHeight(level - 1)));
+				VkTransfers.corners(region, false, new PixelRect(0, 0, desc.levelWidth(level), desc.levelHeight(level)));
+				this.vk.vkCmdBlitImage(this.commands, texture.image(), Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, texture.image(),
+						Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, region, Vk.VK_FILTER_LINEAR);
+				this.barriers(BarrierPlanner.afterMipBlit(texture, layers, level, levels, texture.restLayout()));
 			}
 		}
 	}

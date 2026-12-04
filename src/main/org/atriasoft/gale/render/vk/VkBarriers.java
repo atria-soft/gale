@@ -11,8 +11,8 @@ import org.atriasoft.gale.render.vk.ffi.VkImageSubresourceRange;
 import org.atriasoft.gale.render.vk.ffi.VkMemoryBarrier2;
 
 /**
- * One {@code vkCmdPipelineBarrier2} built in the scratch memory (synchronization2): image barriers of one level and one layer,
- * and at most one global memory barrier. What the passes, the readbacks and the captures record is decided by the pure
+ * One {@code vkCmdPipelineBarrier2} built in the scratch memory (synchronization2): image barriers of one level and one layer (the layers of
+ * one level for a mip chain), and at most one global memory barrier. What the passes, the readbacks and the captures record is decided by the pure
  * {@link BarrierPlanner} (lot R6.5). Render thread, inside a scratch mark.
  */
 final class VkBarriers {
@@ -69,6 +69,26 @@ final class VkBarriers {
 	 */
 	VkBarriers image(final long image, final int aspects, final int level, final int layer, final long srcStage, final long srcAccess, final int oldLayout,
 			final long dstStage, final long dstAccess, final int newLayout) {
+		return this.image(image, aspects, level, layer, 1, srcStage, srcAccess, oldLayout, dstStage, dstAccess, newLayout);
+	}
+
+	/**
+	 * A barrier of one level and of several layers of an image, from the layer given.
+	 * @param image the VkImage
+	 * @param aspects its VkImageAspectFlags
+	 * @param level the mip level
+	 * @param layer the first layer
+	 * @param layerCount the layers covered
+	 * @param srcStage VkPipelineStageFlags2 before
+	 * @param srcAccess VkAccessFlags2 before
+	 * @param oldLayout layout before (UNDEFINED drops the content)
+	 * @param dstStage VkPipelineStageFlags2 after
+	 * @param dstAccess VkAccessFlags2 after
+	 * @param newLayout layout after
+	 * @return this
+	 */
+	VkBarriers image(final long image, final int aspects, final int level, final int layer, final int layerCount, final long srcStage, final long srcAccess,
+			final int oldLayout, final long dstStage, final long dstAccess, final int newLayout) {
 		if (this.count == this.capacity) {
 			throw new IllegalStateException("more than " + this.capacity + " image barriers");
 		}
@@ -87,7 +107,7 @@ final class VkBarriers {
 		VkImageSubresourceRange.baseMipLevel(range, level);
 		VkImageSubresourceRange.levelCount(range, 1);
 		VkImageSubresourceRange.baseArrayLayer(range, layer);
-		VkImageSubresourceRange.layerCount(range, 1);
+		VkImageSubresourceRange.layerCount(range, layerCount);
 		return this;
 	}
 
@@ -97,8 +117,8 @@ final class VkBarriers {
 	 * @return this
 	 */
 	VkBarriers add(final BarrierPlanner.Barrier<VulkanTexture> barrier) {
-		return this.image(barrier.image(), barrier.level(), barrier.layer(), barrier.srcStage(), barrier.srcAccess(), barrier.oldLayout(), barrier.dstStage(),
-				barrier.dstAccess(), barrier.newLayout());
+		return this.image(barrier.image().image(), barrier.image().aspects(), barrier.level(), barrier.layer(), barrier.layerCount(), barrier.srcStage(),
+				barrier.srcAccess(), barrier.oldLayout(), barrier.dstStage(), barrier.dstAccess(), barrier.newLayout());
 	}
 
 	/**

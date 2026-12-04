@@ -129,11 +129,13 @@ class BarrierPlannerTest {
 	/** Replay barriers on the layouts of (image, level, layer): each must start from the layout the subresource is in (UNDEFINED drops it). */
 	private static void apply(final Map<String, Integer> layouts, final List<Barrier<String>> barriers) {
 		for (final Barrier<String> barrier : barriers) {
-			final String key = barrier.image() + ":" + barrier.level() + ":" + barrier.layer();
-			if (barrier.oldLayout() != BarrierPlannerTest.UNDEFINED) {
-				assertEquals(layouts.get(key), barrier.oldLayout(), "the barrier of " + key + " starts from the layout it is in");
+			for (int layer = barrier.layer(); layer < barrier.layer() + barrier.layerCount(); layer++) {
+				final String key = barrier.image() + ":" + barrier.level() + ":" + layer;
+				if (barrier.oldLayout() != BarrierPlannerTest.UNDEFINED) {
+					assertEquals(layouts.get(key), barrier.oldLayout(), "the barrier of " + key + " starts from the layout it is in");
+				}
+				layouts.put(key, barrier.newLayout());
 			}
-			layouts.put(key, barrier.newLayout());
 		}
 	}
 
@@ -203,33 +205,47 @@ class BarrierPlannerTest {
 	@Test
 	void aMipChainReadsEachLevelInTransferSourceAfterWritingItAndEndsAtRest() {
 		for (final int levels : new int[] { 2, 3, 7 }) {
-			final Map<String, Integer> layouts = new HashMap<>();
-			for (int level = 0; level < levels; level++) {
-				layouts.put("chain:" + level + ":4", BarrierPlannerTest.SAMPLED);
-			}
-			final List<Barrier<String>> before = BarrierPlanner.beforeMips("chain", 4, levels, BarrierPlannerTest.SAMPLED);
-			assertEquals(levels, before.size());
-			assertEquals(BarrierPlannerTest.SAMPLED, before.get(0).oldLayout(), "level 0 is the source: its content is kept");
-			assertEquals(BarrierPlannerTest.UNDEFINED, before.get(1).oldLayout(), "the other levels are overwritten");
-			BarrierPlannerTest.apply(layouts, before);
-			for (int level = 1; level < levels; level++) {
-				assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layouts.get("chain:" + (level - 1) + ":4"), "the blit of level " + level + " reads level "
-						+ (level - 1));
-				assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, layouts.get("chain:" + level + ":4"), "and writes level " + level);
-				final List<Barrier<String>> after = BarrierPlanner.afterMipBlit("chain", 4, level, levels, BarrierPlannerTest.SAMPLED);
-				assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, after.get(1).srcAccess(), "the level written is made available");
-				assertEquals(Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, after.get(1).srcStage());
-				if (level < levels - 1) {
-					assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, after.get(1).newLayout(), "the next blit reads it");
-					assertEquals(Vk.VK_ACCESS_2_TRANSFER_READ_BIT, after.get(1).dstAccess());
-				} else {
-					assertEquals(BarrierPlannerTest.SAMPLED, after.get(1).newLayout(), "the last level goes back to rest");
-					assertEquals(BarrierPlanner.rest(BarrierPlannerTest.SAMPLED, false).stages(), after.get(1).dstStage());
+			for (final int layers : new int[] { 1, 3, 6 }) {
+				final Map<String, Integer> layouts = new HashMap<>();
+				for (int level = 0; level < levels; level++) {
+					for (int layer = 0; layer < layers; layer++) {
+						layouts.put("chain:" + level + ":" + layer, BarrierPlannerTest.SAMPLED);
+					}
 				}
-				BarrierPlannerTest.apply(layouts, after);
-			}
-			for (int level = 0; level < levels; level++) {
-				assertEquals(BarrierPlannerTest.SAMPLED, layouts.get("chain:" + level + ":4"), "level " + level + " is back at rest");
+				final List<Barrier<String>> before = BarrierPlanner.beforeMips("chain", layers, levels, BarrierPlannerTest.SAMPLED);
+				assertEquals(levels, before.size(), "one barrier per level, whatever the layers");
+				assertEquals(BarrierPlannerTest.SAMPLED, before.get(0).oldLayout(), "level 0 is the source: its content is kept");
+				assertEquals(BarrierPlannerTest.UNDEFINED, before.get(1).oldLayout(), "the other levels are overwritten");
+				for (final Barrier<String> barrier : before) {
+					assertEquals(0, barrier.layer());
+					assertEquals(layers, barrier.layerCount(), "every layer at once");
+				}
+				BarrierPlannerTest.apply(layouts, before);
+				for (int level = 1; level < levels; level++) {
+					for (int layer = 0; layer < layers; layer++) {
+						assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layouts.get("chain:" + (level - 1) + ":" + layer),
+								"the blit of level " + level + " reads level " + (level - 1) + ", layer " + layer);
+						assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, layouts.get("chain:" + level + ":" + layer), "and writes level " + level);
+					}
+					final List<Barrier<String>> after = BarrierPlanner.afterMipBlit("chain", layers, level, levels, BarrierPlannerTest.SAMPLED);
+					assertEquals(layers, after.get(0).layerCount());
+					assertEquals(layers, after.get(1).layerCount());
+					assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, after.get(1).srcAccess(), "the level written is made available");
+					assertEquals(Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, after.get(1).srcStage());
+					if (level < levels - 1) {
+						assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, after.get(1).newLayout(), "the next blit reads it");
+						assertEquals(Vk.VK_ACCESS_2_TRANSFER_READ_BIT, after.get(1).dstAccess());
+					} else {
+						assertEquals(BarrierPlannerTest.SAMPLED, after.get(1).newLayout(), "the last level goes back to rest");
+						assertEquals(BarrierPlanner.rest(BarrierPlannerTest.SAMPLED, false).stages(), after.get(1).dstStage());
+					}
+					BarrierPlannerTest.apply(layouts, after);
+				}
+				for (int level = 0; level < levels; level++) {
+					for (int layer = 0; layer < layers; layer++) {
+						assertEquals(BarrierPlannerTest.SAMPLED, layouts.get("chain:" + level + ":" + layer), "level " + level + ", layer " + layer + " is back at rest");
+					}
+				}
 			}
 		}
 	}

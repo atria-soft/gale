@@ -55,11 +55,12 @@ final class BarrierPlanner {
 	}
 
 	/**
-	 * One image barrier of a level and a layer, every aspect.
+	 * One image barrier of a level and of one or more layers from the first one, every aspect.
 	 * @param <T> what names the image
 	 * @param image the image
 	 * @param level its mip level
-	 * @param layer its layer
+	 * @param layer its first layer
+	 * @param layerCount the layers it covers (1 but for a mip chain of an array or a cube)
 	 * @param srcStage stages before
 	 * @param srcAccess accesses made available
 	 * @param oldLayout layout before (UNDEFINED drops the content)
@@ -67,7 +68,7 @@ final class BarrierPlanner {
 	 * @param dstAccess accesses made visible
 	 * @param newLayout layout after
 	 */
-	record Barrier<T>(T image, int level, int layer, long srcStage, long srcAccess, int oldLayout, long dstStage, long dstAccess, int newLayout) {
+	record Barrier<T>(T image, int level, int layer, int layerCount, long srcStage, long srcAccess, int oldLayout, long dstStage, long dstAccess, int newLayout) {
 	}
 
 	/**
@@ -227,7 +228,7 @@ final class BarrierPlanner {
 		for (final Use<T> use : uses) {
 			final Scope from = BarrierPlanner.rest(use.restLayout(), use.depth());
 			final Scope to = BarrierPlanner.inPass(use.role());
-			barriers.add(new Barrier<>(use.image(), use.level(), use.layer(), from.stages(), Vk.VK_ACCESS_2_NONE,
+			barriers.add(new Barrier<>(use.image(), use.level(), use.layer(), 1, from.stages(), Vk.VK_ACCESS_2_NONE,
 					use.keepsContent() ? use.restLayout() : Vk.VK_IMAGE_LAYOUT_UNDEFINED, to.stages(), to.access(), Vk.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL));
 		}
 		return barriers;
@@ -245,7 +246,7 @@ final class BarrierPlanner {
 		for (final Use<T> use : uses) {
 			final Scope from = BarrierPlanner.written(use.role());
 			final Scope to = BarrierPlanner.rest(use.restLayout(), use.depth());
-			barriers.add(new Barrier<>(use.image(), use.level(), use.layer(), from.stages(), from.access(), Vk.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, to.stages(),
+			barriers.add(new Barrier<>(use.image(), use.level(), use.layer(), 1, from.stages(), from.access(), Vk.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, to.stages(),
 					to.access(), use.restLayout()));
 		}
 		return barriers;
@@ -263,7 +264,7 @@ final class BarrierPlanner {
 	 */
 	static <T> Barrier<T> beforeCopyOut(final T image, final int level, final int layer, final int restLayout, final boolean depth) {
 		final Scope from = BarrierPlanner.rest(restLayout, depth);
-		return new Barrier<>(image, level, layer, from.stages(), Vk.VK_ACCESS_2_NONE, restLayout, Vk.VK_PIPELINE_STAGE_2_COPY_BIT,
+		return new Barrier<>(image, level, layer, 1, from.stages(), Vk.VK_ACCESS_2_NONE, restLayout, Vk.VK_PIPELINE_STAGE_2_COPY_BIT,
 				Vk.VK_ACCESS_2_TRANSFER_READ_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 	}
 
@@ -280,7 +281,7 @@ final class BarrierPlanner {
 	 */
 	static <T> Barrier<T> afterCopyOut(final T image, final int level, final int layer, final int restLayout, final boolean depth) {
 		final Scope to = BarrierPlanner.rest(restLayout, depth);
-		return new Barrier<>(image, level, layer, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.stages(),
+		return new Barrier<>(image, level, layer, 1, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.stages(),
 				to.access(), restLayout);
 	}
 
@@ -297,15 +298,15 @@ final class BarrierPlanner {
 	static <T> List<Barrier<T>> beforeTransfer(final Command command, final Sub<T> source, final Sub<T> target) {
 		if (source.same(target)) {
 			final Scope from = BarrierPlanner.rest(source.restLayout(), source.depth());
-			return List.of(new Barrier<>(source.image(), source.level(), source.layer(), from.stages(), Vk.VK_ACCESS_2_NONE, source.restLayout(), command.stage,
+			return List.of(new Barrier<>(source.image(), source.level(), source.layer(), 1, from.stages(), Vk.VK_ACCESS_2_NONE, source.restLayout(), command.stage,
 					Vk.VK_ACCESS_2_TRANSFER_READ_BIT | Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_GENERAL));
 		}
 		final Scope fromSource = BarrierPlanner.rest(source.restLayout(), source.depth());
 		final Scope fromTarget = BarrierPlanner.rest(target.restLayout(), target.depth());
 		return List.of(
-				new Barrier<>(source.image(), source.level(), source.layer(), fromSource.stages(), Vk.VK_ACCESS_2_NONE, source.restLayout(), command.stage,
+				new Barrier<>(source.image(), source.level(), source.layer(), 1, fromSource.stages(), Vk.VK_ACCESS_2_NONE, source.restLayout(), command.stage,
 						Vk.VK_ACCESS_2_TRANSFER_READ_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
-				new Barrier<>(target.image(), target.level(), target.layer(), fromTarget.stages(), Vk.VK_ACCESS_2_NONE, target.restLayout(), command.stage,
+				new Barrier<>(target.image(), target.level(), target.layer(), 1, fromTarget.stages(), Vk.VK_ACCESS_2_NONE, target.restLayout(), command.stage,
 						Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL));
 	}
 
@@ -322,58 +323,59 @@ final class BarrierPlanner {
 		final Scope toSource = BarrierPlanner.rest(source.restLayout(), source.depth());
 		final Scope toTarget = BarrierPlanner.rest(target.restLayout(), target.depth());
 		if (source.same(target)) {
-			return List.of(new Barrier<>(source.image(), source.level(), source.layer(), command.stage, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+			return List.of(new Barrier<>(source.image(), source.level(), source.layer(), 1, command.stage, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
 					Vk.VK_IMAGE_LAYOUT_GENERAL, toSource.stages(), toSource.access(), source.restLayout()));
 		}
 		return List.of(
-				new Barrier<>(source.image(), source.level(), source.layer(), command.stage, Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+				new Barrier<>(source.image(), source.level(), source.layer(), 1, command.stage, Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
 						toSource.stages(), toSource.access(), source.restLayout()),
-				new Barrier<>(target.image(), target.level(), target.layer(), command.stage, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+				new Barrier<>(target.image(), target.level(), target.layer(), 1, command.stage, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
 						Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, toTarget.stages(), toTarget.access(), target.restLayout()));
 	}
 
 	/**
-	 * The barriers before the mip chain of one layer: level 0 from its resting layout to TRANSFER_SRC_OPTIMAL (its content is the
-	 * source of the chain), every other level from UNDEFINED to TRANSFER_DST_OPTIMAL (the chain overwrites them).
+	 * The barriers before the mip chain of a texture (every layer at once): level 0 from its resting layout to TRANSFER_SRC_OPTIMAL (its
+	 * content is the source of the chain), every other level from UNDEFINED to TRANSFER_DST_OPTIMAL (the chain overwrites them). One
+	 * barrier per level, covering the layers.
 	 * @param <T> what names the image
 	 * @param image the image
-	 * @param layer the layer
+	 * @param layers number of layers (1 for a plain texture, 6 for a cube)
 	 * @param levels number of levels, at least 2
 	 * @param restLayout its resting layout
 	 * @return one barrier per level, the first level first
 	 */
-	static <T> List<Barrier<T>> beforeMips(final T image, final int layer, final int levels, final int restLayout) {
+	static <T> List<Barrier<T>> beforeMips(final T image, final int layers, final int levels, final int restLayout) {
 		final Scope from = BarrierPlanner.rest(restLayout, false);
 		final List<Barrier<T>> barriers = new ArrayList<>(levels);
-		barriers.add(new Barrier<>(image, 0, layer, from.stages(), Vk.VK_ACCESS_2_NONE, restLayout, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT,
+		barriers.add(new Barrier<>(image, 0, 0, layers, from.stages(), Vk.VK_ACCESS_2_NONE, restLayout, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT,
 				Vk.VK_ACCESS_2_TRANSFER_READ_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL));
 		for (int level = 1; level < levels; level++) {
-			barriers.add(new Barrier<>(image, level, layer, from.stages(), Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_UNDEFINED, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT,
-					Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL));
+			barriers.add(new Barrier<>(image, level, 0, layers, from.stages(), Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_UNDEFINED,
+					Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL));
 		}
 		return barriers;
 	}
 
 	/**
-	 * The barriers after the blit that made a level of the chain from the one before: that one, read for the last time, goes back to
-	 * its resting layout; this one, written, becomes the source of the next blit (TRANSFER_SRC_OPTIMAL), or, the last of the chain,
-	 * goes back to its resting layout with its writes made available.
+	 * The barriers after the blit that made a level of the chain from the one before (for every layer): that one, read for the last
+	 * time, goes back to its resting layout; this one, written, becomes the source of the next blit (TRANSFER_SRC_OPTIMAL), or, the last
+	 * of the chain, goes back to its resting layout with its writes made available.
 	 * @param <T> what names the image
 	 * @param image the image
-	 * @param layer the layer
+	 * @param layers number of layers
 	 * @param level the level just written, from 1
 	 * @param levels number of levels
 	 * @param restLayout its resting layout
 	 * @return two barriers: level - 1, then level
 	 */
-	static <T> List<Barrier<T>> afterMipBlit(final T image, final int layer, final int level, final int levels, final int restLayout) {
+	static <T> List<Barrier<T>> afterMipBlit(final T image, final int layers, final int level, final int levels, final int restLayout) {
 		final Scope rest = BarrierPlanner.rest(restLayout, false);
-		final Barrier<T> read = new Barrier<>(image, level - 1, layer, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_NONE,
+		final Barrier<T> read = new Barrier<>(image, level - 1, 0, layers, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_NONE,
 				Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rest.stages(), rest.access(), restLayout);
 		final Barrier<T> written = level == levels - 1
-				? new Barrier<>(image, level, layer, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-						rest.stages(), rest.access(), restLayout)
-				: new Barrier<>(image, level, layer, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+				? new Barrier<>(image, level, 0, layers, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+						Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, rest.stages(), rest.access(), restLayout)
+				: new Barrier<>(image, level, 0, layers, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
 						Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_TRANSFER_READ_BIT,
 						Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 		return List.of(read, written);
