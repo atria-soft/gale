@@ -283,7 +283,8 @@ public final class VkRenderDevice implements RenderDevice {
 		try {
 			cleanup.push("the image", () -> vk.vkDestroyImage(dev, image, MemorySegment.NULL));
 			this.device.instance().raiseIfFatal("vkCreateImage");
-			final Allocation allocation = this.memory.bindImage(image, MemoryUse.GPU, desc.label());
+			final boolean target = desc.usage().contains(TextureUsage.COLOR_TARGET) || desc.usage().contains(TextureUsage.DEPTH_TARGET);
+			final Allocation allocation = this.memory.bindImage(image, MemoryUse.GPU, target, desc.label());
 			cleanup.push("its memory", () -> this.memory.free(allocation));
 			this.device.name(Vk.VK_OBJECT_TYPE_IMAGE, image, desc.label());
 			long sampledView = 0;

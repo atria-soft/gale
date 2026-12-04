@@ -15,9 +15,9 @@ import org.atriasoft.gale.render.RenderException;
  */
 public final class Vk {
 	/** Fingerprint of tools/vk-subset.txt and of the sources of the generator (VkBindingsFreshTest). */
-	public static final String BINDINGS_FINGERPRINT = "4bc04cd379b400c9";
+	public static final String BINDINGS_FINGERPRINT = "50c0a6cb562bc4c9";
 	/** Hash of the content of the generated files, without this line (VkBindingsFreshTest). */
-	public static final String BINDINGS_CONTENT_HASH = "25422abc0f95a47d";
+	public static final String BINDINGS_CONTENT_HASH = "d94d686744f7c9b0";
 	/** VK_HEADER_VERSION of the vk.xml these bindings come from. */
 	public static final int HEADER_VERSION = 363;
 	/** Version of the vk.xml these bindings come from. */
@@ -980,6 +980,11 @@ public final class Vk {
 	public static final int VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO = 40;
 	public static final int VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO = 41;
 	public static final int VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO = 42;
+	public static final int VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS = 1000127000;
+	public static final int VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO = 1000127001;
+	public static final int VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2 = 1000146000;
+	public static final int VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2 = 1000146001;
+	public static final int VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 = 1000146003;
 	public static final int VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 = 1000059000;
 	public static final int VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 = 1000059001;
 	public static final int VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2 = 1000059002;

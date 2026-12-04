@@ -59,7 +59,7 @@ function vkDeviceWaitIdle
 function vkQueueSubmit2
 function vkQueueWaitIdle
 
-# Memory (8)
+# Memory (10)
 function vkAllocateMemory
 function vkFreeMemory
 function vkMapMemory
@@ -68,6 +68,8 @@ function vkBindBufferMemory
 function vkBindImageMemory
 function vkGetBufferMemoryRequirements
 function vkGetImageMemoryRequirements
+function vkGetBufferMemoryRequirements2
+function vkGetImageMemoryRequirements2
 
 # Objects (10)
 function vkCreateBuffer
@@ -148,6 +150,8 @@ struct VkPhysicalDeviceVulkan12Features
 struct VkPhysicalDeviceVulkan13Features
 struct VkPhysicalDeviceVulkan12Properties
 struct VkPhysicalDeviceMemoryBudgetPropertiesEXT
+struct VkMemoryDedicatedRequirements
+struct VkMemoryDedicatedAllocateInfo
 struct VkSemaphoreTypeCreateInfo
 struct VkPipelineRenderingCreateInfo
 struct VkDebugUtilsMessengerCallbackDataEXT

@@ -82,8 +82,10 @@ public final class VkDeviceFunctions {
 	private final MethodHandle vkFreeDescriptorSets;
 	private final MethodHandle vkFreeMemory;
 	private final MethodHandle vkGetBufferMemoryRequirements;
+	private final MethodHandle vkGetBufferMemoryRequirements2;
 	private final MethodHandle vkGetDeviceQueue2;
 	private final MethodHandle vkGetImageMemoryRequirements;
+	private final MethodHandle vkGetImageMemoryRequirements2;
 	private final MethodHandle vkGetPipelineCacheData;
 	private final MethodHandle vkGetSemaphoreCounterValue;
 	private final MethodHandle vkGetSwapchainImagesKHR;
@@ -176,8 +178,10 @@ public final class VkDeviceFunctions {
 		this.vkFreeDescriptorSets = Vk.link(instanceFunctions.deviceProcAddr(device, "vkFreeDescriptorSets"), "vkFreeDescriptorSets", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT, ValueLayout.ADDRESS), true, false);
 		this.vkFreeMemory = Vk.link(instanceFunctions.deviceProcAddr(device, "vkFreeMemory"), "vkFreeMemory", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS), true, false);
 		this.vkGetBufferMemoryRequirements = Vk.link(instanceFunctions.deviceProcAddr(device, "vkGetBufferMemoryRequirements"), "vkGetBufferMemoryRequirements", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS), true, false);
+		this.vkGetBufferMemoryRequirements2 = Vk.link(instanceFunctions.deviceProcAddr(device, "vkGetBufferMemoryRequirements2"), "vkGetBufferMemoryRequirements2", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), true, false);
 		this.vkGetDeviceQueue2 = Vk.link(instanceFunctions.deviceProcAddr(device, "vkGetDeviceQueue2"), "vkGetDeviceQueue2", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), true, false);
 		this.vkGetImageMemoryRequirements = Vk.link(instanceFunctions.deviceProcAddr(device, "vkGetImageMemoryRequirements"), "vkGetImageMemoryRequirements", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS), true, false);
+		this.vkGetImageMemoryRequirements2 = Vk.link(instanceFunctions.deviceProcAddr(device, "vkGetImageMemoryRequirements2"), "vkGetImageMemoryRequirements2", FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), true, false);
 		this.vkGetPipelineCacheData = Vk.link(instanceFunctions.deviceProcAddr(device, "vkGetPipelineCacheData"), "vkGetPipelineCacheData", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS), true, false);
 		this.vkGetSemaphoreCounterValue = Vk.link(instanceFunctions.deviceProcAddr(device, "vkGetSemaphoreCounterValue"), "vkGetSemaphoreCounterValue", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS), true, false);
 		this.vkGetSwapchainImagesKHR = Vk.link(instanceFunctions.deviceProcAddr(device, "vkGetSwapchainImagesKHR"), "vkGetSwapchainImagesKHR", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS), false, false);
@@ -1258,6 +1262,20 @@ public final class VkDeviceFunctions {
 	}
 
 	/**
+	 * vkGetBufferMemoryRequirements2 (Vulkan 1.1).
+	 * @param device {@code VkDevice}
+	 * @param pInfo {@code VkBufferMemoryRequirementsInfo2*}
+	 * @param pMemoryRequirements {@code VkMemoryRequirements2*}
+	 */
+	public void vkGetBufferMemoryRequirements2(final MemorySegment device, final MemorySegment pInfo, final MemorySegment pMemoryRequirements) {
+		try {
+			this.vkGetBufferMemoryRequirements2.invokeExact(device, pInfo, pMemoryRequirements);
+		} catch (final Throwable error) {
+			throw Vk.rethrow(error);
+		}
+	}
+
+	/**
 	 * vkGetDeviceQueue2 (Vulkan 1.1).
 	 * @param device {@code VkDevice}
 	 * @param pQueueInfo {@code VkDeviceQueueInfo2*}
@@ -1280,6 +1298,20 @@ public final class VkDeviceFunctions {
 	public void vkGetImageMemoryRequirements(final MemorySegment device, final long image, final MemorySegment pMemoryRequirements) {
 		try {
 			this.vkGetImageMemoryRequirements.invokeExact(device, image, pMemoryRequirements);
+		} catch (final Throwable error) {
+			throw Vk.rethrow(error);
+		}
+	}
+
+	/**
+	 * vkGetImageMemoryRequirements2 (Vulkan 1.1).
+	 * @param device {@code VkDevice}
+	 * @param pInfo {@code VkImageMemoryRequirementsInfo2*}
+	 * @param pMemoryRequirements {@code VkMemoryRequirements2*}
+	 */
+	public void vkGetImageMemoryRequirements2(final MemorySegment device, final MemorySegment pInfo, final MemorySegment pMemoryRequirements) {
+		try {
+			this.vkGetImageMemoryRequirements2.invokeExact(device, pInfo, pMemoryRequirements);
 		} catch (final Throwable error) {
 			throw Vk.rethrow(error);
 		}

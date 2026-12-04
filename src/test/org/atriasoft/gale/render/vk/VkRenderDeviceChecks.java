@@ -99,6 +99,8 @@ final class VkRenderDeviceChecks {
 			VkDeviceSmoke.check("R6.2 a multisample target, a depth and stencil target: made with their views", () -> VkRenderDeviceChecks.targets(render));
 			VkDeviceSmoke.check("R6.2 the samplers are cached by description", () -> VkRenderDeviceChecks.samplers(render));
 			VkDeviceSmoke.check("R6.2 a 40 MiB buffer has a VkDeviceMemory of its own, given back at its destruction", () -> VkRenderDeviceChecks.dedicated(render));
+			VkDeviceSmoke.check("R6.2 objects the driver requires alone (VkMemoryDedicatedRequirements, forced) get a VkMemoryDedicatedAllocateInfo, valid and usable",
+					() -> VkRenderDeviceChecks.dedicatedRequirements(render));
 			VkDeviceSmoke.check("R6.2 more than 64 MiB of uploads waiting are submitted at once", () -> VkRenderDeviceChecks.bigLoad(render));
 			VkDeviceSmoke.check("R6.2 20 uploads of 16 MiB (a level load of 2048 x 2048 textures) make at most 3 VkDeviceMemory for their staging",
 					() -> VkRenderDeviceChecks.stagingPool(render));
@@ -381,6 +383,38 @@ final class VkRenderDeviceChecks {
 		render.destroyLater(big);
 		render.collectIdle();
 		VkDeviceSmoke.require(render.memory().memoryObjects() == memories, (render.memory().memoryObjects() - memories) + " VkDeviceMemory left");
+	}
+
+	private static void dedicatedRequirements(final VkRenderDevice render) {
+		final int memories = render.memory().memoryObjects();
+		final byte[] content = VkRenderDeviceChecks.pattern(1000, 11);
+		final GpuBuffer buffer;
+		final GpuTexture texture;
+		final GpuTexture target;
+		render.memory().forceDedicated(true);
+		try {
+			buffer = render.createBuffer(new BufferDesc("dedicated buffer", 1000, VkRenderDeviceChecks.READ_BACK, BufferUpdate.STATIC), MemorySegment.ofArray(content));
+			texture = render.createTexture(new TextureDesc("dedicated texture", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 1, 1, VkRenderDeviceChecks.COPIED));
+			target = render.createTexture(new TextureDesc("dedicated target", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 32, 32, 1, 1, 4,
+					EnumSet.of(TextureUsage.COLOR_TARGET)));
+		} finally {
+			render.memory().forceDedicated(false);
+		}
+		VkDeviceSmoke.require(((VulkanBuffer) buffer).allocation().dedicated(), "the buffer is not dedicated: " + ((VulkanBuffer) buffer).allocation());
+		VkDeviceSmoke.require(((VulkanTexture) texture).allocation().dedicated(), "the texture is not dedicated");
+		VkDeviceSmoke.require(((VulkanTexture) target).allocation().dedicated(), "the target is not dedicated");
+		// the staging of the buffer is one more memory, a block or already there: at least the three objects have their own
+		VkDeviceSmoke.require(render.memory().memoryObjects() >= memories + 3, (render.memory().memoryObjects() - memories) + " VkDeviceMemory more, not 3 at least");
+		VkRenderDeviceChecks.same("dedicated buffer", content, VkRenderDeviceChecks.read(render, buffer));
+		final byte[] pixels = VkRenderDeviceChecks.pattern(16 * 16 * 4, 12);
+		render.upload(texture, new TextureRegion(0, 0, 16, 16, 0, 0), MemorySegment.ofArray(pixels));
+		VkRenderDeviceChecks.same("dedicated texture", pixels, VkRenderDeviceChecks.read(render, texture, new TextureRegion(0, 0, 16, 16, 0, 0)));
+		render.destroyLater(buffer);
+		render.destroyLater(texture);
+		render.destroyLater(target);
+		render.collectIdle();
+		VkDeviceSmoke.require(render.memory().memoryObjects() <= memories + 1, (render.memory().memoryObjects() - memories) + " VkDeviceMemory left");
+		System.out.println("  maxMemoryAllocationCount " + render.raw().gpu().limits().maxMemoryAllocationCount());
 	}
 
 	private static void bigLoad(final VkRenderDevice render) {

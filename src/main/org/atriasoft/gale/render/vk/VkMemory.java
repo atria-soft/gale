@@ -10,19 +10,27 @@ import java.util.Map;
 
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.vk.BlockAllocator.Allocation;
+import org.atriasoft.gale.render.vk.BlockAllocator.Dedication;
 import org.atriasoft.gale.render.vk.BlockAllocator.Heap;
 import org.atriasoft.gale.render.vk.BlockAllocator.MemoryType;
 import org.atriasoft.gale.render.vk.BlockAllocator.Request;
 import org.atriasoft.gale.render.vk.ffi.Vk;
 import org.atriasoft.gale.render.vk.ffi.VkBufferCreateInfo;
+import org.atriasoft.gale.render.vk.ffi.VkBufferMemoryRequirementsInfo2;
 import org.atriasoft.gale.render.vk.ffi.VkDeviceFunctions;
+import org.atriasoft.gale.render.vk.ffi.VkImageMemoryRequirementsInfo2;
 import org.atriasoft.gale.render.vk.ffi.VkMemoryAllocateInfo;
+import org.atriasoft.gale.render.vk.ffi.VkMemoryDedicatedAllocateInfo;
+import org.atriasoft.gale.render.vk.ffi.VkMemoryDedicatedRequirements;
 import org.atriasoft.gale.render.vk.ffi.VkMemoryHeap;
 import org.atriasoft.gale.render.vk.ffi.VkMemoryRequirements;
+import org.atriasoft.gale.render.vk.ffi.VkMemoryRequirements2;
 import org.atriasoft.gale.render.vk.ffi.VkMemoryType;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceMemoryBudgetPropertiesEXT;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceMemoryProperties;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceMemoryProperties2;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The Vulkan side of the memory (RENDER_VULKAN.md section 4): the {@link BlockAllocator} on the memory types and heaps of
@@ -32,6 +40,10 @@ import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceMemoryProperties2;
  * is freed: a stale slice throws instead of writing into freed memory. Render thread only.
  */
 final class VkMemory implements BlockAllocator.Source {
+	private static final Logger LOGGER = LoggerFactory.getLogger(VkMemory.class);
+	/** Share of maxMemoryAllocationCount above which a warning is logged, once. */
+	private static final double COUNT_WARNING = 0.9;
+
 	/**
 	 * A buffer in mapped, coherent host memory: staging (TRANSFER_SRC) or readback (TRANSFER_DST).
 	 * @param buffer the VkBuffer
@@ -50,8 +62,12 @@ final class VkMemory implements BlockAllocator.Source {
 	private final BlockAllocator allocator;
 	private final Map<Long, Mapping> mappings = new HashMap<>();
 	private final boolean budgetExtension;
+	private final long maxAllocations;
 	private int memoryObjects;
 	private long allocateCalls;
+	private boolean countWarned;
+	private String exhaustion;
+	private boolean forceDedicated;
 
 	/**
 	 * Read the memory types and heaps of a device.
@@ -61,6 +77,7 @@ final class VkMemory implements BlockAllocator.Source {
 		this.device = device;
 		this.vk = device.functions();
 		this.budgetExtension = device.extensions().contains(Vk.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+		this.maxAllocations = device.gpu().limits().maxMemoryAllocationCount();
 		final List<MemoryType> types = new ArrayList<>();
 		final List<Heap> heaps = new ArrayList<>();
 		try (VkScratch.Mark mark = device.scratch().mark()) {
@@ -81,14 +98,57 @@ final class VkMemory implements BlockAllocator.Source {
 
 	@Override
 	public long allocate(final int type, final long size, final boolean mapped, final String label) {
+		return this.allocateMemory(type, size, mapped, label, false, 0);
+	}
+
+	@Override
+	public long allocateDedicated(final int type, final long size, final boolean mapped, final String label, final boolean linear, final long object) {
+		return this.allocateMemory(type, size, mapped, label, linear, object);
+	}
+
+	@Override
+	public String exhaustion() {
+		return this.exhaustion;
+	}
+
+	/**
+	 * vkAllocateMemory, with the dedicated allocation info when {@code object} is not 0. Returns 0 when the memory of the heap or the
+	 * count of VkDeviceMemory the device allows (maxMemoryAllocationCount, or VK_ERROR_TOO_MANY_OBJECTS) is exhausted: the allocator
+	 * gives the empty blocks back and asks once more before it gives up with a RenderException.
+	 */
+	private long allocateMemory(final int type, final long size, final boolean mapped, final String label, final boolean linear, final long object) {
 		final MemorySegment dev = this.device.handle();
+		this.exhaustion = null;
+		if (this.memoryObjects >= this.maxAllocations) {
+			this.exhaustion = "the device allows " + this.maxAllocations + " VkDeviceMemory (maxMemoryAllocationCount) and gale holds " + this.memoryObjects;
+			return 0;
+		}
+		if (!this.countWarned && this.memoryObjects + 1 > this.maxAllocations * VkMemory.COUNT_WARNING) {
+			this.countWarned = true;
+			LOGGER.warn("gale holds {} VkDeviceMemory, above {} % of the {} the device allows (maxMemoryAllocationCount): many dedicated allocations?", this.memoryObjects + 1,
+					Math.round(VkMemory.COUNT_WARNING * 100), this.maxAllocations);
+		}
 		try (VkScratch.Mark mark = this.device.scratch().mark()) {
 			final MemorySegment info = VkMemoryAllocateInfo.allocate(this.device.scratch());
 			VkMemoryAllocateInfo.allocationSize(info, size);
 			VkMemoryAllocateInfo.memoryTypeIndex(info, type);
+			if (object != 0) {
+				final MemorySegment dedicated = VkMemoryDedicatedAllocateInfo.allocate(this.device.scratch());
+				if (linear) {
+					VkMemoryDedicatedAllocateInfo.buffer(dedicated, object);
+				} else {
+					VkMemoryDedicatedAllocateInfo.image(dedicated, object);
+				}
+				Vk.chain(info, dedicated);
+			}
 			final MemorySegment out = this.device.scratch().allocate(ValueLayout.JAVA_LONG);
 			this.allocateCalls++;
 			final int result = this.vk.vkAllocateMemory(dev, info, MemorySegment.NULL, out);
+			if (result == Vk.VK_ERROR_TOO_MANY_OBJECTS) {
+				this.exhaustion = "VK_ERROR_TOO_MANY_OBJECTS: the device allows " + this.maxAllocations + " VkDeviceMemory (maxMemoryAllocationCount), gale holds "
+						+ this.memoryObjects;
+				return 0;
+			}
 			if (VkMemory.outOfMemory(result)) {
 				return 0;
 			}
@@ -144,46 +204,61 @@ final class VkMemory implements BlockAllocator.Source {
 	}
 
 	/**
-	 * Give memory to a buffer and bind it.
+	 * Give memory to a buffer and bind it. The memory is the buffer's alone when the driver requires it
+	 * (VkMemoryDedicatedRequirements).
 	 * @param buffer the VkBuffer
 	 * @param use what the memory is for
 	 * @param label the object, for the messages
 	 * @return the allocation, to {@link #free(Allocation)} after the buffer is destroyed
 	 */
 	Allocation bindBuffer(final long buffer, final MemoryUse use, final String label) {
-		final Allocation allocation;
-		try (VkScratch.Mark mark = this.device.scratch().mark()) {
-			final MemorySegment requirements = VkMemoryRequirements.allocate(this.device.scratch());
-			this.vk.vkGetBufferMemoryRequirements(this.device.handle(), buffer, requirements);
-			allocation = this.allocator.allocate(new Request(label, VkMemoryRequirements.size(requirements), VkMemoryRequirements.alignment(requirements),
-					VkMemoryRequirements.memoryTypeBits(requirements), use, true));
-		}
-		try {
-			VkErrors.check(this.vk.vkBindBufferMemory(this.device.handle(), buffer, allocation.memory(), allocation.offset()), label, "vkBindBufferMemory");
-		} catch (final RuntimeException e) {
-			this.allocator.free(allocation);
-			throw e;
-		}
-		return allocation;
+		return this.bind(true, buffer, use, false, label);
 	}
 
 	/**
-	 * Give memory to an optimal image and bind it.
+	 * Give memory to an optimal image and bind it. The memory is the image's alone when the driver requires it, or prefers it and the
+	 * image is a render target (VkMemoryDedicatedRequirements).
 	 * @param image the VkImage
 	 * @param use what the memory is for
+	 * @param renderTarget whether the image is an attachment: a driver that prefers a dedicated allocation is followed
 	 * @param label the object, for the messages
 	 * @return the allocation, to {@link #free(Allocation)} after the image is destroyed
 	 */
-	Allocation bindImage(final long image, final MemoryUse use, final String label) {
+	Allocation bindImage(final long image, final MemoryUse use, final boolean renderTarget, final String label) {
+		return this.bind(false, image, use, renderTarget, label);
+	}
+
+	/** Checks only: every object is taken as one whose driver requires a dedicated allocation, to run VkMemoryDedicatedAllocateInfo under the validation layer. */
+	void forceDedicated(final boolean force) {
+		this.forceDedicated = force;
+	}
+
+	private Allocation bind(final boolean buffer, final long object, final MemoryUse use, final boolean renderTarget, final String label) {
 		final Allocation allocation;
 		try (VkScratch.Mark mark = this.device.scratch().mark()) {
-			final MemorySegment requirements = VkMemoryRequirements.allocate(this.device.scratch());
-			this.vk.vkGetImageMemoryRequirements(this.device.handle(), image, requirements);
+			final MemorySegment info = buffer ? VkBufferMemoryRequirementsInfo2.allocate(this.device.scratch())
+					: VkImageMemoryRequirementsInfo2.allocate(this.device.scratch());
+			final MemorySegment requirements2 = VkMemoryRequirements2.allocate(this.device.scratch());
+			final MemorySegment dedicated = VkMemoryDedicatedRequirements.allocate(this.device.scratch());
+			Vk.chain(requirements2, dedicated);
+			if (buffer) {
+				VkBufferMemoryRequirementsInfo2.buffer(info, object);
+				this.vk.vkGetBufferMemoryRequirements2(this.device.handle(), info, requirements2);
+			} else {
+				VkImageMemoryRequirementsInfo2.image(info, object);
+				this.vk.vkGetImageMemoryRequirements2(this.device.handle(), info, requirements2);
+			}
+			final MemorySegment requirements = VkMemoryRequirements2.memoryRequirements(requirements2);
+			final boolean requires = this.forceDedicated || VkMemoryDedicatedRequirements.requiresDedicatedAllocation(dedicated) != Vk.VK_FALSE;
+			final boolean prefers = VkMemoryDedicatedRequirements.prefersDedicatedAllocation(dedicated) != Vk.VK_FALSE;
+			final Dedication dedication = requires ? Dedication.REQUIRED : prefers && renderTarget ? Dedication.PREFERRED : Dedication.NONE;
 			allocation = this.allocator.allocate(new Request(label, VkMemoryRequirements.size(requirements), VkMemoryRequirements.alignment(requirements),
-					VkMemoryRequirements.memoryTypeBits(requirements), use, false));
+					VkMemoryRequirements.memoryTypeBits(requirements), use, buffer, dedication, object));
 		}
 		try {
-			VkErrors.check(this.vk.vkBindImageMemory(this.device.handle(), image, allocation.memory(), allocation.offset()), label, "vkBindImageMemory");
+			final int result = buffer ? this.vk.vkBindBufferMemory(this.device.handle(), object, allocation.memory(), allocation.offset())
+					: this.vk.vkBindImageMemory(this.device.handle(), object, allocation.memory(), allocation.offset());
+			VkErrors.check(result, label, buffer ? "vkBindBufferMemory" : "vkBindImageMemory");
 		} catch (final RuntimeException e) {
 			this.allocator.free(allocation);
 			throw e;

@@ -336,7 +336,8 @@ public final class VulkanInstance implements AutoCloseable {
 					Integer.toUnsignedLong(VkPhysicalDeviceLimits.maxUniformBufferRange(limits)), VkPhysicalDeviceLimits.minUniformBufferOffsetAlignment(limits),
 					VkPhysicalDeviceLimits.maxVertexOutputComponents(limits), VkPhysicalDeviceLimits.maxSamplerAnisotropy(limits),
 					VkPhysicalDeviceLimits.framebufferColorSampleCounts(limits), VkPhysicalDeviceLimits.framebufferDepthSampleCounts(limits),
-					VkPhysicalDeviceVulkan12Properties.supportedDepthResolveModes(vulkan12));
+					VkPhysicalDeviceVulkan12Properties.supportedDepthResolveModes(vulkan12),
+					Integer.toUnsignedLong(VkPhysicalDeviceLimits.maxMemoryAllocationCount(limits)));
 			return new GpuInfo(index, VkPhysicalDeviceProperties.deviceName(properties), GpuType.of(VkPhysicalDeviceProperties.deviceType(properties)),
 					VkPhysicalDeviceProperties.apiVersion(properties), VkPhysicalDeviceProperties.driverVersion(properties),
 					VkPhysicalDeviceVulkan12Properties.driverName(vulkan12), VkPhysicalDeviceVulkan12Properties.driverInfo(vulkan12), this.deviceExtensions(device, call),

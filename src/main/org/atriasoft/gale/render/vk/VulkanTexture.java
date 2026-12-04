@@ -119,6 +119,14 @@ final class VulkanTexture extends VulkanObject implements GpuTexture {
 		return this.views.size();
 	}
 
+	/**
+	 * Its memory.
+	 * @return the allocation
+	 */
+	Allocation allocation() {
+		return this.allocation;
+	}
+
 	@Override
 	void release() {
 		final MemorySegment device = owner().raw().handle();

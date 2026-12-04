@@ -69,11 +69,40 @@ public record GpuInfo(int index, String name, GpuType type, int apiVersion, int 
 	 * @param framebufferColorSampleCounts framebufferColorSampleCounts (VkSampleCountFlags)
 	 * @param framebufferDepthSampleCounts framebufferDepthSampleCounts (VkSampleCountFlags)
 	 * @param supportedDepthResolveModes supportedDepthResolveModes (VkResolveModeFlags)
+	 * @param maxMemoryAllocationCount maxMemoryAllocationCount (unsigned, so a long): the VkDeviceMemory a device may hold at once (4096 at least)
 	 */
 	public record GpuLimits(int maxImageDimension2D, int maxPushConstantsSize, int maxBoundDescriptorSets, int maxPerStageDescriptorSamplers,
 			int maxPerStageDescriptorSampledImages, int maxDescriptorSetUniformBuffersDynamic, long maxUniformBufferRange, long minUniformBufferOffsetAlignment,
 			int maxVertexOutputComponents, float maxSamplerAnisotropy, int framebufferColorSampleCounts, int framebufferDepthSampleCounts,
-			int supportedDepthResolveModes) {
+			int supportedDepthResolveModes, long maxMemoryAllocationCount) {
+		/** What the specification guarantees of maxMemoryAllocationCount. */
+		public static final long MIN_MEMORY_ALLOCATION_COUNT = 4096;
+
+		/**
+		 * The limits with the least maxMemoryAllocationCount the specification allows (a description made by hand).
+		 * @param maxImageDimension2D maxImageDimension2D
+		 * @param maxPushConstantsSize maxPushConstantsSize
+		 * @param maxBoundDescriptorSets maxBoundDescriptorSets
+		 * @param maxPerStageDescriptorSamplers maxPerStageDescriptorSamplers
+		 * @param maxPerStageDescriptorSampledImages maxPerStageDescriptorSampledImages
+		 * @param maxDescriptorSetUniformBuffersDynamic maxDescriptorSetUniformBuffersDynamic
+		 * @param maxUniformBufferRange maxUniformBufferRange
+		 * @param minUniformBufferOffsetAlignment minUniformBufferOffsetAlignment
+		 * @param maxVertexOutputComponents maxVertexOutputComponents
+		 * @param maxSamplerAnisotropy maxSamplerAnisotropy
+		 * @param framebufferColorSampleCounts framebufferColorSampleCounts
+		 * @param framebufferDepthSampleCounts framebufferDepthSampleCounts
+		 * @param supportedDepthResolveModes supportedDepthResolveModes
+		 */
+		public GpuLimits(final int maxImageDimension2D, final int maxPushConstantsSize, final int maxBoundDescriptorSets, final int maxPerStageDescriptorSamplers,
+				final int maxPerStageDescriptorSampledImages, final int maxDescriptorSetUniformBuffersDynamic, final long maxUniformBufferRange,
+				final long minUniformBufferOffsetAlignment, final int maxVertexOutputComponents, final float maxSamplerAnisotropy,
+				final int framebufferColorSampleCounts, final int framebufferDepthSampleCounts, final int supportedDepthResolveModes) {
+			this(maxImageDimension2D, maxPushConstantsSize, maxBoundDescriptorSets, maxPerStageDescriptorSamplers, maxPerStageDescriptorSampledImages,
+					maxDescriptorSetUniformBuffersDynamic, maxUniformBufferRange, minUniformBufferOffsetAlignment, maxVertexOutputComponents,
+					maxSamplerAnisotropy, framebufferColorSampleCounts, framebufferDepthSampleCounts, supportedDepthResolveModes,
+					GpuLimits.MIN_MEMORY_ALLOCATION_COUNT);
+		}
 	}
 
 	/**

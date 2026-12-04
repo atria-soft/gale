@@ -55,8 +55,14 @@ class BlockAllocatorTest {
 		private final long[] used;
 		private final long[] budget;
 		private final List<MemoryType> types;
+		private final List<String> dedicatedFor = new ArrayList<>();
 		private long next = 1;
 		private int attempts;
+		/** VkDeviceMemory allowed at once (maxMemoryAllocationCount), then 0 and a reason. */
+		private long countLimit = Long.MAX_VALUE;
+		/** Whether the memory of one object is refused while a block would do. */
+		private boolean refuseDedicated;
+		private String reason;
 
 		FakeSource(final List<MemoryType> types, final int heaps) {
 			this.types = types;
@@ -68,8 +74,30 @@ class BlockAllocatorTest {
 		}
 
 		@Override
+		public long allocateDedicated(final int type, final long size, final boolean map, final String label, final boolean linear, final long object) {
+			if (this.refuseDedicated) {
+				return 0;
+			}
+			final long memory = this.allocate(type, size, map, label);
+			if (memory != 0) {
+				this.dedicatedFor.add((linear ? "buffer " : "image ") + object);
+			}
+			return memory;
+		}
+
+		@Override
+		public String exhaustion() {
+			return this.reason;
+		}
+
+		@Override
 		public long allocate(final int type, final long size, final boolean map, final String label) {
 			this.attempts++;
+			this.reason = null;
+			if (this.live.size() >= this.countLimit) {
+				this.reason = "the device allows " + this.countLimit + " VkDeviceMemory";
+				return 0;
+			}
 			final int heap = this.types.get(type).heap();
 			if (this.used[heap] + size > this.capacity[heap]) {
 				return 0;
@@ -451,6 +479,69 @@ class BlockAllocatorTest {
 		assertEquals(1, allocator.stats().blocks(), "the kept block is the only memory left");
 		// any other use keeps the half-block rule: 48 MiB of ring is dedicated
 		assertTrue(allocator.allocate(BlockAllocatorTest.request(48 * BlockAllocatorTest.MIB, 16, MemoryUse.RING, true)).dedicated());
+	}
+
+	@Test
+	void anObjectWhoseDriverRequiresItsOwnMemoryGetsItWhateverItsSizeAndItIsGivenWithTheObject() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS, source);
+		final Allocation image = allocator.allocate(new Request("image", BlockAllocatorTest.MIB, 256, BlockAllocatorTest.ALL, MemoryUse.GPU, false,
+				BlockAllocator.Dedication.REQUIRED, 77));
+		assertTrue(image.dedicated(), "1 MiB, far below half a block, and dedicated");
+		assertEquals(0, image.offset());
+		assertEquals(List.of("image 77"), source.dedicatedFor);
+		final Allocation buffer = allocator.allocate(new Request("buffer", 64, 16, BlockAllocatorTest.ALL, MemoryUse.GPU, true,
+				BlockAllocator.Dedication.REQUIRED, 78));
+		assertTrue(buffer.dedicated());
+		assertEquals(List.of("image 77", "buffer 78"), source.dedicatedFor);
+		assertEquals(2, allocator.stats().dedicated());
+		allocator.free(image);
+		allocator.free(buffer);
+		assertEquals(0, allocator.stats().memoryObjects());
+		assertEquals(0, source.live.size());
+		// without a wish: the block, no object given
+		allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, false));
+		assertEquals(2, source.dedicatedFor.size());
+		assertEquals(1, allocator.stats().blocks());
+	}
+
+	@Test
+	void aPreferredDedicatedMemoryFallsBackToABlockWhenExhaustedARequiredOneFails() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final Allocation target = allocator.allocate(new Request("target", 8 * BlockAllocatorTest.MIB, 256, 1, MemoryUse.GPU, false,
+				BlockAllocator.Dedication.PREFERRED, 5));
+		assertTrue(target.dedicated(), "a render target the driver prefers alone");
+		source.refuseDedicated = true;
+		final Allocation second = allocator.allocate(new Request("target 2", 8 * BlockAllocatorTest.MIB, 256, 1, MemoryUse.GPU, false,
+				BlockAllocator.Dedication.PREFERRED, 6));
+		assertFalse(second.dedicated(), "the memory of its own is refused: a block");
+		assertThrows(RenderException.class, () -> allocator.allocate(new Request("required", 8 * BlockAllocatorTest.MIB, 256, 1, MemoryUse.GPU, false,
+				BlockAllocator.Dedication.REQUIRED, 7)), "no block for an object that requires its own memory");
+		assertEquals(2, allocator.stats().allocations());
+	}
+
+	@Test
+	void theCountLimitOfDeviceMemoryTrimsTheEmptyBlocksAndRetriesOnceThenSaysSo() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		source.countLimit = 2;
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final Allocation small = allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		final Allocation own = allocator.allocate(BlockAllocatorTest.request(40 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertEquals(2, source.live.size(), "at the limit");
+		// a second block of the linear pool is wanted: the block holding `small` is full of nothing else, so nothing to trim yet
+		final RenderException refused = assertThrows(RenderException.class,
+				() -> allocator.allocate(BlockAllocatorTest.request(41 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true)));
+		assertTrue(refused.getMessage().contains("the device allows 2 VkDeviceMemory"), refused.getMessage());
+		assertEquals(2, allocator.stats().allocations(), "the refused request holds nothing");
+		// the block of `small` empties: the next request gets the memory by giving that block back, without an exception
+		allocator.free(small);
+		final int before = source.freed.size();
+		final Allocation again = allocator.allocate(BlockAllocatorTest.request(41 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertTrue(again.dedicated());
+		assertEquals(before + 1, source.freed.size(), "the empty block was given back");
+		allocator.free(own);
+		allocator.free(again);
 	}
 
 	@Test

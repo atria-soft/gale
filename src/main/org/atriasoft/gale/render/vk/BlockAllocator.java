@@ -33,7 +33,9 @@ import org.slf4j.LoggerFactory;
  * <li>In a block: the free ranges by offset (merge) and by size (best fit); the alignment is padding at the front of the
  * range taken, which goes with the allocation; a range freed is merged with its free neighbours.</li>
  * <li>A request above half a block has a VkDeviceMemory of its own (dedicated), freed with it; for the staging of the uploads
- * ({@link MemoryUse#STAGING}) the limit is a whole block, a single big upload takes a block that stays for the next ones.</li>
+ * ({@link MemoryUse#STAGING}) the limit is a whole block, a single big upload takes a block that stays for the next ones. An
+ * object whose driver requires a VkDeviceMemory of its own ({@link Dedication#REQUIRED}) always gets one, whatever its size; one
+ * that it prefers ({@link Dedication#PREFERRED}: a render target) gets one while the memory lasts, then a block.</li>
  * <li>An empty block stays in its pool; {@link #trim()} (at each beginFrame) gives back the empty blocks but one per pool.</li>
  * <li>Out of memory (the source returns 0): every empty block is given back and the allocation tried once more; then the
  * next memory type the use accepts (the ring leaves the BAR for host memory); then a {@link RenderException} with the
@@ -95,6 +97,29 @@ public final class BlockAllocator {
 		long allocate(int type, long size, boolean mapped, String label);
 
 		/**
+		 * Make a VkDeviceMemory for one buffer or image (VkMemoryDedicatedAllocateInfo). A source that has no such thing makes an
+		 * ordinary one.
+		 * @param type the memory type
+		 * @param size its size
+		 * @param mapped whether to map it whole, once
+		 * @param label what it is for, for the debug tools
+		 * @param linear true when {@code object} is a VkBuffer, false for a VkImage
+		 * @param object the VkBuffer or VkImage the memory is for
+		 * @return its handle, 0 when the memory is exhausted
+		 */
+		default long allocateDedicated(final int type, final long size, final boolean mapped, final String label, final boolean linear, final long object) {
+			return this.allocate(type, size, mapped, label);
+		}
+
+		/**
+		 * Why the last allocation returned 0 when it is not the memory of a heap (the count limit of VkDeviceMemory).
+		 * @return a short reason for the message of the exception, null when it was the memory
+		 */
+		default String exhaustion() {
+			return null;
+		}
+
+		/**
 		 * Free a VkDeviceMemory (unmapped first when it was mapped).
 		 * @param memory its handle
 		 */
@@ -108,6 +133,16 @@ public final class BlockAllocator {
 		long budget(int heap);
 	}
 
+	/** Whether an object wants a VkDeviceMemory of its own (VkMemoryDedicatedRequirements). */
+	public enum Dedication {
+		/** A block or a dedicated allocation by size, as for any object. */
+		NONE,
+		/** The driver prefers it (a render target): tried first, a block when the memory is exhausted. */
+		PREFERRED,
+		/** The driver requires it: no block, or the allocation fails. */
+		REQUIRED
+	}
+
 	/**
 	 * A request.
 	 * @param label the object it is for (messages)
@@ -116,11 +151,27 @@ public final class BlockAllocator {
 	 * @param typeBits the memory types the object accepts (VkMemoryRequirements.memoryTypeBits)
 	 * @param use what the memory is for
 	 * @param linear true for a buffer, false for an optimal image
+	 * @param dedication whether the object wants a VkDeviceMemory of its own
+	 * @param object the VkBuffer (linear) or VkImage the memory is for, given to the source of a dedicated allocation; 0 when unknown
 	 */
-	public record Request(String label, long size, long alignment, int typeBits, MemoryUse use, boolean linear) {
+	public record Request(String label, long size, long alignment, int typeBits, MemoryUse use, boolean linear, Dedication dedication, long object) {
+		/**
+		 * A request without a wish for dedicated memory.
+		 * @param label the object it is for (messages)
+		 * @param size the bytes wanted
+		 * @param alignment the alignment of the offset, a power of two
+		 * @param typeBits the memory types the object accepts
+		 * @param use what the memory is for
+		 * @param linear true for a buffer, false for an optimal image
+		 */
+		public Request(final String label, final long size, final long alignment, final int typeBits, final MemoryUse use, final boolean linear) {
+			this(label, size, alignment, typeBits, use, linear, Dedication.NONE, 0);
+		}
+
 		public Request {
 			Objects.requireNonNull(label, "label");
 			Objects.requireNonNull(use, "use");
+			Objects.requireNonNull(dedication, "dedication");
 			if (size <= 0) {
 				throw new IllegalArgumentException(label + ": memory size must be positive, got " + size);
 			}
@@ -428,24 +479,23 @@ public final class BlockAllocator {
 		}
 		final int heap = this.types.get(candidates[0]).heap();
 		final long budget = this.source.budget(heap);
+		final String reason = this.source.exhaustion();
 		throw new RenderException(request.label(), "out of Vulkan memory: " + request.size() + " bytes for " + request.use() + "; heap " + heap + " ("
-				+ this.heaps.get(heap).size() + " bytes) holds " + this.heapBytes[heap] + " bytes of gale, budget " + (budget < 0 ? "unknown" : budget + " bytes"), "");
+				+ this.heaps.get(heap).size() + " bytes) holds " + this.heapBytes[heap] + " bytes of gale, budget " + (budget < 0 ? "unknown" : budget + " bytes")
+				+ (reason == null ? "" : "; " + reason), "");
 	}
 
 	private Allocation allocateIn(final int type, final Request request) {
 		final Pool pool = this.pool(type, request.linear());
-		// the staging of an upload takes a whole block rather than a VkDeviceMemory of its own (made and freed with each upload)
-		final long dedicatedAbove = request.use() == MemoryUse.STAGING ? pool.blockSize : pool.blockSize / 2;
-		if (request.size() > dedicatedAbove) {
-			final long memory = this.newMemory(pool, request.size(), request.label());
-			if (memory == 0) {
-				return null;
+		if (request.dedication() != Dedication.NONE) {
+			// the driver wants this object alone in its memory (required), or prefers it (a render target)
+			final Allocation own = this.allocateOwn(pool, type, request, request.object());
+			if (own != null || request.dedication() == Dedication.REQUIRED) {
+				return own;
 			}
-			final Allocation allocation = new Allocation(request.label(), memory, 0, request.size(), type, pool.mapped, null, 0, request.size());
-			this.dedicated.add(allocation);
-			this.allocations++;
-			this.bytesInUse += request.size();
-			return allocation;
+		} else if (request.size() > (request.use() == MemoryUse.STAGING ? pool.blockSize : pool.blockSize / 2)) {
+			// the staging of an upload takes a whole block rather than a VkDeviceMemory of its own (made and freed with each upload)
+			return this.allocateOwn(pool, type, request, 0);
 		}
 		Block bestBlock = null;
 		Range bestRange = null;
@@ -457,7 +507,7 @@ public final class BlockAllocator {
 			}
 		}
 		if (bestBlock == null) {
-			final long memory = this.newMemory(pool, pool.blockSize, "gale memory block (type " + type + (pool.mapped ? ", mapped" : "") + ")");
+			final long memory = this.newMemory(pool, pool.blockSize, "gale memory block (type " + type + (pool.mapped ? ", mapped" : "") + ")", request.linear(), 0);
 			if (memory == 0) {
 				return null;
 			}
@@ -480,19 +530,37 @@ public final class BlockAllocator {
 		return new Allocation(request.label(), bestBlock.memory, start, request.size(), type, pool.mapped, bestBlock, bestRange.offset(), end);
 	}
 
+	/** A VkDeviceMemory of its own for the request, for the object when it is not 0. */
+	private Allocation allocateOwn(final Pool pool, final int type, final Request request, final long object) {
+		final long memory = this.newMemory(pool, request.size(), request.label(), request.linear(), object);
+		if (memory == 0) {
+			return null;
+		}
+		final Allocation allocation = new Allocation(request.label(), memory, 0, request.size(), type, pool.mapped, null, 0, request.size());
+		this.dedicated.add(allocation);
+		this.allocations++;
+		this.bytesInUse += request.size();
+		return allocation;
+	}
+
 	/** A VkDeviceMemory from the source; on exhaustion every empty block is given back and it is asked once more. 0 when none. */
-	private long newMemory(final Pool pool, final long size, final String label) {
+	private long newMemory(final Pool pool, final long size, final String label, final boolean linear, final long object) {
 		this.checkBudget(pool.heap, size);
-		long memory = this.source.allocate(pool.type, size, pool.mapped, label);
+		long memory = this.make(pool, size, label, linear, object);
 		if (memory == 0) {
 			final int released = this.releaseEmptyBlocks(false);
 			LOGGER.info("{}: out of memory for {} bytes in memory type {}, {} empty blocks given back, asked once more", label, size, pool.type, released);
-			memory = this.source.allocate(pool.type, size, pool.mapped, label);
+			memory = this.make(pool, size, label, linear, object);
 		}
 		if (memory != 0) {
 			this.heapBytes[pool.heap] += size;
 		}
 		return memory;
+	}
+
+	private long make(final Pool pool, final long size, final String label, final boolean linear, final long object) {
+		return object == 0 ? this.source.allocate(pool.type, size, pool.mapped, label)
+				: this.source.allocateDedicated(pool.type, size, pool.mapped, label, linear, object);
 	}
 
 	private void checkBudget(final int heap, final long size) {
