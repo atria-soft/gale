@@ -30,11 +30,12 @@ case "$BACKEND" in
 	gl|vulkan) ;;
 	*) echo "render-api-check: unknown backend '$BACKEND' (gl or vulkan)" >&2; exit 2 ;;
 esac
-# The rules of the Vulkan API mode against the GL one (ApiCheckCompare: cell:pixels:largest channel difference, cell:rgb for the
-# alpha left out); every cell not listed is equal to the pixel:
+# The rules of the Vulkan API mode against the GL one (ApiCheckCompare: cell:pixels:largest channel difference, cell:blend for the
+# alpha of cell 4); every cell not listed is equal to the pixel:
 # - cell 4, the alpha blend: the GL window of Xvfb has no alpha bits (it reads 255), the Vulkan window is BGRA8 and keeps the
-#   alpha the blend writes (191 where GL reads 255); red, green and blue are equal to the pixel.
-VULKAN_RULES=(4:rgb)
+#   alpha the blend writes: red, green and blue equal to the pixel, and the alpha expected from the grid's definition (191 in the
+#   blended rectangle, 255 elsewhere in the cell).
+VULKAN_RULES=(4:blend)
 # The 4-sample window against the 1-sample one: only the edges of the wireframe of cell 3 are partly covered once resolved
 # (measured 249 px, by at most 128); the rest is equal to the pixel.
 VULKAN_4_SAMPLES=(3:260:128)

@@ -142,6 +142,12 @@ public final class RenderApiCheck {
 	private static final Color CLEAR = new Color(0f, 0f, 0f, 1f);
 	private static final Color MSAA_CLEAR = new Color(0f, 0f, 0.25f, 1f);
 	private static final Color CYAN = new Color(0f, 1f, 1f, 1f);
+	/**
+	 * The alpha of the window in cell 4 where the half transparent rectangle is blended (ALPHA: source alpha over one minus source
+	 * alpha, on alpha too) onto the window's cleared alpha of 1: 0.5 * 0.5 + 1 * (1 - 0.5) = 0.75, as a byte.
+	 */
+	static final int C4_BLENDED_ALPHA = Math.round((RenderApiCheck.MAGENTA_HALF[3] * RenderApiCheck.MAGENTA_HALF[3]
+			+ (1f - RenderApiCheck.MAGENTA_HALF[3])) * 255f);
 	/** The blend constant of cell 1: only its alpha is used. */
 	private static final float CONSTANT_ALPHA = 0.5f;
 	/** Depth bias of cell 2, in units of the depth buffer: towards the viewer. */
