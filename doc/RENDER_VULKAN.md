@@ -1131,7 +1131,7 @@ la main), `vk-fallback-check` avec la vraie fenêtre `sdl`. GL n'a changé que p
   chargerait SDL, V9), installée ou non ; `VkFallbackRun` perd sa fenêtre factice et `vk-fallback-check` gagne A2 (Vulkan préféré,
   rien demandé : `vulkan` + `sdl`). Le « Pour R6bis » de R6.8 est rempli : avec `PRIORITY = 200`, le défaut a sa fenêtre. Limite :
   une machine qui a SDL3 sans affichage choisit `sdl` puis échoue à l'ouverture (`SDL_Init(SDL_INIT_VIDEO) failed: ...`), sans
-  repli : le choix ne teste que la bibliothèque.
+  repli : le choix ne teste que la bibliothèque (corrigé après relecture, plus bas).
 - **Surface et périphérique** : `VkBackendProvider.create` crée la surface (`SDL_Vulkan_CreateSurface`), décrit les GPU avec elle
   (`VulkanInstance.describeDevices(surface)` : `vkGetPhysicalDeviceSurfaceSupportKHR` par famille ; un échec de la requête =
   ne présente pas), choisit avec `surface = true` (`GpuChoice`), `VulkanDevice(…, true)` (`VK_KHR_swapchain`), puis
@@ -1160,7 +1160,8 @@ la main), `vk-fallback-check` avec la vraie fenêtre `sdl`. GL n'a changé que p
 - **Écart (§5, réfection)** : `vkQueueWaitIdle` à chaque réfection (pas seulement au redimensionnement), puis l'ancienne
   swapchain (passée en `oldSwapchain`), ses vues et ses sémaphores `rendered` sont détruits aussitôt, sans file de destruction :
   plus simple, et la seule attente sûre des sémaphores de présentation sans `VK_EXT_swapchain_maintenance1` ; une réfection est
-  rare (redimensionnement, vsync). La validation de synchronisation n'en dit rien.
+  rare (redimensionnement, vsync). La validation de synchronisation n'en dit rien. (Faux pour les sémaphores `rendered` : voir
+  « Après relecture », ils survivent désormais quelques frames.)
 - **Écart (§5, étape 4 ; décision sur l'alpha)** : la capture ne lit jamais l'image de la swapchain ; elle passe toujours par la
   résolution dans l'image à nous, enregistrée avant l'acquisition, comme hors écran : égale à l'octet à celle du hors écran, sans
   dépendre de `TRANSFER_SRC` de la surface. `captureWindow` garde l'alpha de la fenêtre (191 dans la cellule 4 de l'apicheck) et
@@ -1188,6 +1189,52 @@ la main), `vk-fallback-check` avec la vraie fenêtre `sdl`. GL n'a changé que p
   window 'sdl', validation layer on`, `Vulkan swapchain WxH, N images, MAILBOX|IMMEDIATE`, avec vsync la fréquence de l'écran,
   sans bien plus et sans déchirure en `MAILBOX` ; redimensionner, réduire, rendre : aucune erreur ni message de validation ; la
   fermeture termine avec 0.
+- **Après relecture (2026-12-04)** : dix commits de code dans gale (la swapchain, la fenêtre SDL, la synchronisation verticale GL) puis celui-ci ;
+  `vk-swapchain-check.sh`, `vk-fallback-check.sh`, `vk-device-check.sh`, `gl-device-check.sh`, `render-api-check.sh --backend
+  vulkan` et les six scènes de dementia (0 px) repassent.
+  1. *Écart g, la copie à 1 échantillon* : la barrière `UNDEFINED` → `TRANSFER_DST` avait `COPY` pour étage source alors que la
+     soumission attend `acquired` à `COLOR_ATTACHMENT_OUTPUT` : la transition et la copie pouvaient partir avant que la présentation
+     rende l'image. Choix : l'étage source de la barrière devient `COLOR_ATTACHMENT_OUTPUT`, l'étage de l'attente (le premier
+     champ de synchronisation d'une barrière doit recouper l'étage de l'attente du sémaphore qui la précède, c'est ce qui chaîne
+     l'acquisition à la transition) ; l'étage de destination reste `COPY`. Attendre à `COPY | COLOR_ATTACHMENT_OUTPUT` dans
+     `VulkanDevice.submit` aurait aussi tenu mais élargi l'attente de tous les chemins, pour un seul. `vk-swapchain-check.sh`
+     fait un tour de plus avec `-Dgale.vk.windowSamples=1` (validation de synchronisation, capture égale à l'octet).
+  2. *`TRANSFER_DST` absent* : la fenêtre à 1 échantillon sur une surface qui ne l'offre pas lève une `RenderException` nommée
+     dans `VkSwapchain.make` (`acquire` reçoit les échantillons de la fenêtre), au lieu d'une erreur de validation ; pas de passe
+     de copie plein écran de repli. La fenêtre par défaut a 4 échantillons, résolus dans l'image : elle n'a pas besoin de
+     `TRANSFER_DST`, seul le réglage de test `-Dgale.vk.windowSamples=1` y est exposé.
+  3. *Soumission acceptée, `raiseIfFatal` lève* : `VulkanDevice` compte les soumissions que la file a acceptées
+     (`acceptedSubmissions()`, avant `raiseIfFatal`) ; `endFrame` n'appelle `VkSwapchain.abandon` (donc `consume`, qui attend un
+     sémaphore binaire déjà consommé) que si ce compte n'a pas bougé.
+  4. *`SUBOPTIMAL` en boucle* : `SUBOPTIMAL` (à l'acquisition ou à la présentation) marque la swapchain, sans la refaire à
+     chaque frame ; `SwapchainRules.suboptimalDue` : refaite quand `currentExtent` ou `currentTransform` de la surface ont changé
+     depuis sa construction, sinon au plus une fois par 120 frames. `OUT_OF_DATE` refait toujours, et sa présentation n'est plus
+     comptée comme faite (`Presented` : `DONE`, `SUBOPTIMAL`, `OUT_OF_DATE`, `FAIL`).
+  5. *Sémaphores de présentation* : `vkQueueWaitIdle` n'attend pas l'attente de `vkQueuePresentKHR` sur un sémaphore. L'ancienne
+     swapchain et ses sémaphores `rendered` sont désormais retirés (`retired`) et détruits `framesInFlight + 1` frames après la
+     réfection (à la fermeture, tout, le périphérique étant inactif) ; les vues, elles, sont détruites aussitôt (la file est
+     inactive, aucune soumission ne les utilise). Ce que dit la spécification n'est pas plus précis qu'« après la fin de la
+     présentation » : sans `VK_EXT_swapchain_maintenance1`, quelques frames de marge est ce qui reste.
+  6. *Machine sans affichage* : `SDL_Init(SDL_INIT_VIDEO)` puis `SDL_QuitSubSystem` une fois, dans la sonde de
+     `SdlWindowProvider.unavailable(api)` (nouvelle méthode de `WindowBackendProvider`, défaut `null`), la réponse gardée pour le
+     processus ; `defaultFor(VULKAN)` en dépend. `Backends` cite la raison dans l'annonce du backend sauté (« no window shows it
+     by default (the window 'sdl' cannot open (...)) ») et dans le refus d'un backend nommé : une machine en SSH retombe sur GL au
+     lieu d'échouer à l'ouverture. `BackendsTest` et `SdlWindowProviderTest` (décision pure `Sdl.reason`) ; `vk-fallback-check.sh`
+     gagne A3 (pilote `x11` sans `DISPLAY`) et force le pilote `offscreen` ailleurs : la sonde ne touche jamais l'affichage de la
+     machine.
+  7. *Fil de SDL sur macOS* : la vidéo de SDL doit tourner sur le fil principal du processus, ce que la JVM ne donne à `main`
+     qu'avec `-XstartOnFirstThread`. `Sdl.mainThreadProblem` (`pthread_main_np`, macOS seulement ; appel direct à la libc de préférence à
+     `SDL_IsMainThread`, que je n'ai pas pu vérifier ici) : `SdlWindow.open` lève une `RenderException` qui nomme l'option, la sonde du choix la
+     donne pour raison. Écrit dans `RUNTIME.md` ; non vérifiable ici (Linux) : décision pure testée.
+  8. *`GlSwapInterval` (écart a)* : ordre `GLX_EXT_swap_control`, `GLX_MESA_swap_control` (`glXSwapIntervalMESA` par son adresse,
+     LWJGL 3.3.3 n'a pas de classe ; l'extension est lue dans `glXQueryExtensionsString` de l'écran du contexte), `GLX_SGI_swap_control`
+     (intervalle 1 seulement) ; avec SGI seul et un intervalle 0, une ligne `INFO` une fois (« only GLX_SGI_swap_control is
+     available, which cannot set an interval of 0 »), les autres échecs pour 0 restent en `DEBUG` (Xvfb). `GlSwapIntervalTest`
+     (décision pure). **dementia met maintenant la synchronisation verticale en marche par défaut** (dementia ac87b768) : le 0 ne
+     se demande plus que dans ses options.
+  Nits : `VulkanSurface.presentationSupported` et `Sdl.vulkanPresentationSupport` (jamais appelés : le choix du GPU interroge
+  `vkGetPhysicalDeviceSurfaceSupportKHR`) supprimés ; `SDL_Quit` quand la dernière fenêtre se ferme (compte des fenêtres ouvertes
+  dans `Sdl`) ; `SdlWindow.open` détruit la fenêtre, quitte la vidéo et SDL si une exception suit `SDL_CreateWindow`.
 - **Avec R6.6** (fait en parallèle, rebasé dessous) : rien de la swapchain ne touche les copies de l'API ; la copie de la fenêtre
   à 1 échantillon dans l'image de la swapchain garde `beforeCopyOut`/`afterCopyOut` de `BarrierPlanner` pour la couleur de la
   fenêtre et `VkBarriers.image(long, aspects, …)` pour l'image de la swapchain, qui n'est pas une texture du périphérique.
