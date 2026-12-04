@@ -7,8 +7,11 @@
 # not exist (no driver at all), the implicit layers are off. No X server: OpenGL cannot open a window here, so the implicit cases
 # check the choice only (Vulkan made preferred as R6bis will do), the announcement is the line the log prints.
 #   A. lavapipe, Vulkan preferred, nothing asked          -> vulkan, no announcement
-#   A2. same, no window asked either                      -> vulkan in the sdl window when SDL3 loads (lot R6.7; only loaded,
-#                                                            never initialised here), else gl announced
+#   A2. same, no window asked either                      -> vulkan in the sdl window when SDL3 loads and its video initialises (lot R6.7;
+#                                                            the probe makes SDL_Init(VIDEO) then quits it: here on SDL's offscreen
+#                                                            driver, never on the display of the machine), else gl announced
+#   A3. same, SDL's x11 driver without DISPLAY (a machine without display, over SSH)
+#                                                         -> gl, announced with the reason of the sdl window (its video does not initialise)
 #   B. VK_DRIVER_FILES -> a missing file, -Dgale.backend=vulkan (Gale.run, headless)
 #                                                         -> GaleStartException naming the reason, exit status 1
 #   C. same, nothing asked                                -> gl, the announcement once, exit status 0
@@ -37,6 +40,8 @@ if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
 fi
 unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
 export VK_LOADER_LAYERS_DISABLE='~implicit~'
+# the probe of the sdl window initialises SDL's video: never on the display of the machine
+export SDL_VIDEO_DRIVER=offscreen
 ABSENT="$OUT/no-such-driver.json"
 rm -f "$ABSENT"
 STATUS=0
@@ -46,7 +51,7 @@ run() {
 	local name=$1 driver=$2 expected=$3
 	shift 3
 	echo "=== $name"
-	VK_DRIVER_FILES="$driver" timeout -k 5 60 "$JAVA_HOME/bin/java" -Xmx256m --enable-native-access=ALL-UNNAMED \
+	SDL_VIDEO_DRIVER="${VIDEO:-$SDL_VIDEO_DRIVER}" VK_DRIVER_FILES="$driver" timeout -k 5 60 "$JAVA_HOME/bin/java" -Xmx256m --enable-native-access=ALL-UNNAMED \
 		-cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" "$@" > "$OUT/$name.log" 2>&1
 	local got=$?
 	cat "$OUT/$name.log"
@@ -78,6 +83,13 @@ else
 	run A2-default-window "$LAVAPIPE" 1 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
 	has A2-default-window "SELECTED backend=gl window=awt"
 	has A2-default-window "'vulkan' (VULKAN) is skipped, no window shows it by default"
+fi
+
+if [ -n "$(ldconfig -p 2> /dev/null | grep 'libSDL3\.so\.0')" ] || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ]; then
+	VIDEO=x11 run A3-no-display "$LAVAPIPE" 1 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
+	has A3-no-display "SELECTED backend=gl window=awt"
+	has A3-no-display "'vulkan' (VULKAN) is skipped, no window shows it by default (the window 'sdl' cannot open (SDL3 cannot initialise its video"
+	count A3-no-display "is used instead" 1
 fi
 
 run B-refused "$ABSENT" 1 -Dgale.backend=vulkan -Dgale.window=headless org.atriasoft.gale.render.vk.VkFallbackRun explicit
