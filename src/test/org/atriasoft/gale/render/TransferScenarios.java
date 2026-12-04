@@ -113,10 +113,12 @@ public final class TransferScenarios {
 			final int h = Math.max(1, height >> level);
 			final PixelData data = pendings.get(level).ticket().await();
 			final double difference = MipReference.maxDifference(data.data(), w, h, levels.get(level));
-			final double allowed = level == 0 ? 0 : MipReference.allowed(levels.get(level));
+			// per value: exact where that channel's mean is an integer, a unit away at most where it is not (level 0 is the upload: exact)
+			final double excess = level == 0 ? difference : MipReference.maxExcess(data.data(), w, h, levels.get(level));
 			worst.append(" L").append(level).append('=').append(String.format("%.1f", difference));
-			if (difference > allowed) {
-				throw new IllegalStateException(label + " level " + level + " (" + w + "x" + h + "): the largest difference is " + difference + ", allowed " + allowed);
+			if (excess > 0) {
+				throw new IllegalStateException(label + " level " + level + " (" + w + "x" + h + "): the largest difference is " + difference
+						+ ", and a value is " + excess + " beyond its tolerance (0 where its mean is an integer, " + MipReference.ROUNDING + " otherwise)");
 			}
 		}
 		out.accept("  " + label + ": largest difference per level (8 bits):" + worst);
@@ -338,10 +340,11 @@ public final class TransferScenarios {
 		for (int i = 0; i < 3; i++) {
 			final Pending pending = pendings.get(3 + i);
 			final double difference = MipReference.maxDifference(pending.ticket().await().data(), sizes[i], sizes[i], expectedLinear[i]);
-			final double allowed = MipReference.allowed(expectedLinear[i]);
+			final double excess = MipReference.maxExcess(pending.ticket().await().data(), sizes[i], sizes[i], expectedLinear[i]);
 			worst.append(" [").append(pending.name()).append(": ").append(String.format("%.1f", difference)).append(']');
-			if (difference > allowed) {
-				throw new IllegalStateException(pending.name() + ": the largest difference is " + difference + ", allowed " + allowed);
+			if (excess > 0) {
+				throw new IllegalStateException(pending.name() + ": the largest difference is " + difference + ", and a value is " + excess
+						+ " beyond its tolerance (0 where its mean is an integer, " + MipReference.ROUNDING + " otherwise)");
 			}
 		}
 		final byte[] expectedInto = filled.clone();

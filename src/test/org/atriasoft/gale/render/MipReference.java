@@ -10,10 +10,11 @@ import java.util.List;
  * a LINEAR {@code vkCmdBlitImage} of a 2:1 reduction both are), for sizes that halve exactly; an odd size is not covered (the
  * backends sample it differently and the filter is theirs).
  * <p>
- * Tolerance: where the four texels of a 2 x 2 are equal (every level of a checkerboard whose cells are wider than 1 texel, up to the
- * level where a cell is 1 texel) the mean is exact, and so is the result of every backend: no difference allowed. Where they differ
- * the mean falls between two integers (255 and 0 give 127.5): a backend rounds it to either, or converts through a float with an
- * error below a unit; one unit of 8 bits is allowed, no more.
+ * Tolerance, per value: where the four texels of a 2 x 2 are equal in a channel (every level of a checkerboard whose cells are wider
+ * than 1 texel, up to the level where a cell is 1 texel) the mean of that channel is exact, and so is the result of every backend: no
+ * difference allowed. Where they differ the mean falls between two integers (255 and 0 give 127.5): a backend rounds it to either, or
+ * converts through a float with an error below a unit; one unit of 8 bits is allowed, no more. The rule is the value's own: a texel
+ * whose red mean is an integer and whose green mean is not must have the exact red and may have a green a unit away.
  */
 public final class MipReference {
 	/** The difference allowed where the mean is not an integer, in units of 8 bits. */
@@ -125,11 +126,36 @@ public final class MipReference {
 	}
 
 	/**
-	 * What a level may differ by.
-	 * @param level the expected values
-	 * @return 0 when the means are integers, {@link #ROUNDING} otherwise
+	 * What one value may differ by.
+	 * @param expected the expected value of one channel
+	 * @return 0 when it is an integer (the mean is exact, so is every backend), {@link #ROUNDING} otherwise
 	 */
-	public static double allowed(final float[] level) {
-		return MipReference.exact(level) ? 0 : MipReference.ROUNDING;
+	public static double tolerance(final float expected) {
+		return expected == Math.rint(expected) ? 0 : MipReference.ROUNDING;
+	}
+
+	/**
+	 * How far a readback is outside the tolerance of each of its values: a channel whose mean is exact must be exact, a channel whose
+	 * mean falls between two integers may be a unit away, whatever the other channels of the texel do (the colour of a level may be
+	 * exact in red and half in green).
+	 * @param readback the rows top-down (what a ticket gives), RGBA8
+	 * @param width width of the level
+	 * @param height height of the level
+	 * @param expected the level, the first row (y = 0) first
+	 * @return the largest of (difference - tolerance of the value), 0 or less when every value is within its tolerance
+	 */
+	public static double maxExcess(final byte[] readback, final int width, final int height, final float[] expected) {
+		if (readback.length != width * height * 4 || expected.length != readback.length) {
+			throw new IllegalArgumentException(readback.length + " bytes and " + expected.length + " values for " + width + "x" + height);
+		}
+		double worst = Double.NEGATIVE_INFINITY;
+		for (int y = 0; y < height; y++) {
+			final int memoryRow = height - 1 - y;
+			for (int i = 0; i < width * 4; i++) {
+				final float value = expected[y * width * 4 + i];
+				worst = Math.max(worst, Math.abs((readback[memoryRow * width * 4 + i] & 0xFF) - value) - MipReference.tolerance(value));
+			}
+		}
+		return worst;
 	}
 }

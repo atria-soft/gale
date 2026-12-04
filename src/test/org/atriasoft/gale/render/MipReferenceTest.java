@@ -34,8 +34,30 @@ class MipReferenceTest {
 			assertEquals(127.5f, mean[2]);
 			assertEquals(127.5f, mean[3]);
 		}
-		assertEquals(0.0, MipReference.allowed(levels.get(2)));
-		assertEquals(MipReference.ROUNDING, MipReference.allowed(levels.get(5)));
+		assertEquals(0.0, MipReference.tolerance(levels.get(2)[0]));
+		assertEquals(MipReference.ROUNDING, MipReference.tolerance(levels.get(5)[0]));
+	}
+
+	@Test
+	void theToleranceIsThatOfEachValueNotOfTheWholeLevel() {
+		// 2 x 2 texels: the red channel is 255, 255, 255, 255 (mean 255, exact) and the green 0, 255, 0, 0 (mean 63.75)
+		final byte[] level0 = new byte[2 * 2 * 4];
+		for (int i = 0; i < 4; i++) {
+			level0[i * 4] = (byte) 255;
+			level0[i * 4 + 3] = (byte) 255;
+		}
+		level0[1 * 4 + 1] = (byte) 255;
+		final float[] mean = MipReference.levels(level0, 2, 2).get(1);
+		assertFalse(MipReference.exact(mean), "one channel has a fraction");
+		assertEquals(255f, mean[0]);
+		assertEquals(63.75f, mean[1]);
+		assertEquals(0.0, MipReference.tolerance(mean[0]));
+		assertEquals(MipReference.ROUNDING, MipReference.tolerance(mean[1]));
+		assertTrue(MipReference.maxExcess(new byte[] { (byte) 255, 64, 0, (byte) 255 }, 1, 1, mean) <= 0, "green 64 is a unit from 63.75: allowed");
+		assertTrue(MipReference.maxExcess(new byte[] { (byte) 255, 63, 0, (byte) 255 }, 1, 1, mean) <= 0, "green 63 is 0.75 away: allowed");
+		assertTrue(MipReference.maxExcess(new byte[] { (byte) 254, 64, 0, (byte) 255 }, 1, 1, mean) > 0, "red is exact: 254 is one unit away, not allowed, "
+				+ "whatever the tolerance of the green");
+		assertTrue(MipReference.maxExcess(new byte[] { (byte) 255, 66, 0, (byte) 255 }, 1, 1, mean) > 0, "green 66 is 2.25 away: not allowed");
 	}
 
 	@Test
