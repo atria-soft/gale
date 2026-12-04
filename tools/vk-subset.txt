@@ -11,6 +11,8 @@ extension VK_KHR_surface
 extension VK_KHR_swapchain
 extension VK_EXT_debug_utils
 extension VK_EXT_memory_budget
+extension VK_AMD_device_coherent_memory
+extension VK_NV_external_memory_rdma
 extension VK_EXT_headless_surface
 extension VK_KHR_portability_enumeration
 

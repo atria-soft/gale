@@ -119,6 +119,59 @@ class BlockAllocatorTest {
 		assertArrayEquals(new int[] { 2 }, BlockAllocator.candidates(withProtected, 0b111, MemoryUse.GPU));
 	}
 
+	/** RADV: VRAM, the visible VRAM (BAR), host memory, cached host memory, then the two types that deviceCoherentMemory unlocks. */
+	private static final List<MemoryType> RADV_TYPES = List.of(new MemoryType(BlockAllocatorTest.DL, 0),
+			new MemoryType(BlockAllocatorTest.DL | BlockAllocatorTest.HV | BlockAllocatorTest.HC, 2), new MemoryType(BlockAllocatorTest.HV | BlockAllocatorTest.HC, 1),
+			new MemoryType(BlockAllocatorTest.HV | BlockAllocatorTest.HC | BlockAllocatorTest.CACHED, 1),
+			new MemoryType(BlockAllocatorTest.DL | Vk.VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | Vk.VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD, 0),
+			new MemoryType(BlockAllocatorTest.DL | BlockAllocatorTest.HV | BlockAllocatorTest.HC | Vk.VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD
+					| Vk.VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD, 2));
+	private static final List<Heap> RADV_HEAPS = BlockAllocatorTest.DISCRETE_HEAPS;
+	/** NVIDIA: a type without any flag (system memory the GPU reaches), VRAM, host memory, cached host memory, the BAR. */
+	private static final List<MemoryType> NVIDIA_TYPES = List.of(new MemoryType(0, 1), new MemoryType(BlockAllocatorTest.DL, 0),
+			new MemoryType(BlockAllocatorTest.HV | BlockAllocatorTest.HC, 1), new MemoryType(BlockAllocatorTest.HV | BlockAllocatorTest.HC | BlockAllocatorTest.CACHED, 1),
+			new MemoryType(BlockAllocatorTest.DL | BlockAllocatorTest.HV | BlockAllocatorTest.HC, 2));
+
+	@Test
+	void theTypesOfAnAmdListDeviceCoherentOrUncachedAreNeverCandidatesNotEvenToFallBackTo() {
+		// without the exclusion the BAR type with the AMD flags (5) would rank second for the ring, ahead of host memory
+		assertArrayEquals(new int[] { 0, 1, 2, 3 }, BlockAllocator.candidates(BlockAllocatorTest.RADV_TYPES, 0x3F, MemoryUse.GPU));
+		assertArrayEquals(new int[] { 1, 2, 3 }, BlockAllocator.candidates(BlockAllocatorTest.RADV_TYPES, 0x3F, MemoryUse.RING));
+		assertArrayEquals(new int[] { 2, 3, 1 }, BlockAllocator.candidates(BlockAllocatorTest.RADV_TYPES, 0x3F, MemoryUse.STAGING));
+		assertArrayEquals(new int[] { 3, 1, 2 }, BlockAllocator.candidates(BlockAllocatorTest.RADV_TYPES, 0x3F, MemoryUse.READBACK));
+		// an object that only accepts the AMD types has no memory at all
+		assertEquals(0, BlockAllocator.candidates(BlockAllocatorTest.RADV_TYPES, 0b110000, MemoryUse.GPU).length);
+		// the RDMA type of NVIDIA, on its own flag
+		final List<MemoryType> rdma = List.of(new MemoryType(BlockAllocatorTest.DL | Vk.VK_MEMORY_PROPERTY_RDMA_CAPABLE_BIT_NV, 0), new MemoryType(BlockAllocatorTest.DL, 0));
+		assertArrayEquals(new int[] { 1 }, BlockAllocator.candidates(rdma, 0b11, MemoryUse.GPU));
+	}
+
+	@Test
+	void aNvidiaListKeepsItsTypeWithoutFlagsAsAGpuFallbackAndTheBarForTheRing() {
+		assertArrayEquals(new int[] { 1, 0, 4, 2, 3 }, BlockAllocator.candidates(BlockAllocatorTest.NVIDIA_TYPES, 0x1F, MemoryUse.GPU));
+		assertArrayEquals(new int[] { 4, 2, 3 }, BlockAllocator.candidates(BlockAllocatorTest.NVIDIA_TYPES, 0x1F, MemoryUse.RING));
+		assertArrayEquals(new int[] { 2, 3, 4 }, BlockAllocator.candidates(BlockAllocatorTest.NVIDIA_TYPES, 0x1F, MemoryUse.STAGING));
+		assertArrayEquals(new int[] { 3, 2, 4 }, BlockAllocator.candidates(BlockAllocatorTest.NVIDIA_TYPES, 0x1F, MemoryUse.READBACK));
+		// a type without flag serves an object that accepts nothing else, but never a use that needs the host
+		assertArrayEquals(new int[] { 0 }, BlockAllocator.candidates(BlockAllocatorTest.NVIDIA_TYPES, 0b00001, MemoryUse.GPU));
+		assertEquals(0, BlockAllocator.candidates(BlockAllocatorTest.NVIDIA_TYPES, 0b00001, MemoryUse.STAGING).length);
+	}
+
+	@Test
+	void whenVramAndTheBarAreExhaustedAnRadvAllocationFallsBackToHostMemoryNeverToAnAmdType() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.RADV_TYPES, 3);
+		source.capacity[0] = 0;
+		source.capacity[2] = 0;
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.RADV_TYPES, BlockAllocatorTest.RADV_HEAPS, source);
+		final Allocation texture = allocator.allocate(new Request("texture", 1 * BlockAllocatorTest.MIB, 256, 0x3F, MemoryUse.GPU, false));
+		assertEquals(2, texture.memoryType(), "VRAM, then the BAR (heap 2) are exhausted: host memory");
+		final Allocation ring = allocator.allocate(new Request("ring", 1 * BlockAllocatorTest.MIB, 256, 0x3F, MemoryUse.RING, true));
+		assertEquals(2, ring.memoryType());
+		source.capacity[1] = 0;
+		assertThrows(RenderException.class, () -> allocator.allocate(new Request("more", 64 * BlockAllocatorTest.MIB, 256, 0x3F, MemoryUse.GPU, false)),
+				"the AMD types (VRAM heap, exhausted too) are not tried");
+	}
+
 	@Test
 	void aRequestNoTypeSuitsIsRefusedWithItsLabel() {
 		final FakeSource source = new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3);

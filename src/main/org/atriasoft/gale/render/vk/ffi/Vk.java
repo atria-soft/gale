@@ -15,9 +15,9 @@ import org.atriasoft.gale.render.RenderException;
  */
 public final class Vk {
 	/** Fingerprint of tools/vk-subset.txt and of the sources of the generator (VkBindingsFreshTest). */
-	public static final String BINDINGS_FINGERPRINT = "2c4ac3ccad99c02e";
+	public static final String BINDINGS_FINGERPRINT = "4bc04cd379b400c9";
 	/** Hash of the content of the generated files, without this line (VkBindingsFreshTest). */
-	public static final String BINDINGS_CONTENT_HASH = "cd963d873474ee9b";
+	public static final String BINDINGS_CONTENT_HASH = "25422abc0f95a47d";
 	/** VK_HEADER_VERSION of the vk.xml these bindings come from. */
 	public static final int HEADER_VERSION = 363;
 	/** Version of the vk.xml these bindings come from. */
@@ -60,10 +60,14 @@ public final class Vk {
 	public static final String VK_KHR_SWAPCHAIN_EXTENSION_NAME = "VK_KHR_swapchain";
 	public static final int VK_EXT_DEBUG_UTILS_SPEC_VERSION = 2;
 	public static final String VK_EXT_DEBUG_UTILS_EXTENSION_NAME = "VK_EXT_debug_utils";
+	public static final int VK_AMD_DEVICE_COHERENT_MEMORY_SPEC_VERSION = 1;
+	public static final String VK_AMD_DEVICE_COHERENT_MEMORY_EXTENSION_NAME = "VK_AMD_device_coherent_memory";
 	public static final int VK_EXT_MEMORY_BUDGET_SPEC_VERSION = 1;
 	public static final String VK_EXT_MEMORY_BUDGET_EXTENSION_NAME = "VK_EXT_memory_budget";
 	public static final int VK_EXT_HEADLESS_SURFACE_SPEC_VERSION = 1;
 	public static final String VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME = "VK_EXT_headless_surface";
+	public static final int VK_NV_EXTERNAL_MEMORY_RDMA_SPEC_VERSION = 1;
+	public static final String VK_NV_EXTERNAL_MEMORY_RDMA_EXTENSION_NAME = "VK_NV_external_memory_rdma";
 	public static final int VK_KHR_PORTABILITY_ENUMERATION_SPEC_VERSION = 1;
 	public static final String VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME = "VK_KHR_portability_enumeration";
 
@@ -701,6 +705,9 @@ public final class Vk {
 	public static final int VK_MEMORY_PROPERTY_HOST_CACHED_BIT = 0x00000008;
 	public static final int VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT = 0x00000010;
 	public static final int VK_MEMORY_PROPERTY_PROTECTED_BIT = 0x00000020;
+	public static final int VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD = 0x00000040;
+	public static final int VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD = 0x00000080;
+	public static final int VK_MEMORY_PROPERTY_RDMA_CAPABLE_BIT_NV = 0x00000100;
 
 	// VkObjectType
 	public static final int VK_OBJECT_TYPE_UNKNOWN = 0;

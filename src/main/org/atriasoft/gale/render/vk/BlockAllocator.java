@@ -48,8 +48,13 @@ public final class BlockAllocator {
 	/** Share of the budget of a heap above which a warning is logged. */
 	public static final double BUDGET_WARNING = 0.9;
 	private static final Logger LOGGER = LoggerFactory.getLogger(BlockAllocator.class);
-	/** Types never used: protected memory needs a feature gale does not enable, lazily allocated memory is for transient attachments only. */
-	private static final int EXCLUDED = Vk.VK_MEMORY_PROPERTY_PROTECTED_BIT | Vk.VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
+	/**
+	 * Types never used: protected memory needs a feature gale does not enable, lazily allocated memory is for transient attachments
+	 * only, and the AMD coherent and uncached device memory (VK_AMD_device_coherent_memory, RADV lists such types) and the RDMA
+	 * memory of NVIDIA need a feature or an extension gale never enables (using them without it is invalid, and an uncached type is slow).
+	 */
+	private static final int EXCLUDED = Vk.VK_MEMORY_PROPERTY_PROTECTED_BIT | Vk.VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT
+			| Vk.VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | Vk.VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD | Vk.VK_MEMORY_PROPERTY_RDMA_CAPABLE_BIT_NV;
 
 	/**
 	 * A memory type of the device.
