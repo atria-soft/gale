@@ -1,0 +1,9 @@
+{
+  "stage" : "fragment",
+  "dialect" : "native",
+  "source" : "gale/data/apicheck/native/depthOnly.frag",
+  "sourceHash" : "sha256:be9a7e7edeebde2843c923999033a12b90138e1ad3ba67ebb3aa916bfaa9ff87",
+  "inputs" : [ ],
+  "outputs" : [ ],
+  "sets" : [ ]
+}

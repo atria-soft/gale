@@ -23,11 +23,11 @@ import org.junit.jupiter.api.io.TempDir;
 class ShaderBuildTest {
 	private static final Path SOURCES = Path.of("src/test/resources");
 	private static final String SAMPLE = "resources/gale/data/sample/litShadow";
-	/** The native stages of the test resources: the two of the sample, the six of the native twins of the render API check. */
-	private static final int TEST_RESOURCE_STAGES = 8;
+	/** The native stages of the test resources: the two of the sample, the seven of the native twins of the render API check. */
+	private static final int TEST_RESOURCE_STAGES = 9;
 	/** The native twins of the render API check, whose reflection files are committed too. */
 	private static final List<String> CHECK_STAGES = List.of("color.vert", "color.frag", "textured.vert", "textured.frag", "depth.frag",
-			"shadow.frag");
+			"depthOnly.frag", "shadow.frag");
 
 	private static ShaderBuild.Result build(final List<Path> sources, final Path out, final Path work, final boolean force) {
 		return ShaderBuild.build(sources, out, work, null, force, new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));

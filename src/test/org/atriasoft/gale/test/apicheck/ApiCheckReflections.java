@@ -27,6 +27,7 @@ final class ApiCheckReflections {
 	 */
 	static void register(final NullDevice device) {
 		ApiCheckReflections.registerCheck(device, "color.vert", "color.frag");
+		ApiCheckReflections.registerCheck(device, "color.vert", "depthOnly.frag");
 		ApiCheckReflections.registerCheck(device, "textured.vert", "textured.frag");
 		ApiCheckReflections.registerCheck(device, "textured.vert", "depth.frag");
 		ApiCheckReflections.registerCheck(device, "textured.vert", "shadow.frag");

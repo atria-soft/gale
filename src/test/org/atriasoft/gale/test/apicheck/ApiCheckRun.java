@@ -32,8 +32,6 @@ import org.atriasoft.gale.render.vk.VkValidationWatch;
  */
 public final class ApiCheckRun {
 	private static final int FRAMES = 3;
-	/** The warning of a fragment output with no attachment (RENDER_VULKAN.md section 9.1, R6.5). */
-	private static final String UNUSED_OUTPUT = "[Undefined-Value-ShaderOutputNotConsumed-DynamicRendering]";
 
 	private ApiCheckRun() {
 	}
@@ -75,18 +73,10 @@ public final class ApiCheckRun {
 		}
 		final VkValidationWatch watch = validation.get();
 		if (watch != null) {
-			final List<String> all = watch.problems();
-			// the shadow pass of the grid draws with a colour program into a depth-only target, which the API allows (the colour
-			// is dropped, as in OpenGL): the layer notes the unused output of each such draw, one per frame
-			final List<String> problems = all.stream().filter(problem -> !problem.contains(ApiCheckRun.UNUSED_OUTPUT)).toList();
-			final long unused = all.size() - problems.size();
-			if (unused > ApiCheckRun.FRAMES) {
-				System.out.println("FAIL " + unused + " warnings of an unused fragment output, one per frame (the shadow pass) expected");
-				passed = false;
-			}
+			// the shadow pass of the grid draws with a depth-only program (no colour output): nothing is expected, not one message
+			final List<String> problems = watch.problems();
 			if (problems.isEmpty()) {
-				System.out.println("validation: 0 message from the instance to its destruction (" + watch.infoCount() + " information messages; " + unused
-						+ " warnings of the unused colour of the depth-only shadow pass set aside)");
+				System.out.println("validation: 0 message from the instance to its destruction (" + watch.infoCount() + " information messages)");
 			} else {
 				System.out.println("FAIL " + problems.size() + " validation messages: " + problems);
 				passed = false;

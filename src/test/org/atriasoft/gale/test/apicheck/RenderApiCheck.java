@@ -905,6 +905,8 @@ public final class RenderApiCheck {
 		private final ShaderProgram color;
 		private final Pipeline poison;
 		private final Pipeline depthLess;
+		/** {@code depthLess} for a pass with no colour attachment: a program with no colour output. */
+		private final Pipeline depthOnly;
 		private final Pipeline constantBlend;
 		private final Pipeline bias;
 		private final Pipeline wire;
@@ -914,6 +916,7 @@ public final class RenderApiCheck {
 		private final Pipeline shadowView;
 		private final Pipeline lit;
 		private final ProgramData colorDraw;
+		private final ProgramData depthOnlyDraw;
 		private final ProgramData texturedDraw;
 		private final ProgramData depthViewDraw;
 		private final ProgramData shadowViewDraw;
@@ -960,6 +963,8 @@ public final class RenderApiCheck {
 					new Uri("DATA", folder + "textured.frag", "gale"));
 			final ShaderProgram depthProgram = device.loadProgram(new Uri("DATA", folder + "textured.vert", "gale"),
 					new Uri("DATA", folder + "depth.frag", "gale"));
+			final ShaderProgram depthOnlyProgram = device.loadProgram(new Uri("DATA", folder + "color.vert", "gale"),
+					new Uri("DATA", folder + "depthOnly.frag", "gale"));
 			final ShaderProgram shadowProgram = device.loadProgram(new Uri("DATA", folder + "textured.vert", "gale"),
 					new Uri("DATA", folder + "shadow.frag", "gale"));
 			final VertexLayout colored = new VertexLayout(List.of(new VertexBinding(0, 28, false)),
@@ -978,6 +983,8 @@ public final class RenderApiCheck {
 					new DepthState(true, false, org.atriasoft.gale.render.CompareFunc.ALWAYS), BlendState.OPAQUE), "poison");
 			this.depthLess = device.pipeline(new PipelineState(this.color, colored, Topology.TRIANGLES, fill, DepthState.LESS_WRITE,
 					BlendState.OPAQUE), "depthLess");
+			this.depthOnly = device.pipeline(new PipelineState(depthOnlyProgram, colored, Topology.TRIANGLES, fill, DepthState.LESS_WRITE,
+					BlendState.OPAQUE), "depthOnly");
 			// no depth test, but the function ALWAYS stays in OpenGL after the frame (the poison of the facade's LESS)
 			this.constantBlend = device.pipeline(new PipelineState(this.color, colored, Topology.TRIANGLES, fill,
 					new DepthState(false, false, org.atriasoft.gale.render.CompareFunc.ALWAYS), BlendState.CONSTANT_ALPHA), "constantBlend");
@@ -999,6 +1006,8 @@ public final class RenderApiCheck {
 					"lit");
 			this.colorDraw = new ProgramData(this.color, nativeShaders);
 			this.colorDraw.set("in_tint", RenderApiCheck.WHITE);
+			this.depthOnlyDraw = new ProgramData(depthOnlyProgram, nativeShaders);
+			// no in_tint: the colour is never read, so the legacy link drops it
 			this.texturedDraw = new ProgramData(texturedProgram, nativeShaders);
 			this.depthViewDraw = new ProgramData(depthProgram, nativeShaders);
 			this.shadowViewDraw = new ProgramData(shadowProgram, nativeShaders);
@@ -1172,8 +1181,8 @@ public final class RenderApiCheck {
 			}
 			try (RenderPassEncoder pass = encoder.beginPass(new RenderPassDesc("shadow", List.of(),
 					new DepthAttachment(TextureView.of(this.shadow), LoadOp.CLEAR, StoreOp.STORE, 1f, null, null), null))) {
-				pass.setPipeline(this.depthLess);
-				this.colorDraw.bind(pass);
+				pass.setPipeline(this.depthOnly);
+				this.depthOnlyDraw.bind(pass);
 				pass.setVertexBuffer(0, this.c6, 0);
 				pass.draw(12, 0);
 			}
