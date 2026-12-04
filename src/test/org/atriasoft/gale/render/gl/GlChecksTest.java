@@ -10,21 +10,21 @@ import org.lwjgl.opengl.GL43C;
 class GlChecksTest {
 	@Test
 	void aReleaseContextChecksNothing() {
-		assertFalse(GlDevice.wantsChecks(null, 0));
-		assertFalse(GlDevice.wantsChecks("false", 0));
-		assertFalse(GlDevice.wantsChecks("", 0));
+		assertFalse(GlDevice.wantsChecks(false, 0));
+		assertFalse(GlDevice.wantsChecks(false, 0));
+		assertFalse(GlDevice.wantsChecks(false, 0));
 	}
 
 	@Test
 	void thePropertyTurnsTheChecksOn() {
-		assertTrue(GlDevice.wantsChecks("true", 0));
-		assertTrue(GlDevice.wantsChecks("TRUE", 0));
+		assertTrue(GlDevice.wantsChecks(true, 0));
+		assertTrue(GlDevice.wantsChecks(true, 1));
 	}
 
 	@Test
 	void aDebugContextTurnsTheChecksOn() {
-		assertTrue(GlDevice.wantsChecks(null, GL43C.GL_CONTEXT_FLAG_DEBUG_BIT));
-		assertTrue(GlDevice.wantsChecks(null, GL43C.GL_CONTEXT_FLAG_DEBUG_BIT | 1));
-		assertFalse(GlDevice.wantsChecks(null, 1));
+		assertTrue(GlDevice.wantsChecks(false, GL43C.GL_CONTEXT_FLAG_DEBUG_BIT));
+		assertTrue(GlDevice.wantsChecks(false, GL43C.GL_CONTEXT_FLAG_DEBUG_BIT | 1));
+		assertFalse(GlDevice.wantsChecks(false, 1));
 	}
 }

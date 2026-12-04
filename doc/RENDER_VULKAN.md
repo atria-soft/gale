@@ -196,7 +196,7 @@ fautif à son retour.
 
 - `apiVersion` 1.3 ; extensions : celles de la surface (`VulkanSurface.instanceExtensions()`, données par SDL) et
   `VK_EXT_debug_utils` quand le chargeur l'offre (toujours, d'après la sonde).
-- **`-Dgale.debug=true`** (V7, propriété neutre ; `gale.glDebug` en reste l'alias pour GL) : couche `VK_LAYER_KHRONOS_validation`
+- **`-Dgale.debug=true`** (V7, propriété neutre ; `gale.glDebug` en reste l'alias, lu par `DebugSetting`) : couche `VK_LAYER_KHRONOS_validation`
   (absente : un avertissement qui nomme le paquet `vulkan-validation-layers`), messager, noms d'objets. La validation de
   synchronisation (plus lente) se règle hors du code, par les réglages de la couche (`VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true` ou
   un `vk_layer_settings.txt`) : les vérifications la posent, aucune extension `VK_EXT_layer_settings` à lier. Hors
@@ -498,6 +498,8 @@ Un lot = un ou deux commits dans gale, build vert, 5 scènes inchangées (GL n'e
 Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est enregistré). Le banc du ciel (dementia, §8.4) après R6.5.
 
 ### 9.1 Faits des lots
+
+**Correction V7 (2026-12-04).** `gale.debug` est maintenant la propriété neutre pour de bon : `render/DebugSetting.enabled()` lit `gale.debug`, sinon l'alias `gale.glDebug` (journalisé une fois), pour `GlDevice`, `VulkanInstance` et `VkBackendProvider` ; avant, chaque backend ne lisait que la sienne. `gale.vk.validationFatal` exige toujours le debug.
 
 **État au 2026-12-04.** R6.0 à R6.9 sont faits ; R6.10 (images de référence de dementia sous Vulkan, partie complète, ouverture de R6bis)
 est **bloqué par R4** (la façade lève sous Vulkan, aucun shader hérité ne se charge) **et par S1** (les entrées de la fenêtre SDL3).

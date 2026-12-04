@@ -7,6 +7,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 
+import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.vk.GpuInfo.GpuFormat;
 import org.atriasoft.gale.render.vk.GpuInfo.GpuLimits;
@@ -132,7 +133,7 @@ public final class VkDeviceSmoke {
 	 * @param args none
 	 */
 	public static void main(final String[] args) {
-		final boolean debug = Boolean.getBoolean(VulkanInstance.DEBUG_PROPERTY);
+		final boolean debug = DebugSetting.enabled();
 		try (VulkanInstance instance = VulkanInstance.create("gale vk-device-check", List.of(), debug)) {
 			System.out.println("loader: Vulkan " + Vk.versionText(instance.loaderVersion()) + "; bindings from vk.xml " + Vk.REGISTRY_VERSION);
 			System.out.println("instance extensions: " + instance.extensions() + "; layers: " + instance.layers());

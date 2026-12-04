@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.vk.GpuInfo.GpuFormat;
 import org.atriasoft.gale.render.vk.GpuInfo.GpuLimits;
@@ -48,7 +49,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class VulkanInstance implements AutoCloseable {
 	/** The system property of the debug mode, neutral between the backends (RENDER_VULKAN.md V7). */
-	public static final String DEBUG_PROPERTY = "gale.debug";
+	public static final String DEBUG_PROPERTY = DebugSetting.PROPERTY;
 	/** The validation layer. */
 	public static final String VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
 	private static final Logger LOGGER = LoggerFactory.getLogger(VulkanInstance.class);

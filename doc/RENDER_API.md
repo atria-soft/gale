@@ -1106,7 +1106,7 @@ vérifiés par `ResourceDeviceObjectsTest` (`NullDevice`), `ResourceLifecycleTes
 - **Erreurs** : `GlDevice` vide les erreurs GL laissées par la façade avant de créer (`drainErrors`), que `checkCreation` prenait
   pour les siennes, et coupe une étiquette trop longue à `GL_MAX_LABEL_LENGTH` (`fitLabel`). Un `glGetError` est un point de synchronisation
   du pilote et la façade refait plusieurs buffers par mise à jour : vidage, contrôle et étiquettes (`glObjectLabel`) ne tournent qu'en
-  debug (`-Dgale.glDebug=true`, ou un contexte de debug : `GL_CONTEXT_FLAG_DEBUG_BIT`), `GlDevice.checksCreations()` ; `tools/gl-device-check.sh`
+  debug (`-Dgale.debug=true`, alias `gale.glDebug`, ou un contexte de debug : `GL_CONTEXT_FLAG_DEBUG_BIT`), `GlDevice.checksCreations()` ; `tools/gl-device-check.sh`
   tourne en debug, `render-api-check.sh` en release.
 - **`VertexArray`** suit le périphérique du contexte (`create(stride, …)`, pas `create(device, …)`) : après une reconstruction du contexte
   (périphérique abandonné) il refait son vertex array sur le nouveau, renvoie ce qu'un envoi `staticDraw`/`dynamicDraw` portait (une copie

@@ -19,6 +19,7 @@ import java.util.function.LongConsumer;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
+import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.DeferredDeletions;
 import org.atriasoft.gale.render.DepthResolve;
 import org.atriasoft.gale.render.DeviceCapabilities;
@@ -88,8 +89,8 @@ public final class GlDevice implements RenderDevice {
 	private static final int MAX_TEXTURE_MAX_ANISOTROPY = 0x84FF;
 	/** Most errors drained before a creation: OpenGL keeps one flag per kind of error, fewer than this. */
 	private static final int MAX_PENDING_ERRORS = 16;
-	/** The system property that turns the checks of the creations and the labels on ({@code -Dgale.glDebug=true}). */
-	public static final String DEBUG_PROPERTY = "gale.glDebug";
+	/** The system property that turns the checks of the creations and the labels on ({@code -Dgale.debug=true}, alias {@code gale.glDebug}). */
+	public static final String DEBUG_PROPERTY = DebugSetting.PROPERTY;
 
 	private record Retired(GlObject object, long frame) {
 	}
@@ -186,7 +187,7 @@ public final class GlDevice implements RenderDevice {
 				|| GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
 		this.caps = queryCapabilities(this.anisotropy);
 		this.maxLabelLength = GL11C.glGetInteger(GL43C.GL_MAX_LABEL_LENGTH);
-		this.checks = GlDevice.wantsChecks(System.getProperty(GlDevice.DEBUG_PROPERTY), GL11C.glGetInteger(GL30C.GL_CONTEXT_FLAGS));
+		this.checks = GlDevice.wantsChecks(DebugSetting.enabled(), GL11C.glGetInteger(GL30C.GL_CONTEXT_FLAGS));
 		// the window: framebuffer 0, the size of the first viewport the context had (setWindowSize when it changes)
 		final int[] viewport = new int[4];
 		GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, viewport);
@@ -311,12 +312,12 @@ public final class GlDevice implements RenderDevice {
 
 	/**
 	 * Whether the creations check the OpenGL errors and label their objects.
-	 * @param property the value of {@link #DEBUG_PROPERTY}, null when not set
+	 * @param debug whether {@link DebugSetting#enabled()} (gale.debug or its alias gale.glDebug)
 	 * @param contextFlags GL_CONTEXT_FLAGS of the context
 	 * @return true when the property is {@code true} or the context is a debug context (KHR_debug is then active)
 	 */
-	static boolean wantsChecks(final String property, final int contextFlags) {
-		return Boolean.parseBoolean(property) || (contextFlags & GL43C.GL_CONTEXT_FLAG_DEBUG_BIT) != 0;
+	static boolean wantsChecks(final boolean debug, final int contextFlags) {
+		return debug || (contextFlags & GL43C.GL_CONTEXT_FLAG_DEBUG_BIT) != 0;
 	}
 
 	/** @return whether the creations check the OpenGL errors and label their objects (debug only) */

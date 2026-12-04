@@ -24,12 +24,12 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 | `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`, priority 100), `vulkan` (`render.vk.VkRenderDevice`, priority 50), `null` (`render.nil.NullDevice`, draws nothing) | the highest priority that draws (never `null`) and that can run here: `gl` until Vulkan becomes the default (R6bis) |
 | `-Dgale.window` | `awt`, `headless`, `sdl` (table below) | the highest priority that shows the API of the backend by default (`WindowBackendProvider.defaultFor`) |
 | `-Dgale.vsync` | `true`, `false` | what the application asks (`GaleApplication.setVsync`, off by default); the property forces it (another value is ignored with a `WARN`) |
-| `-Dgale.debug` | `true` | off. **Vulkan only**: the validation layer (`VK_LAYER_KHRONOS_validation`; its synchronization validation is a setting of the layer, `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true`, which the checks set) and a debug messenger; the messages go to the log (errors and warnings counted, information at `debug`, the loader's at `trace`), the open debug groups and object names are added to them |
+| `-Dgale.debug` | `true` | off. Neutral (OpenGL and Vulkan; `-Dgale.glDebug` is its alias, either turns on the debug mode of whichever backend runs; `DebugSetting.enabled()`). On Vulkan: the validation layer (`VK_LAYER_KHRONOS_validation`; its synchronization validation is a setting of the layer, `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true`, which the checks set) and a debug messenger; the messages go to the log (errors and warnings counted, information at `debug`, the loader's at `trace`), the open debug groups and object names are added to them |
 | `-Dgale.vk.validationFatal` | `true` | off. Needs `gale.debug=true`: the first validation error is thrown again (a `RenderException` naming the call and the message) at the return of the call that caused it. For the checks and trials |
 | `-Dgale.vk.device` | an index (`0`), a type (`discrete`, `integrated`, `virtual`, `cpu`) or a piece of the name (`llvmpipe`, `nvidia`), case ignored | the best device that has the requirements: discrete, integrated, virtual, CPU, then the largest `DEVICE_LOCAL` heap. A device asked for that misses a requirement is refused, never replaced (`render.vk.GpuChoice`) |
 | `-Dgale.vk.pipelineCache` | `off` (any case), or a folder | the folder of the application (`Gale.setPipelineCacheDirectory`), else the platform's (below) |
 | `-Dgale.vk.windowSamples` | `N` | 4. **A test knob**: the samples of the window of the Vulkan device (the closest count the device has), read by `VkRenderDevice` itself; the checks use 1 (what the GL window of Xvfb has, to compare to the pixel). An application does not set it |
-| `-Dgale.glDebug` | `true` | off. **OpenGL only** (not an alias of `gale.debug`: each backend reads its own; Vulkan ignores `gale.glDebug`, OpenGL ignores `gale.debug`): the checks that cost a synchronisation of the driver, see "OpenGL checks" below. A debug context turns them on too |
+| `-Dgale.glDebug` | `true` | alias of `gale.debug` (same effect on both backends; the first use of the alias alone is logged once, suggesting `gale.debug`). On OpenGL: the checks that cost a synchronisation of the driver, see "OpenGL checks" below. A debug context turns them on too |
 | `-Dgale.glslc`, `-Dgale.spirvcross` | a path | the tools of the shader build, found on the `PATH` (`render.shader.ShaderTools`) |
 
 Environment, none of it read by an application at run time but the loader's and SDL's:
@@ -154,7 +154,7 @@ with fewer than 32 combined texture units) the application logs the reason, with
 code 1 and draws nothing in the meantime. A context that is lost (a canvas removed and added again) makes the old device abandoned
 (no OpenGL call) before a new one is made.
 
-**OpenGL checks.** `-Dgale.glDebug=true` (or a debug context) turns on the checks of the OpenGL device that cost a synchronisation
+**OpenGL checks.** `-Dgale.debug=true` (alias `-Dgale.glDebug=true`, or a debug context) turns on the checks of the OpenGL device that cost a synchronisation
 of the driver: the OpenGL errors left by the facade are drained before each creation and the creation is checked, objects get a
 label (`glObjectLabel`), and the facade's framebuffer views are read again at each `GlInterop.currentTarget` and compared with the
 kept ones. A release run does none of it.
@@ -283,7 +283,7 @@ chosen, the pipeline cache hits) is checked by hand (`VkWindowDemo`).
 
 | What | Where | Needs |
 |---|---|---|
-| `tools/gl-device-check.sh` | one object of each kind on a real `GlDevice`, the facade hand-back, `GlInterop`, the passes, the mip chains, copies and blits of `TransferScenarios` (`GlDeviceSmoke`), under `-Dgale.glDebug=true`; software OpenGL only | `mvn -o test-compile`, Xvfb + Mesa llvmpipe, `glslc`, `spirv-cross` |
+| `tools/gl-device-check.sh` | one object of each kind on a real `GlDevice`, the facade hand-back, `GlInterop`, the passes, the mip chains, copies and blits of `TransferScenarios` (`GlDeviceSmoke`), under `-Dgale.debug=true`; software OpenGL only | `mvn -o test-compile`, Xvfb + Mesa llvmpipe, `glslc`, `spirv-cross` |
 | `tools/render-api-check.sh [--backend vulkan]` | a grid of draws through the facade and through the API on OpenGL: 0 px of difference, twice; then the API mode (`Gale.run`, native twins of the programs, the window read by `captureWindow`), equal to the pixel to the API grid outside cell 7. `--backend vulkan` runs that API mode on lavapipe, headless, with 1 then 4 samples, with and without debug: compared cell by cell to the GL one, 0 validation message | the same, plus `vulkan-swrast` and `vulkan-validation-layers` for Vulkan |
 | `HeadlessApiCheckTest`, `HeadlessFacadeTest` | an application on the API, or on the facade, under `null` + `headless`, in `mvn test` | nothing |
 | `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none in `render` (outside `render.gl`), `window` or `context` | nothing |

@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 
 import org.atriasoft.gale.Gale;
+import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.PixelData;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.nil.NullDevice;
@@ -81,7 +82,7 @@ public final class ApiCheckRun {
 				System.out.println("FAIL " + problems.size() + " validation messages: " + problems);
 				passed = false;
 			}
-		} else if (Boolean.getBoolean("gale.debug") && "vulkan".equals(System.getProperty("gale.backend"))) {
+		} else if (DebugSetting.enabled() && "vulkan".equals(System.getProperty("gale.backend"))) {
 			System.out.println("FAIL no messenger under -Dgale.debug=true");
 			passed = false;
 		}

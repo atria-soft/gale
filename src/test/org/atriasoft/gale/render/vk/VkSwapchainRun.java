@@ -20,6 +20,7 @@ import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.render.ColorAttachment;
+import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.DepthAttachment;
 import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.LoadOp;
@@ -233,7 +234,7 @@ public final class VkSwapchainRun {
 				} else {
 					System.out.println("0 validation message, from the instance to its destruction");
 				}
-			} else if (Boolean.getBoolean("gale.debug")) {
+			} else if (DebugSetting.enabled()) {
 				this.problems.add("no messenger under -Dgale.debug=true");
 			}
 			for (final String problem : this.problems) {

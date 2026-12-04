@@ -4,6 +4,7 @@ import java.lang.foreign.MemorySegment;
 import java.util.List;
 
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
 import org.atriasoft.gale.render.RenderDevice;
@@ -72,7 +73,7 @@ public final class VkBackendProvider implements RenderBackendProvider {
 		if (!(surface instanceof final VulkanSurface vulkan)) {
 			throw new RenderException(VkBackendProvider.NAME, "the window '" + window.name() + "' gives no Vulkan surface (" + surface + ")", "");
 		}
-		final boolean debug = Boolean.getBoolean(VulkanInstance.DEBUG_PROPERTY);
+		final boolean debug = DebugSetting.enabled();
 		final VulkanInstance instance = VulkanInstance.create("gale", vulkan.instanceExtensions(), debug);
 		// the surface while this method owns it
 		long owned = 0L;

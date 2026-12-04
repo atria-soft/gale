@@ -34,6 +34,7 @@ import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.ColorAttachment;
 import org.atriasoft.gale.render.CullMode;
+import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.DepthAttachment;
 import org.atriasoft.gale.render.DepthBias;
 import org.atriasoft.gale.render.DepthResolve;
@@ -804,7 +805,7 @@ public final class GlDeviceSmoke {
 				GlInterop.currentTarget(device);
 			}
 			System.out.println("INFO GlInterop.currentTarget on a framebuffer of the facade: " + (System.nanoTime() - start) / calls
-					+ " ns per call" + (Boolean.getBoolean(GlDevice.DEBUG_PROPERTY) ? " (gale.glDebug: checked against OpenGL at each call)" : ""));
+					+ " ns per call" + (DebugSetting.enabled() ? " (gale.debug: checked against OpenGL at each call)" : ""));
 			// the views are kept from call to call, until the facade changes what the framebuffer holds
 			final GlInterop.Target kept = GlInterop.currentTarget(device);
 			require(kept.color() == target.color() && kept.depth() == target.depth(), "the same views from call to call");
