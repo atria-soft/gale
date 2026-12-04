@@ -173,8 +173,9 @@ final class Sdl {
 			if (!Sdl.probed) {
 				Sdl.probed = true;
 				final String library = Sdl.unavailable();
+				final String thread = Sdl.mainThreadProblem();
 				String initError = null;
-				if (library == null) {
+				if (library == null && thread == null) {
 					final Sdl sdl = Sdl.get();
 					sdl.setHint(Sdl.HINT_NO_SIGNAL_HANDLERS, "1");
 					if (sdl.init(Sdl.INIT_VIDEO)) {
@@ -183,21 +184,68 @@ final class Sdl {
 						initError = sdl.error();
 					}
 				}
-				Sdl.videoFailure = Sdl.reason(library, initError);
+				Sdl.videoFailure = Sdl.reason(library, thread, initError);
 			}
 			return Sdl.videoFailure;
 		}
 	}
 
 	/**
+	 * Whether the calling thread breaks the rule of macOS: SDL's video (the windows, the events) must run on the main thread of
+	 * the process, the first thread of the program, which a JVM only gives to {@code main} when started with
+	 * {@code -XstartOnFirstThread} (else it runs {@code main} on a thread of its own, and Cocoa aborts the process). Other
+	 * systems have no such rule.
+	 * @return what to do, null when the thread is fine (or no rule applies)
+	 */
+	static String mainThreadProblem() {
+		final String os = System.getProperty("os.name");
+		return Sdl.mainThreadProblem(os, Sdl.isMac(os) && Sdl.onMainThread());
+	}
+
+	/**
+	 * The rule of the main thread, without SDL.
+	 * @param osName the value of {@code os.name}
+	 * @param onMainThread whether the calling thread is the main thread of the process (only read on macOS)
+	 * @return what to do, null when the thread is fine
+	 */
+	static String mainThreadProblem(final String osName, final boolean onMainThread) {
+		if (!Sdl.isMac(osName) || onMainThread) {
+			return null;
+		}
+		return "on macOS SDL's video runs on the main thread of the process only, and Gale.run was called from thread '" + Thread.currentThread().getName()
+				+ "': start the JVM with -XstartOnFirstThread and call Gale.run from main";
+	}
+
+	private static boolean isMac(final String osName) {
+		final String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
+		return os.contains("mac") || os.contains("darwin");
+	}
+
+	/** {@code pthread_main_np()} of the C library of macOS: non zero on the main thread of the process. */
+	private static boolean onMainThread() {
+		try {
+			final MemorySegment address = Linker.nativeLinker().defaultLookup().find("pthread_main_np")
+					.orElseThrow(() -> new IllegalStateException("pthread_main_np is missing"));
+			final MethodHandle handle = Linker.nativeLinker().downcallHandle(address, FunctionDescriptor.of(ValueLayout.JAVA_INT));
+			return (int) handle.invokeExact() != 0;
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
 	 * The decision of the probe, without SDL.
 	 * @param libraryFailure why the library cannot be loaded, null when it is
+	 * @param threadProblem what is wrong with the calling thread ({@link #mainThreadProblem()}), null when nothing
 	 * @param initError the error of {@code SDL_Init(SDL_INIT_VIDEO)}, null when it succeeded (or was not tried)
 	 * @return the reason a window cannot open, null when it can
 	 */
-	static String reason(final String libraryFailure, final String initError) {
+	static String reason(final String libraryFailure, final String threadProblem, final String initError) {
 		if (libraryFailure != null) {
 			return libraryFailure;
+		}
+		if (threadProblem != null) {
+			return threadProblem;
 		}
 		if (initError != null) {
 			return "SDL3 cannot initialise its video (" + (initError.isBlank() ? "no reason given" : initError)

@@ -120,7 +120,8 @@ public final class SdlWindow implements WindowBackend {
 	 * Open the window: SDL's video initialised (its signal handlers left to the JVM), the window made at the size asked, placed
 	 * at the position asked (else where the window system puts it), then the listener told where it is and its size in pixels.
 	 * @throws IllegalArgumentException for another API than Vulkan
-	 * @throws RenderException when SDL cannot initialise its video or make the window (the error of SDL in the message)
+	 * @throws RenderException when SDL cannot initialise its video or make the window (the error of SDL in the message), or on
+	 *         macOS when the calling thread is not the main thread of the process (SDL's video aborts the process there)
 	 */
 	@Override
 	public void open(final WindowConfig config, final RenderApi api, final WindowListener windowListener) {
@@ -131,6 +132,10 @@ public final class SdlWindow implements WindowBackend {
 			throw new IllegalArgumentException("the SDL window shows the render API VULKAN only, not " + api);
 		}
 		this.listener = Objects.requireNonNull(windowListener, "listener");
+		final String thread = Sdl.mainThreadProblem();
+		if (thread != null) {
+			throw new RenderException(SdlWindow.NAME, thread, "");
+		}
 		final Sdl sdl = Sdl.get();
 		sdl.setHint(Sdl.HINT_NO_SIGNAL_HANDLERS, "1");
 		if (!sdl.init(Sdl.INIT_VIDEO)) {
