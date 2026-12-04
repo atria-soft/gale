@@ -886,6 +886,48 @@ du cache, les programmes et pipelines de `VkRenderDevice` avec leurs vérificati
   sur une `DEPTH24_STENCIL8` devra lier aussi `pStencilAttachment` et mettre le format stencil dans la clé, ou garder les deux à
   `UNDEFINED` pour le stencil.
 
+**R6.8, faits (2026-12-04).** Deux commits dans gale (le mécanisme et ses tests purs, puis le script) ; GL n'a pas changé.
+
+- **`RenderBackendProvider.unavailable()`** (défaut `null`) : la raison qui rend le backend inutilisable, sondée par `Backends`
+  avant l'ouverture de la fenêtre. Un fournisseur ne lève pas ; si le sien lève (`RuntimeException`, `LinkageError`), `Backends`
+  en fait la raison (« the probe of the backend failed: ... »), une raison vide devient « no reason given ». Seul `VkBackendProvider`
+  la redéfinit (GL et le nul rendent `null` : GL n'a pas de contexte avant sa fenêtre, voir plus bas).
+- **Sonde de Vulkan** : `VulkanInstance.create("gale", [], debug = false)` (aucune extension de surface, aucune couche, même sous
+  `-Dgale.debug`), `GpuChoice.choose(describeDevices(), -Dgale.vk.device, surface = false)`, instance détruite aussitôt ; la
+  `RenderException` du choix donne la raison, avec la liste des GPU et de leurs exigences manquées. Pas de cache : le choix
+  n'appelle la sonde qu'une fois par démarrage, `create` refait une instance (§2). Une sonde coûte la création d'une instance.
+  La présentation (extension de surface, famille qui présente) reste vérifiée par `create`, dont
+  l'échec arrête l'application (`stop(1)`) : le repli ne couvre que ce que la sonde voit sans surface.
+- **Choix** (`Backends.select`, 5ᵉ argument : le consommateur de l'annonce, le journal par défaut) : **sans** `-Dgale.backend`, les
+  backends qui dessinent sont parcourus par priorité décroissante, le premier sans raison l'emporte, les suivants ne sont pas
+  sondés ; ceux de priorité plus haute écartés sont annoncés dans **une seule ligne** `WARN` de `Backends` (« the render backend
+  'vulkan' cannot run (RAISON sur une ligne); the render backend 'gl' (OPENGL) is used instead (ask for one with
+  -Dgale.backend=NAME ...) »). Aucun backend utilisable : « No render backend can run: » suivi de chaque raison. **Avec**
+  `-Dgale.backend=NAME` : seul celui-là est sondé ; une raison donne une `IllegalArgumentException` « The render backend 'vulkan'
+  (-Dgale.backend) cannot run, and no other is taken in its place: RAISON », que `Gale.run` rend en `GaleStartException`
+  (« Can not allocate the interface of the GUI: ... », exit 1 par l'exception non rattrapée).
+- **Écarts au plan** : aucun `-Dgale.backend=auto` (le §2 n'en définit pas : sans propriété, c'est déjà le choix par priorité).
+  Le repli choisit le backend **puis** la fenêtre : une fenêtre nommée qui ne montre pas l'API du repli (`-Dgale.window=headless`
+  devant un Vulkan indisponible, repli GL) est refusée comme d'habitude, sans que le repli plie la fenêtre. Le défaut reste
+  GL (priorité 100 > 50) : la sonde de Vulkan n'est donc jamais appelée sans `-Dgale.backend=vulkan` aujourd'hui, ce qui garde
+  `mvn test` et les applications GL sans chargeur Vulkan (V9).
+- **Tests** (`BackendsTest`, fournisseurs factices, sans `libvulkan`) : priorités échangées (Vulkan 200 > GL 100) disponible : choisi,
+  GL non sondé ; indisponible : GL, une annonce d'une ligne (raison sur plusieurs lignes aplatie, noms et `-Dgale.backend=NAME`) ;
+  demandé et indisponible : refus avec la raison, aucun repli, aucune annonce, aucun autre sondé ; demandé et disponible ; tous
+  indisponibles ; sonde qui lève ou muette ; la fenêtre du repli ; l'annonce dans le journal sans consommateur. Les tests de
+  `BackendsTest` qui choisissaient le vrai `vulkan` par son nom prennent un factice du même nom : sa sonde chargerait `libvulkan`.
+- **`tools/vk-fallback-check.sh`** (`VkFallbackRun`, `lourd -c`, sans X, lavapipe ou un fichier de pilote absent, jamais le
+  pilote NVIDIA) : A. lavapipe, Vulkan préféré (200 autour du vrai fournisseur), rien demandé : `vulkan`, aucune annonce ;
+  B. `VK_DRIVER_FILES` vers un fichier absent, `-Dgale.backend=vulkan -Dgale.window=headless` par `Gale.run` : `GaleStartException`
+  « ... cannot run, and no other is taken in its place: vulkan: no Vulkan 1.3 driver (vkCreateInstance:
+  VK_ERROR_INCOMPATIBLE_DRIVER) », exit 1 ; C. le même sans rien demander : `gl` + `awt`, la ligne d'annonce une fois, exit 0 ;
+  D et E : lavapipe avec `-Dgale.vk.device=nvidia` (« no Vulkan device matches gale.vk.device=nvidia » et la liste des GPU) :
+  refus puis repli. Le repli ne va que jusqu'au choix : GL ne peut pas ouvrir de fenêtre sans affichage (la fenêtre `headless`
+  ne le montre pas), donc rien n'est ouvert.
+- **Pour R6bis** : passer `VkBackendProvider.PRIORITY` à 200 suffit au mécanisme ; il faut alors que le défaut ait une fenêtre
+  (SDL3, R6.7, `defaultFor`), faute de quoi le choix donne le refus « No window shows the render API VULKAN ... by default » au lieu
+  de se replier ; les éditeurs qui doivent rester en GL posent `gale.backend=gl` avant `Gale.run` (§2).
+
 ## 10. Risques
 
 1. **Synchronisation fausse et invisible** : lavapipe exécute en série, une barrière manquante y passe souvent. Contre :

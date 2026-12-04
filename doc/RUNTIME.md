@@ -29,7 +29,7 @@ makes no `VkSurfaceKHR`, the window is a pair of images of the device (BGRA8 and
 load since lot R6.4, native only (`#version 450`; a legacy program throws a `RenderException` that points to
 `doc/SHADER_LINT.md`); what a pass draws comes with lot R6.5: an application can clear the window, read textures back and
 capture it, nothing more yet. Captures are delivered late (once the GPU ran the frame): by the next `beginFrame`, and before
-`onDestroy` at the latest (`RenderDevice.flushCaptures`). No automatic fallback to OpenGL before R6.8.
+`onDestroy` at the latest (`RenderDevice.flushCaptures`). Nothing falls back by itself when Vulkan is asked for by name (below).
 
 **Pipeline cache** (Vulkan only; GL and null ignore all of it): the compiled pipelines are kept on disk, in
 `<folder>/<pipelineCacheUUID>.bin`, read back when the device makes its first pipeline (a file of another device or driver,
@@ -43,6 +43,21 @@ file and an atomic rename. The folder, the first that applies:
 | the platform | Linux `$XDG_CACHE_HOME/atriasoft/gale/vulkan` (when absolute, else `~/.cache/...`); Windows `%LOCALAPPDATA%\atriasoft\gale\vulkan` (else `home\AppData\Local\...`); macOS `~/Library/Caches/atriasoft/gale/vulkan`; no cache without a home |
 
 A cache that cannot be read or written costs only time: it is logged, never thrown.
+
+**Choice and fallback.** Before any window exists, `Backends` asks the backend it is about to take whether it can run here
+(`RenderBackendProvider.unavailable()`: the reason, or `null`). Vulkan answers with a probe: an instance of its own, then the
+choice of the device with the requirements of `RENDER_VULKAN.md` section 3 (no loader, no Vulkan 1.3 device, a missing feature,
+`-Dgale.vk.device` that matches none), then the instance is destroyed; OpenGL and null have nothing to probe.
+
+| | Backend can run | Backend cannot run |
+|---|---|---|
+| no `-Dgale.backend` | the highest priority that draws (never `null`), the ones below are not probed | the next one, and **one** `WARN` line of `org.atriasoft.gale.context.Backends`: `the render backend 'vulkan' cannot run (REASON); the render backend 'gl' (OPENGL) is used instead (ask for one with -Dgale.backend=NAME to refuse any replacement)`; none can run: `No render backend can run: ...` |
+| `-Dgale.backend=NAME` | that one | no fallback: `Gale.run` throws a `GaleStartException`: `Can not allocate the interface of the GUI: The render backend 'vulkan' (-Dgale.backend) cannot run, and no other is taken in its place: REASON` |
+
+Until Vulkan becomes the default (R6bis, priority 200), `gl` (100) is chosen first and Vulkan is never probed without
+`-Dgale.backend=vulkan`. The window is chosen after the backend, for the backend that was taken: a window named that cannot show
+its API is refused as usual. Only what the probe sees without a surface falls back: a window that cannot present, a device lost at
+the start, stops the application (`stop(1)`). `tools/vk-fallback-check.sh` runs both cases with the real probe.
 
 An unknown name, or a window that cannot show the backend (`headless` with `gl`, `awt` with `null` or `vulkan`, no window named
 for `vulkan`), is refused before anything starts: `Gale.run` throws a `GaleStartException` (unchecked, the reason with the names available; a class path without
@@ -181,8 +196,10 @@ uniform vec4 in_colors;                             // Uniform color
 | `HeadlessApiCheckTest`, `HeadlessFacadeTest` | an application on the API, or on the facade, under `null` + `headless`, in `mvn test` | nothing |
 | `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none in `render` (outside `render.gl`), `window` or `context` | nothing |
 | `FacadeRatchetTest` (one per module) | the uses of `OpenGL.` and `GlInterop.` in `src/main` may only go down; a count below the ceiling asks to lower it; a static import of either class fails | nothing |
+| `tools/vk-fallback-check.sh` | the choice and the fallback of the render backend with the real Vulkan probe (`VkFallbackRun`): Vulkan preferred and available, `VK_DRIVER_FILES` on a missing file or `-Dgale.vk.device` that matches none: the named refusal when Vulkan is asked for, GL and one announcement otherwise; lavapipe or no driver, never the NVIDIA one, without X | `mvn -o test-compile`, `vulkan-swrast` |
 | `tools/vk-device-check.sh` | a Vulkan instance, the choice of the device, a raw `VulkanDevice`, an image cleared and read back to the byte, 0 validation message (synchronization included) and a control the layer reports (`VkDeviceSmoke`); then a `VkRenderDevice`: buffers and textures uploaded and read back to the byte, 1000 objects made and destroyed with the allocator back to 0 (`VkRenderDeviceChecks`); its frames: the timeline, the destruction at n + 2, the frame ring that grows, the window cleared and captured to the byte, uploads inside a frame read back, abandon from another thread (`VkFrameChecks`); its programs and pipelines: `litShadow` and the native programs of `apicheck` (built into `$OUT/shaders`) loaded, their layouts interned, their `VkPipeline`s made in two pass layouts, a legacy program refused, the pipeline cache written, read back, written every 64 pipelines, off when asked (`VkPipelineChecks`; every run under `-Dgale.vk.pipelineCache=off`, the cache checks use a temporary folder); an application cleared through `Gale.run` headless under `-Dgale.backend=vulkan`, captured to the byte before `onDestroy` (`VkClearRun`); on lavapipe, without X, with and without debug | `mvn -o test-compile`, `vulkan-swrast`, `vulkan-validation-layers`, `glslc`, `spirv-cross` |
 | `VkBindingsFreshTest` | the committed bindings `render.vk.ffi` are those `tools/vk-subset.txt` and `VkBindgen` give (fingerprint; full regeneration when `vk.xml` of the same version is installed) | nothing (`vulkan-headers` for the second test) |
+| `BackendsTest` | the choice of the backend and the window, the fallback and its announcement with fake providers (no `libvulkan`) | nothing |
 | `BackendSeamRatchetTest` | `render.vk` and `window.sdl` name neither `render.gl` nor `org.lwjgl`; `render.gl` does not name `render.vk` | nothing |
 | `tools/shader-lint.sh`, `tools/refresh-shader-fixtures.sh` | the lint report of the legacy shaders (`doc/SHADER_LINT.md`); the committed reflection fixtures | the shader tools |
 
