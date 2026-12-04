@@ -974,11 +974,12 @@ public abstract class GaleContext {
 						LOGGER.error("The render device failed to close", ex);
 					}
 				}
-				closeAbandonedDevices();
 			} else if (device != null) {
 				// no context: nothing to delete, but its listeners go
 				device.abandon();
 			}
+			// what a lost context abandoned: nothing for GL and the null device, the destruction a Vulkan device still owes
+			closeAbandonedDevices();
 			LOGGER.info("{} resources still alive at the end", this.resourceManager.getResourceCount());
 			this.resourceManager.applicationExiting();
 		} finally {
