@@ -128,6 +128,26 @@ class VkUploadsPlanTest {
 	}
 
 	@Test
+	void aTextureMadeAttachedAndDestroyedInTheFrameIsKeptByThePlanOfThatFrame() {
+		// the limit case of R6.3: made, attached to a pass and given to destroyLater in frame 7; its pass expects it at its
+		// resting layout, so the uploads of frame 7 still bring it there from UNDEFINED (it lives until frame 9 begins)
+		final VulkanTexture inFrame = VkUploadsPlanTest.texture("in frame", VkUploadsPlanTest.SAMPLED);
+		final VulkanTexture before = VkUploadsPlanTest.texture("before", VkUploadsPlanTest.SAMPLED);
+		inFrame.markDestroyed();
+		inFrame.retiredAt(7);
+		before.markDestroyed();
+		before.retiredAt(6);
+		final Batch batch = new Batch(List.of(inFrame, before), List.of(VkUploadsPlanTest.copy(before)));
+		final Plan plan = VkUploads.plan(batch, 7);
+		assertEquals(List.of(inFrame), plan.touched(), "the one destroyed before frame 7 began is gone when frame 8 begins");
+		assertEquals(Vk.VK_IMAGE_LAYOUT_UNDEFINED, plan.before().get(0).oldLayout());
+		assertEquals(Vk.VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, plan.before().get(0).newLayout());
+		assertTrue(plan.steps().isEmpty());
+		assertTrue(VkUploads.plan(batch, 8).touched().isEmpty(), "a later frame skips both");
+		assertTrue(VkUploads.plan(batch).touched().isEmpty(), "outside a frame, every destroyed object is skipped");
+	}
+
+	@Test
 	void theSlicesOfTheStagingRingAreNotReleasedWithTheBatch() {
 		final VulkanBuffer target = VkUploadsPlanTest.buffer("in frame");
 		final Batch batch = new Batch(List.of(), List.of(new BufferCopy(target, 0, 16, VkUploadsPlanTest.RING_SLICE), VkUploadsPlanTest.copy(target)));

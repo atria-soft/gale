@@ -12,6 +12,8 @@ abstract class VulkanObject implements GpuObject {
 	private final VkRenderDevice owner;
 	private final String label;
 	private volatile boolean destroyed;
+	/** The frame last begun when destroyLater took it (its Vulkan objects live until frame + 2 begins); 0 before. */
+	private volatile long retiredAt;
 
 	VulkanObject(final VkRenderDevice owner, final String label) {
 		this.owner = owner;
@@ -20,6 +22,25 @@ abstract class VulkanObject implements GpuObject {
 
 	VkRenderDevice owner() {
 		return this.owner;
+	}
+
+	/**
+	 * Note the frame last begun when destroyLater took the object.
+	 * @param frame the frame
+	 */
+	void retiredAt(final long frame) {
+		this.retiredAt = frame;
+	}
+
+	/**
+	 * Whether a frame that is submitted may still use the object: alive, or given to destroyLater while that frame was the last
+	 * begun (its Vulkan objects live until that frame + 2 begins, once the GPU finished it). An object given before the frame
+	 * began is destroyed when the frame after it begins, maybe while the GPU runs it.
+	 * @param frame the frame submitted
+	 * @return true when the frame may use it
+	 */
+	boolean usableBy(final long frame) {
+		return !this.destroyed || this.retiredAt >= frame;
 	}
 
 	/**

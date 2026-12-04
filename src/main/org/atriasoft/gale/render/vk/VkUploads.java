@@ -216,22 +216,36 @@ final class VkUploads {
 	}
 
 	/**
-	 * Decide what to record for a batch (pure: no Vulkan call, nothing marked). The objects destroyed since are skipped.
+	 * Decide what to record for a batch submitted outside a frame (pure: no Vulkan call, nothing marked). The objects destroyed
+	 * since are skipped.
 	 * @param batch what waited
 	 * @return the barriers and the copies
 	 */
 	static Plan plan(final Batch batch) {
+		return VkUploads.plan(batch, Long.MAX_VALUE);
+	}
+
+	/**
+	 * Decide what to record for a batch submitted with a frame (pure: no Vulkan call, nothing marked). An object destroyed before
+	 * the frame began is skipped (it is destroyed when the next frame begins, maybe while this one runs); one destroyed while the
+	 * frame was open is kept (it lives until frame + 2 begins): a texture made, attached to a pass and destroyed in the frame
+	 * leaves UNDEFINED before the passes, as the barriers of its pass expect.
+	 * @param batch what waited
+	 * @param frame the index of the frame, {@link Long#MAX_VALUE} outside a frame
+	 * @return the barriers and the copies
+	 */
+	static Plan plan(final Batch batch, final long frame) {
 		// every texture touched, once, in order: true when a copy writes it
 		final Map<VulkanTexture, Boolean> textures = new LinkedHashMap<>();
 		for (final VulkanTexture texture : batch.fresh()) {
-			if (!texture.isDestroyed()) {
+			if (texture.usableBy(frame)) {
 				textures.put(texture, false);
 			}
 		}
 		boolean buffers = false;
 		final List<Copy> copies = new ArrayList<>();
 		for (final Copy copy : batch.copies()) {
-			if (copy.target().isDestroyed()) {
+			if (!copy.target().usableBy(frame)) {
 				continue;
 			}
 			copies.add(copy);

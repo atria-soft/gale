@@ -928,7 +928,7 @@ public final class VkRenderDevice implements RenderDevice {
 			}
 			VkErrors.check(vk.vkEndCommandBuffer(slot.passes()), VkRenderDevice.LABEL, "vkEndCommandBuffer");
 			batch = this.pending.take();
-			final VkUploads.Plan plan = VkUploads.plan(batch);
+			final VkUploads.Plan plan = VkUploads.plan(batch, index);
 			final MemorySegment[] commandBuffers;
 			if (batch.isEmpty()) {
 				commandBuffers = new MemorySegment[] { slot.passes() };
@@ -1070,6 +1070,7 @@ public final class VkRenderDevice implements RenderDevice {
 			if (!own.markDestroyed()) {
 				throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
 			}
+			own.retiredAt(this.lastBegun);
 			this.retired.add(own, this.lastBegun);
 			// the pipelines of a program go with it (their VkPipelines are the program's)
 			for (final VulkanPipeline pipeline : this.pipelines.forget(own)) {
