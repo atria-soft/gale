@@ -38,7 +38,9 @@ import org.slf4j.LoggerFactory;
  * first close, and again before an acquisition when it is out of date: the window resized (the size of the window of the device
  * changed), the vertical sync of the window changed (another present mode, decision V11), or the presentation engine answered
  * {@code VK_SUBOPTIMAL_KHR} or {@code VK_ERROR_OUT_OF_DATE_KHR}; the queue is idle first (vkQueueWaitIdle), the old swapchain is
- * given as {@code oldSwapchain} then destroyed. While the window has no pixel (minimised) nothing is acquired nor presented: the
+ * given as {@code oldSwapchain} then retired: it and its presentation semaphores (whose wait by vkQueuePresentKHR the idle queue does
+ * not cover) are destroyed {@code framesInFlight + 1} frames later. A {@code VK_SUBOPTIMAL_KHR} remakes it when the surface changed or
+ * after {@link SwapchainRules#SUBOPTIMAL_RETRY_FRAMES} frames. While the window has no pixel (minimised) nothing is acquired nor presented: the
  * frame is recorded and submitted all the same. The decisions are {@link SwapchainRules}. Render thread.
  */
 final class VkSwapchain {
@@ -59,6 +61,17 @@ final class VkSwapchain {
 	record Acquisition(int index, long image, long view, Extent extent, long acquired, long rendered) {
 	}
 
+	/**
+	 * What a remake leaves to die later: the old swapchain and its presentation semaphores. vkQueueWaitIdle waits for the
+	 * submissions, not for the wait of vkQueuePresentKHR on a semaphore, so they live a few frames (the frames in flight and one
+	 * more) after the remake, like the objects deferred by the frame queue, before they are destroyed.
+	 * @param swapchain the old swapchain (0 for none)
+	 * @param semaphores its presentation semaphores
+	 * @param frame the frame of the remake
+	 */
+	private record Retired(long swapchain, long[] semaphores, long frame) {
+	}
+
 	private final VulkanDevice device;
 	private final VulkanSurface window;
 	private final long surface;
@@ -69,6 +82,8 @@ final class VkSwapchain {
 	private long[] views = new long[0];
 	/** One per image. */
 	private long[] rendered = new long[0];
+	/** The swapchains of the earlier remakes and their semaphores, in order, not destroyed yet. */
+	private final List<Retired> retired = new ArrayList<>();
 	private Extent extent = new Extent(0, 0);
 	/** The size of the window of the device the swapchain was made for. */
 	private Extent madeFor = new Extent(0, 0);
@@ -148,6 +163,7 @@ final class VkSwapchain {
 	 * @throws RenderException when the window has 1 sample and the surface does not offer TRANSFER_DST usage
 	 */
 	Acquisition acquire(final long frame, final int slot, final int windowWidth, final int windowHeight, final int windowSamples) {
+		this.reap(frame);
 		final Vector2i pixels = this.window.pixelSize();
 		final Extent windowExtent = new Extent(windowWidth, windowHeight);
 		if (pixels == null || pixels.x() <= 0 || pixels.y() <= 0 || windowExtent.isEmpty()) {
@@ -395,7 +411,7 @@ final class VkSwapchain {
 		final int imageCount = SwapchainRules.imageCount(minImages, maxImages);
 		final long old = this.swapchain;
 		if (old != 0) {
-			// what the frames in flight present from the old images is over before they go
+			// the submissions that use the old images are over (the presentations still wait on their semaphores: those are retired)
 			VkErrors.check(this.vk().vkQueueWaitIdle(this.device.queue()), VkSwapchain.LABEL, "vkQueueWaitIdle");
 		}
 		final long made;
@@ -420,8 +436,7 @@ final class VkSwapchain {
 			this.device.instance().raiseIfFatal("vkCreateSwapchainKHR");
 			if (result != Vk.VK_SUCCESS) {
 				// the old one is retired by the call all the same: gone, made again at the next close
-				this.destroyImages();
-				this.destroySwapchain(old);
+				this.retire(old, frame);
 				this.swapchain = 0;
 				this.stale = true;
 				if (result == Vk.VK_ERROR_OUT_OF_DATE_KHR) {
@@ -431,8 +446,7 @@ final class VkSwapchain {
 			}
 			made = out.get(ValueLayout.JAVA_LONG, 0);
 		}
-		this.destroyImages();
-		this.destroySwapchain(old);
+		this.retire(old, frame);
 		this.swapchain = made;
 		this.device.name(Vk.VK_OBJECT_TYPE_SWAPCHAIN_KHR, made, "gale swapchain");
 		this.images(format.format());
@@ -531,22 +545,43 @@ final class VkSwapchain {
 		return this.acquired[slot];
 	}
 
-	/** The views and presentation semaphores of the current images (the queue is idle). */
-	private void destroyImages() {
-		final VkDeviceFunctions vk = this.vk();
-		for (final long view : this.views) {
-			if (view != 0) {
-				vk.vkDestroyImageView(this.device.handle(), view, MemorySegment.NULL);
-			}
-		}
-		for (final long semaphore : this.rendered) {
-			if (semaphore != 0) {
-				vk.vkDestroySemaphore(this.device.handle(), semaphore, MemorySegment.NULL);
-			}
+	/**
+	 * The views of the current images are destroyed (the queue is idle: no submission uses them), the old swapchain and the
+	 * presentation semaphores of its images are kept until {@link #reap} finds them old enough.
+	 */
+	private void retire(final long old, final long frame) {
+		this.destroyViews();
+		if (old != 0 || this.rendered.length > 0) {
+			this.retired.add(new Retired(old, this.rendered, frame));
 		}
 		this.images = new long[0];
-		this.views = new long[0];
 		this.rendered = new long[0];
+	}
+
+	/** Destroy what the remakes retired {@code framesInFlight + 1} frames ago or more. */
+	private void reap(final long frame) {
+		final long delay = this.acquired.length + 1L;
+		while (!this.retired.isEmpty() && frame - this.retired.get(0).frame() >= delay) {
+			this.destroyRetired(this.retired.remove(0));
+		}
+	}
+
+	private void destroyRetired(final Retired old) {
+		for (final long semaphore : old.semaphores()) {
+			if (semaphore != 0) {
+				this.vk().vkDestroySemaphore(this.device.handle(), semaphore, MemorySegment.NULL);
+			}
+		}
+		this.destroySwapchain(old.swapchain());
+	}
+
+	private void destroyViews() {
+		for (final long view : this.views) {
+			if (view != 0) {
+				this.vk().vkDestroyImageView(this.device.handle(), view, MemorySegment.NULL);
+			}
+		}
+		this.views = new long[0];
 	}
 
 	private void destroySwapchain(final long handle) {
@@ -564,9 +599,13 @@ final class VkSwapchain {
 		}
 		this.closed = true;
 		try {
-			this.destroyImages();
-			this.destroySwapchain(this.swapchain);
+			// the device is idle: the retired and the current go together
+			this.retire(this.swapchain, 0);
 			this.swapchain = 0;
+			for (final Retired old : this.retired) {
+				this.destroyRetired(old);
+			}
+			this.retired.clear();
 			for (int i = 0; i < this.acquired.length; i++) {
 				if (this.acquired[i] != 0) {
 					this.vk().vkDestroySemaphore(this.device.handle(), this.acquired[i], MemorySegment.NULL);
