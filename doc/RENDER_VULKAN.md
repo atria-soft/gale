@@ -659,7 +659,7 @@ table qui échouait laissait le périphérique), l'allocateur pur, puis `VkRende
   réserve), puis 0 allocation, 0 octet, 0 objet vivant ; après `close()` : `destroyLater` sans effet, `deferDestruction` refusé,
   `createBuffer` → `IllegalStateException`, 0 `VkDeviceMemory`. Sur lavapipe un seul type de mémoire sert tous les usages : le
   choix par usage n'est vérifié que par les tests purs (mise en page discrète).
-- **Après relecture (2026-12-04)** — six commits : types AMD, staging, nombres d'échantillons, abandon, dédiées, nits. Le lot garde
+- **Après relecture (2026-12-04)** — sept commits de code : types AMD, staging, nombres d'échantillons, abandon, dédiées, layout après soumission, nits. Le lot garde
   ses vérifications (0 message de validation, deux passages) ; les écarts avec ce qui précède :
   - **Types exclus** : `DEVICE_COHERENT_AMD`, `DEVICE_UNCACHED_AMD` et `RDMA_CAPABLE_NV` (bits pris dans les liaisons : extensions
     `VK_AMD_device_coherent_memory` et `VK_NV_external_memory_rdma` ajoutées au sous-ensemble) rejoignent « protégé » et
