@@ -911,6 +911,94 @@ du cache, les programmes et pipelines de `VkRenderDevice` avec leurs vérificati
   - Tests purs ajoutés : `BlendTargetTest`, `VertexSignednessTest`, `VkCapabilitiesTest` (blendables), `VkPipelineKeyTest` (blend refusé,
     clé sans couleur), `PipelineCacheFilesTest` (chemin invalide, fichiers périmés).
 
+**R6.5, faits (2026-12-04).** Trois commits de code dans gale, plus celui-ci : la correction du cas limite de R6.3, les passes
+qui dessinent, puis `render-api-check.sh --backend vulkan`. GL n'a pas changé (`gl-device-check.sh` : 25 PASS ;
+`render-api-check.sh` : 0 px deux passages, mode API 0 px hors cellule 7) ; ni l'API ni les règles communes ne bougent (ege et
+dementia n'avaient pas à être recompilés).
+
+- **La passe** (`VkPass`, sortie de `VkFrame.Pass`) : les `PassRules` d'abord, puis, au dessin, par différence avec ce que la
+  passe a enregistré (rien n'est supposé d'une passe à l'autre) : `specialise(pipeline, PassLayout.of(desc))` au premier dessin
+  du pipeline dans la passe (mémo par passe), `vkCmdBindPipeline` si la poignée change ; tous les états dynamiques avant le
+  premier dessin, puis ceux qui changent (`frontFace(window)`, la largeur de ligne seulement avec `wideLines`, le *clamp* du
+  biais à 0 sans `depthBiasClamp`) ; viewport, scissor et constantes de blend demandés depuis le dessin d'avant ; tampons de
+  sommets par suite de liaisons changées, tampon d'index (UINT16/32) s'il change ; sets ; push constants par
+  `takePendingPushConstants` (0..taille arrondie à 4, `ALL_GRAPHICS`, copiées dans une mémoire native du périphérique). Les
+  petits tableaux des commandes (`VkPass.Scratch`, un par périphérique, `Arena.ofAuto`) sont écrits en place. Chaque méthode
+  de la passe appelle `requireFrameLive` en premier : la vérification R6.3 « tout appel refusé » passe par là (elle comptait
+  sur l'`IllegalStateException` de `notYet`).
+- **Barrières** : `BarrierPlanner`, pur, générique sur la clé d'image (testé avec des chaînes). Rôles `COLOR`, `DEPTH`,
+  `COLOR_RESOLVE`, `DEPTH_RESOLVE`. Côté repos, les étages de ce qui peut toucher l'image à son layout de repos :
+  `READ_ONLY_OPTIMAL` = shaders de sommets et de fragments, copies et blits (lecture échantillonnée, lecture de transfert) ;
+  `ATTACHMENT_OPTIMAL` = la passe suivante (sortie couleur ; tests de fragments **et** sortie couleur pour une profondeur, que sa
+  résolution lit à la sortie couleur), copies et blits ; `GENERAL` = copies et blits (lecture et écriture) ; autre = tout. Début
+  de passe : depuis les étages de repos, accès source vide (les écritures ont été rendues disponibles par la fin d'avant), vers
+  le rôle ; fin : les écritures du rôle vers le repos. Résolutions (couleur et profondeur) à la sortie couleur, comme le dit la
+  spécification ; une résolution de profondeur ajoute les étages et accès de profondeur. Relectures : repos → `TRANSFER_SRC` →
+  repos, plus la barrière hôte ; la passe de résolution de la capture passe par le même plan. Les envois (`VkUploads`, leur
+  command buffer avant les passes) restent larges (`ALL_COMMANDS` → `COPY` → `ALL_COMMANDS`). **Écart** avec le §6 : un
+  attachement part d'`UNDEFINED` quand la passe ne le charge pas **et** que son aire couvre toute la vue (une aire partielle
+  garde le reste), une cible de résolution quand l'aire la couvre.
+- **Cas limite de R6.3, corrigé** (commit à part) : `VulkanObject.retiredAt` (la frame commencée au `destroyLater`) et
+  `VkUploads.plan(batch, frame)` : le plan des envois soumis avec une frame garde ce qui a été détruit pendant qu'elle était
+  ouverte (cela vit jusqu'à n + 2) et saute ce qui l'a été avant ; hors frame, tout objet détruit est sauté comme avant. Une
+  texture faite, attachée et détruite dans la frame arrive donc au repos avant ses passes. Contre-épreuve : sans le correctif,
+  la vérification lève `VUID-vkCmdDraw-None-09600` (la passe attend `READ_ONLY_OPTIMAL`, l'image est `UNDEFINED`) sur la
+  texture chargée ; la texture effacée en entier, elle, part d'`UNDEFINED` grâce au plan des barrières.
+- **Y** : `VkRects`, pur : viewport de la fenêtre `(x, H − y, w, −h)`, hors écran tel quel ; scissor et rectangles d'effacement
+  **coupés à l'aire de la passe** (Vulkan l'exige ; écart avec GL, où un effacement hors de l'aire écrit quand même) puis mis aux
+  lignes de la mémoire pour la fenêtre ; un rectangle vide donne un scissor vide (rien n'est dessiné, comme GL) et un
+  effacement qui n'enregistre rien. `vkCmdClearAttachments` ignore masques et scissor, comme les effacements de GL.
+- **Sets** : `VkDescriptors` : pools durables de 256 sets (`FREE_DESCRIPTOR_SET` ; 256 blocs dynamiques, 256 blocs, 2048
+  textures), essai dans le dernier pool puis dans les plus anciens (sets libérés depuis), puis un nouveau ; noms de débogage.
+  `VulkanResourceSet` : sans bloc d'anneau, un set écrit à la création ; avec un bloc d'anneau en liaison 0 (View, Draw), une
+  **variante par buffer de l'anneau de frame**, faite au premier dessin qui y copie son bloc (le buffer est choisi par la
+  tranche que rend `RingBlockCache`, un par frame, même règle que GL), le décalage dynamique étant celui de la tranche ; les
+  variantes d'un buffer détruit sont libérées à la variante suivante ou avec le set. **Set 2 seul** (`setDrawUniforms`) : un set
+  du périphérique par (disposition, buffer d'anneau, taille du bloc), libéré par le `beginFrame` qui détruit le buffer. Un set 2
+  qui porte plus que son bloc Draw refuse `setDrawUniforms` au dessin (`IllegalStateException`) : GL ne le peut pas non plus.
+- **Re-liaison** : à partir du plus petit set dont la poignée ou le décalage change, ou dont la disposition de liaison n'est plus
+  compatible (dispositions de sets égales jusqu'à lui : `VkPass.compatible`), tous les sets suivants que le programme utilise
+  sont reliés (un appel par suite), les autres oubliés. Plus simple que la règle exacte de perturbation ; un changement du set 1
+  relie le 2 dans le même appel.
+- **Coût d'un dessin** (§1.4 ; lavapipe, 20 000 dessins dans une passe, meilleur de six, deux passages) : push constants changées
+  puis dessin **113–117 ns** en critique contre **131–145 ns** normal ; dessin seul sans changement 69–71 ns contre 67–69 ;
+  `vkCmdDraw` seul 6–7 ns contre 8–9. Le lien critique gagne 2 à 3 ns par appel descendant, soit 15 à 30 ns quand un dessin en
+  fait plusieurs ; le reste est Java (`PassRules`, une soixantaine de ns) et le pilote, qui sur lavapipe enregistre dans sa
+  propre liste (chiffres d'un pilote CPU, à refaire sur un vrai GPU). Un premier essai mesurait le critique d'abord, sans
+  préchauffage : 1064 ns contre 153 (le JIT, sans doute) ; la mesure alterne donc critique et normal, deux fois chacun.
+- **`render-api-check.sh --backend vulkan`** : après la partie GL (inchangée), le mode API sur lavapipe sans fenêtre
+  (`-Dgale.window=headless`), debug puis sans, comparé au mode API GL (`mode1/api-mode.rgba`, toutes cellules) ; les deux
+  passages Vulkan donnent les mêmes octets. **Égales au pixel** : cellules 0, 1, 2, 5, 6, 7, 8, 9 (les écarts attendus au §8.2
+  sur la MSAA, le *depth bias* et la relecture ne se produisent pas). **Tolérances écrites dans le script** (`ApiCheckCompare`
+  prend `N`, `N:pixels`, `N:pixels:écart` et `N:rgb`, et dit l'écart le plus grand de chaque cellule) :
+  - cellule 3, fil de fer, `3:300:128` (mesuré : 284 px, écart 128 au plus) : la fenêtre Vulkan a 4 échantillons
+    (`WINDOW_SAMPLES`), celle de GL sous Xvfb un seul ; les lignes y sont couvertes en partie, puis moyennées ;
+  - cellule 4, mélange alpha, `4:rgb` : la fenêtre GL de Xvfb n'a pas de bits d'alpha (elle lit 255), la fenêtre Vulkan BGRA8
+    garde l'alpha qu'écrit le mélange (191) ; rouge, vert et bleu sont égaux.
+  **Validation** : 0 message de l'instance à sa destruction (synchronisation comprise), sauf trois avertissements
+  `Undefined-Value-ShaderOutputNotConsumed-DynamicRendering` (un par frame) qu'`ApiCheckRun` met de côté en les comptant : la
+  passe d'ombre de la grille dessine avec le programme couleur dans une cible de profondeur seule, ce que l'API permet (la
+  couleur est jetée, comme en GL). Les ombres d'ege ne sont pas concernées (`depthPass.frag` n'a pas de sortie).
+  `ApiCheckRun` donne son verdict, sans fenêtre, une fois `Gale.run` revenu (périphérique fermé), et lit la validation par
+  `VkValidationWatch` (test, paquet `render.vk`).
+- **vk-device-check** : `VkPassChecks` : les mêmes dessins dans une cible 64² et dans la fenêtre 64×48 ×4, relus au pixel
+  (face arrière éliminée dans les deux, viewport, scissor, rectangle effacé, UINT16, UINT32 avec un sommet de base) ; les sets
+  (variante d'un set à bloc d'anneau quand l'anneau grandit dans la frame, bloc Draw seul avant et après, set durable de
+  texture, set 2 relié après un pipeline d'une autre disposition ; 5 sets, puis 1 deux frames après les `destroyLater` et la
+  destruction de l'ancien buffer) ; le cas limite (effacée, chargée couleur et profondeur, détruites dans la frame) ; le coût
+  d'un dessin (sans debug). La vérification R6.2 des « lots suivants » n'attend plus « R6.5 ». 0 message de validation.
+- **Tests purs** (`mvn test`) : `BarrierPlannerTest` (7 : repos et rôles, `UNDEFINED` et cas limite, MSAA et résolutions,
+  relecture), `VkRectsTest` (5 : viewport retourné, scissor de la cellule 4, aire, vide), `VkPassSetsTest` (3 : compatibilité),
+  `VkUploadsPlanTest` (+1 : la frame de destruction).
+- **Pour R6.6** : les copies, blits et mips ajoutent au planificateur leurs barrières (repos → `TRANSFER_DST`, source et cible
+  d'un blit, niveau par niveau pour les mips) ; les étages de repos comptent déjà `COPY` et `BLIT`. Les envois pourraient passer
+  par lui aussi. `beforeCopyOut`/`afterCopyOut` sont le modèle. Les sets et pools ont déjà leurs noms de débogage.
+- **Pour R6.7** : l'image de la swapchain a besoin d'un rôle ou d'une barrière de plus (repos → `PRESENT_SRC_KHR` à la fin de la
+  frame, retour à l'acquisition) ; le retournement de la fenêtre reste (mémoire de haut en bas). La capture garde l'alpha de la
+  fenêtre (cellule 4 ci-dessus) : une swapchain en `compositeAlpha` opaque l'ignore, il faudra choisir si `captureWindow` met
+  255. Une piste hors lot : pour une disposition de passe sans couleur, un pipeline sans étage de fragments quand le SPIR-V
+  n'écrit que des sorties de couleur (ni `discard` ni `FragDepth`) éviterait l'avertissement ci-dessus et du travail.
+
 **R6.8, faits (2026-12-04).** Trois commits dans gale (le mécanisme et ses tests purs, puis le script) ; GL n'a pas changé.
 
 - **`RenderBackendProvider.unavailable()`** (défaut `null`) : la raison qui rend le backend inutilisable, sondée par `Backends`
