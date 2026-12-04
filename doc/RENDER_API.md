@@ -101,6 +101,20 @@ fenêtre à 2 échantillons sur un périphérique qui a 1 et 4 donne 1, jamais 4
 qui tire son nombre d'une fenêtre ou d'un réglage passe par `closestSupportedSamples` avant de faire sa cible. Le constructeur à dix-sept
 composantes (sans `sampleCounts`) reste : il prend toutes les puissances de deux jusqu'à `maxSamples`.
 
+**Fermer et abandonner.** Contrat commun : après `close()` ou `abandon()` (le premier des deux), de n'importe quel fil, tout appel est
+refusé (`IllegalStateException`, `destroyLater` sans effet, `deferDestruction` retourne `false`) et les objets sont marqués détruits.
+GL et le périphérique nul : `abandon()` n'appelle jamais l'API (le contexte est perdu, un nouveau peut être courant : les noms GL
+désigneraient d'autres objets), `close()` hors du fil de rendu fait de même. **Vulkan** (choix de R6.2, revue) : aucun contexte ne
+se perd, les `VkDevice`, mémoire et objets restent valides quel que soit le fil ; ce qui est interdit, c'est de toucher depuis un autre
+fil à ce que le fil de rendu possède (la file, les envois en attente `VkUploads`, l'allocateur) ou de détruire sous une frame en cours.
+D'où : `abandon()` et `close()` posent `closed` et marquent les objets détruits (de simples drapeaux) de n'importe quel fil, puis la
+**destruction réelle** (`vkDeviceWaitIdle`, objets, échantillonneurs, pool d'envois, mémoire, périphérique, et l'instance si
+demandée) se fait **sur le fil de rendu seulement** : tout de suite quand l'appel y est fait (`abandon()` détruit alors, à la différence
+de GL : le nom de la règle « aucun appel » ne vaut que pour un contexte), sinon au prochain `close()` sur le fil de rendu, ou à défaut au
+prochain appel du périphérique sur ce fil (qui lève alors l'`IllegalStateException`). L'appelant hors du fil de rendu doit donc ce
+`close()` : une instance ne se ferme qu'après (`VulkanInstance.close()` nomme les périphériques ouverts). Les `deferDestruction` en
+attente sont exécutées par un `close()`, oubliées par un `abandon()` (comme GL). Aucun appel Vulkan hors du fil de rendu, `VkUploads` n'est lu que par la destruction.
+
 ### 2.2 Buffers et modèle d'upload
 
 ```java

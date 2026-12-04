@@ -71,8 +71,11 @@ import org.slf4j.LoggerFactory;
  * or when the device closes.
  * <p>
  * Render thread: the thread that makes the device; {@link #capabilities()}, {@link #destroyLater} and
- * {@link #deferDestruction} from any thread. {@link #close()} destroys everything on the render thread; elsewhere, as
- * {@link #abandon()}, it makes no Vulkan call.
+ * {@link #deferDestruction} from any thread. {@link #close()} and {@link #abandon()} refuse every later call at once, from
+ * any thread, but the Vulkan objects (the device, its memory, the pool of the uploads, the instance when asked) are
+ * destroyed on the render thread only: at once when the call runs there, else by the next {@link #close()} on that thread,
+ * or by the next call of the device on it (RENDER_API.md section 2.1, "Fermer et abandonner"). Nothing owned by the render
+ * thread (the waiting uploads, the memory) is touched from another one.
  */
 public final class VkRenderDevice implements RenderDevice {
 	private static final Logger LOGGER = LoggerFactory.getLogger(VkRenderDevice.class);
@@ -96,7 +99,12 @@ public final class VkRenderDevice implements RenderDevice {
 	private final Map<SamplerDesc, VulkanSampler> samplers = new ConcurrentHashMap<>();
 	private final Object lifecycleLock = new Object();
 	private volatile long lastBegun;
+	/** Set once, by the first close() or abandon(), from any thread: every later call is refused. */
 	private volatile boolean closed;
+	/** Whether the first of them was abandon(): what waits for the frames is forgotten, not run (guarded by lifecycleLock). */
+	private boolean abandoned;
+	/** Whether the Vulkan objects are destroyed (guarded by lifecycleLock; the work is done on the render thread). */
+	private boolean tornDown;
 	private long uploadPool;
 	private MemorySegment uploadCommands;
 	private int submissions;
@@ -160,6 +168,8 @@ public final class VkRenderDevice implements RenderDevice {
 	private void requireUsable(final String operation) {
 		this.guard.require(operation);
 		if (this.closed) {
+			// closed or abandoned from another thread: the render thread finishes it here, at its first call
+			this.teardown();
 			throw new IllegalStateException(operation + ": the device is closed");
 		}
 	}
@@ -182,6 +192,7 @@ public final class VkRenderDevice implements RenderDevice {
 	}
 
 	private <T extends VulkanObject> T track(final T object) {
+		// an object made while another thread closes the device is released with the others by the teardown
 		this.live.add(object);
 		return object;
 	}
@@ -581,50 +592,81 @@ public final class VkRenderDevice implements RenderDevice {
 	}
 
 	/**
-	 * Wait for the GPU, destroy every object, the samplers, the pool of the uploads and the memory, run the deletions given by
-	 * others, then close the Vulkan device (and the instance when asked). Off the render thread, nothing is destroyed: as
-	 * {@link #abandon()}.
+	 * Refuse every later call, from any thread; then, on the render thread, wait for the GPU, destroy every object, the samplers,
+	 * the pool of the uploads and the memory, run the deletions given by others, close the Vulkan device (and the instance when
+	 * asked). From another thread nothing is destroyed here: the next {@code close()} on the render thread (or the next call of
+	 * the device on it) does it, and the caller owes it that call.
 	 */
 	@Override
 	public void close() {
-		if (!this.guard.isRenderThread()) {
-			if (!this.closed) {
-				LOGGER.warn("The Vulkan device is closed off its render thread ({}): nothing is destroyed, as after abandon()", Thread.currentThread().getName());
-			}
-			this.shutdown(false);
-			return;
-		}
-		this.shutdown(true);
-	}
-
-	@Override
-	public void abandon() {
-		this.shutdown(false);
+		this.refuse(false);
+		this.finish("closed");
 	}
 
 	/**
-	 * @param destroy false: no Vulkan call (the device is lost or abandoned), every object is only marked destroyed
+	 * The device is given up (RENDER_API.md section 2.1, "Fermer et abandonner"). Every later call is refused, from any thread, and
+	 * what waits for the frames is forgotten. Unlike OpenGL, Vulkan has no context that may be gone or replaced: the handles stay
+	 * valid whoever is current, so on the render thread the device is destroyed at once. From another thread nothing of the
+	 * device is touched (its queue, its uploads and its memory belong to the render thread): the Vulkan objects wait for a
+	 * {@link #close()} on the render thread, or for the next call of the device on it.
 	 */
-	private void shutdown(final boolean destroy) {
-		final List<VulkanObject> objects;
+	@Override
+	public void abandon() {
+		this.refuse(true);
+		this.finish("abandoned");
+	}
+
+	/** From any thread: the first close or abandon refuses the later calls and marks the objects destroyed (a flag, no Vulkan call). */
+	private void refuse(final boolean abandon) {
 		synchronized (this.lifecycleLock) {
 			if (this.closed) {
 				return;
 			}
 			this.closed = true;
+			this.abandoned = abandon;
+			for (final VulkanObject object : this.live) {
+				object.markDestroyed();
+			}
+			this.retired.clear();
+		}
+		if (abandon) {
+			// the deletions are forgotten (thread safe): the device holds nothing the caller still needs
+			this.deletions.clear();
+		}
+	}
+
+	/** On the render thread the teardown now, elsewhere a line that says who owes it. */
+	private void finish(final String what) {
+		if (this.guard.isRenderThread()) {
+			this.teardown();
+			return;
+		}
+		synchronized (this.lifecycleLock) {
+			if (!this.tornDown) {
+				LOGGER.info("The Vulkan device is {} off its render thread ({}): its calls are refused, the Vulkan objects are destroyed by the next close() on the render thread",
+						what, Thread.currentThread().getName());
+			}
+		}
+	}
+
+	/** Render thread only, once: everything the device made. */
+	private void teardown() {
+		final List<VulkanObject> objects;
+		final boolean runDeletions;
+		synchronized (this.lifecycleLock) {
+			if (this.tornDown) {
+				return;
+			}
+			this.tornDown = true;
 			objects = new ArrayList<>(this.live);
 			for (final VulkanObject object : objects) {
 				object.markDestroyed();
 			}
 			this.live.clear();
 			this.retired.clear();
+			runDeletions = !this.abandoned;
 		}
 		final Batch waiting = this.pending.take();
-		if (!destroy) {
-			this.samplers.clear();
-			this.deletions.clear();
-			return;
-		}
 		final MemorySegment dev = this.device.handle();
 		final VkDeviceFunctions vk = this.device.functions();
 		try {
@@ -653,7 +695,9 @@ public final class VkRenderDevice implements RenderDevice {
 				LOGGER.warn("{} allocations of Vulkan memory were still held when the device closed", leaked);
 			}
 			// the deletions given by others: now, on the render thread (out of the lock: one may release more, refused now)
-			this.deletions.runAll();
+			if (runDeletions) {
+				this.deletions.runAll();
+			}
 			this.deletions.clear();
 		} finally {
 			this.device.close();

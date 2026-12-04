@@ -117,6 +117,10 @@ public interface RenderDevice extends AutoCloseable {
 	 * canvas, the application ends without a context). Every object is marked destroyed, what waited for the frames is
 	 * forgotten, and whatever the device registered elsewhere (a listener on a shared state cache) is removed. Any
 	 * thread, even one with another context current; the device is closed afterwards.
+	 * <p>
+	 * A backend whose handles do not depend on a context (Vulkan) has nothing to fear from a lost one: it refuses every later call
+	 * from any thread, and destroys its objects on the render thread, at once when abandoned there, else at the next
+	 * {@link #close()} on it (RENDER_API.md section 2.1, "Fermer et abandonner").
 	 */
 	void abandon();
 }

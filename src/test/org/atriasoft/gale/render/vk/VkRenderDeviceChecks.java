@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.atriasoft.gale.render.BorderColor;
@@ -125,6 +126,11 @@ final class VkRenderDeviceChecks {
 			VkDeviceSmoke.require(render.liveObjectCount() == 0, render.liveObjectCount() + " objects left");
 			VkDeviceSmoke.require(instance.openDevices().isEmpty(), "open devices: " + instance.openDevices());
 		});
+		VkDeviceSmoke.check("R6.2 abandon() on the render thread destroys everything, no device is left on the instance", () -> VkRenderDeviceChecks.abandonHere(instance, gpu));
+		VkDeviceSmoke.check("R6.2 abandon() and close() from another thread touch nothing; the close() of the render thread destroys everything",
+				() -> VkRenderDeviceChecks.abandonElsewhere(instance, gpu));
+		VkDeviceSmoke.check("R6.2 abandon() from another thread while the render thread records uploads: no race, nothing left after its close()",
+				() -> VkRenderDeviceChecks.abandonRace(instance, gpu));
 		if (messenger != null) {
 			VkDeviceSmoke.check("R6.2 0 validation message (synchronization included) from the RenderDevice, its destruction included", () -> {
 				final List<String> found = VkDeviceSmoke.unexpected(messenger, from);
@@ -425,6 +431,174 @@ final class VkRenderDeviceChecks {
 			render.destroyLater(texture);
 		}
 		render.collectIdle();
+	}
+
+	/** A render device on a device of the instance. */
+	private static VkRenderDevice makeDevice(final VulkanInstance instance, final GpuInfo gpu, final boolean closesInstance) {
+		final VulkanDevice device = new VulkanDevice(instance, gpu, false);
+		try {
+			return new VkRenderDevice(device, closesInstance);
+		} catch (final RuntimeException | Error e) {
+			device.close();
+			throw e;
+		}
+	}
+
+	/** Objects, an upload and a new texture that wait for a submission, one object waiting for its destruction, and a deletion of others. */
+	private static GpuBuffer populate(final VkRenderDevice render, final int[] deletions) {
+		final GpuBuffer buffer = render.createBuffer(new BufferDesc("abandoned buffer", 4096, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
+				MemorySegment.ofArray(new byte[4096]));
+		final GpuTexture texture = render.createTexture(new TextureDesc("abandoned texture", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 64, 64, 1, 1, 1,
+				VkRenderDeviceChecks.COPIED));
+		render.upload(texture, new TextureRegion(0, 0, 64, 64, 0, 0), MemorySegment.ofArray(new byte[64 * 64 * 4]));
+		render.sampler(SamplerDesc.LINEAR_CLAMP);
+		render.destroyLater(render.createBuffer(new BufferDesc("retired", 64, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.DYNAMIC), null));
+		VkDeviceSmoke.require(render.deferDestruction(() -> deletions[0]++), "deferDestruction refused");
+		VkDeviceSmoke.require(render.pendingUploadCount() > 0 && render.memory().memoryObjects() > 0, "nothing waits");
+		return buffer;
+	}
+
+	private static void requireRefused(final VkRenderDevice render, final int[] deletions) {
+		try {
+			render.createBuffer(new BufferDesc("after", 16, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.DYNAMIC), null);
+			throw new IllegalArgumentException("createBuffer worked on a closed device");
+		} catch (final IllegalStateException expected) {
+			// refused
+		}
+		VkDeviceSmoke.require(!render.deferDestruction(() -> deletions[0] += 100), "deferDestruction accepted a deletion on a closed device");
+	}
+
+	private static void requireGone(final VkRenderDevice render, final VulkanInstance instance, final int devicesBefore) {
+		VkDeviceSmoke.require(render.liveObjectCount() == 0, render.liveObjectCount() + " objects left");
+		VkDeviceSmoke.require(render.memory().memoryObjects() == 0, render.memory().memoryObjects() + " VkDeviceMemory left");
+		VkDeviceSmoke.require(render.pendingUploadCount() == 0 && render.pendingDestroyCount() == 0, "uploads or destructions still waiting");
+		VkDeviceSmoke.require(instance.openDevices().size() == devicesBefore, "open devices: " + instance.openDevices());
+	}
+
+	/** abandon() on the render thread: the device is gone at once, and the instance can be closed (no device left on it). */
+	private static void abandonHere(final VulkanInstance instance, final GpuInfo gpu) {
+		final int devicesBefore = instance.openDevices().size();
+		final VkRenderDevice render = VkRenderDeviceChecks.makeDevice(instance, gpu, false);
+		final int[] deletions = { 0 };
+		final GpuBuffer buffer = VkRenderDeviceChecks.populate(render, deletions);
+		render.abandon();
+		VkDeviceSmoke.require(buffer.isDestroyed(), "the buffer is not marked destroyed");
+		VkRenderDeviceChecks.requireGone(render, instance, devicesBefore);
+		VkRenderDeviceChecks.requireRefused(render, deletions);
+		VkDeviceSmoke.require(deletions[0] == 0, "an abandoned device ran the deletions of others: " + deletions[0]);
+		render.abandon();
+		render.close();
+	}
+
+	/** abandon() or close() from another thread: refused calls, nothing destroyed there; then close() on the render thread. */
+	private static void abandonElsewhere(final VulkanInstance instance, final GpuInfo gpu) throws InterruptedException {
+		for (final boolean abandon : new boolean[] { true, false }) {
+			final int devicesBefore = instance.openDevices().size();
+			final VkRenderDevice render = VkRenderDeviceChecks.makeDevice(instance, gpu, false);
+			final int[] deletions = { 0 };
+			final GpuBuffer buffer = VkRenderDeviceChecks.populate(render, deletions);
+			final int memories = render.memory().memoryObjects();
+			final int waiting = render.pendingUploadCount();
+			final AtomicReference<Throwable> failure = new AtomicReference<>();
+			final Thread other = new Thread(() -> {
+				try {
+					if (abandon) {
+						render.abandon();
+					} else {
+						render.close();
+					}
+				} catch (final Throwable t) {
+					failure.set(t);
+				}
+			}, "another thread");
+			other.start();
+			other.join();
+			if (failure.get() != null) {
+				throw new IllegalStateException("on another thread: " + failure.get(), failure.get());
+			}
+			final String what = abandon ? "abandon" : "close";
+			VkDeviceSmoke.require(buffer.isDestroyed(), what + ": the buffer is not marked destroyed");
+			VkDeviceSmoke.require(render.memory().memoryObjects() == memories && render.pendingUploadCount() == waiting
+					&& instance.openDevices().size() == devicesBefore + 1, what + " off the render thread destroyed or touched something");
+			VkRenderDeviceChecks.requireRefused(render, deletions);
+			// the render thread finishes it
+			render.close();
+			VkRenderDeviceChecks.requireGone(render, instance, devicesBefore);
+			VkDeviceSmoke.require(deletions[0] == (abandon ? 0 : 1), what + ": the deletion of others ran " + deletions[0] + " times");
+			render.close();
+			render.abandon();
+		}
+		// without a close(): the next call on the render thread finishes it
+		final int devicesBefore = instance.openDevices().size();
+		final VkRenderDevice render = VkRenderDeviceChecks.makeDevice(instance, gpu, false);
+		VkRenderDeviceChecks.populate(render, new int[1]);
+		final Thread other = new Thread(render::abandon, "another thread");
+		other.start();
+		other.join();
+		try {
+			render.createBuffer(new BufferDesc("next call", 16, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.DYNAMIC), null);
+			throw new IllegalArgumentException("createBuffer worked on an abandoned device");
+		} catch (final IllegalStateException expected) {
+			// refused, and the device is destroyed
+		}
+		VkRenderDeviceChecks.requireGone(render, instance, devicesBefore);
+	}
+
+	/** The render thread records uploads while another thread abandons the device, at various moments. */
+	private static void abandonRace(final VulkanInstance instance, final GpuInfo gpu) throws InterruptedException {
+		final Random random = new Random(7);
+		int refusals = 0;
+		for (int round = 0; round < 24; round++) {
+			final int devicesBefore = instance.openDevices().size();
+			final VkRenderDevice[] holder = new VkRenderDevice[1];
+			final CountDownLatch made = new CountDownLatch(1);
+			final AtomicReference<Throwable> failure = new AtomicReference<>();
+			final int[] iterations = { 0 };
+			final Thread renderThread = new Thread(() -> {
+				try {
+					final VkRenderDevice render = VkRenderDeviceChecks.makeDevice(instance, gpu, false);
+					holder[0] = render;
+					made.countDown();
+					try {
+						for (int i = 0; i < 400; i++) {
+							iterations[0] = i;
+							final GpuBuffer buffer = render.createBuffer(new BufferDesc("race " + i, 2048, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
+									MemorySegment.ofArray(new byte[2048]));
+							final GpuTexture texture = render.createTexture(new TextureDesc("race texture " + i, TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 32,
+									32, 1, 1, 1, VkRenderDeviceChecks.COPIED));
+							render.upload(texture, new TextureRegion(0, 0, 32, 32, 0, 0), MemorySegment.ofArray(new byte[32 * 32 * 4]));
+							if (i % 7 == 6) {
+								render.collectIdle();
+							}
+							render.destroyLater(buffer);
+						}
+					} catch (final IllegalStateException refused) {
+						// the other thread abandoned the device: calls are refused from now on
+					}
+					render.close();
+				} catch (final Throwable t) {
+					failure.set(t);
+					made.countDown();
+				}
+			}, "render thread");
+			renderThread.start();
+			made.await();
+			final int nanos = 1 + random.nextInt(2_000_000);
+			Thread.sleep(nanos / 1_000_000, nanos % 1_000_000);
+			if (holder[0] != null) {
+				holder[0].abandon();
+			}
+			renderThread.join();
+			if (failure.get() != null) {
+				throw new IllegalStateException("round " + round + ": on the render thread: " + failure.get(), failure.get());
+			}
+			if (iterations[0] < 399) {
+				refusals++;
+			}
+			VkRenderDeviceChecks.requireGone(holder[0], instance, devicesBefore);
+		}
+		System.out.println("  24 rounds, " + refusals + " of them cut short by the abandon");
+		VkDeviceSmoke.require(refusals > 0, "the abandon never came while the render thread worked: the race is not exercised");
 	}
 
 	private static void contract(final VkRenderDevice render, final int[] deferred) throws InterruptedException {
