@@ -41,6 +41,13 @@ import org.atriasoft.gale.render.vk.gen.VkRegistry.Struct;
 public final class VkBindgen {
 	/** Version of the generator, part of the fingerprint: bump it when the output changes. */
 	public static final int VERSION = 1;
+	/** The sources of the generator the fingerprint covers, in {@link #SOURCE_FOLDER}. */
+	private static final List<String> GENERATOR_SOURCES = List.of("VkBindgen.java", "VkRegistry.java");
+	/** Where the generator sources are, from the module folder (where the script and the tests run). */
+	static final Path SOURCE_FOLDER = Path.of("src/test/org/atriasoft/gale/render/vk/gen");
+	/** Name of the constant of {@code Vk} that holds the hash of the generated files. */
+	static final String HASH_NAME = "BINDINGS_CONTENT_HASH";
+	private static final String HASH_PLACEHOLDER = "@CONTENT_HASH@";
 	/** Package of the output. */
 	static final String PACKAGE = "org.atriasoft.gale.render.vk.ffi";
 	/** Functions loaded with a null instance (the loader answers them without an instance). */
@@ -137,16 +144,44 @@ public final class VkBindgen {
 	}
 
 	/**
-	 * Fingerprint of the bindings: the subset file and the version of the generator. Written in {@code Vk}; a subset changed
-	 * without regenerating shows in VkBindingsFreshTest, without vk.xml.
+	 * Fingerprint of what the bindings come from: the subset file, the version of the generator and the sources of the
+	 * generator itself (VkBindgen and VkRegistry, read from the test sources of the module: the working folder is the
+	 * module). Written in {@code Vk}; a subset or a generator changed without regenerating shows in VkBindingsFreshTest,
+	 * without vk.xml.
 	 * @param subsetFile the bytes of tools/vk-subset.txt
 	 * @return 16 hexadecimal digits
+	 * @throws IOException when a source of the generator cannot be read
 	 */
-	public static String fingerprint(final byte[] subsetFile) {
+	public static String fingerprint(final byte[] subsetFile) throws IOException {
 		try {
 			final MessageDigest digest = MessageDigest.getInstance("SHA-256");
 			digest.update(subsetFile);
-			digest.update(("\nVkBindgen " + VkBindgen.VERSION).getBytes(StandardCharsets.UTF_8));
+			digest.update(("\nVkBindgen " + VkBindgen.VERSION + "\n").getBytes(StandardCharsets.UTF_8));
+			for (final String source : VkBindgen.GENERATOR_SOURCES) {
+				digest.update(Files.readAllBytes(VkBindgen.SOURCE_FOLDER.resolve(source)));
+				digest.update((byte) 0);
+			}
+			return HexFormat.of().formatHex(digest.digest()).substring(0, 16);
+		} catch (final NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/**
+	 * Hash of the content of the generated files (name to content), without the line that holds this very hash in {@code Vk}.
+	 * Written in {@code Vk}: a generated file edited by hand shows in VkBindingsFreshTest, without vk.xml.
+	 * @param files the generated files, by name
+	 * @return 16 hexadecimal digits
+	 */
+	public static String contentHash(final Map<String, String> files) {
+		try {
+			final MessageDigest digest = MessageDigest.getInstance("SHA-256");
+			for (final Map.Entry<String, String> file : new TreeMap<>(files).entrySet()) {
+				digest.update(file.getKey().getBytes(StandardCharsets.UTF_8));
+				digest.update((byte) 0);
+				digest.update(file.getValue().replaceAll("(?m)^.*" + VkBindgen.HASH_NAME + ".*\\R", "").getBytes(StandardCharsets.UTF_8));
+				digest.update((byte) 0);
+			}
 			return HexFormat.of().formatHex(digest.digest()).substring(0, 16);
 		} catch (final NoSuchAlgorithmException e) {
 			throw new IllegalStateException(e);
@@ -434,6 +469,7 @@ public final class VkBindgen {
 		for (final Struct struct : this.structs.values()) {
 			files.put(struct.name() + ".java", this.emitStruct(struct));
 		}
+		files.put("Vk.java", files.get("Vk.java").replace(VkBindgen.HASH_PLACEHOLDER, VkBindgen.contentHash(files)));
 		final List<String> expected = new ArrayList<>();
 		final String program = this.emitCheck(expected);
 		return new Output(files, program, expected);
@@ -477,8 +513,10 @@ public final class VkBindgen {
 		out.append(" * structures and functions name, names of its extensions) and the helpers of the generated classes.\n");
 		out.append(" */\n");
 		out.append("public final class Vk {\n");
-		out.append("\t/** Fingerprint of tools/vk-subset.txt and of the generator (VkBindingsFreshTest). */\n");
+		out.append("\t/** Fingerprint of tools/vk-subset.txt and of the sources of the generator (VkBindingsFreshTest). */\n");
 		out.append("\tpublic static final String BINDINGS_FINGERPRINT = \"").append(this.fingerprint).append("\";\n");
+		out.append("\t/** Hash of the content of the generated files, without this line (VkBindingsFreshTest). */\n");
+		out.append("\tpublic static final String ").append(VkBindgen.HASH_NAME).append(" = \"").append(VkBindgen.HASH_PLACEHOLDER).append("\";\n");
 		out.append("\t/** VK_HEADER_VERSION of the vk.xml these bindings come from. */\n");
 		out.append("\tpublic static final int HEADER_VERSION = ").append(this.registry.headerVersion).append(";\n");
 		out.append("\t/** Version of the vk.xml these bindings come from. */\n");

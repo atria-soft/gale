@@ -1,6 +1,8 @@
 package org.atriasoft.gale.render.vk.gen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -9,17 +11,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.atriasoft.gale.render.vk.ffi.Vk;
 import org.junit.jupiter.api.Test;
 
 /**
- * The committed Vulkan bindings are those the subset and the generator give (RENDER_VULKAN.md section 1.3, V2): without
- * vk.xml, the fingerprint of tools/vk-subset.txt and of VkBindgen.VERSION written in Vk; with the vk.xml of the same
- * version, every file regenerated in memory and compared to the byte. A newer vk.xml on the system (vulkan-headers moves
- * with the system) skips the second test: the bindings change only when regenerated on purpose.
+ * The committed Vulkan bindings are those the subset and the generator give (RENDER_VULKAN.md section 1.3, V2). Without
+ * vk.xml: the fingerprint of tools/vk-subset.txt, of VkBindgen.VERSION and of the sources of the generator (VkBindgen,
+ * VkRegistry) written in Vk, and the hash of the content of the committed files (Vk excepted its own hash line) written in
+ * Vk too: a hand edit of a generated file, or a change of the generator, fails. With the vk.xml of the same version, every
+ * file regenerated in memory and compared to the byte. A newer vk.xml on the system (vulkan-headers moves with the system)
+ * skips the last test: the bindings change only when regenerated on purpose.
  */
 class VkBindingsFreshTest {
 	private static final Path SUBSET = Path.of("tools/vk-subset.txt");
@@ -27,10 +34,46 @@ class VkBindingsFreshTest {
 	private static final Path REGISTRY = Path.of(System.getProperty("gale.vk.registry", "/usr/share/vulkan/registry/vk.xml"));
 	private static final String REGENERATE = "run tools/vk-bindings.sh and commit the output";
 
+	/** The value of a string constant of the committed Vk.java, read from the text (not the inlined constant of a stale class). */
+	private static String committedConstant(final String name) throws IOException {
+		final Matcher matcher = Pattern.compile("String " + name + " = \"([0-9a-f]+)\";").matcher(Files.readString(VkBindingsFreshTest.BINDINGS.resolve("Vk.java")));
+		assertTrue(matcher.find(), "Vk.java has no " + name);
+		return matcher.group(1);
+	}
+
 	@Test
 	void theSubsetAndTheGeneratorAreThoseOfTheCommittedBindings() throws IOException {
-		assertEquals(Vk.BINDINGS_FINGERPRINT, VkBindgen.fingerprint(Files.readAllBytes(VkBindingsFreshTest.SUBSET)),
-				"tools/vk-subset.txt or VkBindgen.VERSION changed since the bindings were generated: " + VkBindingsFreshTest.REGENERATE);
+		assertEquals(VkBindingsFreshTest.committedConstant("BINDINGS_FINGERPRINT"), VkBindgen.fingerprint(Files.readAllBytes(VkBindingsFreshTest.SUBSET)),
+				"tools/vk-subset.txt, VkBindgen.java, VkRegistry.java or VkBindgen.VERSION changed since the bindings were generated: "
+						+ VkBindingsFreshTest.REGENERATE);
+	}
+
+	@Test
+	void theCommittedFilesAreThoseTheGeneratorWrote() throws IOException {
+		final Map<String, String> files = new TreeMap<>();
+		try (Stream<Path> list = Files.list(VkBindingsFreshTest.BINDINGS)) {
+			for (final Path path : list.filter(file -> file.toString().endsWith(".java")).toList()) {
+				files.put(path.getFileName().toString(), Files.readString(path));
+			}
+		}
+		assertEquals(VkBindingsFreshTest.committedConstant(VkBindgen.HASH_NAME), VkBindgen.contentHash(files),
+				"a file of render.vk.ffi was edited, added or removed by hand (the hash is written in Vk.java): " + VkBindingsFreshTest.REGENERATE);
+	}
+
+	@Test
+	void theContentHashSeesAnyChangeButItsOwnLine() {
+		final Map<String, String> files = new TreeMap<>(Map.of("Vk.java", "a\n\tpublic static final String BINDINGS_CONTENT_HASH = \"0123\";\nb\n", "VkA.java", "x\n"));
+		final String hash = VkBindgen.contentHash(files);
+		files.put("Vk.java", "a\n\tpublic static final String BINDINGS_CONTENT_HASH = \"4567\";\nb\n");
+		assertEquals(hash, VkBindgen.contentHash(files), "the line of the hash is not hashed");
+		files.put("VkA.java", "y\n");
+		assertNotEquals(hash, VkBindgen.contentHash(files), "a line of a structure changed");
+		files.put("VkA.java", "x\n");
+		files.put("Vk.java", "a2\n\tpublic static final String BINDINGS_CONTENT_HASH = \"0123\";\nb\n");
+		assertNotEquals(hash, VkBindgen.contentHash(files), "a line of Vk changed");
+		files.put("Vk.java", "a\n\tpublic static final String BINDINGS_CONTENT_HASH = \"0123\";\nb\n");
+		files.put("VkB.java", "");
+		assertNotEquals(hash, VkBindgen.contentHash(files), "a file was added");
 	}
 
 	@Test

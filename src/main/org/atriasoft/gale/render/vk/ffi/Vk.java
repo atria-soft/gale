@@ -14,8 +14,10 @@ import org.atriasoft.gale.render.RenderException;
  * structures and functions name, names of its extensions) and the helpers of the generated classes.
  */
 public final class Vk {
-	/** Fingerprint of tools/vk-subset.txt and of the generator (VkBindingsFreshTest). */
-	public static final String BINDINGS_FINGERPRINT = "81fe1abff3cf25b9";
+	/** Fingerprint of tools/vk-subset.txt and of the sources of the generator (VkBindingsFreshTest). */
+	public static final String BINDINGS_FINGERPRINT = "5f071b906634d8e8";
+	/** Hash of the content of the generated files, without this line (VkBindingsFreshTest). */
+	public static final String BINDINGS_CONTENT_HASH = "50b32215f11e62fc";
 	/** VK_HEADER_VERSION of the vk.xml these bindings come from. */
 	public static final int HEADER_VERSION = 363;
 	/** Version of the vk.xml these bindings come from. */
