@@ -19,10 +19,21 @@
 # layers are off (NVIDIA ships some), the device asked for is a CPU one, and the check refuses any other unless
 # GALE_VK_ALLOW_GPU=1. No X server: no window, no surface. Runs twice: with -Dgale.debug=true (validation layer with its
 # synchronization validation, messenger, names), then without (no layer, the vkCmd* functions linked as critical).
+# The shader tools are found on the PATH, or given as the gale build takes them: the arguments -Dgale.glslc=PATH and
+# -Dgale.spirvcross=PATH, or the environment GALE_GLSLC and GALE_SPIRVCROSS.
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
+TOOLS=()
+[ -z "${GALE_GLSLC:-}" ] || TOOLS+=("-Dgale.glslc=$GALE_GLSLC")
+[ -z "${GALE_SPIRVCROSS:-}" ] || TOOLS+=("-Dgale.spirvcross=$GALE_SPIRVCROSS")
+for ARG in "$@"; do
+	case "$ARG" in
+		-Dgale.glslc=*|-Dgale.spirvcross=*) TOOLS+=("$ARG") ;;
+		*) echo "vk-device-check: unknown argument $ARG (only -Dgale.glslc=PATH and -Dgale.spirvcross=PATH)" >&2; exit 2 ;;
+	esac
+done
 ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1' || [ -e /usr/lib/libvulkan.so.1 ] || [ -e /usr/lib64/libvulkan.so.1 ] \
 	|| { echo "vk-device-check: libvulkan.so.1 is missing (package vulkan-icd-loader)" >&2; exit 2; }
 LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
@@ -39,7 +50,7 @@ fi
 # The native shaders of the checks live in the test resources, so the build of the module did not make their outputs: build
 # them here, as gl-device-check.sh does.
 rm -rf "$OUT/shaders"
-"$JAVA_HOME/bin/java" -Xmx256m \
+"$JAVA_HOME/bin/java" -Xmx256m ${TOOLS[@]+"${TOOLS[@]}"} \
 	-cp "target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.shader.ShaderBuild \
 	--sources src/test/resources --out "$OUT/shaders" --work "$OUT/shader-work" > "$OUT/shader-build.log" 2>&1 \
 	|| { cat "$OUT/shader-build.log"; echo "vk-device-check: the native shaders could not be built (needs glslc and spirv-cross)" >&2; exit 2; }
