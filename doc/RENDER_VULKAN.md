@@ -382,8 +382,8 @@ périphérique, `pipelineCacheUUID` ; sinon ignoré) depuis `<dossier de cache>/
 plateforme : Linux `$XDG_CACHE_HOME/atriasoft/gale/vulkan/` (`~/.cache` par défaut), Windows
 `%LOCALAPPDATA%\atriasoft\gale\vulkan\`, macOS `~/Library/Caches/atriasoft/gale/vulkan/` ; **l'application peut le fixer au
 démarrage** par l'API (`Gale` / options de lancement : un jeu sous Steam y met un dossier à lui) ; sinon le défaut de la
-plateforme. Il est écrit à la fermeture et toutes les 64 créations (fichier temporaire puis renommage atomique,
-64 Mo au plus). `-Dgale.vk.pipelineCache=off|CHEMIN` ; les vérifications tournent en `off`.
+plateforme. Il est écrit à la fermeture et, à la fin d'une image, quand 64 créations se sont faites depuis la dernière écriture
+(copie des données sur le fil de rendu, écriture par un fil de fond ; fichier temporaire puis renommage atomique, 64 Mo au plus). `-Dgale.vk.pipelineCache=off|CHEMIN` ; les vérifications tournent en `off`.
 
 **Transitions d'images** (*synchronization2*). Chaque texture a un **layout de repos** : `READ_ONLY_OPTIMAL` si elle est `SAMPLED`
 (layout générique de *synchronization2*, couleur et profondeur), sinon `ATTACHMENT_OPTIMAL`. **Invariant** : entre deux
@@ -855,8 +855,8 @@ du cache, les programmes et pipelines de `VkRenderDevice` avec leurs vérificati
   `$XDG_CACHE_HOME` s'il est absolu, sinon `~/.cache` ; Windows `%LOCALAPPDATA%`, sinon `home\AppData\Local` ; macOS
   `~/Library/Caches` ; suivi de `atriasoft/gale/vulkan` ; sans home, pas de cache). Fichier `<pipelineCacheUUID en hex>.bin`.
   Ouvert au premier `VkPipeline` ; un fichier de plus de 64 Mio, illisible ou dont l'en-tête (taille, version 1, fabricant,
-  périphérique, UUID, petit-boutiste) ne va pas est ignoré (journal `INFO`) puis réécrit. Écrit toutes les 64 créations (sur le
-  fil de rendu : un à-coup) et au `close()`, pas à l'`abandon()` ; fichier temporaire du même dossier puis renommage atomique
+  périphérique, UUID, petit-boutiste) ne va pas est ignoré (journal `INFO`) puis réécrit. Écrit à la fin d'une image quand 64 créations se sont faites (voir « Après relecture » : jadis sur le
+  fil de rendu, un à-coup) et au `close()`, pas à l'`abandon()` ; fichier temporaire du même dossier puis renommage atomique
   (repli non atomique), 64 Mio au plus ; un échec d'écriture est un avertissement.
 - **Réglage de l'application** (écart de forme : le §6 disait « `Gale` / options de lancement ») :
   `org.atriasoft.gale.render.RenderSettings.setPipelineCacheDirectory(Path)`, neutre, et `Gale.setPipelineCacheDirectory(Path)`
@@ -885,6 +885,31 @@ du cache, les programmes et pipelines de `VkRenderDevice` avec leurs vérificati
   partout ; `ProgramLayout.handle()` est le `VkPipelineLayout` de `vkCmdBindDescriptorSets`/`vkCmdPushConstants`. Une passe
   sur une `DEPTH24_STENCIL8` devra lier aussi `pStencilAttachment` et mettre le format stencil dans la clé, ou garder les deux à
   `UNDEFINED` pour le stencil.
+- **Après relecture** (2026-12-04, huit commits) :
+  - *Création du cache* : si `vkCreatePipelineCache` échoue (mémoire, données bien entêtées que le pilote refuse), `VkPipelineCache.open`
+    le dit une fois (`WARN`), refait un cache sans les données, sinon tourne sans cache (poignée nulle, valable pour
+    `vkCreateGraphicsPipelines`) ; plus d'exception au premier dessin. `DeviceLostException` passe. Vérifié par un échec forcé
+    (`failNextCreations`) : une fois, les données sont écartées et le fichier réécrit ; deux fois, pas de cache ; 10 pipelines faits, une ligne de journal.
+  - *Écriture hors passe* : créer le 64ᵉ pipeline ne fait plus que compter. À la fin de `VkRenderDevice.endFrame`, après la soumission,
+    `VkPipelineCache.endOfFrame` copie les données (fil de rendu) quand 64 pipelines ont été faits depuis la dernière écriture, et un
+    fil démon écrit le fichier (une écriture à la fois, la dernière donnée en attente gagne, renommage atomique gardé) ; `close()`
+    attend ce fil puis écrit de façon synchrone. Vérifié : rien d'écrit par la 64ᵉ ni la 65ᵉ création, une écriture à la fin de l'image
+    suivante, aucune à l'image d'après.
+  - *Blend et formats* : `DeviceCapabilities.blendableFormats` (nouvelle composante, `supportsBlend(format)`) : Vulkan = les cibles dont les
+    caractéristiques ont `COLOR_ATTACHMENT_BLEND` ; GL et nul = toutes les cibles couleur (il n'y a pas de format entier). Les anciens
+    constructeurs à dix-sept et dix-huit composantes restent (blendables = cibles couleur). `RenderRules.checkBlendTarget` refuse, par
+    une `RenderException` qui nomme le format et la sortie (`BlendState.OPAQUE` ou une autre cible), un pipeline qui mélange dans une cible
+    non blendable : à `PassRules.setPipeline` (tous les backends) et à `PassLayout.check(caps, blend, label)` de la spécialisation.
+  - *Signe des entrées entières* : `checkPipeline` compare aussi le signe (`VertexFormat.isUnsigned`, `UniformType.isUnsigned`) : `INT*` ne
+    nourrit que `int` et `ivecN`, `UINT` que `uint` ; Vulkan refusait la création sinon. Règle commune plus stricte : aucun module
+    (ege, dementia, eMapRender, eMapFactory*, loader3d) n'a d'attribut ni d'entrée entière, seule la façade (`VertexArray`) en fait.
+  - *Dossier invalide* : `PipelineCacheFiles.path` attrape `InvalidPathException` (une propriété avec un NUL, par exemple) : dit une
+    fois, cache éteint, le périphérique démarre.
+  - *Petits restes* : les `<uuid>.bin*.tmp` de plus d'une heure sont supprimés à l'ouverture du cache ; `vk-device-check.sh` prend
+    `-Dgale.glslc=` / `-Dgale.spirvcross=` (arguments) ou `GALE_GLSLC` / `GALE_SPIRVCROSS` (environnement) ; la clé d'une passe sans
+    couleur (profondeur seule) porte `BlendState.OPAQUE` quel que soit l'état.
+  - Tests purs ajoutés : `BlendTargetTest`, `VertexSignednessTest`, `VkCapabilitiesTest` (blendables), `VkPipelineKeyTest` (blend refusé,
+    clé sans couleur), `PipelineCacheFilesTest` (chemin invalide, fichiers périmés).
 
 **R6.8, faits (2026-12-04).** Deux commits dans gale (le mécanisme et ses tests purs, puis le script) ; GL n'a pas changé.
 

@@ -33,8 +33,9 @@ capture it, nothing more yet. Captures are delivered late (once the GPU ran the 
 
 **Pipeline cache** (Vulkan only; GL and null ignore all of it): the compiled pipelines are kept on disk, in
 `<folder>/<pipelineCacheUUID>.bin`, read back when the device makes its first pipeline (a file of another device or driver,
-or of more than 64 MiB, is ignored and written anew), written every 64 pipelines made and at `close()`, through a temporary
-file and an atomic rename. The folder, the first that applies:
+or of more than 64 MiB, is ignored and written anew), written at the end of a frame once 64 pipelines were made since the last write (the data copied on the render thread, the file written by a
+background thread, never inside a pass) and at `close()`, through a temporary file and an atomic rename; a folder that is not a valid path
+turns the cache off (logged once), and `<uuid>.bin*.tmp` files older than an hour are deleted when it is opened. The folder, the first that applies:
 
 | Where | Value |
 |---|---|

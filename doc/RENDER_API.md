@@ -89,7 +89,7 @@ public record DeviceCapabilities(String backend, String apiVersion, String devic
 		int maxTextureSize, int maxSamples, int maxPushConstantBytes, int maxUniformBlockBytes,
 		int uniformOffsetAlignment, int maxSamplersPerStage, boolean wireframe, boolean wideLines, boolean depthBiasClamp,
 		float maxAnisotropy, Set<TextureFormat> colorTargetFormats, Set<TextureFormat> depthFormats, Set<DepthResolve> depthResolves,
-		Set<Integer> sampleCounts) {}
+		Set<Integer> sampleCounts, Set<TextureFormat> blendableFormats) {}
 ```
 
 **Nombres d'échantillons.** `sampleCounts` est l'ensemble des nombres que le périphérique accepte pour une cible, couleur et profondeur
@@ -100,6 +100,13 @@ pas 2) ; `maxSamples` en est le plus grand. GL déclare toutes les puissances de
 fenêtre à 2 échantillons sur un périphérique qui a 1 et 4 donne 1, jamais 4). `caps.supportsSamples(n)` répond par oui ou non. Un appelant
 qui tire son nombre d'une fenêtre ou d'un réglage passe par `closestSupportedSamples` avant de faire sa cible. Le constructeur à dix-sept
 composantes (sans `sampleCounts`) reste : il prend toutes les puissances de deux jusqu'à `maxSamples`.
+
+**Blend et cibles** (R6.4, relecture). `blendableFormats` (sous-ensemble de `colorTargetFormats`, `caps.supportsBlend(format)`) liste les cibles
+couleur où un pipeline peut mélanger : GL et le périphérique nul, toutes (il n'y a pas de format entier) ; Vulkan, celles dont les
+caractéristiques ont `COLOR_ATTACHMENT_BLEND`. `RenderRules.checkBlendTarget` refuse (`RenderException`) un `BlendState` activé dans une passe
+dont un attachement couleur n'y est pas, à `PassRules.setPipeline` ; sans mélange, tout format va. Les constructeurs à dix-sept et dix-huit
+composantes restent : blendables = cibles couleur. **Signe des entrées** : `RenderRules.checkPipeline` compare aussi le signe d'un attribut
+entier à l'entrée du shader (`INT`, `INT2`..`INT4` ↔ `int`, `ivecN` ; `UINT` ↔ `uint`).
 
 **Fermer et abandonner.** Contrat commun : après `close()` ou `abandon()` (le premier des deux), de n'importe quel fil, tout appel est
 refusé (`IllegalStateException`, `destroyLater` sans effet, `deferDestruction` retourne `false`) et les objets sont marqués détruits.
