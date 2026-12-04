@@ -584,6 +584,19 @@ vérification. GL n'est pas touché.
   `maxPushConstantsSize` 256 (gale en déclare 128) ; 8 sets ; `maxUniformBufferRange` 65536, alignement 16 ;
   `framebufferColor/DepthSampleCounts` = 1, 4 et **8** (le §3.4 disait 4 : `maxSamples` vaudra 8) ; une famille de files
   (graphique, calcul, transfert, *sparse* ; 2 files) ; un tas `DEVICE_LOCAL` de 31 Gio (la mémoire du poste) ; `VK_EXT_memory_budget`.
+- **Après relecture (2026-12-04)** : quatre commits de plus. *Fraîcheur* : l'empreinte couvre aussi les sources de `VkBindgen` et
+  `VkRegistry`, et `Vk.BINDINGS_CONTENT_HASH` porte le hachage des fichiers commis de `render.vk.ffi` (hors sa propre ligne) que
+  le test recalcule sans `vk.xml` : une ligne éditée à la main, ou un générateur modifié sans régénérer, échoue (vérifié en
+  négatif, annulé). *Création partielle* : `CleanupStack` détruit dans l'ordre inverse ce qu'un constructeur a fait
+  (`VulkanDevice` : périphérique, pool, sémaphore, arène ; `VulkanInstance` : l'instance si le messager échoue) ; `VkDeviceSmoke`
+  force un échec après chaque étape (`VulkanDevice(…, failAfter)`, `VulkanInstance.create(…, failAtMessenger)`, visibles du
+  seul paquet). *Durée de vie* : `libvulkan` vit dans l'arène globale, chargée une fois par processus (`VulkanLoader.load()`) ;
+  `VulkanInstance.close()` refuse, par une `RenderException` qui nomme les périphériques ouverts, tant qu'il en reste
+  (`LiveObjects`, testé purement ; l'instance reste utilisable), à fermer d'abord. *Petits points* : structures 1.2/1.3 chaînées
+  selon la version du périphérique ; une surface est refusée en nommant R6.7 (`GpuChoice.refuseSurface`, `presents` reste
+  `false` : TODO(R6.7)) ; `-Dgale.vk.device` avec un indice démesuré : « aucun périphérique », pas `NumberFormatException` ;
+  `VkDeviceSmoke` compte avec `errorCount`/`warningCount` (la liste gardée perd les plus anciens) ; scripts : `MAVEN_OPTS`,
+  `vk-device-check.sh` sort 2 sans `libvulkan.so.1` ; versions d'API comparées en nombres dans `VkBindgen`.
 
 ## 10. Risques
 
