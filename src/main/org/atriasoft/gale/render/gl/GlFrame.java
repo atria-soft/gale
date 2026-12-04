@@ -258,7 +258,9 @@ final class GlFrame implements Frame {
 			device.owned(target.texture(), "blit");
 			GlFrame.this.rules.blit(source, sourceRect, target, targetRect, filter);
 			final int from = device.framebuffers().get(GlRenderPass.key(source), "blit source");
-			final int to = device.framebuffers().get(GlRenderPass.key(target), "blit target");
+			// the window (or the facade's framebuffer) is a framebuffer the device does not own: its rows are the API's, bottom row first
+			final GlTexture targetTexture = (GlTexture) target.texture();
+			final int to = targetTexture.isWindow() ? targetTexture.framebuffer() : device.framebuffers().get(GlRenderPass.key(target), "blit target");
 			// a blit is clipped by the scissor test
 			device.cache().flag(Flag.flag_scissorTest, false, GlWriter.INSTANCE);
 			final int mask = source.texture().desc().format().isDepth() ? GL11C.GL_DEPTH_BUFFER_BIT : GL11C.GL_COLOR_BUFFER_BIT;

@@ -192,7 +192,8 @@ public final class FrameRules {
 	}
 
 	/**
-	 * Check a scaled copy between textures.
+	 * Check a scaled copy between textures. The window may be the target (its rows in the order of the API, bottom row first), when it has
+	 * a single sample, never the source.
 	 * @param source the source view
 	 * @param sourceRect rectangle of the source
 	 * @param target the target view
@@ -313,9 +314,19 @@ public final class FrameRules {
 		RenderRules.requireAlive(target.texture(), operation + " target");
 		final TextureDesc from = source.texture().desc();
 		final TextureDesc to = target.texture().desc();
-		if (source.texture().isWindow() || target.texture().isWindow()) {
+		if (source.texture().isWindow()) {
 			// the window is upside down in memory on Vulkan, and a source only without multisampling
-			throw new IllegalArgumentException(operation + ": the window is not a source or a target of a copy (captureWindow or readback reads it)");
+			throw new IllegalArgumentException(operation + ": the window is not a source of a copy or a blit (captureWindow or readback reads it)");
+		}
+		if (target.texture().isWindow()) {
+			if (!"blit".equals(operation)) {
+				// a blit knows where the rows of the window are (the API's convention, bottom row first); a copy would put them where the memory is
+				throw new IllegalArgumentException(operation + ": the window is the target of a blit, not of a copy (use blit with NEAREST at the same size)");
+			}
+			if (to.samples() > 1) {
+				throw new IllegalArgumentException(operation + ": the window has " + to.samples() + " samples and a blit writes a single-sample image: draw a full-window pass"
+						+ " (or ask for a window without multisampling)");
+			}
 		}
 		if (!from.usage().contains(TextureUsage.TRANSFER_SRC)) {
 			throw new IllegalArgumentException(operation + ": '" + from.label() + "' is not TRANSFER_SRC");

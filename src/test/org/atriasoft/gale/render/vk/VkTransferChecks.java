@@ -107,6 +107,13 @@ final class VkTransferChecks {
 				() -> VkTransferChecks.onDevice(instance, gpu, critical, render -> TransferScenarios.textureCopies(render, out)));
 		VkDeviceSmoke.check("R6.6 blits: nearest equal to the byte, linear within a unit, a rectangle into a rectangle",
 				() -> VkTransferChecks.onDevice(instance, gpu, critical, render -> TransferScenarios.blits(render, out)));
+		VkDeviceSmoke.check("R6.6 a blit into the window (a single sample), the captured window equal to the byte to the model (the GL check runs the same)",
+				() -> VkTransferChecks.onDevice(instance, gpu, critical, render -> {
+					render.windowSamples(1);
+					TransferScenarios.blitIntoTheWindow(render, out);
+				}));
+		VkDeviceSmoke.check("R6.6 a blit into a multisample window is refused with the count of samples, a copy into the window too",
+				() -> VkTransferChecks.onDevice(instance, gpu, critical, VkTransferChecks::multisampleWindow));
 		VkDeviceSmoke.check("R6.6 buffer to buffer copies byte for byte, chained in a frame and across frames, then read as vertices",
 				() -> VkTransferChecks.onDevice(instance, gpu, critical, VkTransferChecks::buffers));
 		VkDeviceSmoke.check("R6.6 an upload to bytes a copy of the frame read, between two copies, recorded in the order of the calls",
@@ -176,6 +183,32 @@ final class VkTransferChecks {
 		render.destroyLater(bufferA);
 		render.destroyLater(bufferB);
 		render.destroyLater(bufferC);
+	}
+
+	/** The window of the default count (4 samples where the device has them) is no blit target: the rule says why. */
+	private static void multisampleWindow(final VkRenderDevice render) {
+		final GpuTexture source = render.createTexture(new TextureDesc("blit source", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 1, 1,
+				EnumSet.of(TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST)));
+		final Frame frame = render.beginFrame();
+		try {
+			VkDeviceSmoke.require(frame.window().samples() > 1, "the default window has " + frame.window().samples() + " sample(s)");
+			final PixelRect rect = new PixelRect(0, 0, 16, 16);
+			try {
+				frame.encoder().blit(TextureView.of(source), rect, frame.window().color(), rect, Filter.NEAREST);
+				throw new IllegalStateException("a blit into a multisample window was accepted");
+			} catch (final IllegalArgumentException e) {
+				VkDeviceSmoke.require(e.getMessage().contains("samples") && e.getMessage().contains("window"), e.getMessage());
+			}
+			try {
+				frame.encoder().copyTexture(TextureView.of(source), rect, frame.window().color(), 0, 0);
+				throw new IllegalStateException("a copy into the window was accepted");
+			} catch (final IllegalArgumentException e) {
+				VkDeviceSmoke.require(e.getMessage().contains("window") && e.getMessage().contains("blit"), e.getMessage());
+			}
+		} finally {
+			frame.close();
+		}
+		render.destroyLater(source);
 	}
 
 	/**

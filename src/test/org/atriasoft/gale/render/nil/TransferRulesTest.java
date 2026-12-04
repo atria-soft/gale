@@ -91,17 +91,27 @@ class TransferRulesTest {
 	}
 
 	@Test
-	void theWindowIsNeitherASourceNorATargetOfACopy() {
+	void theWindowIsTheTargetOfABlitAndNeitherASourceNorTheTargetOfACopy() {
 		this.device.setWindowSize(32, 32);
 		final GpuTexture other = this.fx.texture("other", TextureFormat.RGBA8, 32, 32, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		final GpuTexture half = this.fx.texture("half", TextureFormat.RGBA8, 16, 16, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
 		try (Frame frame = this.device.beginFrame()) {
 			final CommandEncoder encoder = frame.encoder();
 			final TextureView window = frame.window().color();
 			final PixelRect whole = new PixelRect(0, 0, 32, 32);
-			final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+			final IllegalArgumentException source = assertThrows(IllegalArgumentException.class,
 					() -> encoder.blit(window, whole, TextureView.of(other), whole, Filter.NEAREST));
-			assertTrue(refused.getMessage().contains("window"), refused.getMessage());
-			assertThrows(IllegalArgumentException.class, () -> encoder.copyTexture(TextureView.of(other), whole, window, 0, 0));
+			assertTrue(source.getMessage().contains("window") && source.getMessage().contains("source"), source.getMessage());
+			assertThrows(IllegalArgumentException.class, () -> encoder.copyTexture(window, whole, TextureView.of(other), 0, 0), "not a source of a copy");
+			final IllegalArgumentException copy = assertThrows(IllegalArgumentException.class, () -> encoder.copyTexture(TextureView.of(other), whole, window, 0, 0),
+					"not the target of a copy");
+			assertTrue(copy.getMessage().contains("window") && copy.getMessage().contains("blit"), copy.getMessage());
+			assertDoesNotThrow(() -> encoder.blit(TextureView.of(other), whole, window, whole, Filter.NEAREST), "the whole window");
+			assertDoesNotThrow(() -> encoder.blit(TextureView.of(half), new PixelRect(0, 0, 16, 16), window, new PixelRect(8, 8, 16, 16), Filter.NEAREST),
+					"a rectangle of the window");
+			assertDoesNotThrow(() -> encoder.blit(TextureView.of(half), new PixelRect(0, 0, 16, 16), window, whole, Filter.LINEAR), "scaled up");
+			assertThrows(IllegalArgumentException.class, () -> encoder.blit(TextureView.of(half), new PixelRect(0, 0, 16, 16), window, new PixelRect(24, 24, 16, 16),
+					Filter.NEAREST), "past the window");
 		}
 	}
 

@@ -400,7 +400,8 @@ public final class NullDevice implements RenderDevice {
 
 	private void buildWindow() {
 		final NullTexture color = track(new NullTexture(this, new TextureDesc("window.color", TextureKind.TEXTURE_2D, TextureFormat.RGBA8,
-				this.windowWidth, this.windowHeight, 1, 1, 1, EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC)), true));
+				this.windowWidth, this.windowHeight, 1, 1, 1,
+				EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST)), true));
 		final NullTexture depth = track(new NullTexture(this, new TextureDesc("window.depth", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24,
 				this.windowWidth, this.windowHeight, 1, 1, 1, EnumSet.of(TextureUsage.DEPTH_TARGET)), true));
 		this.window = new NullWindowTarget(color, depth, this.windowWidth, this.windowHeight);

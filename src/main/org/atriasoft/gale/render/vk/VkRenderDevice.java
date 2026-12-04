@@ -121,6 +121,7 @@ public final class VkRenderDevice implements RenderDevice {
 	private final DeviceCapabilities caps;
 	private final RenderThreadGuard guard = new RenderThreadGuard();
 	private final UploadTracker uploads = new UploadTracker();
+	private int windowSamples = VkRenderDevice.WINDOW_SAMPLES;
 	private final VkMemory memory;
 	private final VkUploads pending = new VkUploads();
 	private final Set<VulkanObject> live = ConcurrentHashMap.newKeySet();
@@ -782,6 +783,18 @@ public final class VkRenderDevice implements RenderDevice {
 	}
 
 	/**
+	 * Ask for another sample count than {@value #WINDOW_SAMPLES_PROPERTY} gives, before the window is made (a check that blits into a window
+	 * without multisampling, in a process that draws into one with).
+	 * @param samples the count wanted, the closest the device has is taken
+	 */
+	void windowSamples(final int samples) {
+		if (this.window != null) {
+			throw new IllegalStateException("the window is made already");
+		}
+		this.windowSamples = Math.max(1, samples);
+	}
+
+	/**
 	 * The window as it is now, its images made on first use (a new image leaves UNDEFINED with the uploads of the frame).
 	 * @return the window
 	 */
@@ -790,9 +803,10 @@ public final class VkRenderDevice implements RenderDevice {
 			if (this.windowWidth <= 0) {
 				throw new IllegalStateException("the window of the Vulkan device has no size: setWindowSize first");
 			}
-			final int samples = this.caps.closestSupportedSamples(VkRenderDevice.WINDOW_SAMPLES);
-			// a single-sample colour is copied as it is by a capture
-			final Set<TextureUsage> colorUsage = samples > 1 ? EnumSet.of(TextureUsage.COLOR_TARGET) : EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC);
+			final int samples = this.caps.closestSupportedSamples(this.windowSamples);
+			// a single-sample colour is copied as it is by a capture, and is the target of a blit of the API
+			final Set<TextureUsage> colorUsage = samples > 1 ? EnumSet.of(TextureUsage.COLOR_TARGET)
+					: EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
 			final VulkanTexture color = this.makeTexture(new TextureDesc("window.color", TextureKind.TEXTURE_2D, VkRenderDevice.WINDOW_FORMAT, this.windowWidth,
 					this.windowHeight, 1, 1, samples, colorUsage), true);
 			final VulkanTexture depth;

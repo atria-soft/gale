@@ -22,7 +22,8 @@ import org.atriasoft.gale.render.vk.ffi.VkOffset3D;
  * What the encoder records for a copy between buffers, a copy or a blit between textures and a mip chain (RENDER_VULKAN.md section
  * 6): the barriers {@link BarrierPlanner} decided around the {@code vkCmd*} call, outside a pass. The textures are at their resting
  * layout before and after; an off-screen texture has the memory of OpenGL (bottom row first), so the rectangles of the API are the
- * rectangles of the image (the window, upside down in memory, is refused by the rules). Render thread, the frame's command buffer
+ * rectangles of the image. The window, top row first in memory, is only the target of a blit (the rules): its rectangle is mirrored in
+ * Y so that the rows keep the order of the API. Render thread, the frame's command buffer
  * recording; the rules have been through.
  */
 final class VkTransfers {
@@ -161,12 +162,30 @@ final class VkTransfers {
 			VkTransfers.subresource(VkImageBlit.srcSubresource(region), VkFormats.readAspect(from.vkFormat()), source);
 			VkTransfers.subresource(VkImageBlit.dstSubresource(region), VkFormats.readAspect(to.vkFormat()), target);
 			VkTransfers.corners(region, true, sourceRect);
-			VkTransfers.corners(region, false, targetRect);
+			if (to.isWindow()) {
+				// the window is top row first in memory, the API's rectangle bottom row first: the rows of the rectangle in reverse order, so
+				// that the bottom row of the source lands on the bottom row of the rectangle (a blit mirrors when its corners are swapped)
+				VkTransfers.mirroredCorners(region, targetRect, target.height());
+			} else {
+				VkTransfers.corners(region, false, targetRect);
+			}
 			this.vk.vkCmdBlitImage(this.commands, from.image(), same ? Vk.VK_IMAGE_LAYOUT_GENERAL : Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.image(),
 					same ? Vk.VK_IMAGE_LAYOUT_GENERAL : Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, region,
 					filter == Filter.LINEAR ? Vk.VK_FILTER_LINEAR : Vk.VK_FILTER_NEAREST);
 			this.barriers(BarrierPlanner.afterTransfer(Command.BLIT, src, dst));
 		}
+	}
+
+	/** The target corners of a rectangle of the window, bottom row first: y from the bottom of a window of this height, the corners swapped. */
+	private static void mirroredCorners(final MemorySegment region, final PixelRect rect, final int windowHeight) {
+		final MemorySegment low = VkImageBlit.dstOffsets(region, 0);
+		final MemorySegment high = VkImageBlit.dstOffsets(region, 1);
+		VkOffset3D.x(low, rect.x());
+		VkOffset3D.y(low, windowHeight - rect.y());
+		VkOffset3D.z(low, 0);
+		VkOffset3D.x(high, rect.x() + rect.width());
+		VkOffset3D.y(high, windowHeight - (rect.y() + rect.height()));
+		VkOffset3D.z(high, 1);
 	}
 
 	private static void corners(final MemorySegment region, final boolean source, final PixelRect rect) {

@@ -897,6 +897,9 @@ public final class GlDeviceSmoke {
 		check("transfers: an upload after a mip chain of the same frame, then another chain, in the order of the calls", () -> {
 			TransferScenarios.uploadsBetweenChains(device, System.out::println);
 		});
+		check("transfers: a blit into the window, the captured window compared to a model (the Vulkan check runs the same)", () -> {
+			TransferScenarios.blitIntoTheWindow(device, System.out::println);
+		});
 		check("transfers: texture copies and blits read back", () -> {
 			TransferScenarios.textureCopies(device, System.out::println);
 			TransferScenarios.blits(device, System.out::println);

@@ -116,9 +116,16 @@ couleur pour le troisième (la profondeur se copie en `NEAREST`) ; Vulkan, `FORM
 lui-même : jamais une profondeur). `FrameRules` refuse, par une `IllegalArgumentException` qui nomme le format et le backend, un `blit` dont
 la source ou la cible n'est pas blittable ou dont la lecture `LINEAR` ne se filtre pas, et un `generateMipmaps` de format sans chaîne. Les
 constructeurs à dix-sept, dix-huit et dix-neuf composantes restent : blit de tous les formats, filtre linéaire des formats couleur.
-Les règles communes ajoutées par R6.6, pour que GL n'accepte rien que Vulkan ne sache faire : (1) **la fenêtre n'est ni source ni cible**
+Les règles communes ajoutées par R6.6, pour que GL n'accepte rien que Vulkan ne sache faire : (1) **la fenêtre n'est jamais la source**
 d'une copie ou d'un blit (en mémoire elle est à l'envers sous Vulkan, et source seulement sans multi-échantillonnage ; `captureWindow` ou
-`readback` la lisent) ; (2) **deux rectangles d'une même texture, même niveau, même couche, qui se recouvrent** sont refusés (Vulkan ne définit
+`readback` la lisent) **et n'est la cible que d'un `blit`**, pas d'une `copyTexture` : le chemin « rendre à une échelle plus basse, puis
+blitter dans la fenêtre ». Ses lignes y suivent la convention de l'API (rectangle compté depuis le bas, la ligne du bas de la source sur
+la ligne du bas du rectangle) : GL blitte dans le framebuffer 0, Vulkan dans `VkWindow.colorTexture()` (l'image de la fenêtre, d'où part la
+swapchain) avec les coins en Y échangés ; `captureWindow` relit la même chose sur les deux (`TransferScenarios.blitIntoTheWindow`, égal à
+l'octet à un modèle, en `NEAREST`). **La fenêtre doit avoir un seul échantillon** (Vulkan ne blitte pas dans une image multi-échantillon,
+GL n'y blitte qu'à la même taille) : avec les 4 échantillons par défaut le blit est refusé, `IllegalArgumentException` qui dit le nombre
+d'échantillons ; il faut alors une passe qui dessine un rectangle plein dans la fenêtre, ou une fenêtre sans multi-échantillonnage
+(`-Dgale.vk.windowSamples=1` pour Vulkan, test) ; (2) **deux rectangles d'une même texture, même niveau, même couche, qui se recouvrent** sont refusés (Vulkan ne définit
 pas cette copie ; sans recouvrement elle est permise, la sous-ressource passe en `GENERAL` le temps de la copie ; **un blit `LINEAR` dans une même
 sous-ressource est refusé** même rectangles à l'écart, le filtre lisant au-delà du bord de la source, là où deux rectangles qui se touchent
 écrivent : utiliser `NEAREST` ou une autre texture) ; (3) **`UploadTracker` suit les

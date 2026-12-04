@@ -9,6 +9,8 @@ import java.util.Random;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import org.atriasoft.etk.Color;
+
 /**
  * The checks of lot R6.6 that only use the render API: the same code runs on the GL device ({@code GlDeviceSmoke}, under Xvfb) and
  * on the Vulkan device ({@code VkTransferChecks}, lavapipe), and what each reads back is compared to numbers computed here
@@ -269,6 +271,78 @@ public final class TransferScenarios {
 		}
 		TransferScenarios.compareChain(pendings, MipReference.levels(level0, size, size), size, size, "32x32 atlas, two uploads and two chains", out);
 		TransferScenarios.close(device, texture);
+	}
+
+	/**
+	 * A blit into the window, the path of "render at a lower scale, then blit": a texture of distinct texels (alpha 255) blitted NEAREST at
+	 * the same size and doubled into rectangles of a black window, then the window captured. The captured rows are compared to a model of the
+	 * window in the API's convention (bottom row first, the rectangles' y counted from the bottom): GL and Vulkan, which keep their window
+	 * in opposite orders in memory, must both give it, to the byte. Needs a window with a single sample (a blit writes a single-sample image).
+	 * @param device the device, its window sized (at least 48 x 32)
+	 * @param out where the result is written
+	 */
+	public static void blitIntoTheWindow(final RenderDevice device, final Consumer<String> out) {
+		final int width = 16;
+		final int height = 8;
+		final byte[] texels = new byte[width * height * 4];
+		for (int y = 0; y < height; y++) {
+			for (int x = 0; x < width; x++) {
+				final int at = (y * width + x) * 4;
+				texels[at] = (byte) (x * 16 + 7);
+				texels[at + 1] = (byte) (y * 32 + 5);
+				texels[at + 2] = (byte) ((x + y) * 9 + 1);
+				texels[at + 3] = (byte) 255;
+			}
+		}
+		final GpuTexture source = TransferScenarios.texture(device, "window blit source", TextureKind.TEXTURE_2D, width, height, 1, 1, TransferScenarios.SAMPLED);
+		TransferScenarios.upload(device, source, 0, 0, width, height, texels);
+		final List<PixelData> captured = new ArrayList<>();
+		final int windowWidth;
+		final int windowHeight;
+		try (Frame frame = device.beginFrame()) {
+			final WindowTarget window = frame.window();
+			if (window.samples() > 1) {
+				throw new IllegalStateException("the window has " + window.samples() + " samples: a blit into it needs a single-sample window");
+			}
+			windowWidth = window.width();
+			windowHeight = window.height();
+			try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("clear the window", List.of(new ColorAttachment(window.color(),
+					LoadOp.CLEAR, StoreOp.STORE, new Color(0f, 0f, 0f, 1f), null)), null, null))) {
+				// cleared
+			}
+			frame.encoder().blit(TextureView.of(source), new PixelRect(0, 0, width, height), window.color(), new PixelRect(5, 3, width, height), Filter.NEAREST);
+			frame.encoder().blit(TextureView.of(source), new PixelRect(0, 0, 8, 4), window.color(), new PixelRect(30, 20, 16, 8), Filter.NEAREST);
+			frame.captureWindow(captured::add);
+		}
+		// a capture is delivered when its frame is done: at once on GL, by the next frame or this call on Vulkan
+		device.flushCaptures();
+		if (captured.size() != 1) {
+			throw new IllegalStateException(captured.size() + " captures");
+		}
+		// the model, bottom row first
+		final byte[] model = new byte[windowWidth * windowHeight * 4];
+		for (int i = 0; i < windowWidth * windowHeight; i++) {
+			model[i * 4 + 3] = (byte) 255;
+		}
+		TransferScenarios.paste(model, windowWidth, texels, width, height, 5, 3);
+		for (int y = 0; y < 8; y++) {
+			for (int x = 0; x < 16; x++) {
+				System.arraycopy(texels, ((y / 2) * width + x / 2) * 4, model, ((20 + y) * windowWidth + 30 + x) * 4, 4);
+			}
+		}
+		final PixelData data = captured.get(0);
+		if (data.width() != windowWidth || data.height() != windowHeight) {
+			throw new IllegalStateException("captured " + data.width() + "x" + data.height() + " for a window of " + windowWidth + "x" + windowHeight);
+		}
+		final byte[] actual = TransferScenarios.flip(data.data(), windowWidth, windowHeight);
+		for (int i = 0; i < model.length; i++) {
+			if (actual[i] != model[i]) {
+				throw new IllegalStateException("blit into the window: differs from byte " + i + " (texel " + i / 4 % windowWidth + "," + i / 4 / windowWidth
+						+ " from the bottom, channel " + i % 4 + "): " + (actual[i] & 0xFF) + " instead of " + (model[i] & 0xFF));
+			}
+		}
+		TransferScenarios.close(device, source);
+		out.accept("  blit into the window: " + windowWidth + "x" + windowHeight + ", the captured window equal to the byte to the model (same size at 5,3; doubled at 30,20)");
 	}
 
 	/**

@@ -723,7 +723,8 @@ public final class GlDevice implements RenderDevice {
 	GlWindowTarget window() {
 		if (this.window == null) {
 			final GlTexture color = new GlTexture(this, new TextureDesc("window.color", TextureKind.TEXTURE_2D, TextureFormat.RGBA8,
-					this.windowWidth, this.windowHeight, 1, 1, this.windowSamples, EnumSet.of(TextureUsage.COLOR_TARGET)), 0);
+					this.windowWidth, this.windowHeight, 1, 1, this.windowSamples,
+					this.windowSamples > 1 ? EnumSet.of(TextureUsage.COLOR_TARGET) : EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_DST)), 0);
 			final GlTexture depth = this.windowDepth == null ? null
 					: new GlTexture(this, new TextureDesc("window.depth", TextureKind.TEXTURE_2D, this.windowDepth, this.windowWidth,
 							this.windowHeight, 1, 1, this.windowSamples, EnumSet.of(TextureUsage.DEPTH_TARGET)), 0);
