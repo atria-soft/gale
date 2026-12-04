@@ -78,4 +78,32 @@ class MipReferenceTest {
 		assertEquals(0.0, MipReference.maxDifference(flipped, 2, 2, expected));
 		assertEquals(255.0, MipReference.maxDifference(level0, 2, 2, expected), "the same bytes top-down are not the texture");
 	}
+
+	@Test
+	void theSrgbFunctionsAreEachOthersInverseAndTheBytesDecodeToTheKnownValues() {
+		assertEquals(0.0, MipReference.srgbToLinear(0));
+		assertEquals(1.0, MipReference.srgbToLinear(255), 1e-12);
+		assertEquals(0.21586, MipReference.srgbToLinear(128), 1e-5, "128 of 255 is 21.6 % of the light");
+		assertEquals(187.5, MipReference.linearToSrgb(0.5), 0.1, "half the light is 188 of 255");
+		for (int value = 0; value < 256; value++) {
+			assertEquals(value, MipReference.linearToSrgb(MipReference.srgbToLinear(value)), 1e-9, "the round trip of " + value);
+		}
+	}
+
+	@Test
+	void anSrgbLevelIsTheMeanInLinearLightAndTheAlphaTheMeanOfTheBytes() {
+		final byte[] level0 = MipReference.checker(2, 2, 1, MipReferenceTest.RED, MipReferenceTest.BLUE);
+		final float[] mean = MipReference.levelsSrgb(level0, 2, 2).get(1);
+		assertEquals(187.5f, mean[0], 0.1f, "255 and 0 in linear light");
+		assertEquals(127.5f, mean[3], 0f, "the alpha is not encoded: 255 and 0");
+		assertEquals(MipReference.linearToSrgb((MipReference.srgbToLinear(64) + MipReference.srgbToLinear(192)) / 2), mean[1], 1e-4);
+		final float[] decoded = MipReference.decoded(level0);
+		assertEquals(1.0f, decoded[0] / 255f, 1e-6f);
+		assertEquals(0f, decoded[4]);
+		assertEquals(255f, decoded[3], "the alpha stays");
+		assertEquals(0f, decoded[7]);
+		final float[] encoded = MipReference.encoded(new byte[] { 17, 0, (byte) 255, 99 });
+		assertEquals(73.02f, encoded[0], 0.01f);
+		assertEquals(99f, encoded[3]);
+	}
 }

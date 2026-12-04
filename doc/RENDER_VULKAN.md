@@ -366,7 +366,7 @@ silencieuse ; l'ancien buffer part deux frames plus tard, son `Arena.ofShared()`
 | `clearColor`/`clearDepth` d'un rectangle | `vkCmdClearAttachments` | rectangle converti en Y pour la fenêtre |
 | viewport, scissor, blend constant | `vkCmdSetViewport/Scissor/BlendConstants` | scissor borné à la cible |
 | `copyBuffer`, `copyTexture`, `blit` | `vkCmdCopyBuffer`, `vkCmdCopyImage`, `vkCmdBlitImage`, dans une frame hors passe, avec leurs transitions (`BarrierPlanner`, `VkTransfers`) | la fenêtre n'est que la cible d'un `blit` (un seul échantillon), jamais la source ni la cible d'une copie ; `LINEAR` seulement sur les formats `SAMPLED_IMAGE_FILTER_LINEAR` (`DeviceCapabilities`) |
-| `generateMipmaps` | chaîne de `vkCmdBlitImage` `LINEAR`, niveau par niveau, couche par couche | formats avec `BLIT_SRC`, `BLIT_DST` et filtre linéaire ; mêmes valeurs que `glGenerateMipmap` aux tailles qui se divisent par deux (mesuré) |
+| `generateMipmaps` | chaîne de `vkCmdBlitImage` `LINEAR`, un niveau à la fois, toutes les couches dans une même région | formats avec `BLIT_SRC`, `BLIT_DST` et filtre linéaire ; mêmes valeurs que `glGenerateMipmap` aux tailles qui se divisent par deux (mesuré) |
 | `readback` | `vkCmdCopyImageToBuffer` vers un buffer de relecture, ticket sur la timeline | lignes retournées pour une cible hors écran (voir Y) |
 | `pushDebugGroup` | `vkCmdBeginDebugUtilsLabelEXT` ; labels des objets par `vkSetDebugUtilsObjectNameEXT` sous debug | — |
 

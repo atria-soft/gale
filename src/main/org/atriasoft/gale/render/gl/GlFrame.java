@@ -264,9 +264,17 @@ final class GlFrame implements Frame {
 			// a blit is clipped by the scissor test
 			device.cache().flag(Flag.flag_scissorTest, false, GlWriter.INSTANCE);
 			final int mask = source.texture().desc().format().isDepth() ? GL11C.GL_DEPTH_BUFFER_BIT : GL11C.GL_COLOR_BUFFER_BIT;
+			final boolean srgb = source.texture().desc().format() == TextureFormat.RGBA8_SRGB || target.texture().desc().format() == TextureFormat.RGBA8_SRGB;
+			final boolean srgbBefore = device.cache().isFlagApplied(Flag.flag_framebufferSRGB);
+			if (srgb) {
+				device.cache().flag(Flag.flag_framebufferSRGB, true, GlWriter.INSTANCE);
+			}
 			GL45C.glBlitNamedFramebuffer(from, to, sourceRect.x(), sourceRect.y(), sourceRect.x() + sourceRect.width(),
 					sourceRect.y() + sourceRect.height(), targetRect.x(), targetRect.y(), targetRect.x() + targetRect.width(),
 					targetRect.y() + targetRect.height(), mask, filter == Filter.LINEAR ? GL11C.GL_LINEAR : GL11C.GL_NEAREST);
+			if (srgb) {
+				device.cache().flag(Flag.flag_framebufferSRGB, srgbBefore, GlWriter.INSTANCE);
+			}
 		}
 
 		@Override

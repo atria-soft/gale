@@ -120,7 +120,8 @@ public final class TransferScenarios {
 			worst.append(" L").append(level).append('=').append(String.format("%.1f", difference));
 			if (excess > 0) {
 				throw new IllegalStateException(label + " level " + level + " (" + w + "x" + h + "): the largest difference is " + difference
-						+ ", and a value is " + excess + " beyond its tolerance (0 where its mean is an integer, " + MipReference.ROUNDING + " otherwise)");
+						+ ", and a value is " + excess + " beyond its tolerance (0 where its mean is an integer, " + MipReference.ROUNDING + " otherwise): "
+						+ MipReference.describeExcess(data.data(), w, h, levels.get(level)));
 			}
 		}
 		out.accept("  " + label + ": largest difference per level (8 bits):" + worst);
@@ -345,6 +346,102 @@ public final class TransferScenarios {
 		out.accept("  blit into the window: " + windowWidth + "x" + windowHeight + ", the captured window equal to the byte to the model (same size at 5,3; doubled at 30,20)");
 	}
 
+	private static GpuTexture srgbTexture(final RenderDevice device, final String label, final TextureFormat format, final int width, final int height,
+			final int levels) {
+		return device.createTexture(new TextureDesc(label, TextureKind.TEXTURE_2D, format, width, height, 1, levels, 1, TransferScenarios.SAMPLED));
+	}
+
+	/** The worst difference of a readback to the expected values, and what is beyond the tolerance of each value (0 where a value is an integer, a unit otherwise). */
+	private static void compareValues(final Pending pending, final float[] expected, final String what, final StringBuilder worst) {
+		final byte[] data = pending.ticket().await().data();
+		final double difference = MipReference.maxDifference(data, pending.width(), pending.height(), expected);
+		final double excess = MipReference.maxExcess(data, pending.width(), pending.height(), expected);
+		worst.append(" [").append(what).append(": ").append(String.format("%.2f", difference)).append(']');
+		if (excess > 0) {
+			throw new IllegalStateException(pending.name() + " (" + what + "): the largest difference is " + difference + ", and a value is " + excess
+					+ " beyond its tolerance (0 where the expected value is an integer, " + MipReference.ROUNDING + " otherwise)");
+		}
+	}
+
+	/**
+	 * Blits that cross the sRGB encoding, the same on every backend: the API's blit is colour-correct (what vkCmdBlitImage does, and what
+	 * GL does with GL_FRAMEBUFFER_SRGB enabled around the blit): an sRGB source is decoded to linear light, an sRGB target is encoded;
+	 * the alpha is never encoded. A ramp of 16 texels is blitted sRGB to UNORM (decoded), UNORM to sRGB (encoded), sRGB to sRGB at the same
+	 * size (the round trip: the same bytes), and a checkerboard of 1-texel cells (RED and BLUE, alpha 255 and 0) sRGB to sRGB LINEAR 2:1
+	 * (the mean taken in linear light: 187 or 188 for a pure 0 and 255, not the 127 of the bytes). Each is compared to a model in Java; a
+	 * value that is an integer in the model is exact, any other is within a unit (the backends round a decoded value to a byte).
+	 * @param device the device
+	 * @param out where the differences are written
+	 */
+	public static void srgbBlits(final RenderDevice device, final Consumer<String> out) {
+		final byte[] ramp = new byte[16 * 16 * 4];
+		for (int y = 0; y < 16; y++) {
+			for (int x = 0; x < 16; x++) {
+				final int at = (y * 16 + x) * 4;
+				ramp[at] = (byte) (x * 17);
+				ramp[at + 1] = (byte) (y * 17);
+				ramp[at + 2] = (byte) (128 + x - y);
+				ramp[at + 3] = (byte) (255 - 8 * x - y);
+			}
+		}
+		final byte[] checker = MipReference.checker(16, 16, 1, TransferScenarios.RED, TransferScenarios.BLUE);
+		final GpuTexture srgbSource = TransferScenarios.srgbTexture(device, "srgb source", TextureFormat.RGBA8_SRGB, 16, 16, 1);
+		final GpuTexture unormSource = TransferScenarios.srgbTexture(device, "unorm source", TextureFormat.RGBA8, 16, 16, 1);
+		final GpuTexture checkerSource = TransferScenarios.srgbTexture(device, "srgb checker", TextureFormat.RGBA8_SRGB, 16, 16, 1);
+		final GpuTexture toUnorm = TransferScenarios.srgbTexture(device, "srgb to unorm", TextureFormat.RGBA8, 16, 16, 1);
+		final GpuTexture toSrgb = TransferScenarios.srgbTexture(device, "unorm to srgb", TextureFormat.RGBA8_SRGB, 16, 16, 1);
+		final GpuTexture roundTrip = TransferScenarios.srgbTexture(device, "srgb to srgb", TextureFormat.RGBA8_SRGB, 16, 16, 1);
+		final GpuTexture halved = TransferScenarios.srgbTexture(device, "srgb halved", TextureFormat.RGBA8_SRGB, 8, 8, 1);
+		TransferScenarios.upload(device, srgbSource, 0, 0, 16, 16, ramp);
+		TransferScenarios.upload(device, unormSource, 0, 0, 16, 16, ramp);
+		TransferScenarios.upload(device, checkerSource, 0, 0, 16, 16, checker);
+		final Pending[] pendings = new Pending[4];
+		try (Frame frame = device.beginFrame()) {
+			final CommandEncoder encoder = frame.encoder();
+			final PixelRect whole = new PixelRect(0, 0, 16, 16);
+			encoder.blit(TextureView.of(srgbSource), whole, TextureView.of(toUnorm), whole, Filter.NEAREST);
+			encoder.blit(TextureView.of(unormSource), whole, TextureView.of(toSrgb), whole, Filter.NEAREST);
+			encoder.blit(TextureView.of(srgbSource), whole, TextureView.of(roundTrip), whole, Filter.NEAREST);
+			encoder.blit(TextureView.of(checkerSource), whole, TextureView.of(halved), new PixelRect(0, 0, 8, 8), Filter.LINEAR);
+			pendings[0] = TransferScenarios.read(frame, "sRGB to UNORM", toUnorm, 0, 0, 16, 16);
+			pendings[1] = TransferScenarios.read(frame, "UNORM to sRGB", toSrgb, 0, 0, 16, 16);
+			pendings[2] = TransferScenarios.read(frame, "sRGB to sRGB", roundTrip, 0, 0, 16, 16);
+			pendings[3] = TransferScenarios.read(frame, "sRGB to sRGB, LINEAR 2:1", halved, 0, 0, 8, 8);
+		}
+		final StringBuilder worst = new StringBuilder();
+		TransferScenarios.compareValues(pendings[0], MipReference.decoded(ramp), "decoded", worst);
+		TransferScenarios.compareValues(pendings[1], MipReference.encoded(ramp), "encoded", worst);
+		final float[] same = new float[ramp.length];
+		for (int i = 0; i < ramp.length; i++) {
+			same[i] = ramp[i] & 0xFF;
+		}
+		TransferScenarios.compareValues(pendings[2], same, "round trip", worst);
+		TransferScenarios.compareValues(pendings[3], MipReference.levelsSrgb(checker, 16, 16).get(1), "linear light", worst);
+		out.accept("  sRGB blits, largest difference to the model (8 bits):" + worst);
+		TransferScenarios.close(device, srgbSource, unormSource, checkerSource, toUnorm, toSrgb, roundTrip, halved);
+	}
+
+	/**
+	 * The mip chain of an sRGB texture, the same on every backend: each level is the mean of 2 x 2 texels in linear light (a 32 x 32
+	 * checkerboard of 2-texel cells of RED and BLUE: levels 0 and 1 are the colours exactly, the next ones their means), compared to
+	 * {@link MipReference#levelsSrgb}.
+	 * @param device the device
+	 * @param out where the differences are written
+	 */
+	public static void srgbMips(final RenderDevice device, final Consumer<String> out) {
+		final GpuTexture texture = TransferScenarios.srgbTexture(device, "srgb mips", TextureFormat.RGBA8_SRGB, 32, 32, 0);
+		final byte[] level0 = MipReference.checker(32, 32, 2, TransferScenarios.RED, TransferScenarios.BLUE);
+		TransferScenarios.upload(device, texture, 0, 0, 32, 32, level0);
+		final List<Pending> pendings = new ArrayList<>();
+		try (Frame frame = device.beginFrame()) {
+			frame.encoder().generateMipmaps(texture);
+			for (int level = 0; level < texture.desc().levelCount(); level++) {
+				pendings.add(TransferScenarios.read(frame, "sRGB mips level " + level, texture, level, 0, Math.max(1, 32 >> level), Math.max(1, 32 >> level)));
+			}
+		}
+		TransferScenarios.compareChain(pendings, MipReference.levelsSrgb(level0, 32, 32), 32, 32, "32x32 sRGB checkerboard", out);
+		TransferScenarios.close(device, texture);
+	}
 	/**
 	 * Copies between textures, byte for byte, in each of the three resting layouts (sampled, target, copied only): a rectangle to
 	 * another position, a rectangle inside the same texture (apart from the other), a layer to another layer and a level to

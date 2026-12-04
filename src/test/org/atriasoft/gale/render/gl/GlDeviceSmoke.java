@@ -900,6 +900,13 @@ public final class GlDeviceSmoke {
 		check("transfers: a blit into the window, the captured window compared to a model (the Vulkan check runs the same)", () -> {
 			TransferScenarios.blitIntoTheWindow(device, System.out::println);
 		});
+		check("transfers: sRGB blits decode and encode, the mips of an sRGB texture in linear light", () -> {
+			require(!GL11C.glIsEnabled(GL30C.GL_FRAMEBUFFER_SRGB), "GL_FRAMEBUFFER_SRGB is off before the blits");
+			TransferScenarios.srgbBlits(device, System.out::println);
+			TransferScenarios.srgbMips(device, System.out::println);
+			// the blit turned it on for itself only: the clear of the next pass must not be encoded
+			require(!GL11C.glIsEnabled(GL30C.GL_FRAMEBUFFER_SRGB), "GL_FRAMEBUFFER_SRGB is off again after the blits");
+		});
 		check("transfers: texture copies and blits read back", () -> {
 			TransferScenarios.textureCopies(device, System.out::println);
 			TransferScenarios.blits(device, System.out::println);

@@ -114,6 +114,11 @@ final class VkTransferChecks {
 				}));
 		VkDeviceSmoke.check("R6.6 a blit into a multisample window is refused with the count of samples, a copy into the window too",
 				() -> VkTransferChecks.onDevice(instance, gpu, critical, VkTransferChecks::multisampleWindow));
+		VkDeviceSmoke.check("R6.6 sRGB blits decode and encode, the mips of an sRGB texture in linear light (the GL check runs the same)",
+				() -> VkTransferChecks.onDevice(instance, gpu, critical, render -> {
+					TransferScenarios.srgbBlits(render, out);
+					TransferScenarios.srgbMips(render, out);
+				}));
 		VkDeviceSmoke.check("R6.6 buffer to buffer copies byte for byte, chained in a frame and across frames, then read as vertices",
 				() -> VkTransferChecks.onDevice(instance, gpu, critical, VkTransferChecks::buffers));
 		VkDeviceSmoke.check("R6.6 an upload to bytes a copy of the frame read, between two copies, recorded in the order of the calls",

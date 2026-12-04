@@ -139,7 +139,17 @@ une passe) : sinon `IllegalStateException`, sur tous les backends, et le refus n
 sans rapport avec une copie de la frame (octets ou texels qu'elle n'a pas touchés) reste, sous Vulkan, joué avant les passes. **Reste
 refusé** : un envoi sur une texture déjà échantillonnée par un dessin de la frame et sur un buffer déjà dessiné (règle de §2.2, qui
 tient pour une autre raison : un envoi enregistré après un dessin ne le ferait voir qu'au dessin suivant sous GL, et une frame déjà
-dessinée n'a pas de « place » où le mettre dans une passe ouverte), un second envoi sur les mêmes octets ou texels. Les
+dessinée n'a pas de « place » où le mettre dans une passe ouverte), un second envoi sur les mêmes octets ou texels ; (4) **un blit est correct en couleur,
+partout** : une source `RGBA8_SRGB` est décodée en lumière linéaire, une cible `RGBA8_SRGB` encodée, l'alpha jamais (ce que fait
+`vkCmdBlitImage`) ; sous GL le blit se fait avec `GL_FRAMEBUFFER_SRGB` allumé le temps de l'appel (`GlFrame`, par le cache d'état : remis
+à sa valeur ensuite, l'état de la façade ne bouge pas), sans quoi `glBlitNamedFramebuffer` recopie les octets. Donc sRGB vers UNORM décode,
+UNORM vers sRGB encode, sRGB vers sRGB à la même taille rend les mêmes octets, et un blit `LINEAR` 2 pour 1 d'un damier sRGB moyenne en lumière
+linéaire (187 ou 188 pour 0 et 255, non les 127 des octets) ; une chaîne de mips d'une texture sRGB fait de même (`glGenerateMipmap` aussi).
+Vérifié par `TransferScenarios.srgbBlits` et `srgbMips`, les mêmes sous GL (llvmpipe) et sous Vulkan (lavapipe), contre un modèle en Java
+(`MipReference.levelsSrgb`, décodage, moyenne, encodage) : écart mesuré au modèle 0,70 (sRGB vers UNORM : un octet décodé est arrondi), 0,52
+(UNORM vers sRGB, LINEAR en lumière linéaire, chaque niveau de chaîne), 0,00 (aller et retour) ; tolérance 0 là où le modèle donne un entier,
+un octet sinon ; GL et Vulkan donnent les mêmes octets. Non mesuré sur un GPU réel (Mesa seulement) : la règle de la spécification (§18.3.1,
+décodage de la lecture sRGB, encodage de l'écriture si `FRAMEBUFFER_SRGB`) est celle que suivent les pilotes. Les
 copies, blits et chaînes se font **dans une frame, hors passe** (`requireNoPass`), sur le fil de rendu ; les groupes de débogage aussi (dans
 Vulkan, `vkCmdBeginDebugUtilsLabelEXT` : les messages de validation les citent, `VkDebugMessenger` les ajoute en fin de message). Les noms
 des objets (`label` des descriptions) vont à `vkSetDebugUtilsObjectNameEXT` sous `-Dgale.debug=true`, ainsi que ceux des tampons de commandes des
