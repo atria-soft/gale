@@ -244,6 +244,8 @@ Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
 > **Pilote 4 fait le 2026-12-03** (eMapFactory et ZeroK, fil de fer : `RENDER_API.md` §8, « Pilote 4, faits ») : plus de
 > `glPolygonMode` ; les tronçons du terrain par un pipeline `PolygonMode.LINE` d'ege (`WireframeRenderer`), dans une passe de
 > vue d'ege (`ViewPass`) ; sans la capacité `wireframe`, surcouche omise et lignes seules pleines ; aucun changement de gale.
+> **Suite pour loader3d (R4.1) et ege (R4.3) : conception dans `doc/RENDER_R4.md`** (2026-12-04, à relire avant tout code ;
+> inventaire, graphe de passes minimal d'ege, sous-lots R4.1 et R4.3a à R4.3i, questions Q-R4-1 à Q-R4-5 en §7).
 
 Du bas vers le haut, un sous-lot par module :
 
