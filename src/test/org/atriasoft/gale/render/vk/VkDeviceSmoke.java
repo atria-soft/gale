@@ -169,6 +169,16 @@ public final class VkDeviceSmoke {
 						() -> VkDeviceSmoke.clearAndRead(device, target));
 				VkDeviceSmoke.check("the timeline is at 1 after the submission", () -> VkDeviceSmoke.require(device.timelineValue() == 1,
 						"timeline at " + device.timelineValue()));
+				VkDeviceSmoke.check("closing the instance while the device is open is refused, naming the device", () -> {
+					try {
+						instance.close();
+						throw new IllegalStateException("the instance closed with a device open");
+					} catch (final RenderException e) {
+						VkDeviceSmoke.require(e.getMessage().contains(device.gpu().name()), "the message does not name the device: " + e.getMessage());
+					}
+					VkDeviceSmoke.require(instance.openDevices().size() == 1, "open devices: " + instance.openDevices());
+					VkDeviceSmoke.require(instance.physicalDevices().size() > 0, "the instance is not usable after the refusal");
+				});
 				if (messenger != null) {
 					VkDeviceSmoke.check("0 validation message (warnings and errors, synchronization validation included)", () -> {
 						final List<String> found = VkDeviceSmoke.unexpected(messenger, 0);
@@ -184,6 +194,8 @@ public final class VkDeviceSmoke {
 					mark[0] = messenger.problems().size();
 				}
 			}
+			VkDeviceSmoke.check("no device is open once the device is closed", () -> VkDeviceSmoke.require(instance.openDevices().isEmpty(),
+					"open devices: " + instance.openDevices()));
 			if (messenger != null) {
 				VkDeviceSmoke.check("0 validation message at the destruction of the objects and of the device", () -> {
 					final List<String> found = VkDeviceSmoke.unexpected(messenger, mark[0]);

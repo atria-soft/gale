@@ -16,6 +16,8 @@ import org.atriasoft.gale.render.vk.ffi.VkGlobalFunctions;
  * every other function comes through it.
  */
 public final class VulkanLoader {
+	private static VkGlobalFunctions loaded;
+
 	private VulkanLoader() {
 	}
 
@@ -37,12 +39,20 @@ public final class VulkanLoader {
 	}
 
 	/**
-	 * Open the loader and link the global functions.
-	 * @param arena keeps the library loaded: it must outlive every use of Vulkan
+	 * Open the loader and link the global functions, once per process: the library lives in the global arena and is never
+	 * unloaded, so that closing an instance (or a device made after it was closed by mistake) never jumps into unmapped
+	 * code. Thread safe.
 	 * @return the global functions
 	 * @throws RenderException when no loader is found
 	 */
-	public static VkGlobalFunctions load(final Arena arena) {
+	public static synchronized VkGlobalFunctions load() {
+		if (VulkanLoader.loaded == null) {
+			VulkanLoader.loaded = VulkanLoader.open(Arena.global());
+		}
+		return VulkanLoader.loaded;
+	}
+
+	private static VkGlobalFunctions open(final Arena arena) {
 		final List<String> tried = new ArrayList<>();
 		for (final String name : VulkanLoader.libraryNames(System.getProperty("os.name", ""))) {
 			final SymbolLookup library;

@@ -64,6 +64,7 @@ public final class VulkanInstance implements AutoCloseable {
 	private final Set<String> extensions;
 	private final Set<String> offeredExtensions;
 	private final Set<String> layers;
+	private final LiveObjects devices = new LiveObjects();
 	private boolean closed;
 
 	private VulkanInstance(final Arena arena, final VkGlobalFunctions global, final MemorySegment instance, final VkDebugMessenger messenger,
@@ -118,7 +119,7 @@ public final class VulkanInstance implements AutoCloseable {
 	static VulkanInstance create(final String applicationName, final List<String> surfaceExtensions, final boolean debug, final boolean failAtMessenger) {
 		final Arena arena = Arena.ofShared();
 		try {
-			final VkGlobalFunctions global = VulkanLoader.load(arena);
+			final VkGlobalFunctions global = VulkanLoader.load();
 			try (Arena call = Arena.ofConfined()) {
 				final MemorySegment versionOut = call.allocate(ValueLayout.JAVA_INT);
 				VkErrors.check(global.vkEnumerateInstanceVersion(versionOut), VulkanInstance.LABEL, "vkEnumerateInstanceVersion");
@@ -367,11 +368,27 @@ public final class VulkanInstance implements AutoCloseable {
 	}
 
 	/**
-	 * The arena that lives as long as the instance (loader, upcall stubs): for what a device must keep.
-	 * @return the arena
+	 * Note a device made on this instance: the instance refuses to close while it is open.
+	 * @param device the device
 	 */
-	Arena arena() {
-		return this.arena;
+	void register(final VulkanDevice device) {
+		this.devices.add(device, "the device " + device.gpu().summary());
+	}
+
+	/**
+	 * Forget a device that was closed.
+	 * @param device the device
+	 */
+	void unregister(final VulkanDevice device) {
+		this.devices.remove(device);
+	}
+
+	/**
+	 * The devices made on this instance and not closed yet.
+	 * @return their descriptions, in the order they were made
+	 */
+	public List<String> openDevices() {
+		return this.devices.names();
 	}
 
 	/**
@@ -448,12 +465,16 @@ public final class VulkanInstance implements AutoCloseable {
 		}
 	}
 
-	/** Destroy the messenger and the instance; the devices must be closed first. */
+	/**
+	 * Destroy the messenger and the instance.
+	 * @throws RenderException naming the devices when some are still open (close them first); the instance stays usable
+	 */
 	@Override
 	public void close() {
 		if (this.closed) {
 			return;
 		}
+		this.devices.requireNone("the Vulkan instance", VulkanInstance.LABEL);
 		this.closed = true;
 		if (this.messengerHandle != 0) {
 			this.functions.vkDestroyDebugUtilsMessengerEXT(this.instance, this.messengerHandle, MemorySegment.NULL);

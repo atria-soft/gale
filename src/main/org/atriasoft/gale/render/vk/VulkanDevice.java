@@ -173,6 +173,7 @@ public final class VulkanDevice implements AutoCloseable {
 			this.name(Vk.VK_OBJECT_TYPE_COMMAND_POOL, this.commandPool, "gale command pool");
 			this.name(Vk.VK_OBJECT_TYPE_SEMAPHORE, this.timeline, "gale frame timeline");
 			VulkanDevice.step(failAfter, "name");
+			instance.register(this);
 		} catch (final RuntimeException | Error e) {
 			cleanup.unwind(e);
 			throw e;
@@ -390,7 +391,7 @@ public final class VulkanDevice implements AutoCloseable {
 		return this.extensions;
 	}
 
-	/** Wait for the device, then destroy the semaphore, the pool and the device. */
+	/** Wait for the device, then destroy the semaphore, the pool and the device; the instance can be closed after that, not before. */
 	@Override
 	public void close() {
 		if (this.closed) {
@@ -402,5 +403,6 @@ public final class VulkanDevice implements AutoCloseable {
 		this.functions.vkDestroyCommandPool(this.device, this.commandPool, MemorySegment.NULL);
 		this.functions.vkDestroyDevice(this.device, MemorySegment.NULL);
 		this.arena.close();
+		this.instance.unregister(this);
 	}
 }
