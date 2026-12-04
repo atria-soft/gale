@@ -75,7 +75,7 @@ public interface RenderPassEncoder extends AutoCloseable {
 
 	/**
 	 * Set the scissor.
-	 * @param rect rectangle in pixels, bottom left origin
+	 * @param rect rectangle in pixels, bottom left origin, inside the area of the pass (refused otherwise, on every backend)
 	 */
 	void setScissor(final PixelRect rect);
 
@@ -90,7 +90,7 @@ public interface RenderPassEncoder extends AutoCloseable {
 
 	/**
 	 * Clear a rectangle of a colour attachment in the middle of the pass.
-	 * @param rect the rectangle
+	 * @param rect the rectangle, inside the area of the pass (refused otherwise, on every backend)
 	 * @param attachment index of the colour attachment
 	 * @param color the colour
 	 */
@@ -98,7 +98,7 @@ public interface RenderPassEncoder extends AutoCloseable {
 
 	/**
 	 * Clear a rectangle of the depth attachment in the middle of the pass.
-	 * @param rect the rectangle
+	 * @param rect the rectangle, inside the area of the pass (refused otherwise, on every backend)
 	 * @param depth the value, in [0, 1]
 	 */
 	void clearDepth(final PixelRect rect, final float depth);

@@ -26,6 +26,7 @@ public final class PassRules {
 	private final RenderPassDesc desc;
 	private final int width;
 	private final int height;
+	private final PixelRect area;
 	private final Set<GpuTexture> attachments = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final ResourceSet[] sets = new ResourceSet[SetLayout.SET_COUNT];
 	private final UniformData[] ringData = new UniformData[SetLayout.SET_COUNT];
@@ -47,6 +48,7 @@ public final class PassRules {
 		final int[] size = checkAttachments(frame.caps(), desc, this.attachments);
 		this.width = size[0];
 		this.height = size[1];
+		this.area = desc.area() != null ? desc.area() : new PixelRect(0, 0, size[0], size[1]);
 	}
 
 	/**
@@ -71,6 +73,14 @@ public final class PassRules {
 	 */
 	public int height() {
 		return this.height;
+	}
+
+	/**
+	 * The area of the pass: where it draws, clears and scissors (its description's area, the whole attachments otherwise).
+	 * @return the area, bottom-left origin
+	 */
+	public PixelRect area() {
+		return this.area;
 	}
 
 	private static int[] checkAttachments(final DeviceCapabilities caps, final RenderPassDesc desc, final Set<GpuTexture> textures) {
@@ -552,6 +562,7 @@ public final class PassRules {
 	public void setScissor(final PixelRect rect) {
 		requireOpen("setScissor");
 		checkRect(rect, "setScissor");
+		checkInArea(rect, "setScissor");
 	}
 
 	private static void checkRect(final PixelRect rect, final String operation) {
@@ -600,9 +611,15 @@ public final class PassRules {
 	}
 
 	private void checkClearRect(final PixelRect rect, final String operation) {
-		Objects.requireNonNull(rect, "rect");
-		if (!rect.fitsIn(this.width, this.height)) {
-			throw new IllegalArgumentException(operation + ": " + rect + " is outside the attachments (" + this.width + "x" + this.height + ")");
+		checkRect(rect, operation);
+		checkInArea(rect, operation);
+	}
+
+	/** A scissor or a cleared rectangle stays inside the area of the pass: GL would write outside it, Vulkan cannot. */
+	private void checkInArea(final PixelRect rect, final String operation) {
+		if (rect.x() < this.area.x() || rect.y() < this.area.y() || (long) rect.x() + rect.width() > (long) this.area.x() + this.area.width()
+				|| (long) rect.y() + rect.height() > (long) this.area.y() + this.area.height()) {
+			throw new IllegalArgumentException(operation + ": " + rect + " is outside the area of pass '" + this.desc.label() + "' " + this.area);
 		}
 	}
 

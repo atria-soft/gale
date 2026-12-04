@@ -441,10 +441,10 @@ public interface RenderPassEncoder extends AutoCloseable {
 	void setDrawUniforms(final UniformData block);
 	void pushConstants(final UniformData values);
 	void setViewport(final PixelRect rect);
-	void setScissor(final PixelRect rect);
+	void setScissor(final PixelRect rect);          // inside the pass area (RenderPassDesc.area, else the attachments)
 	void setBlendConstant(final float r, final float g, final float b, final float a);
-	void clearColor(final PixelRect rect, final int attachment, final Color color);
-	void clearDepth(final PixelRect rect, final float depth);
+	void clearColor(final PixelRect rect, final int attachment, final Color color);   // rect inside the pass area
+	void clearDepth(final PixelRect rect, final float depth);                         // rect inside the pass area
 	void draw(final int vertexCount, final int firstVertex);
 	void drawIndexed(final int indexCount, final int firstIndex, final int baseVertex);
 	@Override
@@ -529,8 +529,8 @@ commence. `Resource.release()` reste valable **depuis n'importe quel thread** : 
 | fenêtre | framebuffer 0, MSAA 4, sans sRGB | swapchain **B8G8R8A8_UNORM** (pas sRGB, comme GL) + couleur et profondeur MSAA implicites résolues à la fin ; `IMMEDIATE`/`MAILBOX` (vsync coupée aujourd'hui) | recréation au redimensionnement ; usage `TRANSFER_SRC` pour la capture |
 | Y | rien | fenêtre : viewport de **hauteur négative** ; hors écran : pas de retournement, face avant inversée par état dynamique (§7) | `gl_FragCoord.y` diffère dans la passe fenêtre |
 | profondeur | `glClipControl` dans l'état appliqué au dessin : `ZERO_TO_ONE` pour l'API, `NEGATIVE_ONE_TO_ONE` pour la façade | natif | projections « ZO » pour les appelants migrés |
-| viewport, scissor | `glViewport`, `glScissor` | `vkCmdSetViewport/Scissor`, Y converti pour la fenêtre | le scissor Vulkan doit rester dans le framebuffer : borné |
-| effacement d'un rectangle | `glScissor` + `glClear`, masques forcés puis remis | `vkCmdClearAttachments` | GL ignore l'effacement de profondeur si `depthMask` est faux |
+| viewport, scissor | `glViewport`, `glScissor` | `vkCmdSetViewport/Scissor`, Y converti pour la fenêtre | un scissor reste dans la zone de la passe : `PassRules` refuse le reste, sur tous les backends (Vulkan ne peut rien dessiner hors de sa zone, GL écrirait) |
+| effacement d'un rectangle | `glScissor` + `glClear`, masques forcés puis remis | `vkCmdClearAttachments` | même règle : un rectangle hors de la zone de la passe est refusé ; GL ignore l'effacement de profondeur si `depthMask` est faux |
 | relecture | `glReadPixels` synchrone, retourné | copie vers un buffer hôte, attente de la fence | réservée aux tests et à la capture |
 | destruction | différée aussi (GL pourrait détruire tout de suite) | après la fence | — |
 | varyings | — | `maxVertexOutputComponents` ≥ 64 seulement | `lampPalette` utilise 26 emplacements (12 positions en espace lumière) : OK sur les GPU de bureau (128), à vérifier sur lavapipe |
