@@ -10,6 +10,7 @@ import java.util.EnumSet;
 import javax.imageio.ImageIO;
 
 import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.backend3d.FacadeMode;
 import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.RenderDevice;
@@ -106,9 +107,10 @@ public class ResourceTextureCubeMap extends Resource {
 				LOGGER.error("Failed to load cubemap face: {}", this.faceUris[i], ex);
 			}
 		}
-		// Upload to GPU: synchronous if GL context available, deferred otherwise (or until there is a device)
+		// Sent at once on the render thread of a facade that runs (OpenGL, null), else at the next update of the manager: where
+		// the facade cannot run (Vulkan) it is never asked, the cube is made through the render device there
 		boolean sent = false;
-		if (OpenGL.hasContext()) {
+		if (FacadeMode.isUsable() && OpenGL.hasContext()) {
 			try {
 				sent = updateContext();
 			} catch (final RuntimeException ex) {

@@ -21,6 +21,7 @@ import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector3f;
 import org.atriasoft.gale.TextureFilter;
+import org.atriasoft.gale.backend3d.FacadeMode;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.GaleContextTest;
 import org.atriasoft.gale.render.BufferUpdate;
@@ -29,6 +30,7 @@ import org.atriasoft.gale.render.Filter;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.MipFilter;
+import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.SamplerDesc;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
@@ -191,6 +193,36 @@ class ResourceDeviceObjectsTest {
 		assertTrue(texture.isDestroyed());
 		frames(device, 2);
 		assertTrue(device.isReleased(texture));
+	}
+
+	@Test
+	void aCubeMapIsMadeWhereTheFacadeCannotRun() throws IOException {
+		final NullDevice device = withDevice();
+		final Uri[] faces = new Uri[6];
+		for (int i = 0; i < faces.length; i++) {
+			final Path file = this.folder.resolve("vkface" + i + ".png");
+			ImageIO.write(image(8, 8, BufferedImage.TYPE_INT_RGB), "png", file.toFile());
+			faces[i] = new Uri("FILE", file.toString());
+		}
+		// under Vulkan every entry of the facade throws: the cube is made without asking it, at the next update of the manager
+		FacadeMode.set(RenderApi.VULKAN);
+		try {
+			final ResourceTextureCubeMap cube = ResourceTextureCubeMap.create(faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]);
+			assertNull(cube.getTexture(), "not sent at its creation");
+			this.manager.updateContext();
+			final GpuTexture texture = cube.getTexture();
+			assertNotNull(texture);
+			assertEquals(TextureKind.CUBE, texture.desc().kind());
+			assertEquals(6, texture.desc().layers());
+			assertEquals(8, texture.desc().width());
+			assertEquals(6 * 8 * 8 * 4, device.uploadedBytes(), "the six faces, through the device");
+			assertEquals(-1, cube.getRendererId(), "no OpenGL name on a device without OpenGL");
+			cube.release();
+			frames(device, 4);
+			assertTrue(device.isReleased(texture));
+		} finally {
+			FacadeMode.set(RenderApi.OPENGL);
+		}
 	}
 
 	@Test
