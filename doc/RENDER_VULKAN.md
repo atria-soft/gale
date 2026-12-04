@@ -605,7 +605,7 @@ table qui échouait laissait le périphérique), l'allocateur pur, puis `VkRende
 - **`BlockAllocator`** (pur, `BlockAllocatorTest`, 14 tests) : candidats triés par usage (`MemoryUse` : `GPU` exige rien, préfère
   `DEVICE_LOCAL`, **évite `HOST_VISIBLE`** — précision du §4.1, pour ne pas manger le BAR ; `RING` ; `STAGING` évite
   `DEVICE_LOCAL` ; `READBACK` préfère `HOST_CACHED`), `PROTECTED` et `LAZILY_ALLOCATED` exclus ; pools par (type, linéaire ou
-  optimal) ; blocs de 64 Mio (tas `DEVICE_LOCAL`) ou 16 Mio, bornés au huitième du tas ; meilleur ajustement sur toutes les plages
+  optimal) ; blocs de 64 Mio (16 Mio avant la relecture, voir « Après relecture »), bornés au huitième du tas ; meilleur ajustement sur toutes les plages
   libres du pool (`TreeSet` par taille, `TreeMap` par décalage), bourrage d'alignement gardé avec l'allocation, fusion des voisines,
   double libération détectée ; dédiée au-delà d'un demi-bloc ; un bloc linéaire d'un type `HOST_VISIBLE | HOST_COHERENT` est mappé.
   Mémoire épuisée (la source rend 0) : blocs vides rendus (tous, pas seulement les réserves), un nouvel essai, puis **le type
@@ -659,6 +659,43 @@ table qui échouait laissait le périphérique), l'allocateur pur, puis `VkRende
   réserve), puis 0 allocation, 0 octet, 0 objet vivant ; après `close()` : `destroyLater` sans effet, `deferDestruction` refusé,
   `createBuffer` → `IllegalStateException`, 0 `VkDeviceMemory`. Sur lavapipe un seul type de mémoire sert tous les usages : le
   choix par usage n'est vérifié que par les tests purs (mise en page discrète).
+- **Après relecture (2026-12-04)** — six commits : types AMD, staging, nombres d'échantillons, abandon, dédiées, nits. Le lot garde
+  ses vérifications (0 message de validation, deux passages) ; les écarts avec ce qui précède :
+  - **Types exclus** : `DEVICE_COHERENT_AMD`, `DEVICE_UNCACHED_AMD` et `RDMA_CAPABLE_NV` (bits pris dans les liaisons : extensions
+    `VK_AMD_device_coherent_memory` et `VK_NV_external_memory_rdma` ajoutées au sous-ensemble) rejoignent « protégé » et
+    « paresseux » : gale n'active jamais `deviceCoherentMemory`, et RADV liste de tels types, qui pouvaient devenir le repli de
+    l'anneau. Tests purs avec une liste RADV (6 types) et une liste NVIDIA (un type sans drapeau, le BAR).
+  - **Staging** (corrige « blocs de 64 Mio ou 16 Mio ») : les blocs hôte font **64 Mio** comme les autres ; un staging va jusqu'à un
+    **bloc entier** en sous-allocation (les autres usages gardent le demi-bloc), seul un envoi plus gros (les 72 Mio d'une
+    soumission immédiate) reste dédié. Avant : tout staging au-delà de 8 Mio était un `vkAllocateMemory` + `vkMapMemory` + une
+    `Arena.ofShared` + le contraire, par texture 2048² d'un chargement. Une `Arena` par bloc, le bloc gardé par `trim()`. Mesuré :
+    20 envois de 16 Mio = 1 `vkAllocateMemory` (pur : 2 blocs, 1 gardé après le trim). Le seuil de soumission (`IMMEDIATE_BYTES`,
+    64 Mio) et le bloc vont ensemble : au plus deux blocs en attente, rendus au bloc par la soumission.
+  - **Nombres d'échantillons** : `DeviceCapabilities.sampleCounts` (1 et des puissances de deux, **trous permis** : lavapipe 1, 4,
+    8), `supportsSamples`, `closestSupportedSamples` (arrondi vers le bas) ; `RenderRules` refuse un autre nombre avec l'ensemble
+    et la réponse de l'assistant ; GL déclare toutes les puissances de deux jusqu'à `GL_MAX_SAMPLES`, le nul jusqu'à 8 ; l'ancien
+    constructeur (sans l'ensemble) reste. RENDER_API.md §2.1. **Dementia** : `SceneTarget.samples(window, driverMax, cap)` (ligne
+    112, appelée ligne 158) doit passer par `caps.closestSupportedSamples(min(window, cap))` : une fenêtre à 2 échantillons donnerait
+    2, refusé par lavapipe (1, 4, 8), la création de la cible échouerait et le brouillard serait désactivé ; non modifié ici.
+  - **Abandon** (RENDER_API.md §2.1, « Fermer et abandonner ») : `abandon()` et `close()` posent `closed` et marquent les objets
+    détruits de n'importe quel fil (drapeaux seulement) ; la destruction réelle (`vkDeviceWaitIdle`, objets, mémoire, pool,
+    périphérique, instance si demandée) se fait **sur le fil de rendu seulement** : tout de suite si l'appel y est fait (à la
+    différence de GL, où le contexte perdu interdit tout appel ; Vulkan n'en a pas), sinon au prochain `close()` sur ce fil ou à
+    défaut au prochain appel du périphérique. `VkUploads` n'est lu que par la destruction (plus de `take()` d'un fil étranger).
+    Les `deferDestruction` en attente : exécutées par un `close()`, oubliées par un `abandon()`. Vérifié : abandon puis close = 0
+    objet vivant, 0 `VkDeviceMemory`, plus de périphérique ouvert sur l'instance ; 24 abandons d'un autre fil pendant que le fil de
+    rendu enregistre des envois : rien de resté. **Reste dû** : `GaleContext` n'appelle que `abandon()` sur une perte de contexte ;
+    le fournisseur Vulkan (R6.3) doit faire suivre d'un `close()` sur le fil de rendu si l'abandon est venu d'ailleurs.
+  - **Mémoire dédiée** : `vkGet*MemoryRequirements2` et `VkMemoryDedicatedRequirements` (liaisons régénérées : deux fonctions, deux
+    structures) ; `requiresDedicatedAllocation` est obéi (`VkMemoryDedicatedAllocateInfo`, quelle que soit la taille),
+    `prefersDedicatedAllocation` pour une cible de rendu, avec un bloc en repli quand la mémoire manque. Les `VkDeviceMemory`
+    tenus sont comptés contre `maxMemoryAllocationCount` : à la limite ou sur `VK_ERROR_TOO_MANY_OBJECTS`, les blocs vides sont
+    rendus et un nouvel essai est fait, puis une `RenderException` qui dit la limite ; un avertissement au-delà de 90 %. lavapipe ne
+    demande jamais de dédiée : la vérification force le chemin (`VkMemory.forceDedicated`) sous la couche de validation.
+  - **Nits** : `VkUploads.plan` (pur, `VkUploadsPlanTest` : étapes, accès, layouts, aléa entre deux écritures d'un objet) sépare la
+    décision de l'écriture, et le layout de repos n'est posé qu'**après** la soumission réussie ; mémoire libérée si
+    `raiseIfFatal` lève après `vkAllocateMemory` ; un avertissement par paire de types lors d'un repli (le reste en debug) ;
+    `BlockAllocator.close()` rend une libération tardive sans effet.
 - **Pour R6.3** : enregistrer `VkUploads.take()` dans le command buffer d'envois de la frame **avant** les passes (textures neuves
   comprises, même créées pendant la frame : une texture créée dans une frame et attachée à une passe de la même frame doit
   avoir quitté `UNDEFINED` avant le `beginPass`, ou la passe la prend depuis `UNDEFINED`) ; rendre les staging de ce lot quand la
