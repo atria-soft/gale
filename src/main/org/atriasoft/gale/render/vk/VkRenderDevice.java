@@ -356,7 +356,7 @@ public final class VkRenderDevice implements RenderDevice {
 			this.device.name(Vk.VK_OBJECT_TYPE_BUFFER, handle, desc.label());
 			final VulkanBuffer buffer = new VulkanBuffer(this, desc, handle, allocation);
 			if (initialData != null && initialData.byteSize() > 0) {
-				this.stage(buffer, 0, initialData);
+				this.stage(buffer, 0, initialData, false);
 			}
 			return this.track(buffer);
 		} catch (final RuntimeException | Error e) {
@@ -590,9 +590,9 @@ public final class VkRenderDevice implements RenderDevice {
 		this.requireUsable("upload");
 		this.owned(target, "upload");
 		VkRenderDevice.requireReadable(data);
-		RenderRules.checkBufferUpload(this.uploads, target, offset, data);
+		final boolean afterCopy = RenderRules.checkBufferUpload(this.uploads, target, offset, data);
 		if (data.byteSize() > 0) {
-			this.stage((VulkanBuffer) target, offset, data);
+			this.stage((VulkanBuffer) target, offset, data, afterCopy);
 		}
 	}
 
@@ -601,9 +601,9 @@ public final class VkRenderDevice implements RenderDevice {
 		this.requireUsable("upload");
 		this.owned(target, "upload");
 		VkRenderDevice.requireReadable(pixels);
-		RenderRules.checkTextureUpload(this.uploads, target, region, pixels);
+		final boolean afterCopy = RenderRules.checkTextureUpload(this.uploads, target, region, pixels);
 		final Staging staging = this.staging(pixels, target.label());
-		this.waiting(new ImageCopy((VulkanTexture) target, region, staging));
+		this.waiting(new ImageCopy((VulkanTexture) target, region, staging), afterCopy);
 	}
 
 	/**
@@ -628,16 +628,22 @@ public final class VkRenderDevice implements RenderDevice {
 		return Staging.of(staging, size);
 	}
 
-	private void stage(final VulkanBuffer target, final long offset, final MemorySegment data) {
+	private void stage(final VulkanBuffer target, final long offset, final MemorySegment data, final boolean afterCopy) {
 		final Staging staging = this.staging(data, target.label());
-		this.waiting(new BufferCopy(target, offset, data.byteSize(), staging));
+		this.waiting(new BufferCopy(target, offset, data.byteSize(), staging), afterCopy);
 	}
 
 	/**
 	 * Queue a copy; outside a frame, above IMMEDIATE_BYTES of staging waiting, everything is submitted now (a big load). Inside
-	 * a frame the close records it, whatever the size.
+	 * a frame the close records it, whatever the size, before the passes. An upload that follows a copy, a blit or a mip chain of the
+	 * frame over the same bytes or texels ({@code afterCopy}, the common rule) is recorded now instead, among the commands of the
+	 * frame: the order of the calls is the order of the work, as in GL.
 	 */
-	private void waiting(final VkUploads.Copy copy) {
+	private void waiting(final VkUploads.Copy copy, final boolean afterCopy) {
+		if (afterCopy && this.current != null) {
+			this.current.recordUpload(copy);
+			return;
+		}
 		this.pending.add(copy);
 		if (this.current == null && this.pending.bytes() > VkUploads.IMMEDIATE_BYTES) {
 			this.flushUploads();
@@ -1049,6 +1055,9 @@ public final class VkRenderDevice implements RenderDevice {
 			for (final HostBuffer staging : batch.staging()) {
 				this.stagingDone.add(staging, index);
 			}
+			for (final HostBuffer staging : frame.inlineStaging()) {
+				this.stagingDone.add(staging, index);
+			}
 			for (final VkTicket ticket : frame.tickets()) {
 				ticket.markSubmitted();
 				this.tickets.add(ticket);
@@ -1078,6 +1087,9 @@ public final class VkRenderDevice implements RenderDevice {
 				// slice of this frame's staging region would still wait when frame n + 2 reuses the region
 				final Batch lost = batch != null ? batch : this.pending.take();
 				for (final HostBuffer staging : lost.staging()) {
+					this.memory.destroyHostBuffer(staging);
+				}
+				for (final HostBuffer staging : frame.inlineStaging()) {
 					this.memory.destroyHostBuffer(staging);
 				}
 				// the copies are lost, but a new texture must still leave UNDEFINED before a pass takes it
@@ -1416,6 +1428,11 @@ public final class VkRenderDevice implements RenderDevice {
 			this.tickets.clear();
 			for (final HostBuffer staging : waiting.staging()) {
 				this.memory.destroyHostBuffer(staging);
+			}
+			if (open != null) {
+				for (final HostBuffer staging : open.inlineStaging()) {
+					this.memory.destroyHostBuffer(staging);
+				}
 			}
 			for (final HostBuffer staging : this.stagingDone.takeAll()) {
 				this.memory.destroyHostBuffer(staging);

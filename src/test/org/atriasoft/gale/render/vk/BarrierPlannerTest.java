@@ -203,6 +203,24 @@ class BarrierPlannerTest {
 	}
 
 	@Test
+	void anUploadAmongTheCommandsTakesTheSubresourceToTransferTargetKeepingItsContentAndBackToRest() {
+		final Sub<String> target = BarrierPlannerTest.sub("atlas", 0, 0, BarrierPlannerTest.SAMPLED);
+		final Barrier<String> before = BarrierPlanner.beforeUpload(target);
+		assertEquals(BarrierPlannerTest.SAMPLED, before.oldLayout(), "a region is written: the rest of the level is kept");
+		assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, before.newLayout());
+		assertEquals(Vk.VK_PIPELINE_STAGE_2_COPY_BIT, before.dstStage());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, before.dstAccess());
+		assertEquals(BarrierPlanner.rest(BarrierPlannerTest.SAMPLED, false).stages(), before.srcStage(), "waits for what may use it at rest (a blit that read it)");
+		assertEquals(1, before.layerCount());
+		final Barrier<String> after = BarrierPlanner.afterUpload(target);
+		assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, after.oldLayout());
+		assertEquals(BarrierPlannerTest.SAMPLED, after.newLayout());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, after.srcAccess(), "the upload's writes are made available");
+		assertEquals(BarrierPlanner.rest(BarrierPlannerTest.SAMPLED, false).stages(), after.dstStage(), "to the shaders and the copies that follow");
+		assertEquals(BarrierPlanner.rest(BarrierPlannerTest.SAMPLED, false).access(), after.dstAccess());
+	}
+
+	@Test
 	void aMipChainReadsEachLevelInTransferSourceAfterWritingItAndEndsAtRest() {
 		for (final int levels : new int[] { 2, 3, 7 }) {
 			for (final int layers : new int[] { 1, 3, 6 }) {

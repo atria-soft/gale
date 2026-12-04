@@ -218,6 +218,60 @@ public final class TransferScenarios {
 	}
 
 	/**
+	 * The order of the calls is the order of the work (what an atlas of glyphs does in one frame): upload the left half of level 0,
+	 * make the chain, upload the right half, make the chain again, and read every level back. The second half is uploaded after a
+	 * chain that read it (a backend that applied all the uploads of the frame first would have made the first chain from the whole
+	 * level 0, and the result would not tell); the last chain must hold both halves at every level. Then an upload of a part of level 2
+	 * after the chain, read back with the others.
+	 * @param device the device
+	 * @param out where the differences are written
+	 */
+	public static void uploadsBetweenChains(final RenderDevice device, final Consumer<String> out) {
+		final int size = 32;
+		final GpuTexture texture = TransferScenarios.texture(device, "glyph atlas", TextureKind.TEXTURE_2D, size, size, 1, 0, TransferScenarios.SAMPLED);
+		final byte[] level0 = MipReference.checker(size, size, 4, TransferScenarios.RED, TransferScenarios.BLUE);
+		final byte[] left = TransferScenarios.crop(level0, size, 0, 0, size / 2, size);
+		final byte[] right = TransferScenarios.crop(level0, size, size / 2, 0, size / 2, size);
+		final List<Pending> pendings = new ArrayList<>();
+		final Pending[] between = new Pending[2];
+		try (Frame frame = device.beginFrame()) {
+			device.upload(texture, new TextureRegion(0, 0, size / 2, size, 0, 0), MemorySegment.ofArray(left));
+			frame.encoder().generateMipmaps(texture);
+			// after the first chain, which read the whole of level 0 (the right half is whatever the texture was made with: zeros)
+			between[0] = TransferScenarios.read(frame, "level 1 after the first chain", texture, 1, 0, size / 2, size / 2);
+			device.upload(texture, new TextureRegion(size / 2, 0, size / 2, size, 0, 0), MemorySegment.ofArray(right));
+			frame.encoder().generateMipmaps(texture);
+			for (int level = 0; level < texture.desc().levelCount(); level++) {
+				pendings.add(TransferScenarios.read(frame, "atlas level " + level, texture, level, 0, Math.max(1, size >> level), Math.max(1, size >> level)));
+			}
+		}
+		if (pendings.size() != 6) {
+			throw new IllegalStateException(pendings.size() + " levels for 32x32");
+		}
+		// the first chain saw the left half only: what the right half of level 1 holds then is not promised (the texture was made without
+		// content), but it is not the right half of the checkerboard, which an upload applied before the chain would have given
+		final byte[] seen = between[0].ticket().await().data();
+		final float[] whole = MipReference.levels(level0, size, size).get(1);
+		final int half = size / 2;
+		boolean differs = false;
+		for (int y = 0; y < half && !differs; y++) {
+			for (int x = half / 2; x < half && !differs; x++) {
+				final int memoryRow = half - 1 - y;
+				for (int c = 0; c < 4; c++) {
+					if (Math.abs((seen[(memoryRow * half + x) * 4 + c] & 0xFF) - whole[(y * half + x) * 4 + c]) > 1) {
+						differs = true;
+					}
+				}
+			}
+		}
+		if (!differs) {
+			throw new IllegalStateException("level 1 after the first chain holds the right half of the checkerboard: the upload of the right half came before the chain");
+		}
+		TransferScenarios.compareChain(pendings, MipReference.levels(level0, size, size), size, size, "32x32 atlas, two uploads and two chains", out);
+		TransferScenarios.close(device, texture);
+	}
+
+	/**
 	 * Copies between textures, byte for byte, in each of the three resting layouts (sampled, target, copied only): a rectangle to
 	 * another position, a rectangle inside the same texture (apart from the other), a layer to another layer and a level to
 	 * another level of an array.

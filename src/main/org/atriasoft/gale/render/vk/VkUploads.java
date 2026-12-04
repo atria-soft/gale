@@ -305,36 +305,48 @@ final class VkUploads {
 					VkUploads.barrier(vk, commandBuffer, scratch, true, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
 							Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, MemorySegment.NULL, 0);
 				}
-				switch (step.copy()) {
-				case final BufferCopy buffer -> {
-					final MemorySegment region = VkBufferCopy.allocate(scratch);
-					VkBufferCopy.srcOffset(region, buffer.staging().offset());
-					VkBufferCopy.dstOffset(region, buffer.offset());
-					VkBufferCopy.size(region, buffer.size());
-					vk.vkCmdCopyBuffer(commandBuffer, buffer.staging().buffer(), buffer.target().handle(), 1, region);
-				}
-				case final ImageCopy image -> {
-					final TextureRegion area = image.region();
-					final MemorySegment region = VkBufferImageCopy.allocate(scratch);
-					VkBufferImageCopy.bufferOffset(region, image.staging().offset());
-					final MemorySegment layers = VkBufferImageCopy.imageSubresource(region);
-					VkImageSubresourceLayers.aspectMask(layers, Vk.VK_IMAGE_ASPECT_COLOR_BIT);
-					VkImageSubresourceLayers.mipLevel(layers, area.mipLevel());
-					VkImageSubresourceLayers.baseArrayLayer(layers, area.layer());
-					VkImageSubresourceLayers.layerCount(layers, 1);
-					VkOffset3D.x(VkBufferImageCopy.imageOffset(region), area.x());
-					VkOffset3D.y(VkBufferImageCopy.imageOffset(region), area.y());
-					VkExtent3D.width(VkBufferImageCopy.imageExtent(region), area.width());
-					VkExtent3D.height(VkBufferImageCopy.imageExtent(region), area.height());
-					VkExtent3D.depth(VkBufferImageCopy.imageExtent(region), 1);
-					vk.vkCmdCopyBufferToImage(commandBuffer, image.staging().buffer(), image.target().image(), Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, region);
-				}
-				}
+				VkUploads.recordCopy(step.copy(), vk, commandBuffer, scratch);
 			}
 
 			final MemorySegment after = VkUploads.imageBarriers(plan.after(), scratch);
 			VkUploads.barrier(vk, commandBuffer, scratch, plan.buffers(), Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
 					Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, Vk.VK_ACCESS_2_MEMORY_READ_BIT | Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, after, plan.after().size());
+		}
+	}
+
+	/**
+	 * Record the copy of one waiting upload from its staging (the vkCmd only: the barriers around it are the caller's). The target
+	 * is at TRANSFER_DST_OPTIMAL for a texture.
+	 * @param copy the copy
+	 * @param vk the functions of the device
+	 * @param commandBuffer the command buffer, recording
+	 * @param scratch the temporary memory
+	 */
+	static void recordCopy(final Copy copy, final VkDeviceFunctions vk, final MemorySegment commandBuffer, final VkScratch scratch) {
+		switch (copy) {
+		case final BufferCopy buffer -> {
+			final MemorySegment region = VkBufferCopy.allocate(scratch);
+			VkBufferCopy.srcOffset(region, buffer.staging().offset());
+			VkBufferCopy.dstOffset(region, buffer.offset());
+			VkBufferCopy.size(region, buffer.size());
+			vk.vkCmdCopyBuffer(commandBuffer, buffer.staging().buffer(), buffer.target().handle(), 1, region);
+		}
+		case final ImageCopy image -> {
+			final TextureRegion area = image.region();
+			final MemorySegment region = VkBufferImageCopy.allocate(scratch);
+			VkBufferImageCopy.bufferOffset(region, image.staging().offset());
+			final MemorySegment layers = VkBufferImageCopy.imageSubresource(region);
+			VkImageSubresourceLayers.aspectMask(layers, Vk.VK_IMAGE_ASPECT_COLOR_BIT);
+			VkImageSubresourceLayers.mipLevel(layers, area.mipLevel());
+			VkImageSubresourceLayers.baseArrayLayer(layers, area.layer());
+			VkImageSubresourceLayers.layerCount(layers, 1);
+			VkOffset3D.x(VkBufferImageCopy.imageOffset(region), area.x());
+			VkOffset3D.y(VkBufferImageCopy.imageOffset(region), area.y());
+			VkExtent3D.width(VkBufferImageCopy.imageExtent(region), area.width());
+			VkExtent3D.height(VkBufferImageCopy.imageExtent(region), area.height());
+			VkExtent3D.depth(VkBufferImageCopy.imageExtent(region), 1);
+			vk.vkCmdCopyBufferToImage(commandBuffer, image.staging().buffer(), image.target().image(), Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, region);
+		}
 		}
 	}
 

@@ -62,6 +62,7 @@ final class VkFrame implements Frame {
 	private final MemorySegment commands;
 	private final List<Consumer<PixelData>> captures = new ArrayList<>();
 	private final List<VkTicket> tickets = new ArrayList<>();
+	private final List<HostBuffer> inlineStaging = new ArrayList<>();
 	private final Encoder encoder = new Encoder();
 	private final RingBlockCache ringBlocks = new RingBlockCache();
 	private VkPass pass;
@@ -108,6 +109,32 @@ final class VkFrame implements Frame {
 	 */
 	List<VkTicket> tickets() {
 		return this.tickets;
+	}
+
+	/**
+	 * The staging buffers of their own of the uploads recorded among the commands of the frame ({@link #recordUpload}): destroyed once
+	 * the frame is done.
+	 * @return them
+	 */
+	List<HostBuffer> inlineStaging() {
+		return this.inlineStaging;
+	}
+
+	/**
+	 * Record an upload at this place of the frame, between the commands already recorded and those to come: one that follows a copy, a
+	 * blit or a mip chain of the frame over the same bytes or texels (the other uploads are recorded before the passes). The staging
+	 * is filled. Outside a pass (the rules refuse it inside one).
+	 * @param copy the upload
+	 */
+	void recordUpload(final VkUploads.Copy copy) {
+		this.device.requireFrameLive("upload");
+		if (this.pass != null) {
+			throw new IllegalStateException("upload: a pass is open (an upload after a copy is recorded between the passes)");
+		}
+		this.transfers().upload(copy);
+		if (copy.staging().owned() != null) {
+			this.inlineStaging.add(copy.staging().owned());
+		}
 	}
 
 	@Override

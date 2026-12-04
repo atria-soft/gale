@@ -86,6 +86,30 @@ final class VkTransfers {
 	}
 
 	/**
+	 * Write staged bytes into a buffer or texels into a region of a texture at this place of the frame (an upload that follows a copy,
+	 * a blit or a mip chain of the frame: the usual ones are recorded before the passes by {@link VkUploads}). The staging is filled.
+	 * @param copy the upload: its target, its range or region, its staging
+	 */
+	void upload(final VkUploads.Copy copy) {
+		try (VkScratch.Mark mark = this.scratch.mark()) {
+			switch (copy) {
+			case final VkUploads.BufferCopy buffer -> {
+				this.memoryBarrier(BarrierPlanner.beforeBufferCopy());
+				VkUploads.recordCopy(copy, this.vk, this.commands, this.scratch);
+				this.memoryBarrier(BarrierPlanner.afterBufferCopy());
+			}
+			case final VkUploads.ImageCopy image -> {
+				final VulkanTexture texture = image.target();
+				final Sub<VulkanTexture> sub = new Sub<>(texture, image.region().mipLevel(), image.region().layer(), texture.restLayout(), false);
+				this.barriers(List.of(BarrierPlanner.beforeUpload(sub)));
+				VkUploads.recordCopy(copy, this.vk, this.commands, this.scratch);
+				this.barriers(List.of(BarrierPlanner.afterUpload(sub)));
+			}
+			}
+		}
+	}
+
+	/**
 	 * Copy a rectangle of one level and layer into another, same format, same size (every aspect of the format).
 	 * @param source the view read
 	 * @param rect the rectangle read

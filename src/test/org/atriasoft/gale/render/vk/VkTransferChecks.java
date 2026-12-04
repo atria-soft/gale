@@ -3,6 +3,7 @@ package org.atriasoft.gale.render.vk;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Random;
@@ -100,12 +101,16 @@ final class VkTransferChecks {
 					TransferScenarios.mipsOfAnArray(render, out);
 					TransferScenarios.mipsOfAnOddSize(render, out);
 				}));
+		VkDeviceSmoke.check("R6.6 an upload after a mip chain of the same frame, then another chain, in the order of the calls (the GL check runs the same)",
+				() -> VkTransferChecks.onDevice(instance, gpu, critical, render -> TransferScenarios.uploadsBetweenChains(render, out)));
 		VkDeviceSmoke.check("R6.6 texture to texture copies, byte for byte, in the three resting layouts, inside one texture, between layers and levels",
 				() -> VkTransferChecks.onDevice(instance, gpu, critical, render -> TransferScenarios.textureCopies(render, out)));
 		VkDeviceSmoke.check("R6.6 blits: nearest equal to the byte, linear within a unit, a rectangle into a rectangle",
 				() -> VkTransferChecks.onDevice(instance, gpu, critical, render -> TransferScenarios.blits(render, out)));
 		VkDeviceSmoke.check("R6.6 buffer to buffer copies byte for byte, chained in a frame and across frames, then read as vertices",
 				() -> VkTransferChecks.onDevice(instance, gpu, critical, VkTransferChecks::buffers));
+		VkDeviceSmoke.check("R6.6 an upload to bytes a copy of the frame read, between two copies, recorded in the order of the calls",
+				() -> VkTransferChecks.onDevice(instance, gpu, critical, VkTransferChecks::uploadsBetweenCopies));
 		VkDeviceSmoke.check("R6.6 depth textures copied and blitted (validation only: a depth is not read back)",
 				() -> VkTransferChecks.onDevice(instance, gpu, critical, VkTransferChecks::depths));
 		if (messenger != null) {
@@ -171,6 +176,43 @@ final class VkTransferChecks {
 		render.destroyLater(bufferA);
 		render.destroyLater(bufferB);
 		render.destroyLater(bufferC);
+	}
+
+	/**
+	 * A DYNAMIC buffer uploaded between two copies of one frame: the first copy reads the bytes the buffer held, the second those the upload
+	 * wrote after it (a deferred upload applied before both would give the second content to both).
+	 */
+	private static void uploadsBetweenCopies(final VkRenderDevice render) {
+		final byte[] old = VkTransferChecks.random(256, 11);
+		final byte[] fresh = VkTransferChecks.random(128, 12);
+		final GpuBuffer dynamic = render.createBuffer(new BufferDesc("dynamic", 256, EnumSet.of(BufferUsage.TRANSFER_SRC, BufferUsage.TRANSFER_DST, BufferUsage.VERTEX),
+				BufferUpdate.DYNAMIC), null);
+		final GpuBuffer first = VkTransferChecks.buffer(render, "first copy", new byte[128]);
+		final GpuBuffer second = VkTransferChecks.buffer(render, "second copy", new byte[128]);
+		render.upload(dynamic, 0, MemorySegment.ofArray(old));
+		// the uploads between frames count for the next one: a frame closes on them
+		render.beginFrame().close();
+		final Frame frame = render.beginFrame();
+		try {
+			frame.encoder().copyBuffer(dynamic, 128, first, 0, 128);
+			render.upload(dynamic, 128, MemorySegment.ofArray(fresh));
+			frame.encoder().copyBuffer(dynamic, 128, second, 0, 128);
+		} finally {
+			frame.close();
+		}
+		VkRenderDeviceChecks.same("the first copy (before the upload)", Arrays.copyOfRange(old, 128, 256), VkRenderDeviceChecks.read(render, first));
+		VkRenderDeviceChecks.same("the second copy (after the upload)", fresh, VkRenderDeviceChecks.read(render, second));
+		VkRenderDeviceChecks.same("the buffer", VkTransferChecks.concat(Arrays.copyOfRange(old, 0, 128), fresh), VkRenderDeviceChecks.read(render, dynamic));
+		render.destroyLater(dynamic);
+		render.destroyLater(first);
+		render.destroyLater(second);
+	}
+
+	private static byte[] concat(final byte[] a, final byte[] b) {
+		final byte[] both = new byte[a.length + b.length];
+		System.arraycopy(a, 0, both, 0, a.length);
+		System.arraycopy(b, 0, both, a.length, b.length);
+		return both;
 	}
 
 	/**

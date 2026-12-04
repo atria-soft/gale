@@ -305,8 +305,10 @@ public final class RenderRules {
 	 * @param target the buffer
 	 * @param offset byte offset
 	 * @param data the content
+	 * @return true when a copy of the frame read or wrote some of the bytes (see {@link UploadTracker#onUpload(GpuBuffer, long, long)}):
+	 *         the upload must take effect at its place among the commands of the frame
 	 */
-	public static void checkBufferUpload(final UploadTracker tracker, final GpuBuffer target, final long offset, final MemorySegment data) {
+	public static boolean checkBufferUpload(final UploadTracker tracker, final GpuBuffer target, final long offset, final MemorySegment data) {
 		requireAlive(target, "upload");
 		if (data == null) {
 			throw new IllegalArgumentException("upload: no data");
@@ -319,7 +321,7 @@ public final class RenderRules {
 			throw new IllegalArgumentException("upload: " + data.byteSize() + " bytes at " + offset + " go past buffer '" + desc.label()
 					+ "' (" + desc.size() + ")");
 		}
-		tracker.onUpload(target, offset, data.byteSize());
+		return tracker.onUpload(target, offset, data.byteSize());
 	}
 
 	/**
@@ -350,8 +352,10 @@ public final class RenderRules {
 	 * @param target the texture
 	 * @param region the region
 	 * @param pixels the pixels, tightly packed
+	 * @return true when a copy, a blit or a mip chain of the frame read or wrote some of the texels (see
+	 *         {@link UploadTracker#onUpload(GpuTexture, TextureRegion)}): the upload must take effect at its place among the commands of the frame
 	 */
-	public static void checkTextureUpload(final UploadTracker tracker, final GpuTexture target, final TextureRegion region,
+	public static boolean checkTextureUpload(final UploadTracker tracker, final GpuTexture target, final TextureRegion region,
 			final MemorySegment pixels) {
 		requireAlive(target, "upload");
 		if (pixels == null) {
@@ -370,7 +374,7 @@ public final class RenderRules {
 			throw new IllegalArgumentException("upload: " + pixels.byteSize() + " bytes for " + region.width() + "x" + region.height()
 					+ " " + desc.format() + " (" + expected + " expected, rows tightly packed)");
 		}
-		tracker.onUpload(target, region);
+		return tracker.onUpload(target, region);
 	}
 
 	/**

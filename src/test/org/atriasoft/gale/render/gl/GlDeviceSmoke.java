@@ -894,6 +894,9 @@ public final class GlDeviceSmoke {
 			TransferScenarios.mipsOfAnArray(device, System.out::println);
 			TransferScenarios.mipsOfAnOddSize(device, System.out::println);
 		});
+		check("transfers: an upload after a mip chain of the same frame, then another chain, in the order of the calls", () -> {
+			TransferScenarios.uploadsBetweenChains(device, System.out::println);
+		});
 		check("transfers: texture copies and blits read back", () -> {
 			TransferScenarios.textureCopies(device, System.out::println);
 			TransferScenarios.blits(device, System.out::println);

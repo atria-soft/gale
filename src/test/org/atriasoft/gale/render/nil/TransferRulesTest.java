@@ -17,6 +17,7 @@ import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.PixelRect;
+import org.atriasoft.gale.render.RenderPassEncoder;
 import org.atriasoft.gale.render.TextureDesc;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
@@ -139,7 +140,7 @@ class TransferRulesTest {
 	}
 
 	@Test
-	void nothingIsUploadedAfterACopyOfTheSameFrame() {
+	void anUploadAfterACopyOfTheSameFrameIsAllowedBetweenThePassesAndRefusedInsideOne() {
 		final GpuBuffer from = this.fx.buffer("from", 64, BufferUpdate.DYNAMIC, BufferUsage.TRANSFER_SRC, BufferUsage.TRANSFER_DST);
 		final GpuBuffer to = this.fx.buffer("to", 64, BufferUpdate.DYNAMIC, BufferUsage.TRANSFER_SRC, BufferUsage.TRANSFER_DST);
 		final MemorySegment bytes = MemorySegment.ofArray(new byte[16]);
@@ -147,18 +148,28 @@ class TransferRulesTest {
 		final GpuTexture dst = this.fx.texture("dst", TextureFormat.RGBA8, 32, 32, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
 		final MemorySegment pixels = MemorySegment.ofArray(new byte[16 * 16 * 4]);
 		try (Frame frame = this.device.beginFrame()) {
-			// an upload comes first on Vulkan, whatever the order of the calls: after a copy it is refused, before it is the same on both
 			assertDoesNotThrow(() -> this.device.upload(from, 0, bytes), "an upload before the copy");
 			frame.encoder().copyBuffer(from, 0, to, 0, 16);
-			final IllegalStateException sourceRefused = assertThrows(IllegalStateException.class, () -> this.device.upload(from, 8, bytes), "bytes 8..24, 8..16 read by a copy");
-			assertTrue(sourceRefused.getMessage().contains("copied"), sourceRefused.getMessage());
-			assertThrows(IllegalStateException.class, () -> this.device.upload(to, 0, bytes), "written by a copy");
+			assertDoesNotThrow(() -> this.device.upload(to, 0, bytes), "bytes the copy wrote: the upload follows it, in order");
 			assertDoesNotThrow(() -> this.device.upload(from, 16, bytes), "bytes 16..32: the copy read 0..16 only");
-			assertDoesNotThrow(() -> this.device.upload(to, 16, bytes), "bytes 16..32 of the target: not written by the copy");
+			final IllegalStateException twice = assertThrows(IllegalStateException.class, () -> this.device.upload(to, 8, bytes), "bytes 8..24 overlap the upload that just followed");
+			assertTrue(twice.getMessage().contains("overlap"), twice.getMessage());
 			frame.encoder().copyTexture(TextureView.of(tex), new PixelRect(0, 0, 16, 16), TextureView.of(dst), 16, 16);
 			assertDoesNotThrow(() -> this.device.upload(dst, new TextureRegion(0, 0, 16, 16, 0, 0), pixels), "texels the copy did not touch");
-			assertThrows(IllegalStateException.class, () -> this.device.upload(dst, new TextureRegion(16, 16, 16, 16, 0, 0), pixels), "texels the copy wrote");
-			assertThrows(IllegalStateException.class, () -> this.device.upload(tex, new TextureRegion(0, 0, 16, 16, 0, 0), pixels), "texels the copy read");
+			assertDoesNotThrow(() -> this.device.upload(dst, new TextureRegion(16, 16, 16, 16, 0, 0), pixels), "texels the copy wrote");
+			assertDoesNotThrow(() -> this.device.upload(tex, new TextureRegion(0, 0, 16, 16, 0, 0), pixels), "texels the copy read");
+			assertThrows(IllegalStateException.class, () -> this.device.upload(tex, new TextureRegion(8, 8, 16, 16, 0, 0), pixels), "overlaps the upload just made");
+		}
+		final GpuBuffer inPass = this.fx.buffer("inPass", 64, BufferUpdate.DYNAMIC, BufferUsage.TRANSFER_SRC, BufferUsage.TRANSFER_DST, BufferUsage.VERTEX);
+		try (Frame frame = this.device.beginFrame()) {
+			frame.encoder().copyBuffer(inPass, 0, from, 0, 16);
+			try (RenderPassEncoder pass = this.fx.mainPass(frame)) {
+				final IllegalStateException refused = assertThrows(IllegalStateException.class, () -> this.device.upload(inPass, 0, bytes),
+						"a pass is open: nothing can be copied into it");
+				assertTrue(refused.getMessage().contains("pass is open"), refused.getMessage());
+				assertDoesNotThrow(() -> this.device.upload(inPass, 32, bytes), "bytes the copy did not touch: before the passes, as always");
+			}
+			assertDoesNotThrow(() -> this.device.upload(inPass, 0, bytes), "the pass is closed, and the refusal recorded nothing");
 		}
 		try (Frame frame = this.device.beginFrame()) {
 			assertDoesNotThrow(() -> this.device.upload(to, 0, bytes), "the next frame starts from scratch");
@@ -166,14 +177,17 @@ class TransferRulesTest {
 	}
 
 	@Test
-	void aMipChainIsWrittenFromLevelZero() {
+	void anUploadAfterTheMipChainOfTheSameFrameIsAllowed() {
 		final GpuTexture chain = this.device.createTexture(TransferRulesTest.chain("chain", TextureFormat.RGBA8));
 		final MemorySegment pixels = MemorySegment.ofArray(new byte[16 * 16 * 4]);
 		try (Frame frame = this.device.beginFrame()) {
-			assertDoesNotThrow(() -> this.device.upload(chain, new TextureRegion(0, 0, 16, 16, 0, 0), pixels), "level 0 first");
+			assertDoesNotThrow(() -> this.device.upload(chain, new TextureRegion(0, 0, 8, 16, 0, 0), MemorySegment.ofArray(new byte[8 * 16 * 4])), "level 0, a first part");
 			frame.encoder().generateMipmaps(chain);
-			assertThrows(IllegalStateException.class, () -> this.device.upload(chain, new TextureRegion(0, 0, 4, 4, 2, 0), MemorySegment.ofArray(new byte[64])),
-					"a level of the chain");
+			assertDoesNotThrow(() -> this.device.upload(chain, new TextureRegion(8, 0, 8, 16, 0, 0), MemorySegment.ofArray(new byte[8 * 16 * 4])),
+					"the rest of level 0, after the chain read it");
+			frame.encoder().generateMipmaps(chain);
+			assertThrows(IllegalStateException.class, () -> this.device.upload(chain, new TextureRegion(0, 0, 16, 16, 0, 0), pixels), "level 0 was uploaded");
+			assertDoesNotThrow(() -> this.device.upload(chain, new TextureRegion(0, 0, 4, 4, 2, 0), MemorySegment.ofArray(new byte[64])), "a level of the chain");
 		}
 	}
 }

@@ -91,12 +91,14 @@ public final class FrameRules {
 		Objects.requireNonNull(desc, "desc");
 		final PassRules rules = new PassRules(this, desc);
 		this.pass = rules;
+		this.uploads.passBegan();
 		return rules;
 	}
 
 	void passEnded(final PassRules ended) {
 		if (this.pass == ended) {
 			this.pass = null;
+			this.uploads.passEnded();
 		}
 	}
 

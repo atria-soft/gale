@@ -334,6 +334,33 @@ final class BarrierPlanner {
 	}
 
 	/**
+	 * The barrier before a staged upload writes a subresource among the commands of a frame (an upload that follows a copy, a blit or a
+	 * mip chain, recorded at its place): from its resting layout (its content kept: the upload writes a region) to
+	 * TRANSFER_DST_OPTIMAL.
+	 * @param <T> what names the image
+	 * @param target the subresource written
+	 * @return the barrier
+	 */
+	static <T> Barrier<T> beforeUpload(final Sub<T> target) {
+		final Scope from = BarrierPlanner.rest(target.restLayout(), target.depth());
+		return new Barrier<>(target.image(), target.level(), target.layer(), 1, from.stages(), Vk.VK_ACCESS_2_NONE, target.restLayout(),
+				Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+	}
+
+	/**
+	 * The barrier after a staged upload wrote a subresource: back to its resting layout, the writes made available and visible to what
+	 * may use it at rest.
+	 * @param <T> what names the image
+	 * @param target the subresource written
+	 * @return the barrier
+	 */
+	static <T> Barrier<T> afterUpload(final Sub<T> target) {
+		final Scope to = BarrierPlanner.rest(target.restLayout(), target.depth());
+		return new Barrier<>(target.image(), target.level(), target.layer(), 1, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+				Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, to.stages(), to.access(), target.restLayout());
+	}
+
+	/**
 	 * The barriers before the mip chain of a texture (every layer at once): level 0 from its resting layout to TRANSFER_SRC_OPTIMAL (its
 	 * content is the source of the chain), every other level from UNDEFINED to TRANSFER_DST_OPTIMAL (the chain overwrites them). One
 	 * barrier per level, covering the layers.

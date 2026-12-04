@@ -122,9 +122,17 @@ d'une copie ou d'un blit (en mémoire elle est à l'envers sous Vulkan, et sourc
 pas cette copie ; sans recouvrement elle est permise, la sous-ressource passe en `GENERAL` le temps de la copie ; **un blit `LINEAR` dans une même
 sous-ressource est refusé** même rectangles à l'écart, le filtre lisant au-delà du bord de la source, là où deux rectangles qui se touchent
 écrivent : utiliser `NEAREST` ou une autre texture) ; (3) **`UploadTracker` suit les
-copies** : un `upload` ne peut plus suivre, dans la même frame, une copie, un blit ou une chaîne qui a lu ou écrit ces octets (la plage de la copie, pas le buffer entier) ou ces texels
-(Vulkan joue les envois avant toutes les commandes de la frame, GL à l'appel : l'ordre des appels ne serait pas le même). Un envoi *avant* la
-copie reste permis et se voit de la copie des deux côtés (créer, envoyer le niveau 0 puis `generateMipmaps` dans la même frame marche). Les
+copies** : un `upload` qui suit, dans la même frame, une copie, un blit ou une chaîne qui a lu ou écrit ces octets (la plage de la copie, pas
+le buffer entier) ou ces texels (le rectangle, le niveau et la couche) **prend effet à sa place dans l'ordre des appels**, comme sous GL
+qui l'exécute à l'appel : Vulkan joue d'ordinaire les envois avant toutes les commandes de la frame, il enregistre celui-ci dans le tampon
+des passes, entre les commandes déjà enregistrées et les suivantes (`UploadTracker.onUpload` rend vrai, `VkFrame.recordUpload` : le
+staging est déjà rempli, une copie entre deux barrières de `BarrierPlanner`). Un atlas de glyphes peut donc envoyer un glyphe, faire la
+chaîne de mips, envoyer le suivant et refaire la chaîne dans une frame. **Il faut qu'aucune passe ne soit ouverte** (rien ne se copie dans
+une passe) : sinon `IllegalStateException`, sur tous les backends, et le refus n'enregistre rien (fermer la passe, réessayer). Un envoi
+sans rapport avec une copie de la frame (octets ou texels qu'elle n'a pas touchés) reste, sous Vulkan, joué avant les passes. **Reste
+refusé** : un envoi sur une texture déjà échantillonnée par un dessin de la frame et sur un buffer déjà dessiné (règle de §2.2, qui
+tient pour une autre raison : un envoi enregistré après un dessin ne le ferait voir qu'au dessin suivant sous GL, et une frame déjà
+dessinée n'a pas de « place » où le mettre dans une passe ouverte), un second envoi sur les mêmes octets ou texels. Les
 copies, blits et chaînes se font **dans une frame, hors passe** (`requireNoPass`), sur le fil de rendu ; les groupes de débogage aussi (dans
 Vulkan, `vkCmdBeginDebugUtilsLabelEXT` : les messages de validation les citent, `VkDebugMessenger` les ajoute en fin de message). Les noms
 des objets (`label` des descriptions) vont à `vkSetDebugUtilsObjectNameEXT` sous `-Dgale.debug=true`, ainsi que ceux des tampons de commandes des
