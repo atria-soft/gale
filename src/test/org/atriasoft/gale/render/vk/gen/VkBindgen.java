@@ -20,6 +20,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.atriasoft.gale.render.vk.gen.VkRegistry.Command;
@@ -442,6 +444,17 @@ public final class VkBindgen {
 		return layout;
 	}
 
+	/**
+	 * Whether a command comes from the core of Vulkan 1.0 to 1.3 (required), not from a later version or an extension. The
+	 * minor version is compared as a number: as text, "1.10" would sort before "1.3".
+	 * @param source the version ("1.3") or the extension the registry gives the command
+	 * @return true for "1.0" to "1.3"
+	 */
+	static boolean isCoreUpTo13(final String source) {
+		final Matcher matcher = Pattern.compile("1\\.(\\d+)").matcher(source);
+		return matcher.matches() && Integer.parseInt(matcher.group(1)) <= 3;
+	}
+
 	private static long alignUp(final long value, final long align) {
 		return (value + align - 1) / align * align;
 	}
@@ -758,7 +771,7 @@ public final class VkBindgen {
 		for (final Command command : commands) {
 			final String name = command.name();
 			final String descriptor = this.descriptor(command);
-			final boolean required = this.registry.commandSources.get(name).compareTo("1.3") <= 0 && this.registry.commandSources.get(name).startsWith("1.");
+			final boolean required = VkBindgen.isCoreUpTo13(this.registry.commandSources.get(name));
 			final String address;
 			switch (className) {
 				case "VkGlobalFunctions" -> {
@@ -846,7 +859,7 @@ public final class VkBindgen {
 	private void emitFunction(final StringBuilder out, final Command command) throws IOException {
 		final String name = command.name();
 		final String source = this.registry.commandSources.get(name);
-		final boolean required = source.startsWith("1.") && source.compareTo("1.3") <= 0;
+		final boolean required = VkBindgen.isCoreUpTo13(source);
 		final String returnType = command.returnType();
 		final Kind returnKind = returnType.equals("void") ? null : this.kind(this.returnTypeName(command), returnType.endsWith("*") ? 1 : 0);
 		out.append("\n\t/**\n\t * ").append(name).append(" (").append(source.startsWith("1.") ? "Vulkan " + source : source).append(").\n");

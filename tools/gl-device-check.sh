@@ -12,7 +12,7 @@ command -v Xvfb > /dev/null || { echo "gl-device-check: Xvfb is not installed" >
 OUT=${OUTDIR:-target/gl-device-check}
 mkdir -p "$OUT"
 if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
-	/usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
+	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
 		|| { echo "gl-device-check: the classpath could not be written" >&2; exit 2; }
 fi
 # The native sample shader lives in the test resources, so the build of the module did not make its outputs: build it here.

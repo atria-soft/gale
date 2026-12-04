@@ -251,7 +251,8 @@ public final class VulkanInstance implements AutoCloseable {
 	}
 
 	/**
-	 * Describe every physical device, without a surface (no queue presents).
+	 * Describe every physical device, without a surface: no queue family presents (TODO(R6.7): ask
+	 * vkGetPhysicalDeviceSurfaceSupportKHR per family once a surface exists; until then {@link GpuChoice} refuses a surface).
 	 * @return the descriptions, by index
 	 */
 	public List<GpuInfo> describeDevices() {
@@ -267,15 +268,26 @@ public final class VulkanInstance implements AutoCloseable {
 		try (Arena call = Arena.ofConfined()) {
 			final MemorySegment properties2 = VkPhysicalDeviceProperties2.allocate(call);
 			final MemorySegment vulkan12 = VkPhysicalDeviceVulkan12Properties.allocate(call);
-			Vk.chain(properties2, vulkan12);
 			this.functions.vkGetPhysicalDeviceProperties2(device, properties2);
 			final MemorySegment properties = VkPhysicalDeviceProperties2.properties(properties2);
+			final int apiVersion = VkPhysicalDeviceProperties.apiVersion(properties);
+			final boolean has12 = Integer.compareUnsigned(apiVersion, Vk.makeApiVersion(0, 1, 2, 0)) >= 0;
+			final boolean has13 = Integer.compareUnsigned(apiVersion, Vk.API_VERSION_1_3) >= 0;
+			if (has12) {
+				// The structures of a version the device does not have are not chained (nothing to fill, a layer may complain).
+				Vk.chain(properties2, vulkan12);
+				this.functions.vkGetPhysicalDeviceProperties2(device, properties2);
+			}
 			final MemorySegment limits = VkPhysicalDeviceProperties.limits(properties);
 
 			final MemorySegment features2 = VkPhysicalDeviceFeatures2.allocate(call);
 			final MemorySegment features12 = VkPhysicalDeviceVulkan12Features.allocate(call);
 			final MemorySegment features13 = VkPhysicalDeviceVulkan13Features.allocate(call);
-			Vk.chain(features2, features12, features13);
+			if (has13) {
+				Vk.chain(features2, features12, features13);
+			} else if (has12) {
+				Vk.chain(features2, features12);
+			}
 			this.functions.vkGetPhysicalDeviceFeatures2(device, features2);
 			final MemorySegment features = VkPhysicalDeviceFeatures2.features(features2);
 			final Set<GpuFeature> found = EnumSet.noneOf(GpuFeature.class);
@@ -295,7 +307,7 @@ public final class VulkanInstance implements AutoCloseable {
 			final List<QueueFamily> queueFamilies = new ArrayList<>();
 			for (int i = 0; i < count.get(ValueLayout.JAVA_INT, 0); i++) {
 				final MemorySegment family = VkQueueFamilyProperties2.queueFamilyProperties(VkQueueFamilyProperties2.at(families, i));
-				queueFamilies.add(new QueueFamily(VkQueueFamilyProperties.queueFlags(family), VkQueueFamilyProperties.queueCount(family), false));
+				queueFamilies.add(new QueueFamily(VkQueueFamilyProperties.queueFlags(family), VkQueueFamilyProperties.queueCount(family), false)); // TODO(R6.7): presents
 			}
 
 			final MemorySegment memory2 = VkPhysicalDeviceMemoryProperties2.allocate(call);

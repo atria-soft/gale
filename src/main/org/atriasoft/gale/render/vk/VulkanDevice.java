@@ -62,7 +62,8 @@ public final class VulkanDevice implements AutoCloseable {
 	 * @param instance the instance
 	 * @param gpu the description of the chosen physical device ({@link GpuChoice#choose})
 	 * @param surface whether something is presented (enables VK_KHR_swapchain)
-	 * @throws RenderException when the device misses a requirement or vkCreateDevice fails
+	 * @throws RenderException when the device misses a requirement or vkCreateDevice fails, or when {@code surface} is true (not
+	 *         before R6.7)
 	 */
 	public VulkanDevice(final VulkanInstance instance, final GpuInfo gpu, final boolean surface) {
 		this(instance, gpu, surface, null);
@@ -74,6 +75,7 @@ public final class VulkanDevice implements AutoCloseable {
 	 *        after which a {@link RenderException} is thrown; null for none
 	 */
 	VulkanDevice(final VulkanInstance instance, final GpuInfo gpu, final boolean surface, final String failAfter) {
+		GpuChoice.refuseSurface(surface);
 		this.instance = instance;
 		this.gpu = gpu;
 		this.physicalDevice = instance.physicalDevices().get(gpu.index());

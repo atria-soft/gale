@@ -12,6 +12,8 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
+ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1' || [ -e /usr/lib/libvulkan.so.1 ] || [ -e /usr/lib64/libvulkan.so.1 ] \
+	|| { echo "vk-device-check: libvulkan.so.1 is missing (package vulkan-icd-loader)" >&2; exit 2; }
 LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
 [ -f "$LAVAPIPE" ] || { echo "vk-device-check: $LAVAPIPE is missing (package vulkan-swrast)" >&2; exit 2; }
 [ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] \
@@ -20,7 +22,7 @@ LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
 OUT=${OUTDIR:-target/vk-device-check}
 mkdir -p "$OUT"
 if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
-	/usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
+	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
 		|| { echo "vk-device-check: the classpath could not be written" >&2; exit 2; }
 fi
 unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE

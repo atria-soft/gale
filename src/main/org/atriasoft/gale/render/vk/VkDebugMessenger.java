@@ -172,7 +172,9 @@ public final class VkDebugMessenger {
 	}
 
 	/**
-	 * The errors and warnings, each prefixed by its severity ("ERROR ", "WARNING "), the first 1024.
+	 * The last 1024 errors and warnings, each prefixed by its severity ("ERROR ", "WARNING "): beyond that the oldest are
+	 * dropped, so a position in this list is not stable; count with {@link #errorCount} and {@link #warningCount}, which only
+	 * grow.
 	 * @return a copy, the oldest first
 	 */
 	public List<String> problems() {

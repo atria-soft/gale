@@ -89,6 +89,24 @@ class GpuChoiceTest {
 	}
 
 	@Test
+	void anIndexTooLargeForAnIntIsARefusalNotANumberFormatException() {
+		final List<GpuInfo> all = List.of(GpuChoiceTest.LLVMPIPE, GpuChoiceTest.NVIDIA);
+		for (final String request : List.of("99999999999", "2147483648", "99999999999999999999999999")) {
+			final RenderException error = assertThrows(RenderException.class, () -> GpuChoice.choose(all, request, false));
+			assertTrue(error.getMessage().contains("no Vulkan device matches gale.vk.device=" + request), error.getMessage());
+		}
+		assertEquals(false, GpuChoice.matches(GpuChoiceTest.LLVMPIPE, "99999999999"));
+		assertEquals(GpuChoiceTest.NVIDIA, GpuChoice.choose(all, "1", false));
+	}
+
+	@Test
+	void aDeviceThatPresentsIsRefusedUntilR67NamingTheLot() {
+		final RenderException error = assertThrows(RenderException.class, () -> GpuChoice.choose(List.of(GpuChoiceTest.LLVMPIPE), null, true));
+		assertTrue(error.getMessage().contains("R6.7"), error.getMessage());
+		assertEquals(GpuChoiceTest.LLVMPIPE, GpuChoice.choose(List.of(GpuChoiceTest.LLVMPIPE), null, false));
+	}
+
+	@Test
 	void eachRequirementHasItsReason() {
 		assertEquals(List.of(), GpuChoice.unmet(GpuChoiceTest.LLVMPIPE, true));
 		assertEquals(List.of("Vulkan 1.2.0 < 1.3"), GpuChoice.unmet(GpuChoiceTest.withVersion(GpuChoiceTest.LLVMPIPE, Vk.makeApiVersion(0, 1, 2, 0)), false));

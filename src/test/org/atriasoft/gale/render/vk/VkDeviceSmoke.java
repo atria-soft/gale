@@ -104,10 +104,20 @@ public final class VkDeviceSmoke {
 		}
 	}
 
-	/** The errors and warnings received since a position of the list, but the loader's about the layers the check turns off. */
-	private static List<String> unexpected(final VkDebugMessenger messenger, final int from) {
+	/** The number of errors and warnings received so far: only grows, unlike the (bounded) list of messages kept. */
+	private static int problemCount(final VkDebugMessenger messenger) {
+		return messenger.errorCount() + messenger.warningCount();
+	}
+
+	/**
+	 * The errors and warnings received since a count taken by {@link #problemCount}, but the loader's about the layers the check
+	 * turns off. The last messages of the kept list are the new ones, however many the list dropped.
+	 */
+	private static List<String> unexpected(final VkDebugMessenger messenger, final int fromCount) {
 		final List<String> problems = messenger.problems();
-		return problems.subList(Math.min(from, problems.size()), problems.size()).stream().filter(problem -> !problem.contains(VkDeviceSmoke.OWN_LAYER_FILTER)).toList();
+		final int received = Math.max(0, VkDeviceSmoke.problemCount(messenger) - fromCount);
+		return problems.subList(Math.max(0, problems.size() - received), problems.size()).stream()
+				.filter(problem -> !problem.contains(VkDeviceSmoke.OWN_LAYER_FILTER)).toList();
 	}
 
 	private static void require(final boolean condition, final String message) {
@@ -184,14 +194,14 @@ public final class VkDeviceSmoke {
 						final List<String> found = VkDeviceSmoke.unexpected(messenger, 0);
 						VkDeviceSmoke.require(found.isEmpty(), found.size() + " messages: " + found);
 					});
-					mark[0] = messenger.problems().size();
+					mark[0] = VkDeviceSmoke.problemCount(messenger);
 					VkDeviceSmoke.check("control: the validation reports two copies into one buffer without a barrier", () -> {
 						VkDeviceSmoke.copyTwiceWithoutBarrier(device, target);
 						final List<String> found = VkDeviceSmoke.unexpected(messenger, mark[0]);
 						VkDeviceSmoke.require(!found.isEmpty(), "the missing barrier was not reported");
 						System.out.println("  reported (" + found.size() + "): " + found.get(0).substring(0, Math.min(200, found.get(0).length())));
 					});
-					mark[0] = messenger.problems().size();
+					mark[0] = VkDeviceSmoke.problemCount(messenger);
 				}
 			}
 			VkDeviceSmoke.check("no device is open once the device is closed", () -> VkDeviceSmoke.require(instance.openDevices().isEmpty(),
@@ -221,7 +231,7 @@ public final class VkDeviceSmoke {
 	 */
 	private static void checkCleanupOnFailure(final VulkanInstance instance, final GpuInfo gpu, final boolean debug) {
 		final VkDebugMessenger messenger = instance.messenger();
-		final int before = messenger == null ? 0 : messenger.errorCount() + messenger.warningCount();
+		final int before = messenger == null ? 0 : VkDeviceSmoke.problemCount(messenger);
 		for (final String step : List.of("vkCreateDevice", "vkCreateCommandPool", "vkCreateSemaphore", "name")) {
 			VkDeviceSmoke.check("a device that fails after " + step + " throws its failure and destroys what it made", () -> {
 				try (VulkanDevice device = new VulkanDevice(instance, gpu, false, step)) {
@@ -240,7 +250,7 @@ public final class VkDeviceSmoke {
 		});
 		if (messenger != null) {
 			VkDeviceSmoke.check("0 validation message of the instance from the failed device creations", () -> {
-				final int found = messenger.errorCount() + messenger.warningCount() - before;
+				final int found = VkDeviceSmoke.problemCount(messenger) - before;
 				VkDeviceSmoke.require(found == 0, found + " messages after the failed creations: " + messenger.problems());
 			});
 		}

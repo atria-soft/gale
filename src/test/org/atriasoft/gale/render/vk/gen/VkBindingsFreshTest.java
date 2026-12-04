@@ -61,6 +61,16 @@ class VkBindingsFreshTest {
 	}
 
 	@Test
+	void theCoreVersionsAreComparedAsNumbersNotText() {
+		for (final String core : List.of("1.0", "1.1", "1.2", "1.3")) {
+			assertTrue(VkBindgen.isCoreUpTo13(core), core);
+		}
+		for (final String other : List.of("1.4", "1.10", "1.13", "2.0", "VK_KHR_swapchain", "1.", "1.x")) {
+			assertTrue(!VkBindgen.isCoreUpTo13(other), other);
+		}
+	}
+
+	@Test
 	void theContentHashSeesAnyChangeButItsOwnLine() {
 		final Map<String, String> files = new TreeMap<>(Map.of("Vk.java", "a\n\tpublic static final String BINDINGS_CONTENT_HASH = \"0123\";\nb\n", "VkA.java", "x\n"));
 		final String hash = VkBindgen.contentHash(files);
