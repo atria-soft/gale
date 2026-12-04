@@ -107,7 +107,7 @@ final class VkPipelineChecks {
 				() -> VkPipelineChecks.onDevice(instance, gpu, null, VkPipelineChecks::destroyedWithProgram));
 		VkDeviceSmoke.check("R6.4 the disk cache: written at the close, read back by a second device, another device's file ignored then rewritten",
 				() -> VkPipelineChecks.diskCache(instance, gpu));
-		VkDeviceSmoke.check("R6.4 the disk cache written every 64 pipelines made, then at the close",
+		VkDeviceSmoke.check("R6.4 the disk cache written every 64 pipelines made, at the end of the frame by its own thread, never by a creation, then at the close",
 				() -> VkPipelineChecks.savedEvery64(instance, gpu));
 		VkDeviceSmoke.check("R6.4 a VkPipelineCache that cannot be made: the data dropped then the cache gone, the pipelines made all the same, one log line each",
 				() -> VkPipelineChecks.cacheCreationFails(instance, gpu));
@@ -385,13 +385,24 @@ final class VkPipelineChecks {
 					final BlendState blend = new BlendState(false, BlendFactor.ONE, BlendFactor.ZERO, BlendOp.ADD, BlendFactor.ONE, BlendFactor.ZERO, BlendOp.ADD, mask);
 					final PipelineState state = new PipelineState(lit, layout, topologies.get(i / 16), RasterState.DEFAULT, DepthState.OFF, blend);
 					made.add(render.pipelines().specialise((VulkanPipeline) render.pipeline(state, "variant " + i), VkPipelineChecks.offScreen()));
-					if (i == 62) {
-						VkDeviceSmoke.require(cache.saves() == 0, "written after " + (i + 1) + " pipelines");
+					if (i >= 62) {
+						cache.awaitWrites();
+						VkDeviceSmoke.require(cache.saves() == 0, "written inside the pass, after " + (i + 1) + " pipelines");
 					}
 				}
 				VkDeviceSmoke.require(made.size() == 65 && render.pipelines().compiled() == 65, made.size() + " VkPipelines");
-				VkDeviceSmoke.require(cache.saves() == 1 && Files.isRegularFile(cache.file()), "not written at the 64th pipeline: " + cache.saves() + " writes");
-				System.out.println("  written at the 64th pipeline (" + cache.savedBytes() + " bytes)");
+				// never inside a pass: nothing written by the 64th creation, nor by the 65th, whatever the writer thread does
+				cache.awaitWrites();
+				VkDeviceSmoke.require(cache.saves() == 0 && !Files.exists(cache.file()), "written by a creation: " + cache.saves() + " writes");
+				// the end of the next frame copies the data and hands them to the writer thread
+				render.beginFrame().close();
+				cache.awaitWrites();
+				VkDeviceSmoke.require(cache.saves() == 1 && Files.isRegularFile(cache.file()), "not written at the end of the frame: " + cache.saves() + " writes");
+				VkDeviceSmoke.require(Files.size(cache.file()) == cache.savedBytes(), "the file holds " + Files.size(cache.file()) + " bytes, " + cache.savedBytes() + " written");
+				render.beginFrame().close();
+				cache.awaitWrites();
+				VkDeviceSmoke.require(cache.saves() == 1, "written again by a frame with no new pipeline: " + cache.saves() + " writes");
+				System.out.println("  written at the end of the frame after the 64th pipeline (" + cache.savedBytes() + " bytes), by the writer thread");
 			});
 			VkDeviceSmoke.require(VkPipelineChecks.files(folder).size() == 1, "the folder holds " + VkPipelineChecks.files(folder) + " (a temporary file left?)");
 		} finally {

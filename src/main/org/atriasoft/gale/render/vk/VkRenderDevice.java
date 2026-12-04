@@ -965,6 +965,8 @@ public final class VkRenderDevice implements RenderDevice {
 			}
 			this.timeline.submitted(index);
 			this.fences.frameEnded(index);
+			// off the passes: the pipeline cache, when enough pipelines were made, is copied here and written by its own thread
+			this.pipelines.cache().endOfFrame();
 		} finally {
 			if (!submitted) {
 				// the GPU may still read what an earlier submission gave it: idle first, then everything of the frame goes

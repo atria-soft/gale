@@ -8,6 +8,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.atriasoft.gale.render.DeviceLostException;
 import org.atriasoft.gale.render.RenderException;
@@ -20,11 +21,13 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The VkPipelineCache of a device and its file (RENDER_VULKAN.md section 6, decision V4): made at the first pipeline, from
- * {@code <folder>/<pipelineCacheUUID>.bin} when its header names this device (else the file is ignored, said once), written back
- * every {@link PipelineCacheFiles#SAVE_EVERY} pipelines made and when the device closes, through a temporary file renamed over the
- * old one ({@link PipelineCacheFiles#MAX_BYTES} at most). The folder: {@link PipelineCacheFiles#configured()}; none = off, no
- * VkPipelineCache at all. A failure to read or write the file is logged, never thrown: the cache only saves time. Render thread
- * only.
+ * {@code <folder>/<pipelineCacheUUID>.bin} when its header names this device (else the file is ignored, said once), written
+ * back every {@link PipelineCacheFiles#SAVE_EVERY} pipelines made and when the device closes, through a temporary file renamed over
+ * the old one ({@link PipelineCacheFiles#MAX_BYTES} at most). Never inside a pass: a pipeline made only counts; at the end of a frame
+ * ({@link #endOfFrame}) the data are copied on the render thread and a background daemon thread writes the file (one write at a
+ * time, the last data wait for their turn); the close waits for it, then writes synchronously. The folder:
+ * {@link PipelineCacheFiles#configured()}; none = off, no VkPipelineCache at all. A failure to make the VkPipelineCache or to read or write the file is logged, never thrown: the cache only saves time.
+ * Render thread only, but the writer thread.
  */
 final class VkPipelineCache {
 	private static final Logger LOGGER = LoggerFactory.getLogger(VkPipelineCache.class);
@@ -37,8 +40,12 @@ final class VkPipelineCache {
 	private long loadedBytes;
 	private String ignored;
 	private int sinceSave;
-	private int saves;
-	private long savedBytes;
+	private final AtomicInteger saves = new AtomicInteger();
+	private volatile long savedBytes;
+	/** Guards {@link #pending} and {@link #writer}. */
+	private final Object writes = new Object();
+	private byte[] pending;
+	private Thread writer;
 	private int problems;
 	private int forcedFailures;
 
@@ -156,18 +163,31 @@ final class VkPipelineCache {
 		return null;
 	}
 
-	/** A pipeline was made through the cache: every SAVE_EVERY of them the file is written. */
+	/** A pipeline was made through the cache: it only counts, the file is written at the end of a frame ({@link #endOfFrame}). */
 	void created() {
 		if (this.handle == 0) {
 			return;
 		}
 		this.sinceSave++;
-		if (this.sinceSave >= PipelineCacheFiles.SAVE_EVERY) {
-			this.save();
+	}
+
+	/**
+	 * The end of a frame, once it is submitted: when {@link PipelineCacheFiles#SAVE_EVERY} pipelines were made since the last save,
+	 * the data of the VkPipelineCache are copied here (render thread) and written to the file by a background thread, never inside
+	 * a pass. Does nothing otherwise, and never throws.
+	 */
+	void endOfFrame() {
+		if (this.handle == 0 || this.sinceSave < PipelineCacheFiles.SAVE_EVERY) {
+			return;
+		}
+		this.sinceSave = 0;
+		final byte[] data = this.data();
+		if (data != null) {
+			this.writeLater(data);
 		}
 	}
 
-	/** Write the data of the cache to its file (a temporary file, renamed over the old one); nothing when it is off. */
+	/** Write the data of the cache now, after the writes that wait; nothing when it is off. */
 	void save() {
 		if (this.handle == 0) {
 			return;
@@ -177,6 +197,65 @@ final class VkPipelineCache {
 		if (data == null) {
 			return;
 		}
+		this.awaitWrites();
+		this.write(data);
+	}
+
+	/** Hand data to the writer thread: one write at a time, the data that wait are replaced by the last ones. */
+	private void writeLater(final byte[] data) {
+		synchronized (this.writes) {
+			this.pending = data;
+			if (this.writer == null) {
+				this.writer = new Thread(this::drain, "gale-vk-pipeline-cache");
+				this.writer.setDaemon(true);
+				this.writer.start();
+			}
+		}
+	}
+
+	/** The writer thread: writes what waits until nothing does. */
+	private void drain() {
+		try {
+			while (true) {
+				final byte[] data;
+				synchronized (this.writes) {
+					data = this.pending;
+					this.pending = null;
+					if (data == null) {
+						return;
+					}
+				}
+				this.write(data);
+			}
+		} finally {
+			synchronized (this.writes) {
+				this.writer = null;
+				this.writes.notifyAll();
+			}
+		}
+	}
+
+	/**
+	 * Wait for the writer thread to be done with what it was given.
+	 */
+	void awaitWrites() {
+		boolean interrupted = false;
+		synchronized (this.writes) {
+			while (this.writer != null) {
+				try {
+					this.writes.wait();
+				} catch (final InterruptedException e) {
+					interrupted = true;
+				}
+			}
+		}
+		if (interrupted) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	/** The file written from data: a temporary file renamed over the old one. Any thread, one at a time. */
+	private void write(final byte[] data) {
 		Path temporary = null;
 		try {
 			Files.createDirectories(this.directory);
@@ -188,8 +267,8 @@ final class VkPipelineCache {
 				Files.move(temporary, this.file, StandardCopyOption.REPLACE_EXISTING);
 			}
 			temporary = null;
-			this.saves++;
 			this.savedBytes = data.length;
+			this.saves.incrementAndGet();
 			LOGGER.debug("Vulkan pipeline cache {}: {} bytes written", this.file, data.length);
 		} catch (final IOException | RuntimeException e) {
 			LOGGER.warn("The Vulkan pipeline cache could not be written to {}: {}", this.file, e.toString());
@@ -239,6 +318,7 @@ final class VkPipelineCache {
 	 * @param save whether the file is written (a close: yes; an abandon: no)
 	 */
 	void close(final boolean save) {
+		this.awaitWrites();
 		if (this.handle == 0) {
 			return;
 		}
@@ -305,7 +385,7 @@ final class VkPipelineCache {
 	 * @return the count
 	 */
 	int saves() {
-		return this.saves;
+		return this.saves.get();
 	}
 
 	/**

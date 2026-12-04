@@ -354,6 +354,7 @@ final class VkPipelines {
 			this.cacheHits++;
 		}
 		LOGGER.debug("Vulkan pipeline {}: {}{}", name, valid ? String.format("%.2f ms", duration / 1e6) : "made", hit ? ", from the pipeline cache" : "");
+		// only counted: the file is written at the end of a frame, never inside a pass
 		this.cache.created();
 		return handle;
 	}
