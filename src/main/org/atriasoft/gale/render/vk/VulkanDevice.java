@@ -1,8 +1,11 @@
 package org.atriasoft.gale.render.vk;
 
 import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
@@ -71,8 +74,9 @@ public final class VulkanDevice implements AutoCloseable {
 
 	/**
 	 * Same, failing on purpose after a step, for the check of the cleanup (VkDeviceSmoke).
-	 * @param failAfter {@code vkCreateDevice}, {@code vkCreateCommandPool}, {@code vkCreateSemaphore} or {@code name}: the step
-	 *        after which a {@link RenderException} is thrown; null for none
+	 * @param failAfter {@code vkCreateDevice} (the device made, its table not loaded yet), {@code functions},
+	 *        {@code vkCreateCommandPool}, {@code vkCreateSemaphore} or {@code name}: the step after which a
+	 *        {@link RenderException} is thrown; null for none
 	 */
 	VulkanDevice(final VulkanInstance instance, final GpuInfo gpu, final boolean surface, final String failAfter) {
 		GpuChoice.refuseSurface(surface);
@@ -98,6 +102,7 @@ public final class VulkanDevice implements AutoCloseable {
 		try {
 			this.scratch = new VkScratch(this.arena, VkScratch.DEFAULT_BYTES);
 			cleanup.push("the arena", this.arena::close);
+			final MethodHandle destroyDevice = VulkanDevice.linkDestroyDevice(instance);
 			final MemorySegment vkDevice;
 			try (VkScratch.Mark mark = this.scratch.mark()) {
 				final MemorySegment priority = this.scratch.allocateFrom(ValueLayout.JAVA_FLOAT, 1.0f);
@@ -135,13 +140,14 @@ public final class VulkanDevice implements AutoCloseable {
 				VkErrors.check(instance.functions().vkCreateDevice(this.physicalDevice, info, MemorySegment.NULL, out), VulkanDevice.LABEL, "vkCreateDevice");
 				vkDevice = out.get(ValueLayout.ADDRESS, 0);
 			}
-			// The table first: it holds vkDestroyDevice. (A driver that lacks a required function fails here, with the device
-			// made and no way to destroy it: nothing to do about it.)
-			final VkDeviceFunctions vkFunctions = new VkDeviceFunctions(instance.global(), instance.handle(), instance.functions(), vkDevice,
-					instance.messenger() == null);
-			cleanup.push("the device", () -> vkFunctions.vkDestroyDevice(vkDevice, MemorySegment.NULL));
+			// Destroyed by the handle linked before the creation: the table below may fail (a driver that lacks a required
+			// function), and the device made must go all the same.
+			cleanup.push("the device", () -> VulkanDevice.destroyDevice(destroyDevice, vkDevice));
 			instance.raiseIfFatal("vkCreateDevice");
 			VulkanDevice.step(failAfter, "vkCreateDevice");
+			final VkDeviceFunctions vkFunctions = new VkDeviceFunctions(instance.global(), instance.handle(), instance.functions(), vkDevice,
+					instance.messenger() == null);
+			VulkanDevice.step(failAfter, "functions");
 			this.device = vkDevice;
 			this.functions = vkFunctions;
 			try (VkScratch.Mark mark = this.scratch.mark()) {
@@ -179,6 +185,32 @@ public final class VulkanDevice implements AutoCloseable {
 		} catch (final RuntimeException | Error e) {
 			cleanup.unwind(e);
 			throw e;
+		}
+	}
+
+	/**
+	 * Link vkDestroyDevice before the device exists, through vkGetInstanceProcAddr(instance) (the loader's trampoline, valid for
+	 * every device of the instance): the cleanup of a failed construction does not depend on the table of the device.
+	 * @param instance the instance
+	 * @return the handle of vkDestroyDevice
+	 * @throws RenderException when the implementation does not have it (nothing is created then)
+	 */
+	private static MethodHandle linkDestroyDevice(final VulkanInstance instance) {
+		final MemorySegment address = instance.global().procAddr(instance.handle(), "vkDestroyDevice");
+		if (address.address() == 0) {
+			throw new RenderException(VulkanDevice.LABEL, "vkDestroyDevice is missing from the Vulkan implementation", "");
+		}
+		return Linker.nativeLinker().downcallHandle(address, FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+	}
+
+	/** Call vkDestroyDevice through the handle of {@link #linkDestroyDevice}. */
+	private static void destroyDevice(final MethodHandle destroyDevice, final MemorySegment device) {
+		try {
+			destroyDevice.invokeExact(device, MemorySegment.NULL);
+		} catch (final RuntimeException | Error e) {
+			throw e;
+		} catch (final Throwable e) {
+			throw new IllegalStateException("vkDestroyDevice failed", e);
 		}
 	}
 

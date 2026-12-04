@@ -232,7 +232,7 @@ public final class VkDeviceSmoke {
 	private static void checkCleanupOnFailure(final VulkanInstance instance, final GpuInfo gpu, final boolean debug) {
 		final VkDebugMessenger messenger = instance.messenger();
 		final int before = messenger == null ? 0 : VkDeviceSmoke.problemCount(messenger);
-		for (final String step : List.of("vkCreateDevice", "vkCreateCommandPool", "vkCreateSemaphore", "name")) {
+		for (final String step : List.of("vkCreateDevice", "functions", "vkCreateCommandPool", "vkCreateSemaphore", "name")) {
 			VkDeviceSmoke.check("a device that fails after " + step + " throws its failure and destroys what it made", () -> {
 				try (VulkanDevice device = new VulkanDevice(instance, gpu, false, step)) {
 					throw new IllegalStateException("the device was made: " + device);
