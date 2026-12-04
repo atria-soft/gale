@@ -114,6 +114,8 @@ final class VkFrameChecks {
 				() -> VkFrameChecks.onDevice(instance, gpu, VkFrameChecks::targetInFrame));
 		VkDeviceSmoke.check("R6.3 a window without a size: captureWindow and window() refused, the frame is submitted all the same",
 				() -> VkFrameChecks.noWindowSize(instance, gpu));
+		VkDeviceSmoke.check("R6.3 a frame whose end fails before its uploads are taken: the copies in its staging slice are dropped, the next frames upload right",
+				() -> VkFrameChecks.onDevice(instance, gpu, VkFrameChecks::failedEndFrame));
 		VkDeviceSmoke.check("R6.3 abandon() from another thread with a frame in flight, then close() on the render thread: captures dropped, nothing left",
 				() -> VkFrameChecks.abandonElsewhere(instance, gpu));
 		VkDeviceSmoke.check("R6.3 abandon() from another thread while a pass is open: every call refused, the pass and the frame close without a crash, nothing left",
@@ -574,5 +576,37 @@ final class VkFrameChecks {
 		VkDeviceSmoke.require(render.framesSubmitted() == 0, "a frame of a closed device was submitted");
 		render.close();
 		VkFrameChecks.requireGone(render, instance, devicesBefore);
+	}
+
+	private static void failedEndFrame(final VkRenderDevice render) {
+		final EnumSet<TextureUsage> copied = EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST, TextureUsage.TRANSFER_SRC);
+		final GpuTexture texture = render.createTexture(new TextureDesc("after a failed frame", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 8, 1, 1, 1, copied));
+		// the new texture leaves UNDEFINED with the first frame
+		render.beginFrame().close();
+		final byte[] lost = VkFrameChecks.pattern(16 * 8 * 4, 7);
+		final Frame failing = render.beginFrame();
+		render.upload(texture, new TextureRegion(0, 0, 16, 8, 0, 0), MemorySegment.ofArray(lost));
+		VkDeviceSmoke.require(render.pendingUploadCount() == 1, render.pendingUploadCount() + " uploads waiting, 1 expected");
+		render.failNextEndFrame(new IllegalStateException("forced failure of the end of the frame"));
+		try {
+			failing.close();
+			throw new IllegalArgumentException("the forced failure of the end of the frame was swallowed");
+		} catch (final IllegalStateException expected) {
+			VkDeviceSmoke.require("forced failure of the end of the frame".equals(expected.getMessage()), "another failure: " + expected);
+		}
+		VkDeviceSmoke.require(render.pendingUploadCount() == 0, render.pendingUploadCount()
+				+ " uploads still wait after the failure: their slice of the staging ring would be reused by frame n + 2");
+		VkDeviceSmoke.require(render.framesSubmitted() == 1, "the failed frame was submitted");
+		// the next frames: an upload of known bytes, read back, then two empty frames (the region of the failed frame is reused)
+		final byte[] kept = VkFrameChecks.pattern(16 * 8 * 4, 8);
+		final Frame next = render.beginFrame();
+		render.upload(texture, new TextureRegion(0, 0, 16, 8, 0, 0), MemorySegment.ofArray(kept));
+		final ReadbackTicket ticket = next.encoder().readback(TextureView.of(texture), new PixelRect(0, 0, 16, 8));
+		next.close();
+		VkFrameChecks.requireSame("the upload after the failed frame", VkFrameChecks.expectedReadback(kept, 16, new PixelRect(0, 0, 16, 8), 4), ticket.await());
+		render.beginFrame().close();
+		render.beginFrame().close();
+		VkDeviceSmoke.require(render.pendingUploadCount() == 0, "uploads wait after empty frames");
+		render.destroyLater(texture);
 	}
 }

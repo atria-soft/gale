@@ -144,6 +144,8 @@ public final class VkRenderDevice implements RenderDevice {
 	private int submissions;
 	private int framesSubmitted;
 	private VkFrame current;
+	/** A failure the next endFrame throws after recording the captures (the checks of the failure path), then forgets. */
+	private RuntimeException endFrameFailure;
 	private VkWindow window;
 	private int windowWidth;
 	private int windowHeight;
@@ -274,6 +276,14 @@ public final class VkRenderDevice implements RenderDevice {
 		if (!(object instanceof final VulkanObject own) || own.owner() != this) {
 			throw new IllegalArgumentException(what + ": " + object + " does not belong to this device");
 		}
+	}
+
+	/**
+	 * Make the next frame end fail with this exception, once, after its captures are recorded (the checks of the failure path).
+	 * @param failure what endFrame throws
+	 */
+	void failNextEndFrame(final RuntimeException failure) {
+		this.endFrameFailure = failure;
 	}
 
 	/** Refuse what a frame forbids: a big load is submitted at once outside a frame only. */
@@ -871,6 +881,11 @@ public final class VkRenderDevice implements RenderDevice {
 				capture = this.readbackBuffer((long) captured.width() * captured.height() * 4, "window capture " + index);
 				this.recordCapture(frame, captured, capture);
 			}
+			if (this.endFrameFailure != null) {
+				final RuntimeException forced = this.endFrameFailure;
+				this.endFrameFailure = null;
+				throw forced;
+			}
 			VkErrors.check(vk.vkEndCommandBuffer(slot.passes()), VkRenderDevice.LABEL, "vkEndCommandBuffer");
 			batch = this.pending.take();
 			final VkUploads.Plan plan = VkUploads.plan(batch);
@@ -914,14 +929,15 @@ public final class VkRenderDevice implements RenderDevice {
 			if (!submitted) {
 				// the GPU may still read what an earlier submission gave it: idle first, then everything of the frame goes
 				vk.vkDeviceWaitIdle(this.device.handle());
-				if (batch != null) {
-					for (final HostBuffer staging : batch.staging()) {
-						this.memory.destroyHostBuffer(staging);
-					}
-					// the copies are lost, but a new texture must still leave UNDEFINED before a pass takes it
-					for (final VulkanTexture texture : batch.fresh()) {
-						this.pending.fresh(texture);
-					}
+				// the failure may come before the batch was taken: what waits is lost with the frame all the same, else the copies from a
+				// slice of this frame's staging region would still wait when frame n + 2 reuses the region
+				final Batch lost = batch != null ? batch : this.pending.take();
+				for (final HostBuffer staging : lost.staging()) {
+					this.memory.destroyHostBuffer(staging);
+				}
+				// the copies are lost, but a new texture must still leave UNDEFINED before a pass takes it
+				for (final VulkanTexture texture : lost.fresh()) {
+					this.pending.fresh(texture);
 				}
 				if (capture != null) {
 					this.memory.destroyHostBuffer(capture);
@@ -1224,6 +1240,10 @@ public final class VkRenderDevice implements RenderDevice {
 				this.captures.dropAll();
 			}
 			if (open != null) {
+				if (!open.captures().isEmpty()) {
+					LOGGER.warn("The Vulkan device is {} with frame {} open: its {} window capture(s) are dropped, the frame was not submitted", runDeletions ? "closed" : "abandoned",
+							open.index(), open.captures().size());
+				}
 				this.tickets.addAll(open.tickets());
 			}
 			for (final VkTicket ticket : this.tickets) {
