@@ -11,6 +11,7 @@ import java.util.function.IntUnaryOperator;
 
 import org.atriasoft.gale.render.DepthResolve;
 import org.atriasoft.gale.render.DeviceCapabilities;
+import org.atriasoft.gale.render.Filter;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.vk.GpuInfo.GpuFormat;
 import org.atriasoft.gale.render.vk.GpuInfo.GpuLimits;
@@ -123,5 +124,38 @@ class VkCapabilitiesTest {
 		assertEquals(EnumSet.allOf(DepthResolve.class), caps.depthResolves());
 		assertEquals(0x0F, VkCapabilities.sampleCounts(discrete, true));
 		assertEquals(0x7F, VkCapabilities.sampleCounts(discrete, false));
+	}
+
+	@Test
+	void aFormatBlitsAndFiltersWhenItsFeaturesSayIt() {
+		final int blit = Vk.VK_FORMAT_FEATURE_BLIT_SRC_BIT | Vk.VK_FORMAT_FEATURE_BLIT_DST_BIT;
+		final IntUnaryOperator features = format -> {
+			final int base = VkCapabilitiesTest.everything(format);
+			if (format == Vk.VK_FORMAT_R16G16B16A16_SFLOAT) {
+				return base | blit; // blits, no linear filter
+			}
+			if (format == Vk.VK_FORMAT_R32_SFLOAT) {
+				return base | Vk.VK_FORMAT_FEATURE_BLIT_SRC_BIT | Vk.VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT; // no target
+			}
+			if (format == Vk.VK_FORMAT_R8_UNORM) {
+				return base; // neither
+			}
+			return base | blit | Vk.VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+		};
+		final DeviceCapabilities caps = VkCapabilities.of(VkCapabilitiesTest.gpu(VkCapabilitiesTest.LAVAPIPE, EnumSet.allOf(GpuFeature.class)), features)
+				.capabilities();
+		assertTrue(caps.supportsBlit(TextureFormat.RGBA8, TextureFormat.BGRA8, Filter.LINEAR));
+		assertTrue(caps.supportsBlit(TextureFormat.RGBA16F, TextureFormat.RGBA16F, Filter.NEAREST));
+		assertFalse(caps.supportsBlit(TextureFormat.RGBA16F, TextureFormat.RGBA16F, Filter.LINEAR), "no linear filter on the source");
+		assertTrue(caps.supportsBlit(TextureFormat.R32F, TextureFormat.RGBA8, Filter.LINEAR));
+		assertFalse(caps.supportsBlit(TextureFormat.RGBA8, TextureFormat.R32F, Filter.NEAREST), "no BLIT_DST on the target");
+		assertFalse(caps.supportsBlit(TextureFormat.R8, TextureFormat.R8, Filter.NEAREST));
+		assertTrue(caps.supportsBlit(TextureFormat.DEPTH32F, TextureFormat.DEPTH32F, Filter.NEAREST));
+		assertFalse(caps.supportsBlit(TextureFormat.DEPTH32F, TextureFormat.DEPTH32F, Filter.LINEAR), "depth is NEAREST even when the device filters it");
+		assertTrue(caps.supportsMipmaps(TextureFormat.RGBA8));
+		assertFalse(caps.supportsMipmaps(TextureFormat.RGBA16F));
+		assertFalse(caps.supportsMipmaps(TextureFormat.R32F), "it cannot be written by a blit");
+		assertFalse(caps.supportsMipmaps(TextureFormat.R8));
+		assertFalse(caps.supportsMipmaps(TextureFormat.DEPTH32F));
 	}
 }

@@ -163,6 +163,8 @@ public final class FrameRules {
 		if (source == target && sourceOffset < targetOffset + size && targetOffset < sourceOffset + size) {
 			throw new IllegalArgumentException("copyBuffer: the two ranges of '" + source.label() + "' overlap");
 		}
+		this.uploads.onCopy(source);
+		this.uploads.onCopy(target);
 	}
 
 	/**
@@ -181,7 +183,10 @@ public final class FrameRules {
 					+ target.texture().desc().format() + "); use blit or a pass");
 		}
 		checkViewRect(source, rect, "copyTexture source");
-		checkViewRect(target, new PixelRect(x, y, rect.width(), rect.height()), "copyTexture target");
+		final PixelRect targetRect = new PixelRect(x, y, rect.width(), rect.height());
+		checkViewRect(target, targetRect, "copyTexture target");
+		requireApart(source, rect, target, targetRect, "copyTexture");
+		this.recordCopy(source, rect, target, targetRect);
 	}
 
 	/**
@@ -205,8 +210,23 @@ public final class FrameRules {
 		if (from.isDepth() && (from != to || filter != Filter.NEAREST)) {
 			throw new IllegalArgumentException("blit: depth is copied between equal formats with NEAREST");
 		}
+		// what Vulkan can blit (FORMAT_FEATURE_BLIT_SRC, BLIT_DST, SAMPLED_IMAGE_FILTER_LINEAR); GL and the null backend say yes to all
+		if (!this.caps.blitSourceFormats().contains(from)) {
+			throw new IllegalArgumentException("blit: " + from + " ('" + source.texture().label() + "') cannot be the source of a blit on this device ("
+					+ this.caps.backend() + "); draw it in a pass instead");
+		}
+		if (!this.caps.blitTargetFormats().contains(to)) {
+			throw new IllegalArgumentException("blit: " + to + " ('" + target.texture().label() + "') cannot be the target of a blit on this device ("
+					+ this.caps.backend() + "); draw into it in a pass instead");
+		}
+		if (filter == Filter.LINEAR && !this.caps.supportsBlit(from, to, filter)) {
+			throw new IllegalArgumentException("blit: " + from + " ('" + source.texture().label() + "') cannot be read with LINEAR on this device ("
+					+ this.caps.backend() + "); use NEAREST");
+		}
 		checkViewRect(source, sourceRect, "blit source");
 		checkViewRect(target, targetRect, "blit target");
+		requireApart(source, sourceRect, target, targetRect, "blit");
+		this.recordCopy(source, sourceRect, target, targetRect);
 	}
 
 	/**
@@ -226,6 +246,38 @@ public final class FrameRules {
 		if (!desc.usage().contains(TextureUsage.TRANSFER_SRC) || !desc.usage().contains(TextureUsage.TRANSFER_DST)) {
 			// Vulkan blits each level from the previous one: the image is a transfer source and target
 			throw new IllegalArgumentException("generateMipmaps: '" + desc.label() + "' must be TRANSFER_SRC and TRANSFER_DST");
+		}
+		if (!this.caps.supportsMipmaps(desc.format())) {
+			// Vulkan blits level n - 1 into level n with LINEAR: the format needs BLIT_SRC, BLIT_DST and a linear filter
+			throw new IllegalArgumentException("generateMipmaps: " + desc.format() + " ('" + desc.label() + "') cannot be filtered by a blit on this device ("
+					+ this.caps.backend() + "): make its levels yourself");
+		}
+		for (int level = 0; level < desc.levelCount(); level++) {
+			for (int layer = 0; layer < desc.layers(); layer++) {
+				this.uploads.onCopy(texture, new TextureRegion(0, 0, desc.levelWidth(level), desc.levelHeight(level), level, layer));
+			}
+		}
+	}
+
+	/** A copy or blit read and wrote these texels: no upload of the frame may follow (UploadTracker). */
+	private void recordCopy(final TextureView source, final PixelRect sourceRect, final TextureView target, final PixelRect targetRect) {
+		this.uploads.onCopy(source.texture(), new TextureRegion(sourceRect.x(), sourceRect.y(), sourceRect.width(), sourceRect.height(),
+				source.mipLevel(), source.layer()));
+		this.uploads.onCopy(target.texture(), new TextureRegion(targetRect.x(), targetRect.y(), targetRect.width(), targetRect.height(),
+				target.mipLevel(), target.layer()));
+	}
+
+	/**
+	 * Refuse a copy or a blit whose two rectangles are in the same level and layer of one texture and touch: Vulkan does not define
+	 * it (the layout of one subresource cannot be both a source and a target), OpenGL accepts some of it.
+	 */
+	private static void requireApart(final TextureView source, final PixelRect sourceRect, final TextureView target, final PixelRect targetRect,
+			final String operation) {
+		if (source.texture() == target.texture() && source.mipLevel() == target.mipLevel() && source.layer() == target.layer()
+				&& sourceRect.x() < targetRect.x() + targetRect.width() && targetRect.x() < sourceRect.x() + sourceRect.width()
+				&& sourceRect.y() < targetRect.y() + targetRect.height() && targetRect.y() < sourceRect.y() + sourceRect.height()) {
+			throw new IllegalArgumentException(operation + ": the two rectangles of '" + source.texture().label() + "' (level " + source.mipLevel()
+					+ ", layer " + source.layer() + ") overlap");
 		}
 	}
 
@@ -252,6 +304,10 @@ public final class FrameRules {
 		RenderRules.requireAlive(target.texture(), operation + " target");
 		final TextureDesc from = source.texture().desc();
 		final TextureDesc to = target.texture().desc();
+		if (source.texture().isWindow() || target.texture().isWindow()) {
+			// the window is upside down in memory on Vulkan, and a source only without multisampling
+			throw new IllegalArgumentException(operation + ": the window is not a source or a target of a copy (captureWindow or readback reads it)");
+		}
 		if (!from.usage().contains(TextureUsage.TRANSFER_SRC)) {
 			throw new IllegalArgumentException(operation + ": '" + from.label() + "' is not TRANSFER_SRC");
 		}

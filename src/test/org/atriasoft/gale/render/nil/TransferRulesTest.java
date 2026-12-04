@@ -1,0 +1,158 @@
+package org.atriasoft.gale.render.nil;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.foreign.MemorySegment;
+import java.util.EnumSet;
+import java.util.Set;
+
+import org.atriasoft.gale.render.BufferUpdate;
+import org.atriasoft.gale.render.BufferUsage;
+import org.atriasoft.gale.render.CommandEncoder;
+import org.atriasoft.gale.render.DeviceCapabilities;
+import org.atriasoft.gale.render.Filter;
+import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.GpuBuffer;
+import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.PixelRect;
+import org.atriasoft.gale.render.TextureDesc;
+import org.atriasoft.gale.render.TextureFormat;
+import org.atriasoft.gale.render.TextureKind;
+import org.atriasoft.gale.render.TextureRegion;
+import org.atriasoft.gale.render.TextureUsage;
+import org.atriasoft.gale.render.TextureView;
+import org.junit.jupiter.api.Test;
+
+/**
+ * What every backend refuses the same way in copies, blits and mip chains (FrameRules, UploadTracker): what Vulkan cannot do while
+ * GL can, in the words of the rules, whatever the backend that runs them.
+ */
+class TransferRulesTest {
+	private final NullDevice device = new NullDevice();
+	private final RenderFixture fx = new RenderFixture(this.device);
+
+	/** The null capabilities, but RGBA16F cannot be blitted linearly and R32F cannot be blitted at all. */
+	private static NullDevice limitedDevice() {
+		final DeviceCapabilities base = NullDevice.defaultCapabilities();
+		final Set<TextureFormat> noR32 = EnumSet.allOf(TextureFormat.class);
+		noR32.remove(TextureFormat.R32F);
+		final Set<TextureFormat> linear = EnumSet.of(TextureFormat.RGBA8, TextureFormat.R8, TextureFormat.RG8, TextureFormat.RGBA8_SRGB, TextureFormat.BGRA8);
+		return new NullDevice(new DeviceCapabilities(base.backend(), base.apiVersion(), base.deviceName(), base.framesInFlight(), base.maxTextureSize(),
+				base.maxSamples(), base.maxPushConstantBytes(), base.maxUniformBlockBytes(), base.uniformOffsetAlignment(), base.maxSamplersPerStage(), true, true,
+				true, 16f, base.colorTargetFormats(), base.depthFormats(), base.depthResolves(), base.sampleCounts(), base.blendableFormats(), noR32, noR32,
+				linear));
+	}
+
+	private static TextureDesc chain(final String label, final TextureFormat format) {
+		return new TextureDesc(label, TextureKind.TEXTURE_2D, format, 16, 16, 1, 0, 1,
+				EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST));
+	}
+
+	@Test
+	void aBlitNeedsTheFormatsToBlitAndToFilter() {
+		final NullDevice limited = TransferRulesTest.limitedDevice();
+		final RenderFixture lfx = new RenderFixture(limited);
+		final GpuTexture half = lfx.texture("half", TextureFormat.RGBA16F, 16, 16, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		final GpuTexture half2 = lfx.texture("half2", TextureFormat.RGBA16F, 8, 8, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		final GpuTexture single = lfx.texture("single", TextureFormat.R32F, 16, 16, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		final GpuTexture single2 = lfx.texture("single2", TextureFormat.R32F, 8, 8, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		final GpuTexture rgba = lfx.texture("rgba", TextureFormat.RGBA8, 8, 8, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		try (Frame frame = limited.beginFrame()) {
+			final CommandEncoder encoder = frame.encoder();
+			final PixelRect big = new PixelRect(0, 0, 16, 16);
+			final PixelRect small = new PixelRect(0, 0, 8, 8);
+			assertDoesNotThrow(() -> encoder.blit(TextureView.of(half), big, TextureView.of(half2), small, Filter.NEAREST), "NEAREST reads any blittable format");
+			final IllegalArgumentException linearRefused = assertThrows(IllegalArgumentException.class,
+					() -> encoder.blit(TextureView.of(half), big, TextureView.of(half2), small, Filter.LINEAR), "no linear filter for RGBA16F");
+			assertTrue(linearRefused.getMessage().contains("RGBA16F") && linearRefused.getMessage().contains("LINEAR"), linearRefused.getMessage());
+			final IllegalArgumentException sourceRefused = assertThrows(IllegalArgumentException.class,
+					() -> encoder.blit(TextureView.of(single), big, TextureView.of(single2), small, Filter.NEAREST), "R32F is not blitted");
+			assertTrue(sourceRefused.getMessage().contains("source") && sourceRefused.getMessage().contains("R32F"), sourceRefused.getMessage());
+			final IllegalArgumentException targetRefused = assertThrows(IllegalArgumentException.class,
+					() -> encoder.blit(TextureView.of(rgba), small, TextureView.of(single2), small, Filter.NEAREST), "R32F is not a blit target");
+			assertTrue(targetRefused.getMessage().contains("target"), targetRefused.getMessage());
+		}
+		assertThrows(IllegalArgumentException.class, () -> {
+			try (Frame frame = limited.beginFrame()) {
+				frame.encoder().generateMipmaps(limited.createTexture(TransferRulesTest.chain("halfChain", TextureFormat.RGBA16F)));
+			}
+		}, "a chain is LINEAR blits: RGBA16F has none here");
+		try (Frame frame = limited.beginFrame()) {
+			assertDoesNotThrow(() -> frame.encoder().generateMipmaps(limited.createTexture(TransferRulesTest.chain("rgbaChain", TextureFormat.RGBA8))));
+		}
+		assertTrue(limited.capabilities().supportsMipmaps(TextureFormat.RGBA8));
+		assertTrue(!limited.capabilities().supportsMipmaps(TextureFormat.RGBA16F));
+		assertTrue(!limited.capabilities().supportsMipmaps(TextureFormat.DEPTH32F), "never depth");
+		assertTrue(limited.capabilities().supportsBlit(TextureFormat.RGBA16F, TextureFormat.RGBA16F, Filter.NEAREST));
+		assertTrue(!limited.capabilities().supportsBlit(TextureFormat.DEPTH32F, TextureFormat.DEPTH32F, Filter.LINEAR), "depth is NEAREST");
+	}
+
+	@Test
+	void theWindowIsNeitherASourceNorATargetOfACopy() {
+		this.device.setWindowSize(32, 32);
+		final GpuTexture other = this.fx.texture("other", TextureFormat.RGBA8, 32, 32, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		try (Frame frame = this.device.beginFrame()) {
+			final CommandEncoder encoder = frame.encoder();
+			final TextureView window = frame.window().color();
+			final PixelRect whole = new PixelRect(0, 0, 32, 32);
+			final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+					() -> encoder.blit(window, whole, TextureView.of(other), whole, Filter.NEAREST));
+			assertTrue(refused.getMessage().contains("window"), refused.getMessage());
+			assertThrows(IllegalArgumentException.class, () -> encoder.copyTexture(TextureView.of(other), whole, window, 0, 0));
+		}
+	}
+
+	@Test
+	void twoRectanglesOfOneSubresourceMustNotTouch() {
+		final GpuTexture both = this.fx.texture("both", TextureFormat.RGBA8, 32, 32, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		final TextureView view = TextureView.of(both);
+		try (Frame frame = this.device.beginFrame()) {
+			final CommandEncoder encoder = frame.encoder();
+			assertDoesNotThrow(() -> encoder.copyTexture(view, new PixelRect(0, 0, 16, 16), view, 16, 16), "the corners");
+			assertDoesNotThrow(() -> encoder.blit(view, new PixelRect(0, 0, 16, 16), view, new PixelRect(16, 0, 16, 16), Filter.NEAREST), "side by side");
+			final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+					() -> encoder.copyTexture(view, new PixelRect(0, 0, 16, 16), view, 8, 8));
+			assertTrue(refused.getMessage().contains("overlap"), refused.getMessage());
+			assertThrows(IllegalArgumentException.class, () -> encoder.blit(view, new PixelRect(0, 0, 16, 16), view, new PixelRect(8, 8, 16, 16), Filter.LINEAR));
+		}
+	}
+
+	@Test
+	void nothingIsUploadedAfterACopyOfTheSameFrame() {
+		final GpuBuffer from = this.fx.buffer("from", 64, BufferUpdate.DYNAMIC, BufferUsage.TRANSFER_SRC, BufferUsage.TRANSFER_DST);
+		final GpuBuffer to = this.fx.buffer("to", 64, BufferUpdate.DYNAMIC, BufferUsage.TRANSFER_SRC, BufferUsage.TRANSFER_DST);
+		final MemorySegment bytes = MemorySegment.ofArray(new byte[16]);
+		final GpuTexture tex = this.fx.texture("tex", TextureFormat.RGBA8, 32, 32, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		final GpuTexture dst = this.fx.texture("dst", TextureFormat.RGBA8, 32, 32, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		final MemorySegment pixels = MemorySegment.ofArray(new byte[16 * 16 * 4]);
+		try (Frame frame = this.device.beginFrame()) {
+			// an upload comes first on Vulkan, whatever the order of the calls: after a copy it is refused, before it is the same on both
+			assertDoesNotThrow(() -> this.device.upload(from, 0, bytes), "an upload before the copy");
+			frame.encoder().copyBuffer(from, 0, to, 0, 16);
+			final IllegalStateException sourceRefused = assertThrows(IllegalStateException.class, () -> this.device.upload(from, 16, bytes), "read by a copy");
+			assertTrue(sourceRefused.getMessage().contains("copied"), sourceRefused.getMessage());
+			assertThrows(IllegalStateException.class, () -> this.device.upload(to, 0, bytes), "written by a copy");
+			frame.encoder().copyTexture(TextureView.of(tex), new PixelRect(0, 0, 16, 16), TextureView.of(dst), 16, 16);
+			assertDoesNotThrow(() -> this.device.upload(dst, new TextureRegion(0, 0, 16, 16, 0, 0), pixels), "texels the copy did not touch");
+			assertThrows(IllegalStateException.class, () -> this.device.upload(dst, new TextureRegion(16, 16, 16, 16, 0, 0), pixels), "texels the copy wrote");
+			assertThrows(IllegalStateException.class, () -> this.device.upload(tex, new TextureRegion(0, 0, 16, 16, 0, 0), pixels), "texels the copy read");
+		}
+		try (Frame frame = this.device.beginFrame()) {
+			assertDoesNotThrow(() -> this.device.upload(to, 0, bytes), "the next frame starts from scratch");
+		}
+	}
+
+	@Test
+	void aMipChainIsWrittenFromLevelZero() {
+		final GpuTexture chain = this.device.createTexture(TransferRulesTest.chain("chain", TextureFormat.RGBA8));
+		final MemorySegment pixels = MemorySegment.ofArray(new byte[16 * 16 * 4]);
+		try (Frame frame = this.device.beginFrame()) {
+			assertDoesNotThrow(() -> this.device.upload(chain, new TextureRegion(0, 0, 16, 16, 0, 0), pixels), "level 0 first");
+			frame.encoder().generateMipmaps(chain);
+			assertThrows(IllegalStateException.class, () -> this.device.upload(chain, new TextureRegion(0, 0, 4, 4, 2, 0), MemorySegment.ofArray(new byte[64])),
+					"a level of the chain");
+		}
+	}
+}

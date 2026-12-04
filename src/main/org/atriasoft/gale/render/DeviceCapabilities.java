@@ -1,6 +1,7 @@
 package org.atriasoft.gale.render;
 
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -29,12 +30,18 @@ import java.util.TreeSet;
  * @param blendableFormats the colour target formats a blending pipeline may draw into (a subset of {@code colorTargetFormats}): GL
  *            and the null backend: every colour target (there is no integer target format); Vulkan: those whose features have
  *            FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND; see {@link #supportsBlend}, {@link RenderRules#checkBlendTarget}
+ * @param blitSourceFormats the formats a blit may read (Vulkan: FORMAT_FEATURE_BLIT_SRC; GL and the null backend: all of them)
+ * @param blitTargetFormats the formats a blit may write (Vulkan: FORMAT_FEATURE_BLIT_DST; GL and the null backend: all of them)
+ * @param linearFilterFormats the formats a blit reads with {@link Filter#LINEAR}, and a mip chain is made of (Vulkan:
+ *            FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR; GL and the null backend: every colour format, depth is always NEAREST); see
+ *            {@link #supportsBlit}, {@link #supportsMipmaps}
  */
 public record DeviceCapabilities(String backend, String apiVersion, String deviceName, int framesInFlight,
 		int maxTextureSize, int maxSamples, int maxPushConstantBytes, int maxUniformBlockBytes,
 		int uniformOffsetAlignment, int maxSamplersPerStage, boolean wireframe, boolean wideLines, boolean depthBiasClamp,
 		float maxAnisotropy, Set<TextureFormat> colorTargetFormats, Set<TextureFormat> depthFormats, Set<DepthResolve> depthResolves,
-		Set<Integer> sampleCounts, Set<TextureFormat> blendableFormats) {
+		Set<Integer> sampleCounts, Set<TextureFormat> blendableFormats, Set<TextureFormat> blitSourceFormats, Set<TextureFormat> blitTargetFormats,
+		Set<TextureFormat> linearFilterFormats) {
 	public DeviceCapabilities {
 		if (!(maxAnisotropy >= 1f)) {
 			throw new IllegalArgumentException("maxAnisotropy must be at least 1, got " + maxAnisotropy);
@@ -43,6 +50,9 @@ public record DeviceCapabilities(String backend, String apiVersion, String devic
 		depthFormats = Set.copyOf(depthFormats);
 		depthResolves = Set.copyOf(depthResolves);
 		blendableFormats = Set.copyOf(blendableFormats);
+		blitSourceFormats = Set.copyOf(blitSourceFormats);
+		blitTargetFormats = Set.copyOf(blitTargetFormats);
+		linearFilterFormats = Set.copyOf(linearFilterFormats);
 		if (!colorTargetFormats.containsAll(blendableFormats)) {
 			throw new IllegalArgumentException("blendableFormats " + blendableFormats + " are not all colour targets " + colorTargetFormats);
 		}
@@ -56,6 +66,40 @@ public record DeviceCapabilities(String backend, String apiVersion, String devic
 			throw new IllegalArgumentException("sampleCounts must hold 1 and end at maxSamples " + maxSamples + ", got " + sampleCounts);
 		}
 		sampleCounts = Collections.unmodifiableSortedSet(counts);
+	}
+
+	/**
+	 * Capabilities of a device that blits every format and filters every colour format linearly (GL, the null backend, a test that
+	 * changes one limit of them).
+	 * @param backend name of the backend
+	 * @param apiVersion version of the underlying API
+	 * @param deviceName name of the GPU
+	 * @param framesInFlight number of frames recorded while the GPU works
+	 * @param maxTextureSize largest width or height
+	 * @param maxSamples largest sample count of a target, a power of two
+	 * @param maxPushConstantBytes size of the push constants
+	 * @param maxUniformBlockBytes largest uniform block
+	 * @param uniformOffsetAlignment alignment of block offsets
+	 * @param maxSamplersPerStage textures per stage
+	 * @param wireframe true when PolygonMode.LINE works
+	 * @param wideLines true when a line width other than 1 works
+	 * @param depthBiasClamp true when DepthBias.clamp other than 0 works
+	 * @param maxAnisotropy largest SamplerDesc.maxAnisotropy
+	 * @param colorTargetFormats formats usable as colour attachments
+	 * @param depthFormats formats usable as depth attachments
+	 * @param depthResolves depth resolve modes of a pass
+	 * @param sampleCounts the sample counts of a target
+	 * @param blendableFormats the colour target formats a blending pipeline may draw into
+	 */
+	public DeviceCapabilities(final String backend, final String apiVersion, final String deviceName, final int framesInFlight, final int maxTextureSize,
+			final int maxSamples, final int maxPushConstantBytes, final int maxUniformBlockBytes, final int uniformOffsetAlignment,
+			final int maxSamplersPerStage, final boolean wireframe, final boolean wideLines, final boolean depthBiasClamp, final float maxAnisotropy,
+			final Set<TextureFormat> colorTargetFormats, final Set<TextureFormat> depthFormats, final Set<DepthResolve> depthResolves,
+			final Set<Integer> sampleCounts, final Set<TextureFormat> blendableFormats) {
+		this(backend, apiVersion, deviceName, framesInFlight, maxTextureSize, maxSamples, maxPushConstantBytes, maxUniformBlockBytes,
+				uniformOffsetAlignment, maxSamplersPerStage, wireframe, wideLines, depthBiasClamp, maxAnisotropy, colorTargetFormats, depthFormats,
+				depthResolves, sampleCounts, blendableFormats, EnumSet.allOf(TextureFormat.class), EnumSet.allOf(TextureFormat.class),
+				DeviceCapabilities.colourFormats());
 	}
 
 	/**
@@ -131,6 +175,40 @@ public record DeviceCapabilities(String backend, String apiVersion, String devic
 			counts.add(count);
 		}
 		return counts;
+	}
+
+	/** The formats that are not depth formats: what every filter reads linearly on GL and the null backend. */
+	private static Set<TextureFormat> colourFormats() {
+		final Set<TextureFormat> colour = EnumSet.noneOf(TextureFormat.class);
+		for (final TextureFormat format : TextureFormat.values()) {
+			if (!format.isDepth()) {
+				colour.add(format);
+			}
+		}
+		return colour;
+	}
+
+	/**
+	 * Whether a blit between two formats with a filter works on this device.
+	 * @param from the format read
+	 * @param to the format written
+	 * @param filter the filter of the scaling
+	 * @return true when {@code from} blits, {@code to} is blitted to, and a LINEAR filter reads {@code from} linearly (depth: NEAREST
+	 *         only, whatever the device says)
+	 */
+	public boolean supportsBlit(final TextureFormat from, final TextureFormat to, final Filter filter) {
+		return this.blitSourceFormats.contains(from) && this.blitTargetFormats.contains(to)
+				&& (filter != Filter.LINEAR || !from.isDepth() && this.linearFilterFormats.contains(from));
+	}
+
+	/**
+	 * Whether the levels of a texture of this format can be made by {@code generateMipmaps} (each level is a LINEAR blit of the
+	 * one before).
+	 * @param format the format
+	 * @return true when it blits from and to itself, filtered linearly (never a depth format)
+	 */
+	public boolean supportsMipmaps(final TextureFormat format) {
+		return !format.isDepth() && this.supportsBlit(format, format, Filter.LINEAR);
 	}
 
 	/**

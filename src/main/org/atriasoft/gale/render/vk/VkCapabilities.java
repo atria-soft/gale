@@ -35,6 +35,12 @@ final class VkCapabilities {
 	static final int COLOR_TARGET = Vk.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | Vk.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
 	/** The feature a colour target format needs for a pipeline to blend into it (decision V8, RENDER_VULKAN.md section 6). */
 	static final int BLENDABLE = Vk.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT;
+	/** What a format needs to be read by a blit. */
+	static final int BLIT_SOURCE = Vk.VK_FORMAT_FEATURE_BLIT_SRC_BIT;
+	/** What a format needs to be written by a blit. */
+	static final int BLIT_TARGET = Vk.VK_FORMAT_FEATURE_BLIT_DST_BIT;
+	/** What a format needs to be read with a LINEAR filter by a blit. */
+	static final int LINEAR_FILTER = Vk.VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
 	/** The features a depth target format needs: drawn into, then sampled (shadow maps). */
 	static final int DEPTH_TARGET = Vk.VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | Vk.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
 
@@ -69,6 +75,9 @@ final class VkCapabilities {
 		final Set<TextureFormat> color = EnumSet.noneOf(TextureFormat.class);
 		final Set<TextureFormat> depth = EnumSet.noneOf(TextureFormat.class);
 		final Set<TextureFormat> blendable = EnumSet.noneOf(TextureFormat.class);
+		final Set<TextureFormat> blitSources = EnumSet.noneOf(TextureFormat.class);
+		final Set<TextureFormat> blitTargets = EnumSet.noneOf(TextureFormat.class);
+		final Set<TextureFormat> linear = EnumSet.noneOf(TextureFormat.class);
 		for (final TextureFormat format : TextureFormat.values()) {
 			final int wanted = format.isDepth() ? VkCapabilities.DEPTH_TARGET : Vk.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
 			final int[] candidates = VkFormats.candidates(format);
@@ -86,6 +95,15 @@ final class VkCapabilities {
 			final int formatFeatures = optimalFeatures.applyAsInt(chosen);
 			vkFormats.put(format, chosen);
 			features.put(format, formatFeatures);
+			if ((formatFeatures & VkCapabilities.BLIT_SOURCE) != 0) {
+				blitSources.add(format);
+			}
+			if ((formatFeatures & VkCapabilities.BLIT_TARGET) != 0) {
+				blitTargets.add(format);
+			}
+			if ((formatFeatures & VkCapabilities.LINEAR_FILTER) != 0) {
+				linear.add(format);
+			}
 			if (format.isDepth() && (formatFeatures & VkCapabilities.DEPTH_TARGET) == VkCapabilities.DEPTH_TARGET) {
 				depth.add(format);
 			} else if (!format.isDepth() && (formatFeatures & VkCapabilities.COLOR_TARGET) == VkCapabilities.COLOR_TARGET) {
@@ -118,7 +136,7 @@ final class VkCapabilities {
 				(int) Math.min(limits.maxUniformBufferRange(), VkCapabilities.MAX_UNIFORM_BLOCK_BYTES), (int) limits.minUniformBufferOffsetAlignment(),
 				Math.min(VkCapabilities.MAX_SAMPLERS_PER_STAGE, Math.min(limits.maxPerStageDescriptorSamplers(), limits.maxPerStageDescriptorSampledImages())),
 				gpu.features().contains(GpuFeature.FILL_MODE_NON_SOLID), gpu.features().contains(GpuFeature.WIDE_LINES),
-				gpu.features().contains(GpuFeature.DEPTH_BIAS_CLAMP), anisotropy, color, depth, resolves, counts, blendable);
+				gpu.features().contains(GpuFeature.DEPTH_BIAS_CLAMP), anisotropy, color, depth, resolves, counts, blendable, blitSources, blitTargets, linear);
 		return new Result(capabilities, vkFormats, features, substitutions);
 	}
 
