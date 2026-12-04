@@ -27,10 +27,13 @@ import org.slf4j.LoggerFactory;
  * never applies.</li>
  * <li>Blocks of {@link #DEVICE_BLOCK_BYTES} on a DEVICE_LOCAL heap, {@link #HOST_BLOCK_BYTES} on another, at most an eighth
  * of the heap. A block of a linear pool in HOST_VISIBLE and HOST_COHERENT memory is mapped once, by the source, when it is
- * made.</li>
+ * made. The host blocks are as big as the others because they hold the staging of the uploads: a 2048 x 2048 texture is
+ * 16 MiB, and a level load stages dozens of them, which must find room in blocks kept by {@link #trim()} instead of
+ * making and freeing a VkDeviceMemory (and mapping it) each.</li>
  * <li>In a block: the free ranges by offset (merge) and by size (best fit); the alignment is padding at the front of the
  * range taken, which goes with the allocation; a range freed is merged with its free neighbours.</li>
- * <li>A request above half a block has a VkDeviceMemory of its own (dedicated), freed with it.</li>
+ * <li>A request above half a block has a VkDeviceMemory of its own (dedicated), freed with it; for the staging of the uploads
+ * ({@link MemoryUse#STAGING}) the limit is a whole block, a single big upload takes a block that stays for the next ones.</li>
  * <li>An empty block stays in its pool; {@link #trim()} (at each beginFrame) gives back the empty blocks but one per pool.</li>
  * <li>Out of memory (the source returns 0): every empty block is given back and the allocation tried once more; then the
  * next memory type the use accepts (the ring leaves the BAR for host memory); then a {@link RenderException} with the
@@ -43,8 +46,8 @@ import org.slf4j.LoggerFactory;
 public final class BlockAllocator {
 	/** Size of a block on a DEVICE_LOCAL heap. */
 	public static final long DEVICE_BLOCK_BYTES = 64L << 20;
-	/** Size of a block on another heap. */
-	public static final long HOST_BLOCK_BYTES = 16L << 20;
+	/** Size of a block on another heap (the staging of the uploads lives there, see the class comment). */
+	public static final long HOST_BLOCK_BYTES = 64L << 20;
 	/** Share of the budget of a heap above which a warning is logged. */
 	public static final double BUDGET_WARNING = 0.9;
 	private static final Logger LOGGER = LoggerFactory.getLogger(BlockAllocator.class);
@@ -384,7 +387,7 @@ public final class BlockAllocator {
 	/**
 	 * The size of the blocks of a memory type.
 	 * @param type the memory type
-	 * @return 64 MiB on a DEVICE_LOCAL heap, 16 MiB on another, at most an eighth of the heap
+	 * @return 64 MiB, at most an eighth of the heap
 	 */
 	public long blockSize(final int type) {
 		final Heap heap = this.heaps.get(this.types.get(type).heap());
@@ -431,7 +434,9 @@ public final class BlockAllocator {
 
 	private Allocation allocateIn(final int type, final Request request) {
 		final Pool pool = this.pool(type, request.linear());
-		if (request.size() > pool.blockSize / 2) {
+		// the staging of an upload takes a whole block rather than a VkDeviceMemory of its own (made and freed with each upload)
+		final long dedicatedAbove = request.use() == MemoryUse.STAGING ? pool.blockSize : pool.blockSize / 2;
+		if (request.size() > dedicatedAbove) {
 			final long memory = this.newMemory(pool, request.size(), request.label());
 			if (memory == 0) {
 				return null;

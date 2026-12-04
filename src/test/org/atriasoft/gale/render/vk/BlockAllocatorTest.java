@@ -184,11 +184,11 @@ class BlockAllocatorTest {
 	}
 
 	@Test
-	void blocksAre64MiBInVram16MiBInHostMemoryAndAtMostAnEighthOfTheHeap() {
+	void blocksAre64MiBInVramAndInHostMemoryAndAtMostAnEighthOfTheHeap() {
 		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS,
 				new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3));
 		assertEquals(64 * BlockAllocatorTest.MIB, allocator.blockSize(0));
-		assertEquals(16 * BlockAllocatorTest.MIB, allocator.blockSize(1));
+		assertEquals(64 * BlockAllocatorTest.MIB, allocator.blockSize(1), "the staging lives in host blocks: as big as the others");
 		assertEquals(32 * BlockAllocatorTest.MIB, allocator.blockSize(3), "the BAR heap of 256 MiB: an eighth");
 	}
 
@@ -402,11 +402,55 @@ class BlockAllocatorTest {
 		// the ring: the BAR (type 3) while it has room, then host memory (type 1)
 		final Allocation first = allocator.allocate(BlockAllocatorTest.request(16 * BlockAllocatorTest.MIB, 256, MemoryUse.RING, true));
 		assertEquals(3, first.memoryType());
-		final Allocation second = allocator.allocate(BlockAllocatorTest.request(20 * BlockAllocatorTest.MIB, 256, MemoryUse.RING, true));
+		final Allocation second = allocator.allocate(BlockAllocatorTest.request(40 * BlockAllocatorTest.MIB, 256, MemoryUse.RING, true));
 		assertEquals(1, second.memoryType());
 		assertEquals(1, allocator.fallbacks());
 		assertEquals(32 * BlockAllocatorTest.MIB, allocator.heapBytes(2));
-		assertEquals(20 * BlockAllocatorTest.MIB, allocator.heapBytes(1), "above half a 16 MiB host block: dedicated");
+		assertEquals(40 * BlockAllocatorTest.MIB, allocator.heapBytes(1), "above half a 64 MiB host block: dedicated");
+	}
+
+	@Test
+	void twentyUploadsOf16MiBFlushedEveryFiveReuseTwoHostBlocksInsteadOfMakingTwentyMemories() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS, source);
+		final List<Allocation> waiting = new ArrayList<>();
+		Allocation last = null;
+		for (int i = 0; i < 20; i++) {
+			last = allocator.allocate(BlockAllocatorTest.request(16 * BlockAllocatorTest.MIB, 16, MemoryUse.STAGING, true));
+			waiting.add(last);
+			if (waiting.stream().mapToLong(Allocation::size).sum() > VkUploads.IMMEDIATE_BYTES) {
+				// the submission of a big load: the staging goes back; the trim waits for the next frame
+				waiting.forEach(allocator::free);
+				waiting.clear();
+			}
+		}
+		assertEquals(2, allocator.stats().blocks());
+		assertEquals(1, allocator.trim(), "at the next frame: one empty block stays");
+		assertEquals(2, source.attempts, "20 stagings of 16 MiB: two blocks of 64 MiB, kept between the flushes");
+		assertFalse(last.dedicated());
+		assertEquals(1, last.memoryType());
+		assertTrue(last.mapped());
+	}
+
+	@Test
+	void aStagingBiggerThanHalfABlockTakesABlockThatStaysAndOnlyOneBiggerThanABlockIsDedicated() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS, source);
+		for (int i = 0; i < 5; i++) {
+			final Allocation big = allocator.allocate(BlockAllocatorTest.request(48 * BlockAllocatorTest.MIB, 16, MemoryUse.STAGING, true));
+			assertFalse(big.dedicated(), "48 MiB of staging in a 64 MiB block");
+			allocator.free(big);
+			allocator.trim();
+		}
+		assertEquals(1, source.attempts, "the block stayed through the five uploads");
+		// the 72 MiB of a load that is submitted at once: dedicated, given back with it
+		final Allocation huge = allocator.allocate(BlockAllocatorTest.request(72 * BlockAllocatorTest.MIB, 16, MemoryUse.STAGING, true));
+		assertTrue(huge.dedicated() && huge.mapped());
+		allocator.free(huge);
+		assertEquals(0, allocator.stats().dedicated());
+		assertEquals(1, allocator.stats().blocks(), "the kept block is the only memory left");
+		// any other use keeps the half-block rule: 48 MiB of ring is dedicated
+		assertTrue(allocator.allocate(BlockAllocatorTest.request(48 * BlockAllocatorTest.MIB, 16, MemoryUse.RING, true)).dedicated());
 	}
 
 	@Test

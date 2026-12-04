@@ -4,6 +4,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -98,6 +99,8 @@ final class VkRenderDeviceChecks {
 			VkDeviceSmoke.check("R6.2 the samplers are cached by description", () -> VkRenderDeviceChecks.samplers(render));
 			VkDeviceSmoke.check("R6.2 a 40 MiB buffer has a VkDeviceMemory of its own, given back at its destruction", () -> VkRenderDeviceChecks.dedicated(render));
 			VkDeviceSmoke.check("R6.2 more than 64 MiB of uploads waiting are submitted at once", () -> VkRenderDeviceChecks.bigLoad(render));
+			VkDeviceSmoke.check("R6.2 20 uploads of 16 MiB (a level load of 2048 x 2048 textures) make at most 3 VkDeviceMemory for their staging",
+					() -> VkRenderDeviceChecks.stagingPool(render));
 			VkDeviceSmoke.check("R6.2 destroyLater: from another thread, twice refused, then the object is unusable; the render thread rule",
 					() -> VkRenderDeviceChecks.contract(render, deferred));
 			VkDeviceSmoke.check("R6.2 1000 buffers and 1000 textures made, filled and destroyed: the counters of the allocator back to 0",
@@ -375,6 +378,36 @@ final class VkRenderDeviceChecks {
 		VkRenderDeviceChecks.same("24 MiB", content, VkRenderDeviceChecks.read(render, second));
 		render.destroyLater(first);
 		render.destroyLater(second);
+		render.collectIdle();
+	}
+
+	private static void stagingPool(final VkRenderDevice render) {
+		final int count = 20;
+		final int side = 2048;
+		final List<GpuTexture> textures = new ArrayList<>();
+		for (int i = 0; i < count; i++) {
+			textures.add(render.createTexture(new TextureDesc("level texture " + i, TextureKind.TEXTURE_2D, TextureFormat.RGBA8, side, side, 1, 1, 1,
+					EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST))));
+		}
+		// the images and their move out of UNDEFINED are done: what follows is the staging alone
+		render.collectIdle();
+		final long calls = render.memory().allocateCalls();
+		final int submissions = render.uploadSubmissions();
+		final long bytes = 4L * side * side;
+		try (Arena data = Arena.ofConfined()) {
+			final MemorySegment pixels = data.allocate(bytes);
+			for (final GpuTexture texture : textures) {
+				render.upload(texture, new TextureRegion(0, 0, side, side, 0, 0), pixels);
+			}
+		}
+		render.collectIdle();
+		final long made = render.memory().allocateCalls() - calls;
+		System.out.println("  " + count + " uploads of " + (bytes >> 20) + " MiB: " + made + " vkAllocateMemory for the staging, " + (render.uploadSubmissions() - submissions)
+				+ " submissions");
+		VkDeviceSmoke.require(made <= 3, made + " vkAllocateMemory for the staging of " + count + " uploads, not 3 at most");
+		for (final GpuTexture texture : textures) {
+			render.destroyLater(texture);
+		}
 		render.collectIdle();
 	}
 
