@@ -88,8 +88,9 @@ import org.slf4j.LoggerFactory;
  * {@link #deferDestruction} from any thread. {@link #close()} and {@link #abandon()} refuse every later call at once, from
  * any thread, but the Vulkan objects (the device, its memory, the pool of the uploads, the instance when asked) are
  * destroyed on the render thread only: at once when the call runs there, else by the next {@link #close()} on that thread,
- * or by the next call of the device on it (RENDER_API.md section 2.1, "Fermer et abandonner"). Nothing owned by the render
- * thread (the waiting uploads, the memory) is touched from another one.
+ * or by the next call of the device on it (RENDER_API.md section 2.1, "Fermer et abandonner"). While a frame is open the
+ * teardown waits for its close, which does not submit it. Nothing owned by the render thread (the waiting uploads, the
+ * memory) is touched from another one.
  */
 public final class VkRenderDevice implements RenderDevice {
 	private static final Logger LOGGER = LoggerFactory.getLogger(VkRenderDevice.class);

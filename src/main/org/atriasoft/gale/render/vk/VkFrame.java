@@ -485,6 +485,12 @@ final class VkFrame implements Frame {
 			throw VkFrame.this.device.notYet("generateMipmaps", "R6.6");
 		}
 
+		/**
+		 * A readback is in the format of the texture read, which its {@link PixelData#format()} tells: the window of a device without
+		 * multisampling gives BGRA8 (its colour is copied as it is, the window being BGRA8 as a swapchain), where
+		 * {@code captureWindow} (which swaps the channels) and OpenGL give RGBA8. The caller that reads the window through a ticket
+		 * swaps the channels itself.
+		 */
 		@Override
 		public ReadbackTicket readback(final TextureView source, final PixelRect rect) {
 			VkFrame.this.device.owned(source.texture(), "readback");

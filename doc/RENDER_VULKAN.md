@@ -788,6 +788,33 @@ passent (0 px), ege et dementia compilent sur le gale installé.
   `VkSurfaceKHR` sans la détruire (`vkDestroySurfaceKHR` à ajouter, avant l'instance) ; la fenêtre SDL3 sera la fenêtre par
   défaut de Vulkan (`defaultFor`) ; décider si `flushCaptures` dépend de `hasGlContext` pour une surface Vulkan.
 
+- **Après relecture** (2026-12-04, six corrections) :
+  - **Fermer en pleine frame** : un `close()` du fil de rendu ou un `abandon()` d'un autre fil pendant qu'une frame est ouverte ne
+    détruit plus rien sous elle. `requireUsable` ne fait le démontage que hors frame ; la frame refuse alors tout appel qui
+    toucherait une poignée (`requireFrameLive` : `window`, `encoder`, `beginPass`, `transient*`, `captureWindow`, `readback`,
+    `pushDebugGroup` lèvent `IllegalStateException`), la fin d'une passe et `popDebugGroup` n'enregistrent plus rien, et
+    `Frame.close()` ne soumet pas : il oublie la passe ouverte, fait le démontage reporté (relectures et captures de la frame
+    jetées) et ne lève pas. Une frame jamais fermée garde donc le démontage en attente : `GaleContext` ferme la frame ouverte
+    avant de fermer le périphérique (voir plus bas). Vérifié par `VkFrameChecks.closedDuringFrame` (abandon d'un autre fil, puis
+    `close()` du fil de rendu, une passe ouverte, un groupe, une capture, un anneau : rien ne plante, 0 message de validation,
+    rien de resté) ; le test échoue sur l'ancien code.
+  - **Échec de la fin de frame** : le lot d'envois est pris dans le chemin d'échec même quand l'erreur vient avant
+    `pending.take()` (enregistrement de la capture, `vkEndCommandBuffer`) : les copies en attente d'une tranche de l'anneau de
+    staging de la frame sont perdues avec elle, comme les autres, au lieu de survivre jusqu'à la réutilisation de la région à
+    n + 2. Une panne forcée (`failNextEndFrame`, réservé aux vérifications) montre 0 envoi en attente après l'échec, puis un envoi
+    relu à l'octet. Un démontage avec une frame ouverte journalise les captures de cette frame jetées (comme `abandon`).
+  - **`GaleContext.operatingSystemShutdown`** : une frame encore ouverte est fermée (avertissement) avant `flushCaptures`, qui
+    refuse de tourner dans une frame ; les captures sont donc livrées avant `onDestroy` (§2.10 de RENDER_API.md). Les
+    consommateurs restent sous `msgSystemAsyncLock` (verrou réentrant, fil de rendu, comme ceux que livre `beginFrame` et
+    `onDraw`). Sans contexte valide (`hasGlContext` faux) le périphérique est abandonné sans fermer la frame : le démontage
+    attend `Frame.close()` de la boucle de rendu.
+  - **Relecture de la fenêtre** : sur un périphérique sans multi-échantillonnage, `encoder().readback` de la fenêtre rend du
+    **BGRA8** (le `PixelData` le dit : format de la texture lue), alors que `captureWindow` (et GL) rendent du RGBA8 ; documenté
+    dans la javadoc de `readback`, pas converti (la règle des descriptions de texture veut le format lu).
+  - **`beginFrame` depuis un consommateur de capture** : les captures sont livrées avant la prise de l'indice de la frame ; un
+    consommateur qui commencerait une frame aurait le même indice que l'appelant. Il reçoit maintenant une
+    `IllegalStateException` (vérifié).
+
 ## 10. Risques
 
 1. **Synchronisation fausse et invisible** : lavapipe exécute en série, une barrière manquante y passe souvent. Contre :
