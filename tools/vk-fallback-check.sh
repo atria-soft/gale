@@ -7,6 +7,8 @@
 # not exist (no driver at all), the implicit layers are off. No X server: OpenGL cannot open a window here, so the implicit cases
 # check the choice only (Vulkan made preferred as R6bis will do), the announcement is the line the log prints.
 #   A. lavapipe, Vulkan preferred, nothing asked          -> vulkan, no announcement
+#   A2. same, no window asked either                      -> vulkan in the sdl window when SDL3 loads (lot R6.7; only loaded,
+#                                                            never initialised here), else gl announced
 #   B. VK_DRIVER_FILES -> a missing file, -Dgale.backend=vulkan (Gale.run, headless)
 #                                                         -> GaleStartException naming the reason, exit status 1
 #   C. same, nothing asked                                -> gl, the announcement once, exit status 0
@@ -67,6 +69,16 @@ count() {
 run A-available "$LAVAPIPE" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan
 has A-available "SELECTED backend=vulkan window=headless"
 count A-available "cannot run" 0
+
+if [ -n "$(ldconfig -p 2> /dev/null | grep 'libSDL3\.so\.0')" ] || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ]; then
+	run A2-default-window "$LAVAPIPE" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
+	has A2-default-window "SELECTED backend=vulkan window=sdl"
+	count A2-default-window "cannot run" 0
+else
+	run A2-default-window "$LAVAPIPE" 1 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
+	has A2-default-window "SELECTED backend=gl window=awt"
+	has A2-default-window "'vulkan' (VULKAN) is skipped, no window shows it by default"
+fi
 
 run B-refused "$ABSENT" 1 -Dgale.backend=vulkan -Dgale.window=headless org.atriasoft.gale.render.vk.VkFallbackRun explicit
 has B-refused "REFUSED GaleStartException"
