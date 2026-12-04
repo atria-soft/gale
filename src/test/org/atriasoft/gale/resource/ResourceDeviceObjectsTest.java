@@ -20,12 +20,16 @@ import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector3f;
+import org.atriasoft.gale.TextureFilter;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.GaleContextTest;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.BufferUsage;
+import org.atriasoft.gale.render.Filter;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.MipFilter;
+import org.atriasoft.gale.render.SamplerDesc;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
 import org.atriasoft.gale.render.TextureUsage;
@@ -215,6 +219,64 @@ class ResourceDeviceObjectsTest {
 		frames(device, 2);
 		assertTrue(device.isReleased(positions));
 		assertTrue(device.isReleased(indices));
+	}
+
+	@Test
+	void theDrawInfoOfAVertexArrayIsTheBuffersAndTheCountOfItsLastUpdate() {
+		final NullDevice device = withDevice();
+		final ResourceVirtualArrayObject vao = ResourceVirtualArrayObject.createDynamic();
+		assertNull(vao.drawInfo(), "nothing sent yet");
+		vao.setPosition(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0 });
+		vao.setIndices(new int[] { 0, 1, 2, 2, 1, 3 });
+		vao.flush();
+		assertNull(vao.drawInfo(), "flushed is not sent: the send is the next update");
+		this.manager.updateContext();
+		final ResourceVirtualArrayObject.DrawInfo info = vao.drawInfo();
+		assertEquals(4, info.streams().size(), "one slot per attribute location");
+		assertSame(vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS), info.streams().get(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS));
+		assertNull(info.streams().get(ResourceVirtualArrayObject.INDICE_VBO_NORMALS), "a stream without data is not bound");
+		assertSame(vao.getIndexBuffer(), info.indices());
+		assertTrue(info.indexed());
+		assertEquals(6, info.count(), "the indices, not the vertices");
+		assertThrows(UnsupportedOperationException.class, () -> info.streams().set(0, null));
+		frames(device, 1);
+		// data set after the send, before the next update: the draw still describes the buffers it holds
+		vao.setIndices(new int[] { 0, 1, 2 });
+		assertEquals(6, vao.drawInfo().count());
+		vao.flush();
+		this.manager.updateContext();
+		assertEquals(3, vao.drawInfo().count());
+		vao.release();
+		frames(device, 2);
+		assertNull(vao.drawInfo(), "given back: no buffer to describe");
+	}
+
+	@Test
+	void aVertexArrayWithoutIndicesDrawsItsVertices() {
+		withDevice();
+		final ResourceVirtualArrayObject vao = ResourceVirtualArrayObject.create(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0 }, 3);
+		vao.flush();
+		this.manager.updateContext();
+		final ResourceVirtualArrayObject.DrawInfo info = vao.drawInfo();
+		assertNull(info.indices());
+		assertFalse(info.indexed());
+		assertEquals(4, info.count());
+		vao.release();
+	}
+
+	@Test
+	void theSamplerOfATextureIsTheOneTheFacadeApplies() {
+		final ResourceTexture2 resource = ResourceTexture2.createNamed("sampled");
+		final SamplerDesc defaults = resource.samplerDesc();
+		assertEquals(SamplerDesc.LINEAR_CLAMP.wrapU(), defaults.wrapU());
+		assertEquals(MipFilter.NONE, defaults.mipFilter());
+		resource.setRepeat(true);
+		resource.setFilterMode(TextureFilter.NEAREST);
+		final SamplerDesc repeated = resource.samplerDesc();
+		assertEquals(SamplerDesc.LINEAR_REPEAT.wrapU(), repeated.wrapU());
+		assertEquals(SamplerDesc.LINEAR_REPEAT.wrapU(), repeated.wrapV());
+		assertEquals(Filter.NEAREST, repeated.magFilter());
+		resource.release();
 	}
 
 	@Test

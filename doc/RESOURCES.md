@@ -52,6 +52,9 @@ buffer with headroom while the data fits (a new buffer, a power of two bigger, w
 names (`getRendererId()`, `getGLID()`, `getOpenGlId()`, `getVertexArrayId()`, `getBufferId()`) are
 still there for the facade, deprecated: the objects of the API come from `getTexture()`,
 `getStreamBuffer()`/`getIndexBuffer()`, `getBuffer()`, `getVertexBuffer()` and `getShaderProgram()`.
+`ResourceVirtualArrayObject.drawInfo()` gives a drawer the four stream buffers (null for a stream without data), the index buffer and
+the count of the last update (indices, or vertices without indices), null until the first update; `ResourceTexture2.samplerDesc()`
+is the sampler the facade applies to the texture, for the sets of the render API that bind it.
 `ResourceTexture`, `ResourceShader` and `ResourceColored3DObject` keep raw GL names.
 
 Which way a resource is cleaned up depends on what it holds. An object of the device goes through two queues: `release()` at 0

@@ -264,8 +264,12 @@ public class ResourceTexture2 extends Resource {
 		this.texId = -1;
 	}
 
-	/** How the facade samples the texture: {@link #setFilterMode} and {@link #setRepeat}, no mipmaps. */
-	private SamplerDesc samplerDesc() {
+	/**
+	 * How the texture is sampled: {@link #setFilterMode} and {@link #setRepeat}, no mipmaps. A set of the render API that binds this
+	 * texture takes its sampler from {@code device.sampler(samplerDesc())}, or the pixels differ from the facade's.
+	 * @return the description (a new value each call; the device caches the samplers by description)
+	 */
+	public SamplerDesc samplerDesc() {
 		final Filter filter = this.filter == TextureFilter.LINEAR ? Filter.LINEAR : Filter.NEAREST;
 		final Wrap wrap = this.repeat ? Wrap.REPEAT : Wrap.CLAMP_TO_EDGE;
 		return new SamplerDesc(filter, filter, MipFilter.NONE, wrap, wrap, wrap, BorderColor.TRANSPARENT_BLACK, null, 1f);

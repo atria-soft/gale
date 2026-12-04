@@ -4,6 +4,7 @@ import java.lang.foreign.MemorySegment;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 
@@ -108,6 +109,8 @@ public class ResourceVirtualArrayObject extends Resource {
 	/** The buffers of the streams, by attribute location; null for a stream without data. */
 	private final GpuBuffer[] streams = new GpuBuffer[4];
 	private GpuBuffer indexBuffer = null;
+	/** The indices (or the vertices without indices) the buffers hold, as of the last update. */
+	private int sentCount = 0;
 	/** The vertex array the facade binds (OpenGL device only). */
 	private GlInterop.FacadeVertexArray vertexArray = null;
 	/** The device that made the buffers and the vertex array, the one they go back to. */
@@ -224,6 +227,32 @@ public class ResourceVirtualArrayObject extends Resource {
 		return this.indexBuffer;
 	}
 
+	/**
+	 * What a drawer of the render API needs to draw this array: the buffers of the streams, the buffer of the indices, and how many
+	 * indices (or vertices without indices) the last update sent. The count is the one of the buffers it describes, not of the
+	 * data set since: a mesh being regenerated keeps its previous count until its next update.
+	 * @param streams the buffers by attribute location ({@link #INDICE_VBO_POSITIONS}, {@link #INDICE_VBO_TEXTURE_COORDINATES},
+	 *            {@link #INDICE_VBO_NORMALS}, {@link #INDICE_VBO_COLORS}); a stream without data is null and is not bound
+	 * @param indices the buffer of the indices (32 bit unsigned), null for a draw without indices
+	 * @param count indices to draw, or vertices without indices
+	 * @param indexed whether the draw takes the indices ({@code indices != null})
+	 */
+	public record DrawInfo(List<GpuBuffer> streams, GpuBuffer indices, int count, boolean indexed) {
+	}
+
+	/**
+	 * The buffers and the count of the last update, for a drawer of the render API (they stay valid until the next update of this
+	 * array: a draw is recorded in the frame it is asked for, never kept).
+	 * @return the description, null until the first update sent the data
+	 */
+	public synchronized DrawInfo drawInfo() {
+		if (this.objectsDevice == null) {
+			return null;
+		}
+		return new DrawInfo(Collections.unmodifiableList(Arrays.asList(this.streams.clone())), this.indexBuffer, this.sentCount,
+				this.indexBuffer != null);
+	}
+
 	public int getVertexCount() {
 		return this.vertexCount;
 	}
@@ -296,6 +325,7 @@ public class ResourceVirtualArrayObject extends Resource {
 			throw e;
 		}
 		this.objectsDevice = device;
+		this.sentCount = next[STREAM_NAMES.length] != null ? this.indices.length : Math.max(this.vertexCount, 0);
 		System.arraycopy(next, 0, this.streams, 0, this.streams.length);
 		this.indexBuffer = next[STREAM_NAMES.length];
 		if (nextVertexArray != null) {
@@ -359,6 +389,7 @@ public class ResourceVirtualArrayObject extends Resource {
 		this.indexBuffer = null;
 		this.vertexArray = null;
 		this.objectsDevice = null;
+		this.sentCount = 0;
 		this.vaoID = -1;
 		this.exist = false;
 	}
