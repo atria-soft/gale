@@ -19,7 +19,7 @@ final class TimelineSource implements FrameFences.Source {
 		 * @param timeoutNanos the longest wait
 		 * @return true once the timeline reached it, false when the time ran out
 		 */
-		boolean await(long value, long timeoutNanos);
+		boolean await(final long value, final long timeoutNanos);
 	}
 
 	private final Waiter waiter;

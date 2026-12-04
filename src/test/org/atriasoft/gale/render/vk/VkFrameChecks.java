@@ -57,7 +57,7 @@ final class VkFrameChecks {
 	/** A check on a device of its own, closed after it. */
 	@FunctionalInterface
 	private interface OnDevice {
-		void run(VkRenderDevice render) throws Exception;
+		void run(final VkRenderDevice render) throws Exception;
 	}
 
 	private static void onDevice(final VulkanInstance instance, final GpuInfo gpu, final OnDevice check) throws Exception {
@@ -111,6 +111,8 @@ final class VkFrameChecks {
 				() -> VkFrameChecks.onDevice(instance, gpu, VkFrameChecks::uploadsInFrame));
 		VkDeviceSmoke.check("R6.3 a target made in the frame, cleared by a pass and read back in the same frame; a ticket never awaited is read at n + 2",
 				() -> VkFrameChecks.onDevice(instance, gpu, VkFrameChecks::targetInFrame));
+		VkDeviceSmoke.check("R6.3 a window without a size: captureWindow and window() refused, the frame is submitted all the same",
+				() -> VkFrameChecks.noWindowSize(instance, gpu));
 		VkDeviceSmoke.check("R6.3 abandon() from another thread with a frame in flight, then close() on the render thread: captures dropped, nothing left",
 				() -> VkFrameChecks.abandonElsewhere(instance, gpu));
 		if (messenger != null) {
@@ -421,6 +423,43 @@ final class VkFrameChecks {
 		render.destroyLater(target);
 		render.destroyLater(multisample);
 		render.destroyLater(resolved);
+	}
+
+	private static void noWindowSize(final VulkanInstance instance, final GpuInfo gpu) {
+		final int devicesBefore = instance.openDevices().size();
+		final VulkanDevice device = new VulkanDevice(instance, gpu, false);
+		final VkRenderDevice render;
+		try {
+			render = new VkRenderDevice(device, false);
+		} catch (final RuntimeException | Error e) {
+			device.close();
+			throw e;
+		}
+		try {
+			final GpuTexture texture = render.createTexture(new TextureDesc("read without a window", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 2, 2, 1, 1, 1,
+					EnumSet.of(TextureUsage.TRANSFER_DST, TextureUsage.TRANSFER_SRC)));
+			final byte[] pixels = VkFrameChecks.pattern(16, 5);
+			render.upload(texture, new TextureRegion(0, 0, 2, 2, 0, 0), MemorySegment.ofArray(pixels));
+			final Frame frame = render.beginFrame();
+			final ReadbackTicket ticket = frame.encoder().readback(TextureView.of(texture), new PixelRect(0, 0, 2, 2));
+			for (final Runnable refused : List.<Runnable> of(() -> frame.captureWindow(captured -> {
+				throw new IllegalStateException("a capture of a window without a size was delivered");
+			}), frame::window)) {
+				try {
+					refused.run();
+					throw new IllegalArgumentException("a window without a size was accepted");
+				} catch (final IllegalStateException expected) {
+					// setWindowSize first
+				}
+			}
+			frame.close();
+			VkDeviceSmoke.require(render.framesSubmitted() == 1, "the frame was not submitted");
+			VkFrameChecks.requireSame("the readback of the frame", VkFrameChecks.expectedReadback(pixels, 2, new PixelRect(0, 0, 2, 2), 4), ticket.await());
+			render.beginFrame().close();
+		} finally {
+			render.close();
+		}
+		VkFrameChecks.requireGone(render, instance, devicesBefore);
 	}
 
 	private static void abandonElsewhere(final VulkanInstance instance, final GpuInfo gpu) throws InterruptedException {

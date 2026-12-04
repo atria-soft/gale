@@ -50,6 +50,7 @@ public final class VkBackendProvider implements RenderBackendProvider {
 		final boolean debug = Boolean.getBoolean(VulkanInstance.DEBUG_PROPERTY);
 		final VulkanInstance instance = VulkanInstance.create("gale", vulkan.instanceExtensions(), debug);
 		try {
+			// R6.7 destroys a VkSurfaceKHR with the instance (vkDestroySurfaceKHR); none of the windows of today makes one
 			if (vulkan.createSurface(instance.handle()) != 0L) {
 				throw new RenderException(VkBackendProvider.NAME, "the window '" + window.name()
 						+ "' gives a VkSurfaceKHR: no swapchain before lot R6.7 of the Vulkan backend (RENDER_VULKAN.md section 9), use -Dgale.window=headless", "");

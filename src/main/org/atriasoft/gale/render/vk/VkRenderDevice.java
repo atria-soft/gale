@@ -678,9 +678,17 @@ public final class VkRenderDevice implements RenderDevice {
 	 */
 	VulkanBuffer createRingBuffer(final String label, final long size, final Set<BufferUsage> usage, final int vkUsage, final MemoryUse use) {
 		final HostBuffer host = this.memory.createHostBuffer(size, vkUsage, use, label);
-		final Arena arena = Arena.ofShared();
-		final MemorySegment mapped = host.memory().reinterpret(arena, null);
-		return this.track(new VulkanBuffer(this, new BufferDesc(label, size, usage, BufferUpdate.DYNAMIC), host.buffer(), host.allocation(), arena, mapped));
+		final CleanupStack cleanup = new CleanupStack();
+		try {
+			cleanup.push("the host buffer", () -> this.memory.destroyHostBuffer(host));
+			final Arena arena = Arena.ofShared();
+			cleanup.push("its arena", arena::close);
+			final MemorySegment mapped = host.memory().reinterpret(arena, null);
+			return this.track(new VulkanBuffer(this, new BufferDesc(label, size, usage, BufferUpdate.DYNAMIC), host.buffer(), host.allocation(), arena, mapped));
+		} catch (final RuntimeException | Error e) {
+			cleanup.unwind(e);
+			throw e;
+		}
 	}
 
 	/**
@@ -853,14 +861,13 @@ public final class VkRenderDevice implements RenderDevice {
 			this.device.submit(commandBuffers, index);
 			submitted = true;
 			this.framesSubmitted++;
-			this.timeline.submitted(index);
-			this.fences.frameEnded(index);
-			// only now: a recording or a submission that failed leaves the layouts as they were
-			for (final VulkanTexture texture : plan.touched()) {
-				texture.layoutReached();
-			}
+			// what the frame holds first (no Vulkan call, nothing that throws), so that nothing of it leaks; the fence last
 			for (final HostBuffer staging : batch.staging()) {
 				this.stagingDone.add(staging, index);
+			}
+			for (final VkTicket ticket : frame.tickets()) {
+				ticket.markSubmitted();
+				this.tickets.add(ticket);
 			}
 			if (capture != null) {
 				final HostBuffer read = capture;
@@ -868,10 +875,12 @@ public final class VkRenderDevice implements RenderDevice {
 				final int height = captured.height();
 				this.captures.add(index, frame.captures(), () -> VkRenderDevice.readCapture(read, width, height), () -> this.memory.destroyHostBuffer(read));
 			}
-			for (final VkTicket ticket : frame.tickets()) {
-				ticket.markSubmitted();
-				this.tickets.add(ticket);
+			// only now: a recording or a submission that failed leaves the layouts as they were
+			for (final VulkanTexture texture : plan.touched()) {
+				texture.layoutReached();
 			}
+			this.timeline.submitted(index);
+			this.fences.frameEnded(index);
 		} finally {
 			if (!submitted) {
 				// the GPU may still read what an earlier submission gave it: idle first, then everything of the frame goes

@@ -152,9 +152,11 @@ final class VkFrame implements Frame {
 	@Override
 	public void captureWindow(final Consumer<PixelData> consumer) {
 		this.rules.requireOpen("captureWindow");
-		this.captures.add(Objects.requireNonNull(consumer, "consumer"));
-		// the images of the window now: a new one leaves UNDEFINED with the uploads of this frame
+		Objects.requireNonNull(consumer, "consumer");
+		// the images of the window now (a new one leaves UNDEFINED with the uploads of this frame); a window without a size
+		// throws here, before the capture is kept: the close of the frame must not fail on it
 		this.device.window();
+		this.captures.add(consumer);
 	}
 
 	/**
