@@ -91,6 +91,15 @@ public interface RenderDevice extends AutoCloseable {
 	Frame beginFrame();
 
 	/**
+	 * Deliver the window captures still pending ({@link Frame#captureWindow}): a backend that delivers them late (Vulkan, once the
+	 * GPU finished their frame) waits for the frames submitted and runs their consumers now. Gale calls it when the application
+	 * ends, before {@code onDestroy}, so that every consumer has run by then. Render thread, outside a frame. Nothing to do by
+	 * default: OpenGL and the null device deliver in {@link Frame#close()}.
+	 */
+	default void flushCaptures() {
+	}
+
+	/**
 	 * Destroy an object once no frame in flight can use it. Any thread.
 	 * @param object the object, unusable from now on
 	 */

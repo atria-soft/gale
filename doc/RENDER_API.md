@@ -112,7 +112,10 @@ D'où : `abandon()` et `close()` posent `closed` et marquent les objets détruit
 demandée) se fait **sur le fil de rendu seulement** : tout de suite quand l'appel y est fait (`abandon()` détruit alors, à la différence
 de GL : le nom de la règle « aucun appel » ne vaut que pour un contexte), sinon au prochain `close()` sur le fil de rendu, ou à défaut au
 prochain appel du périphérique sur ce fil (qui lève alors l'`IllegalStateException`). L'appelant hors du fil de rendu doit donc ce
-`close()` : une instance ne se ferme qu'après (`VulkanInstance.close()` nomme les périphériques ouverts). Les `deferDestruction` en
+`close()` : une instance ne se ferme qu'après (`VulkanInstance.close()` nomme les périphériques ouverts). **`GaleContext` le doit
+(R6.3)** : il garde les périphériques qu'une perte de contexte abandonne (`operatingSystemOpenGlContextDestroy`, peut-être d'un autre
+fil) et les ferme sur le fil de rendu, au périphérique suivant (`setRenderDevice`) ou à la fin de l'application ; sur GL et le nul, ce
+`close()` après un abandon ne fait rien. Les `deferDestruction` en
 attente sont exécutées par un `close()`, oubliées par un `abandon()` (comme GL). Aucun appel Vulkan hors du fil de rendu, `VkUploads` n'est lu que par la destruction.
 
 ### 2.2 Buffers et modèle d'upload
@@ -472,8 +475,9 @@ créneau, détruit ce qui est retiré, recycle sa région d'anneau) ; `resourceM
 `captureWindow` ; `close()` (GL : `glFenceSync` du créneau ; Vulkan : soumission et présentation). L'échange des
 tampons reste à la surface (§6). **Contrat de `captureWindow`** : le consommateur tourne sur le fil de rendu (GUI), une fois la
 frame fermée, au plus tard quand le `beginFrame` suivant rend la main ; un backend qui livre tard (Vulkan, à l'attente de la
-fence d'une frame suivante) vide les captures en attente à l'arrêt du device, avant `onDestroy`. GL livre dans le `close()` de
-la même frame. Un appelant ne compte sur rien de plus tôt, ni sur un appel après `onDestroy`. **Deux frames en vol**, y compris en GL : c'est l'anneau persistant qui l'exige, et
+fence d'une frame suivante) vide les captures en attente à l'arrêt du device, avant `onDestroy` : par `RenderDevice.flushCaptures()`
+(R6.3, sans effet par défaut), que `GaleContext` appelle à la fin de l'application avant `onPause`, `onStop` et `onDestroy`, et
+par son `close()`. GL livre dans le `close()` de la même frame. Un appelant ne compte sur rien de plus tôt, ni sur un appel après `onDestroy`. **Deux frames en vol**, y compris en GL : c'est l'anneau persistant qui l'exige, et
 GL rejoue ainsi le comportement de Vulkan. Une frame n'existe que si gale dessine (`needRedraw`) ; des uploads hors
 frame partent avec la suivante, ou à la fermeture.
 

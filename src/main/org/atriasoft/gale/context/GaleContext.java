@@ -1,6 +1,8 @@
 package org.atriasoft.gale.context;
 
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -87,6 +89,12 @@ public abstract class GaleContext {
 	private final boolean requestSynchronousProcessing = true; //!< this permit to process the event in the global GUI thread instead of the local processing thread.
 	/** The render device of the window, null without one (an OpenGL context older than 4.5, a test that gives none). */
 	private volatile RenderDevice renderDevice = null;
+	/**
+	 * The devices a lost context abandoned, closed later on the render thread ({@link #closeAbandonedDevices()}): a close after
+	 * an abandon does nothing on OpenGL and the null device, and destroys a Vulkan device abandoned from another thread, whose
+	 * objects only its render thread may destroy (RENDER_API.md section 2.1). Guarded by itself.
+	 */
+	private final List<RenderDevice> abandonedDevices = new ArrayList<>();
 	/** The frame of the device gale is drawing, null between two frames. Render thread. */
 	private Frame currentFrame = null;
 	/** The window size last given to the device, 0 before. Render thread. */
@@ -271,6 +279,7 @@ public abstract class GaleContext {
 		if (this.currentFrame != null) {
 			throw new IllegalStateException("setRenderDevice: frame " + this.currentFrame.index() + " is open");
 		}
+		closeAbandonedDevices();
 		this.renderDevice = device;
 		this.deviceWidth = 0;
 		this.deviceHeight = 0;
@@ -288,6 +297,28 @@ public abstract class GaleContext {
 		this.deviceHeight = 0;
 		this.resourceManager.setRenderDevice(null);
 		return device;
+	}
+
+	/**
+	 * Close, on the render thread, the devices a lost context abandoned: nothing for OpenGL and the null device (closed already),
+	 * the destruction of a Vulkan device abandoned from another thread. A failure is logged.
+	 */
+	private void closeAbandonedDevices() {
+		final List<RenderDevice> abandoned;
+		synchronized (this.abandonedDevices) {
+			if (this.abandonedDevices.isEmpty()) {
+				return;
+			}
+			abandoned = new ArrayList<>(this.abandonedDevices);
+			this.abandonedDevices.clear();
+		}
+		for (final RenderDevice device : abandoned) {
+			try {
+				device.close();
+			} catch (final RuntimeException ex) {
+				LOGGER.error("An abandoned render device failed to close", ex);
+			}
+		}
 	}
 
 	/**
@@ -746,6 +777,10 @@ public abstract class GaleContext {
 		final RenderDevice device = detachRenderDevice();
 		if (device != null) {
 			device.abandon();
+			// this may be another thread than the render thread: the close a Vulkan device still owes comes from there, later
+			synchronized (this.abandonedDevices) {
+				this.abandonedDevices.add(device);
+			}
 		}
 		this.resourceManager.contextHasBeenDestroyed();
 	}
@@ -884,12 +919,14 @@ public abstract class GaleContext {
 
 	/**
 	 * End of the application, called once by the backend on the GUI thread
-	 * before the end of the process: the periodic thread stops, the application
-	 * is paused, stopped and destroyed ({@link GaleApplication#onPause},
+	 * before the end of the process: the periodic thread stops, the window
+	 * captures a device still owes are delivered ({@link RenderDevice#flushCaptures()}),
+	 * the application is paused, stopped and destroyed ({@link GaleApplication#onPause},
 	 * {@link GaleApplication#onStop}, {@link GaleApplication#onDestroy}), then the
 	 * OpenGL objects of the resources it released are deleted (those that waited
 	 * for the frames of the render device too: no frame comes any more), the
-	 * render device is closed and the resource manager is closed.
+	 * render device is closed (and the devices a lost context abandoned) and the
+	 * resource manager is closed.
 	 * @param hasGlContext true when the OpenGL context is current on the caller
 	 *            (the OpenGL objects can be deleted), false when it is lost (the
 	 *            device is then abandoned: no call to the graphic API).
@@ -908,6 +945,15 @@ public abstract class GaleContext {
 		try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
 			final boolean wasRunning = this.applicationState == ApplicationState.RUNNING;
 			this.applicationState = ApplicationState.DIED;
+			final RenderDevice ending = this.renderDevice;
+			if (hasGlContext && ending != null) {
+				// A backend that delivers the window captures late (Vulkan) delivers them now: before onDestroy (Frame.captureWindow).
+				try {
+					ending.flushCaptures();
+				} catch (final RuntimeException ex) {
+					LOGGER.error("The render device failed to deliver the pending window captures", ex);
+				}
+			}
 			final GaleApplication appl = this.application;
 			if (appl != null && wasRunning) {
 				runLifeCycle("onPause", () -> appl.onPause(this));
@@ -928,6 +974,7 @@ public abstract class GaleContext {
 						LOGGER.error("The render device failed to close", ex);
 					}
 				}
+				closeAbandonedDevices();
 			} else if (device != null) {
 				// no context: nothing to delete, but its listeners go
 				device.abandon();

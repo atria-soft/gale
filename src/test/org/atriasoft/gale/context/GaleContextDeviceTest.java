@@ -74,6 +74,11 @@ class GaleContextDeviceTest {
 				throw this.failure;
 			}
 		}
+
+		@Override
+		public void onDestroy(final GaleContext context) {
+			this.events.add("onDestroy");
+		}
 	}
 
 	private GaleContextTest context;
@@ -132,6 +137,40 @@ class GaleContextDeviceTest {
 				}
 				if (call.getName().equals("captureWindow")) {
 					this.events.add("captureWindow");
+				}
+				return invoke(frame, call, callArgs);
+			});
+		});
+	}
+
+	/**
+	 * The null device seen as a backend that delivers the window captures late (Vulkan): a frame keeps its consumers when it
+	 * closes, {@code flushCaptures} (noted in {@link #events}) serves them with {@code windowPixels}; abandon and close are noted.
+	 */
+	private RenderDevice lateCaptures(final PixelData windowPixels) {
+		final List<Consumer<PixelData>> pending = new ArrayList<>();
+		return (RenderDevice) Proxy.newProxyInstance(RenderDevice.class.getClassLoader(), new Class<?>[] { RenderDevice.class }, (proxy, method, args) -> {
+			switch (method.getName()) {
+			case "flushCaptures" -> {
+				this.events.add("flushCaptures");
+				pending.forEach(capture -> capture.accept(windowPixels));
+				pending.clear();
+				return null;
+			}
+			case "abandon", "close" -> this.events.add(method.getName());
+			default -> {
+				// the others go to the null device as they are
+			}
+			}
+			final Object result = invoke(this.device, method, args);
+			if (!method.getName().equals("beginFrame")) {
+				return result;
+			}
+			final Frame frame = (Frame) result;
+			return Proxy.newProxyInstance(Frame.class.getClassLoader(), new Class<?>[] { Frame.class }, (framed, call, callArgs) -> {
+				if (call.getName().equals("captureWindow")) {
+					pending.add(castConsumer(callArgs[0]));
+					return null;
 				}
 				return invoke(frame, call, callArgs);
 			});
@@ -326,5 +365,39 @@ class GaleContextDeviceTest {
 		this.context.operatingSystemDraw(true);
 		assertEquals(1, got.size(), "served once");
 		assertFalse(this.events.contains("captureWindow"), "nothing asked: nothing read");
+	}
+	@Test
+	void theCapturesADeviceDeliversLateAreFlushedBeforeOnDestroy() {
+		final byte[] rgba = { 1, 2, 3, (byte) 255 };
+		this.context.setRenderDevice(lateCaptures(new PixelData(1, 1, TextureFormat.RGBA8, rgba)));
+		this.context.application = new QuietApplication(this.events, null);
+		this.context.applicationState = ApplicationState.RUNNING;
+		this.context.windowsSize = new Vector2f(1, 1);
+		final List<BufferedImage> got = new ArrayList<>();
+		FrameCapture.request(image -> {
+			this.events.add("captured");
+			got.add(image);
+		});
+		this.context.operatingSystemDraw(true);
+		assertTrue(got.isEmpty(), "not delivered when the frame closes: the device delivers late");
+		this.context.operatingSystemShutdown(true);
+		assertEquals(List.of("onDraw", "flushCaptures", "captured", "onDestroy", "close"), this.events,
+				"the pending capture is delivered before onDestroy, the device closed after");
+		assertEquals(0xFF010203, got.get(0).getRGB(0, 0));
+	}
+
+	@Test
+	void aDeviceALostContextAbandonedIsClosedLaterOnTheRenderThread() {
+		this.context.setRenderDevice(lateCaptures(null));
+		this.context.operatingSystemOpenGlContextDestroy();
+		assertEquals(List.of("abandon"), this.events);
+		// the next device of the window (render thread): the abandoned one gets its close first
+		this.context.setRenderDevice(new NullDevice());
+		assertEquals(List.of("abandon", "close"), this.events, "closed on the render thread, once");
+		this.events.clear();
+		this.context.setRenderDevice(lateCaptures(null));
+		this.context.operatingSystemOpenGlContextDestroy();
+		this.context.operatingSystemShutdown(true);
+		assertEquals(List.of("abandon", "close"), this.events, "or at the end of the application, on the render thread");
 	}
 }
