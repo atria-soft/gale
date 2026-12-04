@@ -3,7 +3,7 @@
 # and the real Vulkan probe (RenderBackendProvider.unavailable), through VkFallbackRun (test sources). Needs a build of the module
 # with its test classes (mvn -o test-compile). Light: no shader, no frame, no window; run it under `lourd -c`.
 #
-# Never on a real GPU (V6): only lavapipe is loaded (VK_DRIVER_FILES; the NVIDIA driver is not even opened), or a file that does
+# Never on a real GPU (V6; an ICD file that is not lavapipe's is refused unless GALE_VK_ALLOW_GPU=1): only lavapipe is loaded (VK_DRIVER_FILES; the NVIDIA driver is not even opened), or a file that does
 # not exist (no driver at all), the implicit layers are off. No X server: OpenGL cannot open a window here, so the implicit cases
 # check the choice only (Vulkan made preferred as R6bis will do), the announcement is the line the log prints.
 #   A. lavapipe, Vulkan preferred, nothing asked          -> vulkan, no announcement
@@ -20,6 +20,12 @@ ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1' || [ -e /usr/lib/libvulkan
 	|| { echo "vk-fallback-check: libvulkan.so.1 is missing (package vulkan-icd-loader)" >&2; exit 2; }
 LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
 [ -f "$LAVAPIPE" ] || { echo "vk-fallback-check: $LAVAPIPE is missing (package vulkan-swrast)" >&2; exit 2; }
+# never a GPU driver (V6): an ICD file that is not lavapipe's is refused, like the device of vk-device-check.sh
+case "$(basename "$LAVAPIPE")" in
+	lvp_icd*.json) ;;
+	*) [ "${GALE_VK_ALLOW_GPU:-}" = 1 ] \
+		|| { echo "vk-fallback-check: GALE_VK_ICD=$LAVAPIPE is not lavapipe (lvp_icd*.json): refused, it would load a GPU driver (GALE_VK_ALLOW_GPU=1 to allow)" >&2; exit 2; } ;;
+esac
 [ -d target/test-classes/org/atriasoft/gale/render/vk ] || { echo "vk-fallback-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
 OUT=${OUTDIR:-target/vk-fallback-check}
 mkdir -p "$OUT"
