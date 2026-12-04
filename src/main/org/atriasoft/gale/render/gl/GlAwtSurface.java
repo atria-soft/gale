@@ -77,6 +77,12 @@ final class GlAwtSurface implements AwtSurface {
 		final String failure = GlSwapInterval.apply(wanted);
 		if (failure == null) {
 			LOGGER.debug("OpenGL swap interval {}", wanted);
+		} else if (wanted == 0 && failure.equals(GlSwapInterval.SGI_CANNOT_ZERO)) {
+			// the application asked for no vertical sync and the driver cannot give it: told once
+			if (!this.failureLogged) {
+				this.failureLogged = true;
+				LOGGER.info("The OpenGL swap interval cannot be set to 0 ({}): the driver's default stays", failure);
+			}
 		} else if (wanted == 0) {
 			// no vertical sync to remove (Xvfb, a driver without the extension): its default stays, as before gale set it
 			LOGGER.debug("The OpenGL swap interval cannot be set to 0 ({}): the driver's default stays", failure);
