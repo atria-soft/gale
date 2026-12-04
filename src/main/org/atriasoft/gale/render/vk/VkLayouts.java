@@ -100,6 +100,17 @@ final class VkLayouts {
 		return layout;
 	}
 
+	/**
+	 * The set layout of a set of the API (a resource set is made for it), made on first use: the one of every program whose set
+	 * has the same kinds at the same bindings.
+	 * @param layout the set
+	 * @param label what needs it, for the debug name of a new one
+	 * @return the VkDescriptorSetLayout
+	 */
+	long setLayout(final SetLayout layout, final String label) {
+		return this.setLayout(VkSetLayoutKey.of(layout), label);
+	}
+
 	/** The set layout of a key, made on first use (named after the first program that needs it). */
 	private long setLayout(final VkSetLayoutKey key, final String label) {
 		final Long known = this.setLayouts.get(key);

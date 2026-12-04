@@ -10,7 +10,11 @@
 # pipelines: litShadow and the native twins of apicheck (built here into $OUT/shaders, so glslc and spirv-cross are needed)
 # loaded, their layouts interned, their VkPipelines made in two pass layouts, a legacy program refused, the pipelines of a
 # program destroyed with it, the disk cache written, read back by a second device, written every 64 pipelines, off when asked
-# (every run is under -Dgale.vk.pipelineCache=off; the cache checks give their devices a temporary folder). Then an
+# (every run is under -Dgale.vk.pipelineCache=off; the cache checks give their devices a temporary folder). Then (lot R6.5,
+# VkPassChecks) the passes: the same draws in an off-screen target and in the window read back to the byte (Y, winding,
+# viewport, scissor, cleared rectangle, indices), the descriptor sets (variants that follow the frame ring when it grows, the
+# Draw block alone, a durable set), textures made, attached and destroyed in one frame, and, without debug, the cost of a draw
+# with the vkCmd* functions critical then normal. Then an
 # application that clears its window through Gale.run, headless, -Dgale.backend=vulkan (VkClearRun): its last frame captured
 # to the byte before onDestroy, 0 validation message. Needs a build of the module with its test classes
 # (mvn -o test-compile). Run it under `lourd -c`.

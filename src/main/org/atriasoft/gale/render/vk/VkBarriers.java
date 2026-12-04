@@ -1,6 +1,7 @@
 package org.atriasoft.gale.render.vk;
 
 import java.lang.foreign.MemorySegment;
+import java.util.List;
 
 import org.atriasoft.gale.render.vk.ffi.Vk;
 import org.atriasoft.gale.render.vk.ffi.VkDependencyInfo;
@@ -11,8 +12,8 @@ import org.atriasoft.gale.render.vk.ffi.VkMemoryBarrier2;
 
 /**
  * One {@code vkCmdPipelineBarrier2} built in the scratch memory (synchronization2): image barriers of one level and one layer,
- * and at most one global memory barrier. The frames of R6.3 use it with wide stages (what came before: {@code ALL_COMMANDS} and
- * its writes); the pure planner of lot R6.5 ({@code BarrierPlanner}) narrows them. Render thread, inside a scratch mark.
+ * and at most one global memory barrier. What the passes, the readbacks and the captures record is decided by the pure
+ * {@link BarrierPlanner} (lot R6.5). Render thread, inside a scratch mark.
  */
 final class VkBarriers {
 	/** Every read and write of memory: what follows a barrier to the resting layout may be anything. */
@@ -68,6 +69,28 @@ final class VkBarriers {
 		VkImageSubresourceRange.levelCount(range, 1);
 		VkImageSubresourceRange.baseArrayLayer(range, layer);
 		VkImageSubresourceRange.layerCount(range, 1);
+		return this;
+	}
+
+	/**
+	 * A barrier the planner decided.
+	 * @param barrier the barrier
+	 * @return this
+	 */
+	VkBarriers add(final BarrierPlanner.Barrier<VulkanTexture> barrier) {
+		return this.image(barrier.image(), barrier.level(), barrier.layer(), barrier.srcStage(), barrier.srcAccess(), barrier.oldLayout(), barrier.dstStage(),
+				barrier.dstAccess(), barrier.newLayout());
+	}
+
+	/**
+	 * Every barrier the planner decided.
+	 * @param barriers the barriers
+	 * @return this
+	 */
+	VkBarriers addAll(final List<BarrierPlanner.Barrier<VulkanTexture>> barriers) {
+		for (final BarrierPlanner.Barrier<VulkanTexture> barrier : barriers) {
+			this.add(barrier);
+		}
 		return this;
 	}
 

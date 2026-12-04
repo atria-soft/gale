@@ -137,6 +137,10 @@ public final class VkRenderDevice implements RenderDevice {
 	private final Object lifecycleLock = new Object();
 	/** The programs, the pipelines, their layouts and the disk cache. */
 	private final VkPipelines pipelines;
+	/** The descriptor pools and the sets of the Draw block alone. */
+	private final VkDescriptors descriptors;
+	/** The native memory the draws write their small arrays to (render thread). */
+	private final VkPass.Scratch drawScratch = new VkPass.Scratch();
 	private volatile long lastBegun;
 	/** Set once, by the first close() or abandon(), from any thread: every later call is refused. */
 	private volatile boolean closed;
@@ -193,6 +197,7 @@ public final class VkRenderDevice implements RenderDevice {
 		this.fences = new FrameFences(this.timeline, this.caps.framesInFlight());
 		this.slots = new Slot[this.caps.framesInFlight()];
 		this.pipelines = new VkPipelines(this, this.live::add, pipelineCache);
+		this.descriptors = new VkDescriptors(device);
 	}
 
 	private int optimalFeatures(final int vkFormat) {
@@ -535,9 +540,50 @@ public final class VkRenderDevice implements RenderDevice {
 		return this.pipelines;
 	}
 
+	/**
+	 * The descriptor pools, the sets of the Draw block alone.
+	 * @return them
+	 */
+	VkDescriptors descriptors() {
+		return this.descriptors;
+	}
+
+	/**
+	 * The native memory of the small arrays a draw passes (render thread).
+	 * @return it
+	 */
+	VkPass.Scratch drawScratch() {
+		return this.drawScratch;
+	}
+
+	/**
+	 * A resource set: a VkDescriptorSet of a durable pool written now, or, when binding 0 is a ring block, one per buffer of the
+	 * frame ring made at the first draw that needs it (RENDER_VULKAN.md section 6).
+	 */
 	@Override
 	public ResourceSet createResourceSet(final SetLayout layout, final List<ResourceBinding> bindings) {
-		throw this.notYet("createResourceSet", "R6.5");
+		this.requireUsable("createResourceSet");
+		Objects.requireNonNull(layout, "layout");
+		Objects.requireNonNull(bindings, "bindings");
+		RenderRules.checkResourceSet(this.caps, layout, bindings);
+		for (final ResourceBinding binding : bindings) {
+			switch (binding) {
+				case final ResourceBinding.Textures textures -> {
+					if (!(textures.sampler() instanceof final VulkanSampler sampler) || this.samplers.get(sampler.desc()) != sampler) {
+						throw new IllegalArgumentException("resource set: the sampler " + textures.sampler() + " does not belong to this device");
+					}
+					for (final GpuTexture texture : textures.textures()) {
+						this.owned(texture, "resource set");
+					}
+				}
+				case final ResourceBinding.Block block -> this.owned(block.buffer(), "resource set");
+				case final ResourceBinding.Ring ring -> {
+				}
+			}
+		}
+		final String label = "set" + layout.set();
+		final long setLayout = this.pipelines.layouts().setLayout(layout, label);
+		return this.track(new VulkanResourceSet(this, label, layout, bindings, setLayout, this.descriptors));
 	}
 
 	@Override
@@ -840,6 +886,8 @@ public final class VkRenderDevice implements RenderDevice {
 				LOGGER.error("The destruction of {} failed", object, e);
 			}
 		}
+		// the sets of the Draw block in a ring buffer destroyed above
+		this.descriptors.collect();
 		for (final HostBuffer staging : this.stagingDone.takeDue(index)) {
 			this.memory.destroyHostBuffer(staging);
 		}
@@ -1318,6 +1366,12 @@ public final class VkRenderDevice implements RenderDevice {
 				} catch (final RuntimeException e) {
 					LOGGER.error("The destruction of {} failed", object, e);
 				}
+			}
+			// the sets were freed with their objects: the pools now, before the layouts
+			try {
+				this.descriptors.close();
+			} catch (final RuntimeException e) {
+				LOGGER.error("The destruction of the descriptor pools failed", e);
 			}
 			// the programs destroyed their VkPipelines: the cache (written by a close) and the layouts now
 			try {

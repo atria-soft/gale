@@ -219,6 +219,8 @@ public final class VkDeviceSmoke {
 			VkFrameChecks.run(instance, gpu);
 			// lot R6.4: the programs, the pipelines and their disk cache, each check on a device of its own
 			VkPipelineChecks.run(instance, gpu);
+			// lot R6.5: what draws in a pass, the sets, the barriers, the cost of a draw, each check on a device of its own
+			VkPassChecks.run(instance, gpu);
 			if (messenger != null) {
 				final long own = messenger.problems().stream().filter(problem -> problem.contains(VkDeviceSmoke.OWN_LAYER_FILTER)).count();
 				System.out.println("validation: " + messenger.errorCount() + " errors and " + messenger.warningCount() + " warnings, of which the control's and " + own

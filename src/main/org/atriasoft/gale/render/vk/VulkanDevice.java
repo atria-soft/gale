@@ -79,6 +79,18 @@ public final class VulkanDevice implements AutoCloseable {
 	 *        {@link RenderException} is thrown; null for none
 	 */
 	VulkanDevice(final VulkanInstance instance, final GpuInfo gpu, final boolean surface, final String failAfter) {
+		this(instance, gpu, surface, failAfter, instance.messenger() == null);
+	}
+
+	/**
+	 * Same, the linking of the vkCmd* functions chosen (the measure of the cost of a draw, VkPassChecks): critical is only
+	 * allowed without a debug messenger (the layer calls back into Java from inside a command).
+	 * @param criticalCommands whether the vkCmd* functions are linked as critical
+	 */
+	VulkanDevice(final VulkanInstance instance, final GpuInfo gpu, final boolean surface, final String failAfter, final boolean criticalCommands) {
+		if (criticalCommands && instance.messenger() != null) {
+			throw new IllegalArgumentException("the vkCmd* functions cannot be critical with a debug messenger");
+		}
 		GpuChoice.refuseSurface(surface);
 		this.instance = instance;
 		this.gpu = gpu;
@@ -146,7 +158,7 @@ public final class VulkanDevice implements AutoCloseable {
 			instance.raiseIfFatal("vkCreateDevice");
 			VulkanDevice.step(failAfter, "vkCreateDevice");
 			final VkDeviceFunctions vkFunctions = new VkDeviceFunctions(instance.global(), instance.handle(), instance.functions(), vkDevice,
-					instance.messenger() == null);
+					criticalCommands);
 			VulkanDevice.step(failAfter, "functions");
 			this.device = vkDevice;
 			this.functions = vkFunctions;

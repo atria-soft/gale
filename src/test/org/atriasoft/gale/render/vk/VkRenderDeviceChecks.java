@@ -199,8 +199,7 @@ final class VkRenderDeviceChecks {
 	}
 
 	private static void later(final VkRenderDevice render) {
-		// the programs and pipelines came with R6.4 (VkPipelineChecks)
-		VkRenderDeviceChecks.expectLot(() -> render.createResourceSet(null, List.of()), "R6.5");
+		// the programs and pipelines came with R6.4 (VkPipelineChecks), the sets and the draws with R6.5 (VkPassChecks)
 		final Frame frame = render.beginFrame();
 		try {
 			VkRenderDeviceChecks.expectLot(() -> frame.encoder().copyBuffer(null, 0, null, 0, 0), "R6.6");

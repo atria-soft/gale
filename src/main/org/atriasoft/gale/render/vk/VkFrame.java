@@ -16,16 +16,14 @@ import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.FrameRules;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuTexture;
-import org.atriasoft.gale.render.IndexType;
 import org.atriasoft.gale.render.LoadOp;
 import org.atriasoft.gale.render.PassRules;
 import org.atriasoft.gale.render.PixelData;
 import org.atriasoft.gale.render.PixelRect;
-import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.ReadbackTicket;
 import org.atriasoft.gale.render.RenderPassDesc;
 import org.atriasoft.gale.render.RenderPassEncoder;
-import org.atriasoft.gale.render.ResourceSet;
+import org.atriasoft.gale.render.RingBlockCache;
 import org.atriasoft.gale.render.StoreOp;
 import org.atriasoft.gale.render.TextureView;
 import org.atriasoft.gale.render.TransientSlice;
@@ -49,18 +47,15 @@ import org.atriasoft.gale.render.vk.ffi.VkRenderingAttachmentInfo;
 import org.atriasoft.gale.render.vk.ffi.VkRenderingInfo;
 
 /**
- * A frame of the Vulkan device (RENDER_VULKAN.md section 5), as far as lot R6.3: the common rules, the command buffer of its
- * passes (begun by beginFrame, ended by {@link #close()}), the transient slices of the frame ring, the window, its captures and
- * readbacks, the debug groups. A pass begins and ends (its attachments loaded, cleared, stored and resolved, with wide barriers
- * to and from their resting layouts); what draws in it comes with R6.4 and R6.5, the copies and mips with R6.6: those calls
- * throw a {@link org.atriasoft.gale.render.RenderException} that names the lot. The device submits the frame when it closes:
- * the waiting uploads first (their own command buffer), then the passes, with the timeline brought to the index of the frame.
- * Render thread only.
+ * A frame of the Vulkan device (RENDER_VULKAN.md section 5): the common rules, the command buffer of its passes (begun by
+ * beginFrame, ended by {@link #close()}), the transient slices of the frame ring and the copies of the blocks to it, the window,
+ * its captures and readbacks, the debug groups. A pass ({@link VkPass}) begins and ends with the barriers of the
+ * {@link BarrierPlanner} (its attachments loaded, cleared, stored and resolved) and draws (lot R6.5); the copies and mips come
+ * with R6.6: those calls throw a {@link org.atriasoft.gale.render.RenderException} that names the lot. The device submits the
+ * frame when it closes: the waiting uploads first (their own command buffer), then the passes, with the timeline brought to the
+ * index of the frame. Render thread only.
  */
 final class VkFrame implements Frame {
-	/** Every stage: the barriers of R6.3 are wide (R6.5 narrows them with its planner). */
-	private static final long ALL = Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-
 	private final VkRenderDevice device;
 	private final FrameRules rules;
 	private final long index;
@@ -68,7 +63,8 @@ final class VkFrame implements Frame {
 	private final List<Consumer<PixelData>> captures = new ArrayList<>();
 	private final List<VkTicket> tickets = new ArrayList<>();
 	private final Encoder encoder = new Encoder();
-	private Pass pass;
+	private final RingBlockCache ringBlocks = new RingBlockCache();
+	private VkPass pass;
 
 	/**
 	 * @param device the device
@@ -193,9 +189,56 @@ final class VkFrame implements Frame {
 	/** The device was closed during the frame: nothing more is recorded (the pass left open is forgotten, not ended). */
 	void discard() {
 		if (this.pass != null) {
-			this.pass.ended = true;
+			this.pass.discard();
 			this.pass = null;
 		}
+	}
+
+	/**
+	 * A pass closed: its end is recorded once (a second close records nothing).
+	 * @param closed the pass
+	 */
+	void passClosed(final VkPass closed) {
+		if (this.pass == closed) {
+			closed.recordEnd();
+			this.pass = null;
+		}
+	}
+
+	/**
+	 * The device of the frame.
+	 * @return it
+	 */
+	VkRenderDevice device() {
+		return this.device;
+	}
+
+	/**
+	 * The slice of the frame ring that holds the current values of a block: copied once per version in the frame
+	 * ({@link RingBlockCache}, the same rule as OpenGL).
+	 * @param data the values
+	 * @return the slice
+	 */
+	TransientSlice ringSlice(final UniformData data) {
+		return this.ringBlocks.slice(data, this::transientUniforms);
+	}
+
+	/**
+	 * The copies of blocks to the ring and their reuses in this frame.
+	 * @return the cache
+	 */
+	RingBlockCache ringBlocks() {
+		return this.ringBlocks;
+	}
+
+	/** Whether a pass draws into the window (the rules refuse a window mixed with textures). */
+	private static boolean isWindow(final RenderPassDesc desc) {
+		for (final ColorAttachment color : desc.colors()) {
+			if (((VulkanTexture) color.view().texture()).isWindow()) {
+				return true;
+			}
+		}
+		return desc.depth() != null && ((VulkanTexture) desc.depth().view().texture()).isWindow();
 	}
 
 	private VkDeviceFunctions vk() {
@@ -204,13 +247,6 @@ final class VkFrame implements Frame {
 
 	private VkScratch scratch() {
 		return this.device.raw().scratch();
-	}
-
-	/** An attachment of a pass and what its barriers need. */
-	private record Attached(VulkanTexture texture, int level, int layer) {
-		static Attached of(final TextureView view) {
-			return new Attached((VulkanTexture) view.texture(), view.mipLevel(), view.layer());
-		}
 	}
 
 	private static int loadOp(final LoadOp load) {
@@ -245,52 +281,74 @@ final class VkFrame implements Frame {
 	}
 
 	/**
-	 * Record the start of a pass: every attachment (resolve targets included) from its resting layout to ATTACHMENT_OPTIMAL,
-	 * even when it is there already (two passes on the window in a row need the dependency), then vkCmdBeginRendering. The
-	 * images are at their resting layout here: the uploads of the frame, the new textures included, run before its passes.
-	 * @return the attachments, for the end
+	 * The subresources a pass uses, each once, with what its barriers need ({@link BarrierPlanner}): an attachment the pass does
+	 * not load and covers entirely, or a resolve target it covers entirely, leaves UNDEFINED.
+	 * @param desc the pass
+	 * @param area its area
+	 * @return the uses, attachments first
 	 */
-	private List<Attached> recordBegin(final RenderPassDesc desc, final PassRules passRules) {
-		final List<Attached> attached = new ArrayList<>();
-		boolean window = false;
+	static List<BarrierPlanner.Use<VulkanTexture>> uses(final RenderPassDesc desc, final PixelRect area) {
+		final List<BarrierPlanner.Use<VulkanTexture>> uses = new ArrayList<>();
+		for (final ColorAttachment color : desc.colors()) {
+			final TextureView view = color.view();
+			VkFrame.add(uses, view, BarrierPlanner.Role.COLOR, BarrierPlanner.keepsContent(color.load(), area, view.width(), view.height()));
+			if (color.resolveTo() != null) {
+				final TextureView resolve = color.resolveTo();
+				VkFrame.add(uses, resolve, BarrierPlanner.Role.COLOR_RESOLVE, BarrierPlanner.resolveKeepsContent(area, resolve.width(), resolve.height()));
+			}
+		}
+		final DepthAttachment depth = desc.depth();
+		if (depth != null) {
+			final TextureView view = depth.view();
+			VkFrame.add(uses, view, BarrierPlanner.Role.DEPTH, BarrierPlanner.keepsContent(depth.load(), area, view.width(), view.height()));
+			if (depth.resolveTo() != null) {
+				final TextureView resolve = depth.resolveTo();
+				VkFrame.add(uses, resolve, BarrierPlanner.Role.DEPTH_RESOLVE, BarrierPlanner.resolveKeepsContent(area, resolve.width(), resolve.height()));
+			}
+		}
+		return uses;
+	}
+
+	private static void add(final List<BarrierPlanner.Use<VulkanTexture>> uses, final TextureView view, final BarrierPlanner.Role role, final boolean keepsContent) {
+		final VulkanTexture texture = (VulkanTexture) view.texture();
+		for (final BarrierPlanner.Use<VulkanTexture> known : uses) {
+			if (known.image() == texture && known.level() == view.mipLevel() && known.layer() == view.layer()) {
+				return; // the rules refuse it: one barrier per subresource all the same
+			}
+		}
+		uses.add(new BarrierPlanner.Use<>(texture, view.mipLevel(), view.layer(), role, texture.restLayout(), texture.desc().format().isDepth(), keepsContent));
+	}
+
+	/**
+	 * Record the start of a pass: every subresource it uses from its resting layout (UNDEFINED when its content is not needed)
+	 * to ATTACHMENT_OPTIMAL, even when it is there already (two passes on the window in a row need the dependency), then
+	 * vkCmdBeginRendering. The images are at their resting layout here: the uploads of the frame, the new textures included,
+	 * run before its passes.
+	 * @return the subresources, for the end
+	 */
+	private List<BarrierPlanner.Use<VulkanTexture>> recordBegin(final RenderPassDesc desc, final PassRules passRules, final PixelRect area, final boolean window) {
 		// the views first: making one uses the scratch memory
 		final long[] colorViews = new long[desc.colors().size()];
 		final long[] resolveViews = new long[desc.colors().size()];
 		for (int i = 0; i < desc.colors().size(); i++) {
 			final ColorAttachment color = desc.colors().get(i);
-			final Attached main = Attached.of(color.view());
-			window |= main.texture().isWindow();
-			attached.add(main);
-			colorViews[i] = main.texture().view(main.level(), main.layer());
+			colorViews[i] = VkFrame.view(color.view());
 			if (color.resolveTo() != null) {
-				final Attached resolve = Attached.of(color.resolveTo());
-				attached.add(resolve);
-				resolveViews[i] = resolve.texture().view(resolve.level(), resolve.layer());
+				resolveViews[i] = VkFrame.view(color.resolveTo());
 			}
 		}
 		long depthView = 0;
 		long depthResolveView = 0;
 		final DepthAttachment depth = desc.depth();
 		if (depth != null) {
-			final Attached main = Attached.of(depth.view());
-			window |= main.texture().isWindow();
-			attached.add(main);
-			depthView = main.texture().view(main.level(), main.layer());
+			depthView = VkFrame.view(depth.view());
 			if (depth.resolveTo() != null) {
-				final Attached resolve = Attached.of(depth.resolveTo());
-				attached.add(resolve);
-				depthResolveView = resolve.texture().view(resolve.level(), resolve.layer());
+				depthResolveView = VkFrame.view(depth.resolveTo());
 			}
 		}
-		final List<Attached> unique = attached.stream().distinct().toList();
-		final PixelRect area = desc.area() != null ? desc.area() : new PixelRect(0, 0, passRules.width(), passRules.height());
+		final List<BarrierPlanner.Use<VulkanTexture>> uses = VkFrame.uses(desc, area);
 		try (VkScratch.Mark mark = this.scratch().mark()) {
-			final VkBarriers barriers = new VkBarriers(this.scratch(), unique.size());
-			for (final Attached one : unique) {
-				barriers.image(one.texture(), one.level(), one.layer(), VkFrame.ALL, Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, one.texture().restLayout(), VkFrame.ALL,
-						VkBarriers.ANY_ACCESS, Vk.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-			}
-			barriers.record(this.vk(), this.commands);
+			new VkBarriers(this.scratch(), uses.size()).addAll(BarrierPlanner.begin(uses)).record(this.vk(), this.commands);
 			final MemorySegment info = VkRenderingInfo.allocate(this.scratch());
 			final MemorySegment renderArea = VkRenderingInfo.renderArea(info);
 			VkOffset2D.x(VkRect2D.offset(renderArea), area.x());
@@ -342,19 +400,21 @@ final class VkFrame implements Frame {
 			}
 			this.vk().vkCmdBeginRendering(this.commands, info);
 		}
-		return unique;
+		return uses;
 	}
 
-	/** Record the end of a pass: vkCmdEndRendering, then every attachment back to its resting layout. */
-	private void recordEnd(final List<Attached> attached) {
+	private static long view(final TextureView view) {
+		return ((VulkanTexture) view.texture()).view(view.mipLevel(), view.layer());
+	}
+
+	/**
+	 * Record the end of a pass: vkCmdEndRendering, then every subresource back to its resting layout.
+	 * @param uses the subresources of the pass
+	 */
+	void recordEnd(final List<BarrierPlanner.Use<VulkanTexture>> uses) {
 		this.vk().vkCmdEndRendering(this.commands);
 		try (VkScratch.Mark mark = this.scratch().mark()) {
-			final VkBarriers barriers = new VkBarriers(this.scratch(), attached.size());
-			for (final Attached one : attached) {
-				barriers.image(one.texture(), one.level(), one.layer(), VkFrame.ALL, Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
-						VkFrame.ALL, VkBarriers.ANY_ACCESS, one.texture().restLayout());
-			}
-			barriers.record(this.vk(), this.commands);
+			new VkBarriers(this.scratch(), uses.size()).addAll(BarrierPlanner.end(uses)).record(this.vk(), this.commands);
 		}
 	}
 
@@ -372,11 +432,10 @@ final class VkFrame implements Frame {
 	 */
 	void recordCopyOut(final VulkanTexture texture, final int level, final int layer, final int x, final int y, final int width, final int height,
 			final HostBuffer buffer) {
+		final boolean depth = texture.desc().format().isDepth();
 		try (VkScratch.Mark mark = this.scratch().mark()) {
-			final VkBarriers before = new VkBarriers(this.scratch(), 1);
-			before.image(texture, level, layer, VkFrame.ALL, Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, texture.restLayout(), Vk.VK_PIPELINE_STAGE_2_COPY_BIT,
-					Vk.VK_ACCESS_2_TRANSFER_READ_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-			before.record(this.vk(), this.commands);
+			new VkBarriers(this.scratch(), 1).add(BarrierPlanner.beforeCopyOut(texture, level, layer, texture.restLayout(), depth)).record(this.vk(),
+					this.commands);
 			final MemorySegment region = VkBufferImageCopy.allocate(this.scratch());
 			final MemorySegment layers = VkBufferImageCopy.imageSubresource(region);
 			VkImageSubresourceLayers.aspectMask(layers, Vk.VK_IMAGE_ASPECT_COLOR_BIT);
@@ -392,8 +451,7 @@ final class VkFrame implements Frame {
 			VkExtent3D.depth(extent, 1);
 			this.vk().vkCmdCopyImageToBuffer(this.commands, texture.image(), Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.buffer(), 1, region);
 			final VkBarriers after = new VkBarriers(this.scratch(), 1);
-			after.image(texture, level, layer, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, 0L, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VkFrame.ALL, VkBarriers.ANY_ACCESS,
-					texture.restLayout());
+			after.add(BarrierPlanner.afterCopyOut(texture, level, layer, texture.restLayout(), depth));
 			after.memory(Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_PIPELINE_STAGE_2_HOST_BIT, Vk.VK_ACCESS_2_HOST_READ_BIT);
 			after.record(this.vk(), this.commands);
 		}
@@ -401,7 +459,8 @@ final class VkFrame implements Frame {
 
 	/**
 	 * Record the resolve of the multisample colour of the window into the single-sample image of the captures: a pass without a
-	 * draw (the colour loaded and stored, AVERAGE into the image, which is overwritten: it leaves UNDEFINED).
+	 * draw (the colour loaded and stored, AVERAGE into the image, which is overwritten: it leaves UNDEFINED), with the barriers
+	 * of a pass.
 	 * @param window the window
 	 * @param target the image of the captures
 	 */
@@ -409,13 +468,11 @@ final class VkFrame implements Frame {
 		final VulkanTexture color = window.colorTexture();
 		final long colorView = color.view(0, 0);
 		final long targetView = target.view(0, 0);
+		final List<BarrierPlanner.Use<VulkanTexture>> uses = List.of(
+				new BarrierPlanner.Use<>(color, 0, 0, BarrierPlanner.Role.COLOR, color.restLayout(), false, true),
+				new BarrierPlanner.Use<>(target, 0, 0, BarrierPlanner.Role.COLOR_RESOLVE, target.restLayout(), false, false));
 		try (VkScratch.Mark mark = this.scratch().mark()) {
-			final VkBarriers before = new VkBarriers(this.scratch(), 2);
-			before.image(color, 0, 0, VkFrame.ALL, Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, color.restLayout(), VkFrame.ALL, VkBarriers.ANY_ACCESS,
-					Vk.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-			before.image(target, 0, 0, VkFrame.ALL, Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_UNDEFINED, VkFrame.ALL, VkBarriers.ANY_ACCESS,
-					Vk.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
-			before.record(this.vk(), this.commands);
+			new VkBarriers(this.scratch(), uses.size()).addAll(BarrierPlanner.begin(uses)).record(this.vk(), this.commands);
 			final MemorySegment info = VkRenderingInfo.allocate(this.scratch());
 			final MemorySegment renderArea = VkRenderingInfo.renderArea(info);
 			VkExtent2D.width(VkRect2D.extent(renderArea), window.width());
@@ -433,12 +490,7 @@ final class VkFrame implements Frame {
 			VkRenderingInfo.pColorAttachments(info, one);
 			this.vk().vkCmdBeginRendering(this.commands, info);
 			this.vk().vkCmdEndRendering(this.commands);
-			final VkBarriers after = new VkBarriers(this.scratch(), 2);
-			after.image(color, 0, 0, VkFrame.ALL, Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, VkFrame.ALL, VkBarriers.ANY_ACCESS,
-					color.restLayout());
-			after.image(target, 0, 0, VkFrame.ALL, Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, VkFrame.ALL, VkBarriers.ANY_ACCESS,
-					target.restLayout());
-			after.record(this.vk(), this.commands);
+			new VkBarriers(this.scratch(), uses.size()).addAll(BarrierPlanner.end(uses)).record(this.vk(), this.commands);
 		}
 	}
 
@@ -446,6 +498,7 @@ final class VkFrame implements Frame {
 	private final class Encoder implements CommandEncoder {
 		@Override
 		public RenderPassEncoder beginPass(final RenderPassDesc desc) {
+			VkFrame.this.device.requireFrameLive("beginPass");
 			for (final ColorAttachment color : desc.colors()) {
 				VkFrame.this.device.owned(color.view().texture(), "beginPass");
 				if (color.resolveTo() != null) {
@@ -459,8 +512,9 @@ final class VkFrame implements Frame {
 				}
 			}
 			final PassRules passRules = VkFrame.this.rules.beginPass(desc);
-			final Pass opened = new Pass(passRules);
-			opened.attached = VkFrame.this.recordBegin(desc, passRules);
+			final PixelRect area = desc.area() != null ? desc.area() : new PixelRect(0, 0, passRules.width(), passRules.height());
+			final boolean window = VkFrame.isWindow(desc);
+			final VkPass opened = new VkPass(VkFrame.this, passRules, VkFrame.this.recordBegin(desc, passRules, area, window), window);
 			VkFrame.this.pass = opened;
 			return opened;
 		}
@@ -528,125 +582,6 @@ final class VkFrame implements Frame {
 			// a close path: nothing is recorded once the device is closed
 			if (VkFrame.this.device.isLive() && vk.hasVkCmdEndDebugUtilsLabelEXT()) {
 				vk.vkCmdEndDebugUtilsLabelEXT(VkFrame.this.commands);
-			}
-		}
-	}
-
-	/** A pass of the frame: it begins and ends; what draws in it comes with R6.4 and R6.5. */
-	private final class Pass implements RenderPassEncoder {
-		private final PassRules rules;
-		private List<Attached> attached;
-		private boolean ended;
-
-		Pass(final PassRules rules) {
-			this.rules = rules;
-		}
-
-		/** Record the end once. */
-		void recordEnd() {
-			if (!this.ended) {
-				this.ended = true;
-				// closed or abandoned during the frame: nothing more is recorded (the frame is not submitted)
-				if (VkFrame.this.device.isLive()) {
-					VkFrame.this.recordEnd(this.attached);
-				}
-			}
-		}
-
-		private RuntimeException later(final String operation) {
-			return VkFrame.this.device.notYet(operation, "R6.5");
-		}
-
-		@Override
-		public void setPipeline(final Pipeline pipeline) {
-			throw this.later("setPipeline");
-		}
-
-		@Override
-		public void setVertexBuffer(final int binding, final GpuBuffer buffer, final long offset) {
-			throw this.later("setVertexBuffer");
-		}
-
-		@Override
-		public void setVertexBuffer(final int binding, final TransientSlice slice) {
-			throw this.later("setVertexBuffer");
-		}
-
-		@Override
-		public void setIndexBuffer(final GpuBuffer buffer, final long offset, final IndexType type) {
-			throw this.later("setIndexBuffer");
-		}
-
-		@Override
-		public void setIndexBuffer(final TransientSlice slice, final IndexType type) {
-			throw this.later("setIndexBuffer");
-		}
-
-		@Override
-		public void bindSet(final int set, final ResourceSet resources) {
-			throw this.later("bindSet");
-		}
-
-		@Override
-		public void bindSet(final int set, final ResourceSet resources, final UniformData ringBlock) {
-			throw this.later("bindSet");
-		}
-
-		@Override
-		public void setDrawUniforms(final UniformData block) {
-			throw this.later("setDrawUniforms");
-		}
-
-		@Override
-		public void pushConstants(final UniformData values) {
-			throw this.later("pushConstants");
-		}
-
-		@Override
-		public void setViewport(final PixelRect rect) {
-			throw this.later("setViewport");
-		}
-
-		@Override
-		public void setScissor(final PixelRect rect) {
-			throw this.later("setScissor");
-		}
-
-		@Override
-		public void setBlendConstant(final float r, final float g, final float b, final float a) {
-			throw this.later("setBlendConstant");
-		}
-
-		@Override
-		public void clearColor(final PixelRect rect, final int attachment, final Color color) {
-			throw this.later("clearColor");
-		}
-
-		@Override
-		public void clearDepth(final PixelRect rect, final float depth) {
-			throw this.later("clearDepth");
-		}
-
-		@Override
-		public void draw(final int vertexCount, final int firstVertex) {
-			throw this.later("draw");
-		}
-
-		@Override
-		public void drawIndexed(final int indexCount, final int firstIndex, final int baseVertex) {
-			throw this.later("drawIndexed");
-		}
-
-		@Override
-		public void close() {
-			try {
-				this.rules.end();
-			} finally {
-				// the rules refuse a close outside the frame; a second close records nothing
-				if (VkFrame.this.pass == this) {
-					this.recordEnd();
-					VkFrame.this.pass = null;
-				}
 			}
 		}
 	}
