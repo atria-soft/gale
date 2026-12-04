@@ -6,6 +6,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -108,6 +109,8 @@ final class VkPipelineChecks {
 				() -> VkPipelineChecks.diskCache(instance, gpu));
 		VkDeviceSmoke.check("R6.4 the disk cache written every 64 pipelines made, then at the close",
 				() -> VkPipelineChecks.savedEvery64(instance, gpu));
+		VkDeviceSmoke.check("R6.4 a VkPipelineCache that cannot be made: the data dropped then the cache gone, the pipelines made all the same, one log line each",
+				() -> VkPipelineChecks.cacheCreationFails(instance, gpu));
 		VkDeviceSmoke.check("R6.4 the cache off: no VkPipelineCache, nothing written (-Dgale.vk.pipelineCache=off wins over the folder of the application)",
 				() -> VkPipelineChecks.cacheOff(instance, gpu));
 		if (messenger != null) {
@@ -391,6 +394,40 @@ final class VkPipelineChecks {
 				System.out.println("  written at the 64th pipeline (" + cache.savedBytes() + " bytes)");
 			});
 			VkDeviceSmoke.require(VkPipelineChecks.files(folder).size() == 1, "the folder holds " + VkPipelineChecks.files(folder) + " (a temporary file left?)");
+		} finally {
+			VkPipelineChecks.delete(folder);
+		}
+	}
+
+	private static void cacheCreationFails(final VulkanInstance instance, final GpuInfo gpu) throws Exception {
+		final Path folder = VkPipelineChecks.folder();
+		try {
+			final Run first = VkPipelineChecks.cacheRun(instance, gpu, folder);
+			// the creation fails once: the data of the file are dropped, a cache without them is made
+			final int[] problems = new int[1];
+			VkPipelineChecks.onDevice(instance, gpu, folder, render -> {
+				render.pipelines().cache().failNextCreations(1);
+				VkPipelineChecks.specialiseAll(render, VkPipelineChecks.load(render));
+				final VkPipelineCache cache = render.pipelines().cache();
+				VkDeviceSmoke.require(cache.handle() != 0 && cache.loadedBytes() == 0 && cache.ignored() != null && cache.ignored().contains("refused"),
+						"the retry without data: handle " + cache.handle() + ", loaded " + cache.loadedBytes() + ", " + cache.ignored());
+				VkDeviceSmoke.require(render.pipelines().compiled() == VkPipelineChecks.PER_RUN, render.pipelines().compiled() + " made");
+				problems[0] = cache.problems();
+			});
+			VkDeviceSmoke.require(problems[0] == 1, problems[0] + " lines logged for a creation that failed once");
+			VkDeviceSmoke.require(Files.size(first.file()) > 0, "the file was not written anew");
+			// the creation fails twice: no VkPipelineCache at all, the pipelines are made, nothing written, the file left as it was
+			final byte[] kept = Files.readAllBytes(first.file());
+			VkPipelineChecks.onDevice(instance, gpu, folder, render -> {
+				render.pipelines().cache().failNextCreations(2);
+				VkPipelineChecks.specialiseAll(render, VkPipelineChecks.load(render));
+				final VkPipelineCache cache = render.pipelines().cache();
+				VkDeviceSmoke.require(cache.handle() == 0 && cache.problems() == 1, "no cache expected: handle " + cache.handle() + ", " + cache.problems() + " lines");
+				VkDeviceSmoke.require(render.pipelines().compiled() == VkPipelineChecks.PER_RUN, render.pipelines().compiled() + " made");
+				VkDeviceSmoke.require(cache.handle() == 0 && cache.problems() == 1, "said again: " + cache.problems());
+			});
+			VkDeviceSmoke.require(Arrays.equals(kept, Files.readAllBytes(first.file())), "the file changed without a cache");
+			System.out.println("  a creation that fails once: data dropped, cache made empty; twice: no cache; " + VkPipelineChecks.PER_RUN + " pipelines made each time");
 		} finally {
 			VkPipelineChecks.delete(folder);
 		}

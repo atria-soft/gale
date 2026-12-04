@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
+import org.atriasoft.gale.render.DeviceLostException;
+import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.vk.ffi.Vk;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceProperties;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceProperties2;
@@ -37,6 +39,8 @@ final class VkPipelineCache {
 	private int sinceSave;
 	private int saves;
 	private long savedBytes;
+	private int problems;
+	private int forcedFailures;
 
 	/**
 	 * @param device the device
@@ -75,6 +79,47 @@ final class VkPipelineCache {
 		}
 		this.file = this.directory.resolve(PipelineCacheFiles.fileName(uuid));
 		final byte[] data = this.read(vendorId, deviceId, uuid);
+		long made = 0;
+		long usedBytes = 0;
+		try {
+			made = this.create(data);
+			usedBytes = data == null ? 0 : data.length;
+		} catch (final DeviceLostException e) {
+			throw e;
+		} catch (final RuntimeException e) {
+			// the cache only saves time: the data the driver refused are dropped, and without a VkPipelineCache the pipelines are made all the same
+			this.problems++;
+			if (data == null) {
+				LOGGER.warn("The Vulkan pipeline cache could not be made ({}): the pipelines are made without it", e.toString());
+			} else {
+				this.ignored = "refused by the driver: " + e;
+				try {
+					made = this.create(null);
+					LOGGER.warn("The driver refused the data of the Vulkan pipeline cache {} ({}): the pipelines are compiled again and the file written anew",
+							this.file, e.toString());
+				} catch (final DeviceLostException lost) {
+					throw lost;
+				} catch (final RuntimeException again) {
+					LOGGER.warn("The Vulkan pipeline cache could not be made ({}): the pipelines are made without it", again.toString());
+				}
+			}
+		}
+		this.handle = made;
+		this.loadedBytes = usedBytes;
+		this.device.instance().raiseIfFatal("vkCreatePipelineCache");
+		if (made == 0) {
+			return;
+		}
+		this.device.name(Vk.VK_OBJECT_TYPE_PIPELINE_CACHE, this.handle, "gale pipeline cache");
+		LOGGER.debug("Vulkan pipeline cache {}: {} bytes read{}", this.file, this.loadedBytes, this.ignored == null ? "" : " (" + this.ignored + ")");
+	}
+
+	/** One VkPipelineCache, from data (null: empty). Fails when the driver does (a forced failure of the checks counts). */
+	private long create(final byte[] data) {
+		if (this.forcedFailures > 0) {
+			this.forcedFailures--;
+			throw new RenderException("pipeline cache", "vkCreatePipelineCache: forced failure", "");
+		}
 		try (Arena call = Arena.ofConfined()) {
 			final MemorySegment info = VkPipelineCacheCreateInfo.allocate(call);
 			if (data != null) {
@@ -84,12 +129,8 @@ final class VkPipelineCache {
 			final MemorySegment out = call.allocate(ValueLayout.JAVA_LONG);
 			VkErrors.check(this.device.functions().vkCreatePipelineCache(this.device.handle(), info, MemorySegment.NULL, out), "pipeline cache",
 					"vkCreatePipelineCache");
-			this.handle = out.get(ValueLayout.JAVA_LONG, 0);
+			return out.get(ValueLayout.JAVA_LONG, 0);
 		}
-		this.loadedBytes = data == null ? 0 : data.length;
-		this.device.instance().raiseIfFatal("vkCreatePipelineCache");
-		this.device.name(Vk.VK_OBJECT_TYPE_PIPELINE_CACHE, this.handle, "gale pipeline cache");
-		LOGGER.debug("Vulkan pipeline cache {}: {} bytes read{}", this.file, this.loadedBytes, this.ignored == null ? "" : " (" + this.ignored + ")");
 	}
 
 	/** The data of the file when it fits the device, null when there is none (absent, too big, unreadable, of another device). */
@@ -241,6 +282,22 @@ final class VkPipelineCache {
 	 */
 	String ignored() {
 		return this.ignored;
+	}
+
+	/**
+	 * Make the next creations of the VkPipelineCache fail (the checks of the failure path), before its first use.
+	 * @param count how many of them
+	 */
+	void failNextCreations(final int count) {
+		this.forcedFailures = count;
+	}
+
+	/**
+	 * Number of times the cache could not be made (each said once in the log).
+	 * @return the count
+	 */
+	int problems() {
+		return this.problems;
 	}
 
 	/**
