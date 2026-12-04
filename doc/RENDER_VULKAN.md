@@ -815,6 +815,77 @@ passent (0 px), ege et dementia compilent sur le gale installé.
     consommateur qui commencerait une frame aurait le même indice que l'appelant. Il reçoit maintenant une
     `IllegalStateException` (vérifié).
 
+**R6.4, faits (2026-12-04).** Quatre commits dans gale : les liaisons de la *creation feedback*, le réglage neutre du dossier
+du cache, les programmes et pipelines de `VkRenderDevice` avec leurs vérifications, et celui-ci. GL n'est pas touché :
+`gl-device-check.sh` et `render-api-check.sh` passent (0 px, mode API compris), ege et dementia compilent sur le gale installé.
+
+- **Liaisons** : `VkPipelineCreationFeedbackCreateInfo`, `VkPipelineCreationFeedback` et l'énumération
+  `VkPipelineCacheHeaderVersion` ajoutées à `tools/vk-subset.txt` (régénérées, `VkBindingsFreshTest` vert).
+- **Programmes** (`VkPipelines.load`, `VulkanProgram`) : natif seulement. Un programme hérité lève une `RenderException`
+  « GLSL 400 shader: port it to #version 450 (doc/SHADER_LINT.md), Vulkan loads native shaders only » (« GLSL v + w » si les deux
+  étages diffèrent) sans rien créer ; une source `#version 450` sans ses sorties construites est refusée par
+  `NativeOutputs.rejectUnbuilt` (le message des autres backends).
+  `X.vert.spv` et `X.frag.spv` sont lus et vérifiés (longueur, mots entiers, nombre magique `0x07230203`) avant
+  `vkCreateShaderModule` ; une plage de push de plus de 128 o est refusée au chargement.
+- **Dispositions** (`VkSetLayoutKey`, `VkLayouts`) : comme le §6. Les sets sont internés par leur contenu Vulkan (binding, type,
+  nombre), pas par les membres des blocs : le `Draw` de `litShadow` et celui de `color` sont une même disposition. Une disposition
+  de pipeline = toujours trois sets (vide si absent) + 128 o de push `ALL_GRAPHICS`, internée par ses trois clés. Les cinq
+  programmes de la vérification font 5 dispositions de sets et 4 de pipeline.
+- **Clé d'un `VkPipeline`** (`VkPipelineKey`) : (`VertexLayout`, `Topology`, `PolygonMode`, `BlendState` avec son masque,
+  `PassLayout`). **Écart de forme** avec le §6 : le programme n'y est pas, chaque `VulkanProgram` tient la table de ses
+  `VkPipeline` (ils meurent avec lui). `PassLayout` = (formats couleur, format profondeur ou null, échantillons), fait par
+  `PassLayout.of(RenderPassDesc)` ; `check(capabilities)` refuse un format qui n'est pas une cible ou un nombre d'échantillons
+  non pris en charge, avant Vulkan.
+- **États dynamiques** (`VkStates.dynamicStates`) : viewport, scissor, constantes de blend, *depth bias* et son activation,
+  culling, face avant, test, écriture et fonction de profondeur ; largeur de ligne seulement avec `wideLines` (sinon 1 fixe).
+  Les valeurs d'un état sont dans `VulkanPipeline.dynamic()` (`VkDynamicState`) ; `frontFace(window)` inverse la face hors écran
+  (la fenêtre seule est retournée, §6 Y). Les valeurs fixes du pipeline pour ces états sont des bouche-trous (culling `NONE`,
+  `CCW`, `LESS`) : R6.5 doit tous les poser avant le premier dessin d'une passe.
+- **Pipelines de l'API** (`VulkanPipeline`) : en cache par `PipelineState` comme GL (même objet, premier label gardé), sans
+  appel Vulkan ; deux états qui ne diffèrent que par des états dynamiques sont deux `Pipeline` mais un seul `VkPipeline` par
+  disposition. `VkPipelines.specialise(pipeline, passLayout)` fait ou retrouve le `VkPipeline` ; il appelle
+  `requireFrameLive`. `destroyLater(programme)` détruit tout de suite ses pipelines de l'API (retirés du cache), ses
+  `VkPipeline` et modules partent avec lui à n + 2 ; `destroyLater(pipeline)` ne détruit aucun `VkPipeline`.
+- **Création** : rendu dynamique (`VkPipelineRenderingCreateInfo`, formats par `vkFormat`, stencil `UNDEFINED` : `VkFrame` ne
+  lie que `pDepthAttachment`), multi-échantillonnage de la passe, un même blend sur chaque couleur, *creation feedback* chaînée
+  (durée au journal en `DEBUG`, compteurs `compiled`, `cacheHits`, `feedbacks`). Sur lavapipe : 10,7 ms pour le premier
+  `litShadow`, ≈ 1,5 ms ensuite, ≈ 0,1 ms pour les programmes d'`apicheck`.
+- **Cache disque** (V4, `PipelineCacheFiles` pur, `VkPipelineCache`) : dossier = `-Dgale.vk.pipelineCache` (`off` en toute
+  casse : aucun `VkPipelineCache` ; sinon un chemin), puis le dossier de l'application, puis celui de la plateforme (Linux
+  `$XDG_CACHE_HOME` s'il est absolu, sinon `~/.cache` ; Windows `%LOCALAPPDATA%`, sinon `home\AppData\Local` ; macOS
+  `~/Library/Caches` ; suivi de `atriasoft/gale/vulkan` ; sans home, pas de cache). Fichier `<pipelineCacheUUID en hex>.bin`.
+  Ouvert au premier `VkPipeline` ; un fichier de plus de 64 Mio, illisible ou dont l'en-tête (taille, version 1, fabricant,
+  périphérique, UUID, petit-boutiste) ne va pas est ignoré (journal `INFO`) puis réécrit. Écrit toutes les 64 créations (sur le
+  fil de rendu : un à-coup) et au `close()`, pas à l'`abandon()` ; fichier temporaire du même dossier puis renommage atomique
+  (repli non atomique), 64 Mio au plus ; un échec d'écriture est un avertissement.
+- **Réglage de l'application** (écart de forme : le §6 disait « `Gale` / options de lancement ») :
+  `org.atriasoft.gale.render.RenderSettings.setPipelineCacheDirectory(Path)`, neutre, et `Gale.setPipelineCacheDirectory(Path)`
+  qui y renvoie, à appeler avant `Gale.run` ; GL et le nul l'ignorent ; la propriété gagne (RUNTIME.md).
+- **Ce que lavapipe montre** : son `pipelineCacheUUID` est la version de Mesa en ASCII (`26.3.1-arch1.3aa`), ses données de
+  cache sont **l'en-tête seul (32 o)** et sa *feedback* ne porte que `VALID`, jamais `APPLICATION_PIPELINE_CACHE_HIT` : le
+  second passage ne peut donc pas compter des pipelines venus du cache. La vérification montre à la place : fichier écrit au
+  `close()` (en-tête valide), relu en entier par un second périphérique (`loadedBytes` = taille du fichier), le fichier d'un
+  autre fabricant ignoré puis réécrit et relu, une écriture à la 64ᵉ création (aucune à la 63ᵉ, aucun fichier temporaire
+  resté), `off` qui n'écrit rien même quand l'application donne un dossier. Si un pilote compte des succès, ils doivent l'être
+  tous (10 sur 10) au second passage.
+- **vk-device-check** : construit les shaders natifs des ressources de test dans `$OUT/shaders` (comme `gl-device-check.sh` :
+  `glslc` et `spirv-cross` sont donc requis), passe `-Dgale.vk.pipelineCache=off` aux deux java ; `VkPipelineChecks` : les cinq
+  programmes (10 modules, 5 + 4 dispositions), programme hérité refusé, deux dispositions de passe (fenêtre BGRA8 + `DEPTH24`
+  ×4, cible `RGBA16F` + `DEPTH32F` ×1) : 10 `VkPipeline`, les mêmes au second appel, partagés par une variante dynamique, un de
+  plus pour un autre blend, 64 échantillons refusés ; variété d'états (`TRIANGLE_FAN`, `LINE` si `wireframe`, largeur 2
+  si `wideLines`, *depth bias*, masque RGB) ; destruction avec le programme à n + 2 ; le cache ci-dessus ; 0 message de
+  validation (synchronisation comprise), debug puis sans. La vérification R6.2 des « lots suivants » n'attend plus « R6.4 ».
+- **Tests purs** (`mvn test`) : `VkPipelineKeyTest` (clé sans les états dynamiques, ce qui fait une autre clé, valeurs
+  dynamiques, `PassLayout`), `VkStatesTest` (tables, états dynamiques, clés de sets des fixtures, contrôle SPIR-V),
+  `PipelineCacheFilesTest` (dossier par OS et environnement, préséance, nom, en-tête).
+- **Pour R6.5** : au premier dessin d'un pipeline dans une passe, `pipelines().specialise(pipeline, PassLayout.of(desc))` (la
+  fenêtre : `WINDOW_FORMAT` + `DEPTH24` à `closestSupportedSamples(WINDOW_SAMPLES)`) ; poser les états dynamiques par
+  différence depuis `VulkanPipeline.dynamic()`, `frontFace(isWindow)`, la largeur de ligne seulement avec `wideLines` ; comparer
+  les dispositions de sets par `ProgramLayout.set(i)` (poignées internées) pour la re-liaison, la plage de push est la même
+  partout ; `ProgramLayout.handle()` est le `VkPipelineLayout` de `vkCmdBindDescriptorSets`/`vkCmdPushConstants`. Une passe
+  sur une `DEPTH24_STENCIL8` devra lier aussi `pStencilAttachment` et mettre le format stencil dans la clé, ou garder les deux à
+  `UNDEFINED` pour le stencil.
+
 ## 10. Risques
 
 1. **Synchronisation fausse et invisible** : lavapipe exécute en série, une barrière manquante y passe souvent. Contre :

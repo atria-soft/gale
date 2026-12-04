@@ -25,10 +25,24 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 default before the SDL3 window (R6.7), so the window must be named; the headless one shows it off screen: its `VulkanSurface`
 makes no `VkSurfaceKHR`, the window is a pair of images of the device (BGRA8 and DEPTH24, 4 samples), read by
 `Frame.captureWindow`. The provider makes an instance and a device of its own (`-Dgale.debug=true`: validation layer;
-`-Dgale.vk.device`: the device, `render.vk.GpuChoice`); `--enable-native-access=ALL-UNNAMED` on the command line. What a pass
-draws comes with lots R6.4 and R6.5: an application can clear the window, read textures back and capture it, nothing more yet.
-Captures are delivered late (once the GPU ran the frame): by the next `beginFrame`, and before `onDestroy` at the latest
-(`RenderDevice.flushCaptures`). No automatic fallback to OpenGL before R6.8.
+`-Dgale.vk.device`: the device, `render.vk.GpuChoice`); `--enable-native-access=ALL-UNNAMED` on the command line. Programs
+load since lot R6.4, native only (`#version 450`; a legacy program throws a `RenderException` that points to
+`doc/SHADER_LINT.md`); what a pass draws comes with lot R6.5: an application can clear the window, read textures back and
+capture it, nothing more yet. Captures are delivered late (once the GPU ran the frame): by the next `beginFrame`, and before
+`onDestroy` at the latest (`RenderDevice.flushCaptures`). No automatic fallback to OpenGL before R6.8.
+
+**Pipeline cache** (Vulkan only; GL and null ignore all of it): the compiled pipelines are kept on disk, in
+`<folder>/<pipelineCacheUUID>.bin`, read back when the device makes its first pipeline (a file of another device or driver,
+or of more than 64 MiB, is ignored and written anew), written every 64 pipelines made and at `close()`, through a temporary
+file and an atomic rename. The folder, the first that applies:
+
+| Where | Value |
+|---|---|
+| `-Dgale.vk.pipelineCache` | `off` (any case): no cache at all, nothing read or written (the checks run so); any other value: the folder |
+| `Gale.setPipelineCacheDirectory(Path)` (or `render.RenderSettings.setPipelineCacheDirectory`), before `Gale.run` | a folder of the application (a game under Steam keeps its own); `null`: the platform's |
+| the platform | Linux `$XDG_CACHE_HOME/atriasoft/gale/vulkan` (when absolute, else `~/.cache/...`); Windows `%LOCALAPPDATA%\atriasoft\gale\vulkan` (else `home\AppData\Local\...`); macOS `~/Library/Caches/atriasoft/gale/vulkan`; no cache without a home |
+
+A cache that cannot be read or written costs only time: it is logged, never thrown.
 
 An unknown name, or a window that cannot show the backend (`headless` with `gl`, `awt` with `null` or `vulkan`, no window named
 for `vulkan`), is refused before anything starts: `Gale.run` throws a `GaleStartException` (unchecked, the reason with the names available; a class path without
@@ -167,7 +181,7 @@ uniform vec4 in_colors;                             // Uniform color
 | `HeadlessApiCheckTest`, `HeadlessFacadeTest` | an application on the API, or on the facade, under `null` + `headless`, in `mvn test` | nothing |
 | `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none in `render` (outside `render.gl`), `window` or `context` | nothing |
 | `FacadeRatchetTest` (one per module) | the uses of `OpenGL.` and `GlInterop.` in `src/main` may only go down; a count below the ceiling asks to lower it; a static import of either class fails | nothing |
-| `tools/vk-device-check.sh` | a Vulkan instance, the choice of the device, a raw `VulkanDevice`, an image cleared and read back to the byte, 0 validation message (synchronization included) and a control the layer reports (`VkDeviceSmoke`); then a `VkRenderDevice`: buffers and textures uploaded and read back to the byte, 1000 objects made and destroyed with the allocator back to 0 (`VkRenderDeviceChecks`); its frames: the timeline, the destruction at n + 2, the frame ring that grows, the window cleared and captured to the byte, uploads inside a frame read back, abandon from another thread (`VkFrameChecks`); an application cleared through `Gale.run` headless under `-Dgale.backend=vulkan`, captured to the byte before `onDestroy` (`VkClearRun`); on lavapipe, without X, with and without debug | `mvn -o test-compile`, `vulkan-swrast`, `vulkan-validation-layers` |
+| `tools/vk-device-check.sh` | a Vulkan instance, the choice of the device, a raw `VulkanDevice`, an image cleared and read back to the byte, 0 validation message (synchronization included) and a control the layer reports (`VkDeviceSmoke`); then a `VkRenderDevice`: buffers and textures uploaded and read back to the byte, 1000 objects made and destroyed with the allocator back to 0 (`VkRenderDeviceChecks`); its frames: the timeline, the destruction at n + 2, the frame ring that grows, the window cleared and captured to the byte, uploads inside a frame read back, abandon from another thread (`VkFrameChecks`); its programs and pipelines: `litShadow` and the native programs of `apicheck` (built into `$OUT/shaders`) loaded, their layouts interned, their `VkPipeline`s made in two pass layouts, a legacy program refused, the pipeline cache written, read back, written every 64 pipelines, off when asked (`VkPipelineChecks`; every run under `-Dgale.vk.pipelineCache=off`, the cache checks use a temporary folder); an application cleared through `Gale.run` headless under `-Dgale.backend=vulkan`, captured to the byte before `onDestroy` (`VkClearRun`); on lavapipe, without X, with and without debug | `mvn -o test-compile`, `vulkan-swrast`, `vulkan-validation-layers`, `glslc`, `spirv-cross` |
 | `VkBindingsFreshTest` | the committed bindings `render.vk.ffi` are those `tools/vk-subset.txt` and `VkBindgen` give (fingerprint; full regeneration when `vk.xml` of the same version is installed) | nothing (`vulkan-headers` for the second test) |
 | `BackendSeamRatchetTest` | `render.vk` and `window.sdl` name neither `render.gl` nor `org.lwjgl`; `render.gl` does not name `render.vk` | nothing |
 | `tools/shader-lint.sh`, `tools/refresh-shader-fixtures.sh` | the lint report of the legacy shaders (`doc/SHADER_LINT.md`); the committed reflection fixtures | the shader tools |
