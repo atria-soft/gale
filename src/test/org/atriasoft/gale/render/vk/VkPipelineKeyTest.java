@@ -151,6 +151,19 @@ class VkPipelineKeyTest {
 	}
 
 	@Test
+	void aDepthOnlyPassKeysWithoutItsBlending() {
+		final PassLayout depthOnly = new PassLayout(List.of(), TextureFormat.DEPTH32F, 1);
+		final PipelineState alpha = this.state(RasterState.DEFAULT, DepthState.LESS_WRITE, BlendState.ALPHA);
+		final PipelineState masked = this.state(RasterState.DEFAULT, DepthState.LESS_WRITE,
+				new BlendState(false, BlendFactor.ONE, BlendFactor.ZERO, BlendOp.ADD, BlendFactor.ONE, BlendFactor.ZERO, BlendOp.ADD, new ColorMask(false, true, false, true)));
+		assertEquals(VkPipelineKey.of(alpha, depthOnly), VkPipelineKey.of(masked, depthOnly), "nothing to blend into: one VkPipeline");
+		assertEquals(BlendState.OPAQUE, VkPipelineKey.of(alpha, depthOnly).blend());
+		// with a colour attachment the blending is part of the key, as before
+		assertNotEquals(VkPipelineKey.of(alpha, VkPipelineKeyTest.TARGET), VkPipelineKey.of(masked, VkPipelineKeyTest.TARGET));
+		assertEquals(BlendState.ALPHA, VkPipelineKey.of(alpha, VkPipelineKeyTest.TARGET).blend());
+	}
+
+	@Test
 	void aBlendingPipelineIsRefusedIntoATargetThatDoesNotBlend() {
 		final DeviceCapabilities base = this.device.capabilities();
 		final EnumSet<TextureFormat> blendable = EnumSet.copyOf(base.colorTargetFormats());
