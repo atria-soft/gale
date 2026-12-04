@@ -226,6 +226,12 @@ public final class FrameRules {
 		checkViewRect(source, sourceRect, "blit source");
 		checkViewRect(target, targetRect, "blit target");
 		requireApart(source, sourceRect, target, targetRect, "blit");
+		if (filter == Filter.LINEAR && source.texture() == target.texture() && source.mipLevel() == target.mipLevel() && source.layer() == target.layer()) {
+			// the filter reads the texels around the edge of the source rectangle: with two rectangles that share an edge, those the blit
+			// writes; what it reads there is not defined by one order of work on both backends
+			throw new IllegalArgumentException("blit: LINEAR within one level and layer of '" + source.texture().label() + "' (level " + source.mipLevel()
+					+ ", layer " + source.layer() + ") reads texels the rectangles may share an edge on: use NEAREST, or blit into another texture");
+		}
 		this.recordCopy(source, sourceRect, target, targetRect);
 	}
 
@@ -268,8 +274,9 @@ public final class FrameRules {
 	}
 
 	/**
-	 * Refuse a copy or a blit whose two rectangles are in the same level and layer of one texture and touch: Vulkan does not define
-	 * it (the layout of one subresource cannot be both a source and a target), OpenGL accepts some of it.
+	 * Refuse a copy or a blit whose two rectangles are in the same level and layer of one texture and overlap: Vulkan does not define
+	 * it (the layout of one subresource cannot be both a source and a target), OpenGL accepts some of it. Rectangles that share an edge
+	 * are apart; a LINEAR blit between them is refused by {@link #blit}.
 	 */
 	private static void requireApart(final TextureView source, final PixelRect sourceRect, final TextureView target, final PixelRect targetRect,
 			final String operation) {

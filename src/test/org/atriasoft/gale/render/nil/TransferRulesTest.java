@@ -120,6 +120,25 @@ class TransferRulesTest {
 	}
 
 	@Test
+	void aLinearBlitWithinOneSubresourceIsRefusedEvenWhenTheRectanglesAreApart() {
+		final GpuTexture both = this.fx.texture("both", TextureFormat.RGBA8, 32, 32, TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST);
+		final GpuTexture layers = this.device.createTexture(new TextureDesc("layers", TextureKind.TEXTURE_2D_ARRAY, TextureFormat.RGBA8, 16, 16, 2, 1, 1,
+				EnumSet.of(TextureUsage.TRANSFER_SRC, TextureUsage.TRANSFER_DST)));
+		final TextureView view = TextureView.of(both);
+		try (Frame frame = this.device.beginFrame()) {
+			final CommandEncoder encoder = frame.encoder();
+			final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+					() -> encoder.blit(view, new PixelRect(0, 0, 16, 16), view, new PixelRect(16, 0, 8, 8), Filter.LINEAR), "a shared edge: the filter reads across it");
+			assertTrue(refused.getMessage().contains("LINEAR") && refused.getMessage().contains("NEAREST"), refused.getMessage());
+			assertThrows(IllegalArgumentException.class, () -> encoder.blit(view, new PixelRect(0, 0, 8, 8), view, new PixelRect(20, 20, 4, 4), Filter.LINEAR),
+					"even far apart: one rule, no case");
+			assertDoesNotThrow(() -> encoder.blit(view, new PixelRect(0, 0, 8, 8), view, new PixelRect(20, 20, 4, 4), Filter.NEAREST), "NEAREST reads the texel it names");
+			assertDoesNotThrow(() -> encoder.blit(new TextureView(layers, 0, 0), new PixelRect(0, 0, 16, 16), new TextureView(layers, 0, 1),
+					new PixelRect(0, 0, 8, 8), Filter.LINEAR), "two layers are two subresources");
+		}
+	}
+
+	@Test
 	void nothingIsUploadedAfterACopyOfTheSameFrame() {
 		final GpuBuffer from = this.fx.buffer("from", 64, BufferUpdate.DYNAMIC, BufferUsage.TRANSFER_SRC, BufferUsage.TRANSFER_DST);
 		final GpuBuffer to = this.fx.buffer("to", 64, BufferUpdate.DYNAMIC, BufferUsage.TRANSFER_SRC, BufferUsage.TRANSFER_DST);

@@ -118,8 +118,10 @@ la source ou la cible n'est pas blittable ou dont la lecture `LINEAR` ne se filt
 constructeurs à dix-sept, dix-huit et dix-neuf composantes restent : blit de tous les formats, filtre linéaire des formats couleur.
 Les règles communes ajoutées par R6.6, pour que GL n'accepte rien que Vulkan ne sache faire : (1) **la fenêtre n'est ni source ni cible**
 d'une copie ou d'un blit (en mémoire elle est à l'envers sous Vulkan, et source seulement sans multi-échantillonnage ; `captureWindow` ou
-`readback` la lisent) ; (2) **deux rectangles d'une même texture, même niveau, même couche, qui se touchent** sont refusés (Vulkan ne définit
-pas cette copie ; sans contact elle est permise, la sous-ressource passe en `GENERAL` le temps de la copie) ; (3) **`UploadTracker` suit les
+`readback` la lisent) ; (2) **deux rectangles d'une même texture, même niveau, même couche, qui se recouvrent** sont refusés (Vulkan ne définit
+pas cette copie ; sans recouvrement elle est permise, la sous-ressource passe en `GENERAL` le temps de la copie ; **un blit `LINEAR` dans une même
+sous-ressource est refusé** même rectangles à l'écart, le filtre lisant au-delà du bord de la source, là où deux rectangles qui se touchent
+écrivent : utiliser `NEAREST` ou une autre texture) ; (3) **`UploadTracker` suit les
 copies** : un `upload` ne peut plus suivre, dans la même frame, une copie, un blit ou une chaîne qui a lu ou écrit ce buffer ou ces texels
 (Vulkan joue les envois avant toutes les commandes de la frame, GL à l'appel : l'ordre des appels ne serait pas le même). Un envoi *avant* la
 copie reste permis et se voit de la copie des deux côtés (créer, envoyer le niveau 0 puis `generateMipmaps` dans la même frame marche). Les
