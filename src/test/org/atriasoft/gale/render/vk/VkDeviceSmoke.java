@@ -45,8 +45,9 @@ import org.atriasoft.gale.render.vk.ffi.VkRenderingInfo;
  * device, its capabilities printed, a raw VulkanDevice, then a 64x64 RGBA8 image cleared by vkCmdBeginRendering with CLEAR
  * (and a rectangle by vkCmdClearAttachments), copied to a host buffer, compared to the byte. Under {@code -Dgale.debug=true}
  * (the validation layer, with the synchronization validation the script sets) it requires 0 validation message, then
- * checks that the layer does see a missing barrier (two copies into one buffer, a control expected to be reported).
- * Prints PASS/FAIL per check; exit status 0 when all passed, 1 otherwise.
+ * checks that the layer does see a missing barrier (two copies into one buffer, a control expected to be reported). Then
+ * the checks of lot R6.2 ({@link VkRenderDeviceChecks}) on a {@link VkRenderDevice} of their own. Prints PASS/FAIL per
+ * check; exit status 0 when all passed, 1 otherwise.
  */
 public final class VkDeviceSmoke {
 	private static final int SIZE = 64;
@@ -66,7 +67,7 @@ public final class VkDeviceSmoke {
 
 	/** One check. */
 	@FunctionalInterface
-	private interface Check {
+	interface Check {
 		void run() throws Exception;
 	}
 
@@ -93,7 +94,7 @@ public final class VkDeviceSmoke {
 	private VkDeviceSmoke() {
 	}
 
-	private static void check(final String name, final Check check) {
+	static void check(final String name, final Check check) {
 		try {
 			check.run();
 			System.out.println("PASS " + name);
@@ -105,7 +106,7 @@ public final class VkDeviceSmoke {
 	}
 
 	/** The number of errors and warnings received so far: only grows, unlike the (bounded) list of messages kept. */
-	private static int problemCount(final VkDebugMessenger messenger) {
+	static int problemCount(final VkDebugMessenger messenger) {
 		return messenger.errorCount() + messenger.warningCount();
 	}
 
@@ -113,14 +114,14 @@ public final class VkDeviceSmoke {
 	 * The errors and warnings received since a count taken by {@link #problemCount}, but the loader's about the layers the check
 	 * turns off. The last messages of the kept list are the new ones, however many the list dropped.
 	 */
-	private static List<String> unexpected(final VkDebugMessenger messenger, final int fromCount) {
+	static List<String> unexpected(final VkDebugMessenger messenger, final int fromCount) {
 		final List<String> problems = messenger.problems();
 		final int received = Math.max(0, VkDeviceSmoke.problemCount(messenger) - fromCount);
 		return problems.subList(Math.max(0, problems.size() - received), problems.size()).stream()
 				.filter(problem -> !problem.contains(VkDeviceSmoke.OWN_LAYER_FILTER)).toList();
 	}
 
-	private static void require(final boolean condition, final String message) {
+	static void require(final boolean condition, final String message) {
 		if (!condition) {
 			throw new IllegalStateException(message);
 		}
@@ -211,6 +212,10 @@ public final class VkDeviceSmoke {
 					final List<String> found = VkDeviceSmoke.unexpected(messenger, mark[0]);
 					VkDeviceSmoke.require(found.isEmpty(), found.size() + " messages: " + found);
 				});
+			}
+			// lot R6.2: the RenderDevice on a device of its own, the validation counted from here
+			VkRenderDeviceChecks.run(instance, gpu);
+			if (messenger != null) {
 				final long own = messenger.problems().stream().filter(problem -> problem.contains(VkDeviceSmoke.OWN_LAYER_FILTER)).count();
 				System.out.println("validation: " + messenger.errorCount() + " errors and " + messenger.warningCount() + " warnings, of which the control's and " + own
 						+ " loader warnings about the implicit layers this check turns off; " + messenger.infoCount() + " information messages");
@@ -411,7 +416,7 @@ public final class VkDeviceSmoke {
 		device.functions().vkCmdCopyImageToBuffer(commandBuffer, target.image(), Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target.buffer(), 1, region);
 	}
 
-	private static MemorySegment begin(final VulkanDevice device, final Arena arena) {
+	static MemorySegment begin(final VulkanDevice device, final Arena arena) {
 		final MemorySegment commandBuffer = device.allocateCommandBuffer();
 		final MemorySegment beginInfo = VkCommandBufferBeginInfo.allocate(arena);
 		VkCommandBufferBeginInfo.flags(beginInfo, Vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);

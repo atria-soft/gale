@@ -35,7 +35,7 @@ import org.atriasoft.gale.render.vk.ffi.VkSubmitInfo2;
 
 /**
  * A raw Vulkan device (RENDER_VULKAN.md sections 3 and 5): one graphics queue, a command pool, the timeline semaphore of
- * the frames. Not a RenderDevice yet (R6.2+ builds it on this). Render thread only.
+ * the frames. {@link VkRenderDevice} is built on it. Render thread only.
  * <p>
  * Enabled: dynamic rendering, synchronization2, the timeline semaphore and the dynamic indexing of sampled image arrays
  * (required), the optional features of {@link GpuFeature} the device has; {@code VK_KHR_swapchain} when something is
@@ -283,6 +283,26 @@ public final class VulkanDevice implements AutoCloseable {
 			VkErrors.check(this.functions.vkQueueSubmit2(this.queue, 1, submit, 0), VulkanDevice.LABEL, "vkQueueSubmit2");
 			this.instance.raiseIfFatal("vkQueueSubmit2");
 		}
+	}
+
+	/**
+	 * Submit command buffers without a semaphore, then wait until the queue is idle: the uploads outside a frame
+	 * (RENDER_VULKAN.md section 4.4) and the checks. Never inside a frame: the timeline does not move.
+	 * @param commandBuffers the command buffers, in order
+	 */
+	public void submitAndWaitIdle(final MemorySegment[] commandBuffers) {
+		try (VkScratch.Mark mark = this.scratch.mark()) {
+			final MemorySegment buffers = VkCommandBufferSubmitInfo.allocateArray(this.scratch, commandBuffers.length);
+			for (int i = 0; i < commandBuffers.length; i++) {
+				VkCommandBufferSubmitInfo.commandBuffer(VkCommandBufferSubmitInfo.at(buffers, i), commandBuffers[i]);
+			}
+			final MemorySegment submit = VkSubmitInfo2.allocate(this.scratch);
+			VkSubmitInfo2.commandBufferInfoCount(submit, commandBuffers.length);
+			VkSubmitInfo2.pCommandBufferInfos(submit, buffers);
+			VkErrors.check(this.functions.vkQueueSubmit2(this.queue, 1, submit, 0), VulkanDevice.LABEL, "vkQueueSubmit2");
+			this.instance.raiseIfFatal("vkQueueSubmit2");
+		}
+		VkErrors.check(this.functions.vkQueueWaitIdle(this.queue), VulkanDevice.LABEL, "vkQueueWaitIdle");
 	}
 
 	/**

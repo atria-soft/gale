@@ -1,0 +1,300 @@
+package org.atriasoft.gale.render.vk;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.render.vk.BlockAllocator.Allocation;
+import org.atriasoft.gale.render.vk.BlockAllocator.Heap;
+import org.atriasoft.gale.render.vk.BlockAllocator.MemoryType;
+import org.atriasoft.gale.render.vk.BlockAllocator.Request;
+import org.atriasoft.gale.render.vk.ffi.Vk;
+import org.atriasoft.gale.render.vk.ffi.VkBufferCreateInfo;
+import org.atriasoft.gale.render.vk.ffi.VkDeviceFunctions;
+import org.atriasoft.gale.render.vk.ffi.VkMemoryAllocateInfo;
+import org.atriasoft.gale.render.vk.ffi.VkMemoryHeap;
+import org.atriasoft.gale.render.vk.ffi.VkMemoryRequirements;
+import org.atriasoft.gale.render.vk.ffi.VkMemoryType;
+import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceMemoryBudgetPropertiesEXT;
+import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceMemoryProperties;
+import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceMemoryProperties2;
+
+/**
+ * The Vulkan side of the memory (RENDER_VULKAN.md section 4): the {@link BlockAllocator} on the memory types and heaps of
+ * the device and its source (vkAllocateMemory, vkMapMemory once for a mapped block, vkUnmapMemory and vkFreeMemory, the
+ * heap budget of VK_EXT_memory_budget when the device has it), the binding of buffers and images, and the buffers of host
+ * memory of the staging and the readback. A mapped memory is seen through a segment of an arena of its own, closed when it
+ * is freed: a stale slice throws instead of writing into freed memory. Render thread only.
+ */
+final class VkMemory implements BlockAllocator.Source {
+	/**
+	 * A buffer in mapped, coherent host memory: staging (TRANSFER_SRC) or readback (TRANSFER_DST).
+	 * @param buffer the VkBuffer
+	 * @param allocation its memory
+	 * @param memory its bytes, mapped
+	 */
+	record HostBuffer(long buffer, Allocation allocation, MemorySegment memory) {
+	}
+
+	/** A mapped VkDeviceMemory: the arena of its segment, closed before it is unmapped. */
+	private record Mapping(Arena arena, MemorySegment memory) {
+	}
+
+	private final VulkanDevice device;
+	private final VkDeviceFunctions vk;
+	private final BlockAllocator allocator;
+	private final Map<Long, Mapping> mappings = new HashMap<>();
+	private final boolean budgetExtension;
+	private int memoryObjects;
+	private long allocateCalls;
+
+	/**
+	 * Read the memory types and heaps of a device.
+	 * @param device the device
+	 */
+	VkMemory(final VulkanDevice device) {
+		this.device = device;
+		this.vk = device.functions();
+		this.budgetExtension = device.extensions().contains(Vk.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+		final List<MemoryType> types = new ArrayList<>();
+		final List<Heap> heaps = new ArrayList<>();
+		try (VkScratch.Mark mark = device.scratch().mark()) {
+			final MemorySegment properties2 = VkPhysicalDeviceMemoryProperties2.allocate(device.scratch());
+			device.instance().functions().vkGetPhysicalDeviceMemoryProperties2(device.physicalDevice(), properties2);
+			final MemorySegment properties = VkPhysicalDeviceMemoryProperties2.memoryProperties(properties2);
+			for (int i = 0; i < VkPhysicalDeviceMemoryProperties.memoryTypeCount(properties); i++) {
+				final MemorySegment type = VkPhysicalDeviceMemoryProperties.memoryTypes(properties, i);
+				types.add(new MemoryType(VkMemoryType.propertyFlags(type), VkMemoryType.heapIndex(type)));
+			}
+			for (int i = 0; i < VkPhysicalDeviceMemoryProperties.memoryHeapCount(properties); i++) {
+				final MemorySegment heap = VkPhysicalDeviceMemoryProperties.memoryHeaps(properties, i);
+				heaps.add(new Heap(VkMemoryHeap.size(heap), VkMemoryHeap.flags(heap)));
+			}
+		}
+		this.allocator = new BlockAllocator(types, heaps, this);
+	}
+
+	@Override
+	public long allocate(final int type, final long size, final boolean mapped, final String label) {
+		final MemorySegment dev = this.device.handle();
+		try (VkScratch.Mark mark = this.device.scratch().mark()) {
+			final MemorySegment info = VkMemoryAllocateInfo.allocate(this.device.scratch());
+			VkMemoryAllocateInfo.allocationSize(info, size);
+			VkMemoryAllocateInfo.memoryTypeIndex(info, type);
+			final MemorySegment out = this.device.scratch().allocate(ValueLayout.JAVA_LONG);
+			this.allocateCalls++;
+			final int result = this.vk.vkAllocateMemory(dev, info, MemorySegment.NULL, out);
+			if (VkMemory.outOfMemory(result)) {
+				return 0;
+			}
+			VkErrors.check(result, label, "vkAllocateMemory");
+			this.device.instance().raiseIfFatal("vkAllocateMemory");
+			final long memory = out.get(ValueLayout.JAVA_LONG, 0);
+			if (mapped) {
+				final MemorySegment pointer = this.device.scratch().allocate(ValueLayout.ADDRESS);
+				final int mapResult = this.vk.vkMapMemory(dev, memory, 0, Vk.VK_WHOLE_SIZE, 0, pointer);
+				if (mapResult != Vk.VK_SUCCESS) {
+					this.vk.vkFreeMemory(dev, memory, MemorySegment.NULL);
+					if (VkMemory.outOfMemory(mapResult)) {
+						return 0;
+					}
+					throw VkErrors.error(mapResult, label, "vkMapMemory");
+				}
+				final Arena arena = Arena.ofShared();
+				this.mappings.put(memory, new Mapping(arena, pointer.get(ValueLayout.ADDRESS, 0).reinterpret(size, arena, null)));
+			}
+			this.memoryObjects++;
+			this.device.name(Vk.VK_OBJECT_TYPE_DEVICE_MEMORY, memory, label);
+			return memory;
+		}
+	}
+
+	private static boolean outOfMemory(final int result) {
+		return result == Vk.VK_ERROR_OUT_OF_DEVICE_MEMORY || result == Vk.VK_ERROR_OUT_OF_HOST_MEMORY;
+	}
+
+	@Override
+	public void free(final long memory) {
+		final Mapping mapping = this.mappings.remove(memory);
+		if (mapping != null) {
+			mapping.arena().close();
+			this.vk.vkUnmapMemory(this.device.handle(), memory);
+		}
+		this.vk.vkFreeMemory(this.device.handle(), memory, MemorySegment.NULL);
+		this.memoryObjects--;
+	}
+
+	@Override
+	public long budget(final int heap) {
+		if (!this.budgetExtension) {
+			return -1;
+		}
+		try (VkScratch.Mark mark = this.device.scratch().mark()) {
+			final MemorySegment properties2 = VkPhysicalDeviceMemoryProperties2.allocate(this.device.scratch());
+			final MemorySegment budget = VkPhysicalDeviceMemoryBudgetPropertiesEXT.allocate(this.device.scratch());
+			Vk.chain(properties2, budget);
+			this.device.instance().functions().vkGetPhysicalDeviceMemoryProperties2(this.device.physicalDevice(), properties2);
+			return VkPhysicalDeviceMemoryBudgetPropertiesEXT.heapBudget(budget, heap);
+		}
+	}
+
+	/**
+	 * Give memory to a buffer and bind it.
+	 * @param buffer the VkBuffer
+	 * @param use what the memory is for
+	 * @param label the object, for the messages
+	 * @return the allocation, to {@link #free(Allocation)} after the buffer is destroyed
+	 */
+	Allocation bindBuffer(final long buffer, final MemoryUse use, final String label) {
+		final Allocation allocation;
+		try (VkScratch.Mark mark = this.device.scratch().mark()) {
+			final MemorySegment requirements = VkMemoryRequirements.allocate(this.device.scratch());
+			this.vk.vkGetBufferMemoryRequirements(this.device.handle(), buffer, requirements);
+			allocation = this.allocator.allocate(new Request(label, VkMemoryRequirements.size(requirements), VkMemoryRequirements.alignment(requirements),
+					VkMemoryRequirements.memoryTypeBits(requirements), use, true));
+		}
+		try {
+			VkErrors.check(this.vk.vkBindBufferMemory(this.device.handle(), buffer, allocation.memory(), allocation.offset()), label, "vkBindBufferMemory");
+		} catch (final RuntimeException e) {
+			this.allocator.free(allocation);
+			throw e;
+		}
+		return allocation;
+	}
+
+	/**
+	 * Give memory to an optimal image and bind it.
+	 * @param image the VkImage
+	 * @param use what the memory is for
+	 * @param label the object, for the messages
+	 * @return the allocation, to {@link #free(Allocation)} after the image is destroyed
+	 */
+	Allocation bindImage(final long image, final MemoryUse use, final String label) {
+		final Allocation allocation;
+		try (VkScratch.Mark mark = this.device.scratch().mark()) {
+			final MemorySegment requirements = VkMemoryRequirements.allocate(this.device.scratch());
+			this.vk.vkGetImageMemoryRequirements(this.device.handle(), image, requirements);
+			allocation = this.allocator.allocate(new Request(label, VkMemoryRequirements.size(requirements), VkMemoryRequirements.alignment(requirements),
+					VkMemoryRequirements.memoryTypeBits(requirements), use, false));
+		}
+		try {
+			VkErrors.check(this.vk.vkBindImageMemory(this.device.handle(), image, allocation.memory(), allocation.offset()), label, "vkBindImageMemory");
+		} catch (final RuntimeException e) {
+			this.allocator.free(allocation);
+			throw e;
+		}
+		return allocation;
+	}
+
+	/**
+	 * The bytes of a mapped allocation.
+	 * @param allocation a linear allocation in coherent host-visible memory
+	 * @return its bytes, valid until its memory is freed
+	 */
+	MemorySegment mapped(final Allocation allocation) {
+		final Mapping mapping = this.mappings.get(allocation.memory());
+		if (mapping == null) {
+			throw new IllegalStateException(allocation + " is not in mapped memory");
+		}
+		return mapping.memory().asSlice(allocation.offset(), allocation.size());
+	}
+
+	/**
+	 * Give an allocation back (after the object it backs is destroyed).
+	 * @param allocation the allocation
+	 */
+	void free(final Allocation allocation) {
+		this.allocator.free(allocation);
+	}
+
+	/**
+	 * A buffer in mapped, coherent host memory.
+	 * @param size its size
+	 * @param usage its VkBufferUsageFlags
+	 * @param use STAGING or READBACK
+	 * @param label what it is for
+	 * @return the buffer, to {@link #destroyHostBuffer} once the GPU is done with it
+	 */
+	HostBuffer createHostBuffer(final long size, final int usage, final MemoryUse use, final String label) {
+		final MemorySegment dev = this.device.handle();
+		final long buffer;
+		try (VkScratch.Mark mark = this.device.scratch().mark()) {
+			final MemorySegment info = VkBufferCreateInfo.allocate(this.device.scratch());
+			VkBufferCreateInfo.size(info, size);
+			VkBufferCreateInfo.usage(info, usage);
+			VkBufferCreateInfo.sharingMode(info, Vk.VK_SHARING_MODE_EXCLUSIVE);
+			final MemorySegment out = this.device.scratch().allocate(ValueLayout.JAVA_LONG);
+			VkErrors.check(this.vk.vkCreateBuffer(dev, info, MemorySegment.NULL, out), label, "vkCreateBuffer");
+			buffer = out.get(ValueLayout.JAVA_LONG, 0);
+		}
+		final CleanupStack cleanup = new CleanupStack();
+		try {
+			cleanup.push("the buffer", () -> this.vk.vkDestroyBuffer(dev, buffer, MemorySegment.NULL));
+			this.device.instance().raiseIfFatal("vkCreateBuffer");
+			final Allocation allocation = this.bindBuffer(buffer, use, label);
+			cleanup.push("its memory", () -> this.allocator.free(allocation));
+			if (!allocation.mapped()) {
+				throw new RenderException(label, "the memory of a " + use + " buffer is not mapped (memory type " + allocation.memoryType() + ")", "");
+			}
+			this.device.name(Vk.VK_OBJECT_TYPE_BUFFER, buffer, label);
+			return new HostBuffer(buffer, allocation, this.mapped(allocation));
+		} catch (final RuntimeException | Error e) {
+			cleanup.unwind(e);
+			throw e;
+		}
+	}
+
+	/**
+	 * Destroy a host buffer and give its memory back. The GPU must be done with it.
+	 * @param buffer the buffer
+	 */
+	void destroyHostBuffer(final HostBuffer buffer) {
+		this.vk.vkDestroyBuffer(this.device.handle(), buffer.buffer(), MemorySegment.NULL);
+		this.allocator.free(buffer.allocation());
+	}
+
+	/**
+	 * The allocator.
+	 * @return it
+	 */
+	BlockAllocator allocator() {
+		return this.allocator;
+	}
+
+	/**
+	 * Number of VkDeviceMemory alive.
+	 * @return the count
+	 */
+	int memoryObjects() {
+		return this.memoryObjects;
+	}
+
+	/**
+	 * Number of calls to vkAllocateMemory so far (a sub-allocation makes none).
+	 * @return the count
+	 */
+	long allocateCalls() {
+		return this.allocateCalls;
+	}
+
+	/**
+	 * Give back the empty blocks but one per pool.
+	 * @return the number given back
+	 */
+	int trim() {
+		return this.allocator.trim();
+	}
+
+	/**
+	 * Free every VkDeviceMemory (the objects are destroyed already).
+	 * @return the number of allocations that were still held
+	 */
+	int close() {
+		return this.allocator.close();
+	}
+}

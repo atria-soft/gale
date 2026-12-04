@@ -2,7 +2,10 @@
 # The Vulkan device check (doc/RENDER_VULKAN.md section 9): VkDeviceSmoke (test sources) makes an instance, chooses the
 # device, prints its capabilities, makes a raw VulkanDevice, clears a 64x64 RGBA8 image by vkCmdBeginRendering, copies it
 # to a host buffer and compares the bytes; it requires 0 validation message, then checks that the layer reports a missing
-# barrier (a control). Needs a build of the module with its test classes (mvn -o test-compile). Run it under `lourd -c`.
+# barrier (a control). Then (lot R6.2, VkRenderDeviceChecks) a VkRenderDevice: capabilities, buffers and textures uploaded
+# and read back to the byte, depth targets cleared and read back, 1000 objects made and destroyed with the allocator back to
+# 0, the closed device, 0 validation message. Needs a build of the module with its test classes (mvn -o test-compile). Run
+# it under `lourd -c`.
 #
 # Never on a real GPU (V6): only lavapipe is loaded (VK_DRIVER_FILES: the NVIDIA driver is not even opened), the implicit
 # layers are off (NVIDIA ships some), the device asked for is a CPU one, and the check refuses any other unless
