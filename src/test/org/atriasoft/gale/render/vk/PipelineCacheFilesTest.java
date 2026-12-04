@@ -105,4 +105,22 @@ class PipelineCacheFilesTest {
 		big.putInt(32).putInt(one).putInt(PipelineCacheFilesTest.VENDOR).putInt(PipelineCacheFilesTest.DEVICE).put(uuid);
 		assertTrue(PipelineCacheFiles.headerProblem(big.array(), PipelineCacheFilesTest.VENDOR, PipelineCacheFilesTest.DEVICE, uuid).contains("header size"));
 	}
+
+	@Test
+	void aFolderThatIsNotAPathTurnsTheCacheOffInsteadOfFailingTheDevice() {
+		assertNull(PipelineCacheFiles.path("bad\0folder"), "a NUL character is no path on any platform");
+		assertEquals(Path.of("/tmp/gale"), PipelineCacheFiles.path("/tmp/gale"));
+		final String before = System.getProperty(PipelineCacheFiles.PROPERTY);
+		try {
+			System.setProperty(PipelineCacheFiles.PROPERTY, "bad\0folder");
+			assertNull(PipelineCacheFiles.configured(), "the device is made without a cache");
+			assertNull(PipelineCacheFiles.configured(), "again, said once");
+		} finally {
+			if (before == null) {
+				System.clearProperty(PipelineCacheFiles.PROPERTY);
+			} else {
+				System.setProperty(PipelineCacheFiles.PROPERTY, before);
+			}
+		}
+	}
 }

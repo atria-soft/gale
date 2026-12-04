@@ -2,14 +2,18 @@ package org.atriasoft.gale.render.vk;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import org.atriasoft.gale.render.RenderSettings;
 import org.atriasoft.gale.render.vk.ffi.Vk;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Where the pipeline cache of the Vulkan device lives on disk and when its data fits the device (RENDER_VULKAN.md section 6,
@@ -34,6 +38,10 @@ final class PipelineCacheFiles {
 	/** The folders under the cache folder of the platform. */
 	private static final String[] UNDER = { "atriasoft", "gale", "vulkan" };
 
+	private static final Logger LOGGER = LoggerFactory.getLogger(PipelineCacheFiles.class);
+	/** Set by the first invalid folder, so that it is said once. */
+	private static final AtomicBoolean invalidSaid = new AtomicBoolean();
+
 	private PipelineCacheFiles() {
 	}
 
@@ -44,7 +52,24 @@ final class PipelineCacheFiles {
 	static Path configured() {
 		final String folder = PipelineCacheFiles.directory(System.getProperty(PipelineCacheFiles.PROPERTY), RenderSettings.pipelineCacheDirectory(),
 				System.getProperty("os.name", ""), System::getenv, System.getProperty("user.home"));
-		return folder == null ? null : Path.of(folder);
+		return folder == null ? null : PipelineCacheFiles.path(folder);
+	}
+
+	/**
+	 * The folder as a path. A folder that is not a valid path (a {@code -Dgale.vk.pipelineCache} with a NUL character, characters
+	 * the platform refuses) turns the cache off, said once: the device starts all the same.
+	 * @param folder the folder
+	 * @return the path, null when {@code folder} is not one
+	 */
+	static Path path(final String folder) {
+		try {
+			return Path.of(folder);
+		} catch (final InvalidPathException e) {
+			if (PipelineCacheFiles.invalidSaid.compareAndSet(false, true)) {
+				LOGGER.warn("The Vulkan pipeline cache folder '{}' is not a valid path ({}): the pipelines are made without a disk cache", folder, e.getMessage());
+			}
+			return null;
+		}
 	}
 
 	/**
