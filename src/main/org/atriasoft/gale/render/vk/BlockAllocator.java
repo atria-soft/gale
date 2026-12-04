@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -387,10 +388,13 @@ public final class BlockAllocator {
 	private final Set<Allocation> dedicated = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final long[] heapBytes;
 	private final boolean[] budgetWarned;
+	/** The (best, taken) pairs of memory types whose fallback was warned about: one warning per pair, not per allocation. */
+	private final Set<Long> fallbackWarned = new HashSet<>();
 	private int allocations;
 	private long bytesInUse;
 	private int budgetWarnings;
 	private int fallbacks;
+	private boolean closed;
 
 	/**
 	 * Build an allocator.
@@ -461,6 +465,9 @@ public final class BlockAllocator {
 	 * @throws RenderException when no memory type suits the request, or when the memory is exhausted in every one
 	 */
 	public Allocation allocate(final Request request) {
+		if (this.closed) {
+			throw new IllegalStateException(request.label() + ": the allocator is closed");
+		}
 		final int[] candidates = BlockAllocator.candidates(this.types, request.typeBits(), request.use());
 		if (candidates.length == 0) {
 			throw new RenderException(request.label(), "no memory type for " + request.use() + " among the types 0x" + Integer.toHexString(request.typeBits())
@@ -471,8 +478,13 @@ public final class BlockAllocator {
 			if (allocation != null) {
 				if (i > 0) {
 					this.fallbacks++;
-					LOGGER.warn("{}: memory type {} is exhausted, {} bytes for {} taken in memory type {} instead", request.label(), candidates[0], request.size(),
-							request.use(), candidates[i]);
+					if (this.fallbackWarned.add((long) candidates[0] << 32 | candidates[i])) {
+						LOGGER.warn("{}: memory type {} is exhausted, {} bytes for {} taken in memory type {} instead (the next ones are not logged again)", request.label(),
+								candidates[0], request.size(), request.use(), candidates[i]);
+					} else {
+						LOGGER.debug("{}: memory type {} is exhausted, {} bytes for {} taken in memory type {} instead", request.label(), candidates[0], request.size(),
+								request.use(), candidates[i]);
+					}
 				}
 				return allocation;
 			}
@@ -585,9 +597,14 @@ public final class BlockAllocator {
 	 * Give an allocation back: a dedicated one frees its memory now, a sub-allocation returns to its block (an empty block stays
 	 * until {@link #trim()}).
 	 * @param allocation the allocation
-	 * @throws IllegalStateException when it was already freed
+	 * @throws IllegalStateException when it was already freed; a free after {@link #close()} does nothing (the memory went with it)
 	 */
 	public void free(final Allocation allocation) {
+		if (this.closed) {
+			// late: close() gave every VkDeviceMemory back and zeroed the counters, which must not go negative
+			allocation.freed = true;
+			return;
+		}
 		if (allocation.freed) {
 			throw new IllegalStateException("the memory of " + allocation.label + " is freed twice");
 		}
@@ -641,6 +658,7 @@ public final class BlockAllocator {
 	 * @return the number of allocations that were still held (objects not destroyed)
 	 */
 	public int close() {
+		this.closed = true;
 		final int leaked = this.allocations;
 		for (final Allocation allocation : this.dedicated) {
 			allocation.freed = true;

@@ -153,23 +153,38 @@ final class VkMemory implements BlockAllocator.Source {
 				return 0;
 			}
 			VkErrors.check(result, label, "vkAllocateMemory");
-			this.device.instance().raiseIfFatal("vkAllocateMemory");
 			final long memory = out.get(ValueLayout.JAVA_LONG, 0);
-			if (mapped) {
-				final MemorySegment pointer = this.device.scratch().allocate(ValueLayout.ADDRESS);
-				final int mapResult = this.vk.vkMapMemory(dev, memory, 0, Vk.VK_WHOLE_SIZE, 0, pointer);
-				if (mapResult != Vk.VK_SUCCESS) {
-					this.vk.vkFreeMemory(dev, memory, MemorySegment.NULL);
-					if (VkMemory.outOfMemory(mapResult)) {
-						return 0;
+			boolean held = true;
+			try {
+				// a validation error made fatal, or a failed mapping: the memory made above must not stay behind
+				this.device.instance().raiseIfFatal("vkAllocateMemory");
+				if (mapped) {
+					final MemorySegment pointer = this.device.scratch().allocate(ValueLayout.ADDRESS);
+					final int mapResult = this.vk.vkMapMemory(dev, memory, 0, Vk.VK_WHOLE_SIZE, 0, pointer);
+					if (mapResult != Vk.VK_SUCCESS) {
+						this.vk.vkFreeMemory(dev, memory, MemorySegment.NULL);
+						held = false;
+						if (VkMemory.outOfMemory(mapResult)) {
+							return 0;
+						}
+						throw VkErrors.error(mapResult, label, "vkMapMemory");
 					}
-					throw VkErrors.error(mapResult, label, "vkMapMemory");
+					final Arena arena = Arena.ofShared();
+					this.mappings.put(memory, new Mapping(arena, pointer.get(ValueLayout.ADDRESS, 0).reinterpret(size, arena, null)));
 				}
-				final Arena arena = Arena.ofShared();
-				this.mappings.put(memory, new Mapping(arena, pointer.get(ValueLayout.ADDRESS, 0).reinterpret(size, arena, null)));
+				this.device.name(Vk.VK_OBJECT_TYPE_DEVICE_MEMORY, memory, label);
+			} catch (final RuntimeException | Error e) {
+				if (held) {
+					final Mapping mapping = this.mappings.remove(memory);
+					if (mapping != null) {
+						mapping.arena().close();
+						this.vk.vkUnmapMemory(dev, memory);
+					}
+					this.vk.vkFreeMemory(dev, memory, MemorySegment.NULL);
+				}
+				throw e;
 			}
 			this.memoryObjects++;
-			this.device.name(Vk.VK_OBJECT_TYPE_DEVICE_MEMORY, memory, label);
 			return memory;
 		}
 	}

@@ -24,6 +24,12 @@ import org.atriasoft.gale.render.vk.BlockAllocator.Request;
 import org.atriasoft.gale.render.vk.BlockAllocator.Stats;
 import org.atriasoft.gale.render.vk.ffi.Vk;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /** The sub-allocator of the Vulkan memory, without Vulkan (RENDER_VULKAN.md section 4.2, decision V9). */
 class BlockAllocatorTest {
@@ -542,6 +548,45 @@ class BlockAllocatorTest {
 		assertEquals(before + 1, source.freed.size(), "the empty block was given back");
 		allocator.free(own);
 		allocator.free(again);
+	}
+
+	@Test
+	void aFallbackIsWarnedOncePerPairOfTypesNotPerAllocation() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.DISCRETE_TYPES, 3);
+		source.capacity[2] = 0;
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.DISCRETE_TYPES, BlockAllocatorTest.DISCRETE_HEAPS, source);
+		final Logger logger = (Logger) LoggerFactory.getLogger(BlockAllocator.class);
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			for (int i = 0; i < 5; i++) {
+				// the ring: the BAR (type 3) has no room, host memory (type 1) takes it
+				assertEquals(1, allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.RING, true)).memoryType());
+			}
+			assertEquals(5, allocator.fallbacks(), "counted every time");
+			assertEquals(1, appender.list.stream().filter(event -> event.getLevel() == Level.WARN && event.getFormattedMessage().contains("is exhausted")).count(),
+					"warned once");
+		} finally {
+			logger.detachAppender(appender);
+		}
+	}
+
+	@Test
+	void aFreeAfterCloseDoesNothingInsteadOfDrivingTheCountersNegative() {
+		final FakeSource source = new FakeSource(BlockAllocatorTest.CPU_TYPES, 1);
+		final BlockAllocator allocator = new BlockAllocator(BlockAllocatorTest.CPU_TYPES, BlockAllocatorTest.CPU_HEAPS, source);
+		final Allocation sub = allocator.allocate(BlockAllocatorTest.request(BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		final Allocation own = allocator.allocate(BlockAllocatorTest.request(40 * BlockAllocatorTest.MIB, 256, MemoryUse.GPU, true));
+		assertEquals(2, allocator.close());
+		allocator.free(sub);
+		allocator.free(own);
+		assertEquals(0, allocator.stats().allocations());
+		assertEquals(0, allocator.stats().bytesInUse());
+		assertEquals(0, source.live.size());
+		allocator.free(sub);
+		assertEquals(0, allocator.stats().allocations(), "even twice: nothing is counted any more");
+		assertThrows(IllegalStateException.class, () -> allocator.allocate(BlockAllocatorTest.request(1, 1, MemoryUse.GPU, true)), "no allocation once closed");
 	}
 
 	@Test
