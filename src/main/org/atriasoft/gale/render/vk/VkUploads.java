@@ -26,7 +26,8 @@ import org.atriasoft.gale.render.vk.ffi.VkOffset3D;
 /**
  * The uploads made outside a frame, waiting for a submission (RENDER_VULKAN.md section 4.4): a staging buffer each, filled
  * at once, and the copy to record; plus the new textures, whose image must leave UNDEFINED for its resting layout before
- * any use. {@link #take()} hands everything over as a {@link Batch}, recorded in one command buffer: a barrier in front
+ * any use. {@link #take()} hands everything over as a {@link Batch}, which {@link #plan} turns into barriers and copies (pure)
+ * and {@link #record} writes into one command buffer: a barrier in front
  * (what the earlier submissions did, writes included, before the copies; the textures to TRANSFER_DST_OPTIMAL, or to their
  * resting layout for a new texture not copied), the copies (a barrier between two copies into one object), a barrier at the
  * end (the copies before anything that follows; the textures back to their resting layout). Render thread only.
@@ -154,15 +155,45 @@ final class VkUploads {
 	}
 
 	/**
-	 * Record a batch into a command buffer that is recording. The objects destroyed since are skipped (their staging is still
-	 * in {@link Batch#staging()}). The new textures and the textures copied are at their resting layout once the command
-	 * buffer has run.
-	 * @param batch what to record
-	 * @param vk the functions of the device
-	 * @param commandBuffer the command buffer
-	 * @param scratch the temporary memory
+	 * A barrier of a whole texture.
+	 * @param texture the texture
+	 * @param srcStage VkPipelineStageFlags2 before
+	 * @param srcAccess VkAccessFlags2 before
+	 * @param oldLayout layout before
+	 * @param dstStage VkPipelineStageFlags2 after
+	 * @param dstAccess VkAccessFlags2 after
+	 * @param newLayout layout after
 	 */
-	static void record(final Batch batch, final VkDeviceFunctions vk, final MemorySegment commandBuffer, final VkScratch scratch) {
+	record ImageBarrier(VulkanTexture texture, long srcStage, long srcAccess, int oldLayout, long dstStage, long dstAccess, int newLayout) {
+	}
+
+	/**
+	 * One copy of the plan.
+	 * @param copy the copy
+	 * @param hazard whether a barrier COPY to COPY comes first (the object was written by an earlier copy: write after write)
+	 */
+	record Step(Copy copy, boolean hazard) {
+	}
+
+	/**
+	 * What {@link #record} writes, decided without Vulkan: the barriers in front, the copies in order with their hazards, the
+	 * barriers at the end.
+	 * @param buffers whether a copy writes a buffer (a global barrier in front and at the end)
+	 * @param before the image barriers in front: to TRANSFER_DST_OPTIMAL for a texture copied, to its resting layout for a new
+	 *        texture not copied (from UNDEFINED while its layout is not known)
+	 * @param steps the copies, destroyed targets left out
+	 * @param after the image barriers at the end: the textures copied, back to their resting layout
+	 * @param touched every texture of the plan, which is at its resting layout once the command buffer has run
+	 */
+	record Plan(boolean buffers, List<ImageBarrier> before, List<Step> steps, List<ImageBarrier> after, List<VulkanTexture> touched) {
+	}
+
+	/**
+	 * Decide what to record for a batch (pure: no Vulkan call, nothing marked). The objects destroyed since are skipped.
+	 * @param batch what waited
+	 * @return the barriers and the copies
+	 */
+	static Plan plan(final Batch batch) {
 		// every texture touched, once, in order: true when a copy writes it
 		final Map<VulkanTexture, Boolean> textures = new LinkedHashMap<>();
 		for (final VulkanTexture texture : batch.fresh()) {
@@ -183,32 +214,57 @@ final class VkUploads {
 				buffers = true;
 			}
 		}
-		try (VkScratch.Mark mark = scratch.mark()) {
-			final List<VulkanTexture> order = new ArrayList<>(textures.keySet());
-			final MemorySegment before = VkImageMemoryBarrier2.allocateArray(scratch, Math.max(1, order.size()));
-			for (int i = 0; i < order.size(); i++) {
-				final VulkanTexture texture = order.get(i);
-				final boolean copied = textures.get(texture);
-				final boolean known = texture.layoutKnown();
-				VkUploads.imageBarrier(VkImageMemoryBarrier2.at(before, i), texture, Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-						known ? Vk.VK_ACCESS_2_MEMORY_WRITE_BIT : Vk.VK_ACCESS_2_NONE, known ? texture.restLayout() : Vk.VK_IMAGE_LAYOUT_UNDEFINED,
-						copied ? Vk.VK_PIPELINE_STAGE_2_COPY_BIT : Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-						copied ? Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT : Vk.VK_ACCESS_2_MEMORY_READ_BIT | Vk.VK_ACCESS_2_MEMORY_WRITE_BIT,
-						copied ? Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : texture.restLayout());
+		final List<ImageBarrier> before = new ArrayList<>();
+		final List<ImageBarrier> after = new ArrayList<>();
+		for (final Map.Entry<VulkanTexture, Boolean> entry : textures.entrySet()) {
+			final VulkanTexture texture = entry.getKey();
+			final boolean copied = entry.getValue();
+			final boolean known = texture.layoutKnown();
+			before.add(new ImageBarrier(texture, Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, known ? Vk.VK_ACCESS_2_MEMORY_WRITE_BIT : Vk.VK_ACCESS_2_NONE,
+					known ? texture.restLayout() : Vk.VK_IMAGE_LAYOUT_UNDEFINED, copied ? Vk.VK_PIPELINE_STAGE_2_COPY_BIT : Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+					copied ? Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT : Vk.VK_ACCESS_2_MEMORY_READ_BIT | Vk.VK_ACCESS_2_MEMORY_WRITE_BIT,
+					copied ? Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : texture.restLayout()));
+			if (copied) {
+				after.add(new ImageBarrier(texture, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+						Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, Vk.VK_ACCESS_2_MEMORY_READ_BIT | Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, texture.restLayout()));
 			}
-			VkUploads.barrier(vk, commandBuffer, scratch, buffers, Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, Vk.VK_ACCESS_2_MEMORY_WRITE_BIT,
-					Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, before, order.size());
+		}
+		final List<Step> steps = new ArrayList<>();
+		final Set<VulkanObject> written = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (final Copy copy : copies) {
+			boolean hazard = false;
+			if (!written.add(copy.target())) {
+				// a second copy into the same object: after the first one (write after write)
+				hazard = true;
+				written.clear();
+				written.add(copy.target());
+			}
+			steps.add(new Step(copy, hazard));
+		}
+		return new Plan(buffers, before, steps, after, new ArrayList<>(textures.keySet()));
+	}
 
-			final Set<VulkanObject> written = Collections.newSetFromMap(new IdentityHashMap<>());
-			for (final Copy copy : copies) {
-				if (!written.add(copy.target())) {
-					// a second copy into the same object: after the first one (write after write)
+	/**
+	 * Record a plan into a command buffer that is recording. Nothing is marked here: once the command buffer has run, the caller
+	 * tells every {@link Plan#touched()} texture that it {@link VulkanTexture#layoutReached() reached} its resting layout (a
+	 * submission that fails leaves the layouts as they were).
+	 * @param plan what to record
+	 * @param vk the functions of the device
+	 * @param commandBuffer the command buffer
+	 * @param scratch the temporary memory
+	 */
+	static void record(final Plan plan, final VkDeviceFunctions vk, final MemorySegment commandBuffer, final VkScratch scratch) {
+		try (VkScratch.Mark mark = scratch.mark()) {
+			final MemorySegment before = VkUploads.imageBarriers(plan.before(), scratch);
+			VkUploads.barrier(vk, commandBuffer, scratch, plan.buffers(), Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, Vk.VK_ACCESS_2_MEMORY_WRITE_BIT,
+					Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, before, plan.before().size());
+
+			for (final Step step : plan.steps()) {
+				if (step.hazard()) {
 					VkUploads.barrier(vk, commandBuffer, scratch, true, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
 							Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, MemorySegment.NULL, 0);
-					written.clear();
-					written.add(copy.target());
 				}
-				switch (copy) {
+				switch (step.copy()) {
 				case final BufferCopy buffer -> {
 					final MemorySegment region = VkBufferCopy.allocate(scratch);
 					VkBufferCopy.dstOffset(region, buffer.offset());
@@ -233,21 +289,20 @@ final class VkUploads {
 				}
 			}
 
-			int copied = 0;
-			final MemorySegment after = VkImageMemoryBarrier2.allocateArray(scratch, Math.max(1, order.size()));
-			for (final VulkanTexture texture : order) {
-				if (textures.get(texture)) {
-					VkUploads.imageBarrier(VkImageMemoryBarrier2.at(after, copied++), texture, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-							Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, Vk.VK_ACCESS_2_MEMORY_READ_BIT | Vk.VK_ACCESS_2_MEMORY_WRITE_BIT,
-							texture.restLayout());
-				}
-			}
-			VkUploads.barrier(vk, commandBuffer, scratch, buffers, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-					Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, Vk.VK_ACCESS_2_MEMORY_READ_BIT | Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, after, copied);
+			final MemorySegment after = VkUploads.imageBarriers(plan.after(), scratch);
+			VkUploads.barrier(vk, commandBuffer, scratch, plan.buffers(), Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+					Vk.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, Vk.VK_ACCESS_2_MEMORY_READ_BIT | Vk.VK_ACCESS_2_MEMORY_WRITE_BIT, after, plan.after().size());
 		}
-		for (final VulkanTexture texture : textures.keySet()) {
-			texture.layoutReached();
+	}
+
+	private static MemorySegment imageBarriers(final List<ImageBarrier> barriers, final VkScratch scratch) {
+		final MemorySegment array = VkImageMemoryBarrier2.allocateArray(scratch, Math.max(1, barriers.size()));
+		for (int i = 0; i < barriers.size(); i++) {
+			final ImageBarrier barrier = barriers.get(i);
+			VkUploads.imageBarrier(VkImageMemoryBarrier2.at(array, i), barrier.texture(), barrier.srcStage(), barrier.srcAccess(), barrier.oldLayout(), barrier.dstStage(),
+					barrier.dstAccess(), barrier.newLayout());
 		}
+		return array;
 	}
 
 	/** Fill a barrier of a whole texture. */

@@ -445,17 +445,22 @@ public final class VkRenderDevice implements RenderDevice {
 		final Batch batch = this.pending.take();
 		boolean idle = false;
 		try {
+			final VkUploads.Plan plan = VkUploads.plan(batch);
 			final MemorySegment commandBuffer = this.uploadCommandBuffer();
 			try (VkScratch.Mark mark = this.device.scratch().mark()) {
 				final MemorySegment begin = VkCommandBufferBeginInfo.allocate(this.device.scratch());
 				VkCommandBufferBeginInfo.flags(begin, Vk.VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
 				VkErrors.check(this.device.functions().vkBeginCommandBuffer(commandBuffer, begin), VkRenderDevice.LABEL, "vkBeginCommandBuffer");
 			}
-			VkUploads.record(batch, this.device.functions(), commandBuffer, this.device.scratch());
+			VkUploads.record(plan, this.device.functions(), commandBuffer, this.device.scratch());
 			VkErrors.check(this.device.functions().vkEndCommandBuffer(commandBuffer), VkRenderDevice.LABEL, "vkEndCommandBuffer");
 			this.device.submitAndWaitIdle(new MemorySegment[] { commandBuffer });
 			idle = true;
 			this.submissions++;
+			// only now: a recording or a submission that failed leaves the layouts as they were
+			for (final VulkanTexture texture : plan.touched()) {
+				texture.layoutReached();
+			}
 		} finally {
 			if (!idle) {
 				// a failure after the submission: the GPU may still read the staging
