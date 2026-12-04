@@ -116,14 +116,37 @@ no LWJGL type is in it.
 - **Shaders**: a `#version 450` shader is native (sets 0 and 1 as bindings, set 2 as the per-draw block, push constants); gale
   builds it into SPIR-V, a reflection and the GLSL of the GL backend (`gale/CLAUDE.md`, "Native shaders"; conventions in
   `RUNTIME.md#glsl-shader-conventions`). Any other shader is legacy: OpenGL compiles its source as before, and a pipeline may use it.
-- **Backends**: `gl` (`GlDevice`) and `null` (`NullDevice`: draws nothing, counts passes and draws, reads the reflection of native
-  programs, so an application runs in `mvn test` with `-Dgale.backend=null`). The window is apart (`-Dgale.window`): see
-  `RUNTIME.md`.
+- **Backends**: `gl` (`GlDevice`), `vulkan` (`render.vk.VkRenderDevice`, FFM, lot R6: see "Vulkan" below) and `null` (`NullDevice`:
+  draws nothing, counts passes and draws, reads the reflection of native programs, so an application runs in `mvn test` with
+  `-Dgale.backend=null`). The window is apart (`-Dgale.window`): see `RUNTIME.md`.
 - **With the facade**: both write the same tracked state and interleave in a frame (hand-back, below). The bridge is
   `render.gl.GlInterop` (deprecated, ratcheted like the facade): `glName` (the OpenGL name of an object of the device, for the facade;
   a texture gets the parameters of a sampler), `wrap` (a texture of the facade, for the API to sample), `currentTarget` (the
   framebuffer the facade bound, as a target: `Target` carries its size, samples, viewport, the facade's scissor test and box, `clip()`,
   and the views for a `LOAD`/`STORE` pass), `adoptProgram`, `vertexArray`, `uploadForFacade` / `uploadBufferForFacade`.
+
+### Vulkan: what lot R6 added to the API
+
+Properties, environment, choice and fallback: `doc/RUNTIME.md`. The API is the same on every backend; these are the entries the
+Vulkan backend needed.
+
+| Where | Entry | Meaning |
+|---|---|---|
+| `render.RenderSettings` | `static void setPipelineCacheDirectory(Path)`, `static Path pipelineCacheDirectory()` | the folder of the pipeline cache on disk, set before `Gale.run` (null: the platform's); OpenGL and null ignore it; `-Dgale.vk.pipelineCache` wins over it |
+| `Gale` | `static void setPipelineCacheDirectory(Path)` | the same, from the entry point of the application |
+| `GaleApplication` | `void setVsync(boolean)`, `boolean isVsync()` | wait for the vertical blank or not (above); off by default |
+| `render.DeviceCapabilities` | `sampleCounts()`, `boolean supportsSamples(int)`, `int closestSupportedSamples(int)` | the sample counts of a target (1 and the powers of two the device has); the closest is the largest supported count at most the one asked (1 below 1) |
+| | `blendableFormats()`, `boolean supportsBlend(TextureFormat)` | the colour formats a blending pipeline may draw into (Vulkan: `COLOR_ATTACHMENT_BLEND`; a subset of `colorTargetFormats`) |
+| | `blitSourceFormats()`, `blitTargetFormats()`, `linearFilterFormats()`, `boolean supportsBlit(from, to, Filter)`, `boolean supportsMipmaps(TextureFormat)` | what a blit reads, writes and reads with `LINEAR`; a mip chain is made of linear blits of a format that blits to itself (never a depth format). GL and null say yes to every format |
+| `render.RenderDevice` | `default void flushCaptures()` | delivers the window captures still pending (`Frame.captureWindow`): Vulkan delivers late, once the GPU ran the frame; gale calls it before `onDestroy`. Render thread, outside a frame; nothing to do on GL and null |
+| `render.RenderBackendProvider` | `default String unavailable()` | why the backend cannot run here (a probe made before any window; null: it can). Vulkan: no loader, no 1.3 device, a missing feature |
+| `window.WindowBackendProvider` | `default String unavailable(RenderApi)` | why the window cannot open for that API (the `sdl` window probes SDL3 and its video); null by default |
+
+Rules the backends share and check (`FrameRules`, the same messages on GL, null and Vulkan): a blit refuses a format that does not
+blit, a `LINEAR` filter on a format that cannot (use `NEAREST`) and rectangles that overlap in one level and layer; the window is
+neither the source nor the target of a copy and only the **target of a blit with 1 sample** (Vulkan cannot blit into a
+multisample image, GL only at the same size: use a full-window pass or `-Dgale.vk.windowSamples=1`); a texture whose sample count the
+device lacks is refused; a pipeline that blends into a format that does not blend is refused (`supportsBlend`).
 
 ## OpenGL Wrapper
 

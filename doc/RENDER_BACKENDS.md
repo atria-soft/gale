@@ -271,6 +271,16 @@ le backend qui s'en sert. Mettre à jour l'ordre du `pom.xml` racine et le manif
 
 ### R6 : le backend Vulkan (gros)
 
+> **Fait le 2026-12-04 : R6.0 à R6.9** (gale, `f1fc6d9^..ceb01ab`, faits de chaque lot dans `RENDER_VULKAN.md` §9.1 ; mode
+> d'emploi dans `RUNTIME.md`, API dans `API.md`). Vulkan tourne en FFM (liaisons générées, allocateur Java, frames sur une timeline,
+> programmes et pipelines natifs avec cache disque, passes, copies, blits, mips), dans la fenêtre SDL3 minimale ou hors écran, avec le
+> repli automatique sur GL ; vérifié sur lavapipe seulement (jamais un vrai GPU). **R6.10 attend R4 et S1** (images de référence et partie
+> complète sous Vulkan). **Ce que R6bis trouve prêt** : la fenêtre par défaut de Vulkan, `sdl`, existe (`WindowBackendProvider.defaultFor`) ;
+> les règles de repli sont en place (`RenderBackendProvider.unavailable()` avant la fenêtre : un nom demandé sans repli, le choix par
+> défaut annonce le repli une fois) ; il ne reste qu'à monter la priorité de `vulkan` au-dessus de celle de `gl` (50 aujourd'hui, 100
+> pour `gl`) ; `BackendsTest` n'utilise que des fournisseurs factices, donc `mvn test` ne sonde jamais le vrai Vulkan (`vk-fallback-check.sh`
+> le fait). **Limite pour R4** : la fenêtre n'est cible d'un `blit` qu'à un échantillon (passe pleine fenêtre, ou `-Dgale.vk.windowSamples=1`).
+
 > **Conception détaillée : `doc/RENDER_VULKAN.md`** (2026-12-03, **validée le 2026-12-04** ; décisions V1-V11 en §11), en lots
 > R6.0-R6.10. **Écarts avec la liste ci-dessous** : liaisons FFM générées depuis `vk.xml` au lieu de `lwjgl-vulkan`, allocateur
 > Java au lieu de `lwjgl-vma` (D6) ; fenêtre du jeu en SDL3 (D7), minimale dans R6, les entrées en S1, qui passe avant R6bis

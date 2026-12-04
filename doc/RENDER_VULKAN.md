@@ -499,6 +499,24 @@ Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est en
 
 ### 9.1 Faits des lots
 
+**État au 2026-12-04.** R6.0 à R6.9 sont faits ; R6.10 (images de référence de dementia sous Vulkan, partie complète, ouverture de R6bis)
+est **bloqué par R4** (la façade lève sous Vulkan, aucun shader hérité ne se charge) **et par S1** (les entrées de la fenêtre SDL3).
+Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repli, cache, synchronisation verticale, fenêtres) et
+`API.md` (« Vulkan: what lot R6 added to the API »).
+
+- **Vérifié, sur lavapipe seulement** (jamais un vrai GPU, sans X) : `vk-device-check.sh`, `vk-swapchain-check.sh`,
+  `vk-fallback-check.sh`, `render-api-check.sh --backend vulkan` (0 message de validation, synchronisation comprise, 1 et 4 échantillons,
+  avec et sans debug) ; côté GL `gl-device-check.sh` et les scènes de dementia (0 px) ; `mvn test` ne charge ni `libvulkan` ni SDL3.
+- **À faire sur le GPU de l'utilisateur** (rien n'en a été lancé ici) : l'essai de `VkWindowDemo` (la commande est dans les faits de
+  R6.7 : orientation, redimensionnement, réduction, `MAILBOX` / `FIFO`, fermeture à 0) ; le coût d'un dessin (§1.4, mesuré sur
+  lavapipe seulement) ; le choix des types de mémoire (lavapipe n'en a qu'un pour tous les usages) ; les réussites du cache de
+  pipelines (second lancement plus rapide).
+- **Limites connues** : la fenêtre n'est cible d'un `blit` qu'**à un échantillon** (Vulkan ne blitte pas dans une image
+  multi-échantillon ; GL seulement à la même taille) : R4 doit passer par une passe pleine fenêtre, ou `-Dgale.vk.windowSamples=1`.
+  macOS n'est pas essayé (SDL doit tourner sur le fil principal : `-XstartOnFirstThread`).
+  Le cache de pipelines n'est vérifié qu'avec un dossier temporaire. La fenêtre SDL3 n'a pas d'entrées, de plein écran ni de
+  moniteurs (S1).
+
 **R6.0, faits (2026-12-04).** GL n'a pas changé (`render-api-check.sh` : 0 px, deux passages) ; deux commits dans gale (le déménagement, puis le reste).
 
 - **`RingAllocator` et `FrameFences`** : `render.gl` → `render`, classes et membres publics, tests déplacés (`RingAllocatorTest`,
