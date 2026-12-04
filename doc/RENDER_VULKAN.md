@@ -239,7 +239,7 @@ fautif à son retour.
 |---|---|
 | `backend`, `apiVersion`, `deviceName` | `"vulkan"`, version du périphérique et du pilote, `deviceName` |
 | `framesInFlight` | 2 |
-| `maxTextureSize`, `maxSamples` | `maxImageDimension2D` ; plus grand bit commun à `framebufferColorSampleCounts` et `…DepthSampleCounts` (lavapipe : 4) |
+| `maxTextureSize`, `maxSamples` | `maxImageDimension2D` ; plus grand bit commun à `framebufferColorSampleCounts` et `…DepthSampleCounts` (lavapipe : 8, vu en R6.1) |
 | `maxPushConstantBytes` | **128**, même si le GPU en a plus : c'est la plage déclarée par toutes les dispositions (décision de R2.1) |
 | `maxUniformBlockBytes`, `uniformOffsetAlignment` | `maxUniformBufferRange` (borné à 64 Ko), `minUniformBufferOffsetAlignment` |
 | `maxSamplersPerStage` | min(16, `maxPerStageDescriptorSamplers`, `…SampledImages`) |
@@ -597,6 +597,75 @@ vérification. GL n'est pas touché.
   `false` : TODO(R6.7)) ; `-Dgale.vk.device` avec un indice démesuré : « aucun périphérique », pas `NumberFormatException` ;
   `VkDeviceSmoke` compte avec `errorCount`/`warningCount` (la liste gardée perd les plus anciens) ; scripts : `MAVEN_OPTS`,
   `vk-device-check.sh` sort 2 sans `libvulkan.so.1` ; versions d'API comparées en nombres dans `VkBindgen`.
+
+**R6.2, faits (2026-12-04).** Trois commits de code dans gale, plus celui-ci : `vkDestroyDevice` lié avant la table des fonctions (trou de R6.1 : une
+table qui échouait laissait le périphérique), l'allocateur pur, puis `VkRenderDevice`. GL n'est pas touché (rien de partagé dans
+`render` n'a changé).
+
+- **`BlockAllocator`** (pur, `BlockAllocatorTest`, 14 tests) : candidats triés par usage (`MemoryUse` : `GPU` exige rien, préfère
+  `DEVICE_LOCAL`, **évite `HOST_VISIBLE`** — précision du §4.1, pour ne pas manger le BAR ; `RING` ; `STAGING` évite
+  `DEVICE_LOCAL` ; `READBACK` préfère `HOST_CACHED`), `PROTECTED` et `LAZILY_ALLOCATED` exclus ; pools par (type, linéaire ou
+  optimal) ; blocs de 64 Mio (tas `DEVICE_LOCAL`) ou 16 Mio, bornés au huitième du tas ; meilleur ajustement sur toutes les plages
+  libres du pool (`TreeSet` par taille, `TreeMap` par décalage), bourrage d'alignement gardé avec l'allocation, fusion des voisines,
+  double libération détectée ; dédiée au-delà d'un demi-bloc ; un bloc linéaire d'un type `HOST_VISIBLE | HOST_COHERENT` est mappé.
+  Mémoire épuisée (la source rend 0) : blocs vides rendus (tous, pas seulement les réserves), un nouvel essai, puis **le type
+  candidat suivant** (écart : le §4.2 ne le disait pas ; c'est le repli de l'anneau du BAR vers l'hôte), journalisé, puis
+  `RenderException` qui nomme l'objet, la taille, l'usage, le tas, les octets de gale et le budget. Budget : un avertissement par tas
+  chaque fois qu'il passe au-dessus de 90 % (pas de nouveau tant qu'il y reste). `trim()` garde un bloc vide par pool ; `close()` rend tout et compte les fuites.
+- **`VkMemory`** : la source Vulkan (`vkAllocateMemory`, `OUT_OF_*_MEMORY` → 0, autres erreurs levées ; un bloc mappé est vu par un
+  segment d'une `Arena.ofShared()` à lui, fermée à sa libération : une tranche périmée lève), le budget par la chaîne
+  `VkPhysicalDeviceMemoryBudgetPropertiesEXT`, `bindBuffer`/`bindImage`, les buffers hôtes de staging et de relecture.
+- **`VkCapabilities`** (pur, `VkCapabilitiesTest`) : le §3.4 tel quel, avec les fonctionnalités de format en tuilage optimal ; un
+  format est cible s'il a « attachement + échantillonné » (une cible de profondeur sert aussi d'ombre) ; le premier candidat qui
+  les a est pris, sinon le second, **journalisé une fois** à la création du périphérique (`DEPTH24 is D32_SFLOAT … the unit of the
+  depth bias differs`), `DEPTH24` reste annoncé. `VkFormats` (pur, `VkFormatsTest`) : formats, aspects, usages, layout de repos,
+  états de sampler. `MipFilter.NONE` = `mipmapMode NEAREST`, `minLod 0`, `maxLod 0.25` (l'émulation de `GL_LINEAR`/`GL_NEAREST`
+  que donne la spécification).
+- **`VkRenderDevice`** : `createBuffer` (`TRANSFER_DST` toujours), `createTexture` (vue d'échantillonnage complète si `SAMPLED`,
+  aspect profondeur seul pour un format avec stencil ; vues d'attachement `VulkanTexture.view(niveau, couche)` faites à la demande
+  et gardées), `sampler` (cache), `upload`, `destroyLater`/`deferDestruction`, `capabilities()`, `close()`/`abandon()`.
+  `beginFrame`/`setWindowSize` lèvent une `RenderException` « not before lot R6.3 », `loadProgram`/`pipeline` « R6.4 »,
+  `createResourceSet` « R6.5 ». **Refus ajoutés** à la validation commune : une texture dont le `VkFormat` n'a pas les
+  fonctionnalités de ses usages (message : usage, format, bits manquants), un nombre d'échantillons absent des
+  `framebuffer…SampleCounts` du format. `raiseIfFatal` après chaque création.
+- **Envois hors frame** (§4.4) : un buffer de staging par envoi (pool hôte, rempli tout de suite : le segment de l'appelant peut être
+  libéré au retour ; un segment dont l'arène est fermée est refusé), la copie attend dans `VkUploads` avec les **textures neuves**
+  (leur image doit quitter `UNDEFINED` : elles passent à leur repos à la soumission suivante, même sans envoi). `VkUploads.record`
+  écrit tout dans un command buffer : barrière de tête (globale `ALL_COMMANDS`/`MEMORY_WRITE` → `COPY`/`TRANSFER_WRITE` pour les
+  buffers ; par texture, repos ou `UNDEFINED` → `TRANSFER_DST_OPTIMAL`, ou → repos pour une texture neuve sans copie, toute
+  l'image), les copies (une barrière `COPY → COPY` quand un même objet est écrit deux fois), barrière de queue
+  (`COPY`/`TRANSFER_WRITE` → `ALL_COMMANDS`/`MEMORY_READ|WRITE` ; textures → repos). **Écart** : destination `ALL_COMMANDS` plutôt
+  que la liste « sommets, index, blocs, échantillonnage » du §4.4 (une copie ou un attachement peut suivre ; le coût est nul sur
+  une file unique entre deux soumissions). Les cibles détruites depuis sont sautées.
+- **Layout de repos** (précision du §6) : `GENERAL` pour une texture ni échantillonnée ni cible (copiée seulement).
+- **En attendant R6.3** (paquet seulement) : `flushUploads()` soumet ce qui attend par `VulkanDevice.submitAndWaitIdle` (sans
+  sémaphore : la timeline ne bouge pas) dans un command buffer réutilisé d'un pool `TRANSIENT` fait au premier envoi ;
+  `collectIdle()` tient lieu de collecte du `beginFrame` : envoie, `UploadTracker.frameEnded()`, `vkDeviceWaitIdle`, détruit ce que
+  `destroyLater` a mis en file, exécute les `deferDestruction`, `trim()`. Au-delà de 64 Mio en attente, `flushUploads()` est appelé
+  de lui-même (§4.4).
+- **`close()`** sur le fil de rendu : `vkDeviceWaitIdle`, staging en attente rendus, tous les objets vivants détruits (vues,
+  images, buffers), samplers, pool d'envois, `VkMemory.close()` (fuites journalisées), `deferDestruction` exécutées, périphérique
+  (et instance si demandé). **Hors du fil de rendu** : comme `abandon()` (aucun appel Vulkan, avertissement), puisque Vulkan ne
+  se détruit que d'un fil qui en a le droit.
+- **vk-device-check** (lavapipe, deux passages, 0 message de validation avec la synchronisation, du premier objet à la fermeture) :
+  capacités affichées (`maxSamples` 8, push 128, bloc 65536, alignement 16, anisotropie 16, toutes les couleurs cibles, les quatre
+  profondeurs, résolutions `ANY` + `SAMPLE_ZERO`, `DEPTH24` = `X8_D24_UNORM_PACK32`) ; buffers `STATIC` (1000 o) et `DYNAMIC` (300 o
+  à l'offset 100) relus à l'octet, second envoi refusé (règle d'un envoi par frame) ; 10 textures relues à l'octet (RGBA8 13×7,
+  R8 5×3, RG8 7×5, BGRA8 9×9, RGBA8_SRGB 6×6, RGBA16F et R32F en valeurs, niveaux 0, 1 et 5 d'une chaîne 32×16, face 3 d'un cube,
+  région 2×3 de la couche 2 d'un tableau) ; `DEPTH24` effacée à 1,0 (`0xFFFFFF` sur 24 bits) et `DEPTH32F` à 0,25 par une passe sur
+  `view(0, 0)`, relues ; cible MSAA 4 et `DEPTH24_STENCIL8` ; samplers en cache ; 40 Mio dédiés puis rendus ; 48 + 24 Mio d'envois →
+  une soumission immédiate ; `destroyLater` d'un autre fil ; **1000 buffers + 1000 textures** (avec leurs envois) faits et
+  détruits : pic de 400 allocations, aucun `vkAllocateMemory` de plus (deux blocs de 64 Mio, linéaire et optimal, gardés en
+  réserve), puis 0 allocation, 0 octet, 0 objet vivant ; après `close()` : `destroyLater` sans effet, `deferDestruction` refusé,
+  `createBuffer` → `IllegalStateException`, 0 `VkDeviceMemory`. Sur lavapipe un seul type de mémoire sert tous les usages : le
+  choix par usage n'est vérifié que par les tests purs (mise en page discrète).
+- **Pour R6.3** : enregistrer `VkUploads.take()` dans le command buffer d'envois de la frame **avant** les passes (textures neuves
+  comprises, même créées pendant la frame : une texture créée dans une frame et attachée à une passe de la même frame doit
+  avoir quitté `UNDEFINED` avant le `beginPass`, ou la passe la prend depuis `UNDEFINED`) ; rendre les staging de ce lot quand la
+  timeline passe la frame ; remplacer `collectIdle()` par la collecte à n + 2 (`Retired.frame` porte déjà `lastBegun`), `trim()`
+  au `beginFrame`, `UploadTracker.frameEnded()` à la fin de frame, `deletions.runDue` ; `flushUploads()` ne doit plus être appelé
+  dans une frame (soumission immédiate des gros chargements : hors frame seulement) ; `close()` doit encore vider les captures en
+  attente (contrat de R6.0).
 
 ## 10. Risques
 
