@@ -63,9 +63,9 @@ import org.atriasoft.gale.render.vk.ffi.VkDeviceFunctions;
 final class VkPassChecks {
 	private static final int WIDTH = 64;
 	private static final int HEIGHT = 48;
-	private static final int BLACK = VkPassChecks.rgba(0, 0, 0, 255);
-	private static final int RED = VkPassChecks.rgba(255, 0, 0, 255);
-	private static final int GREEN = VkPassChecks.rgba(0, 255, 0, 255);
+	static final int BLACK = VkPassChecks.rgba(0, 0, 0, 255);
+	static final int RED = VkPassChecks.rgba(255, 0, 0, 255);
+	static final int GREEN = VkPassChecks.rgba(0, 255, 0, 255);
 	private static final int BLUE = VkPassChecks.rgba(0, 0, 255, 255);
 	private static final int WHITE = VkPassChecks.rgba(255, 255, 255, 255);
 	private static final int YELLOW = VkPassChecks.rgba(255, 255, 0, 255);
@@ -84,7 +84,7 @@ final class VkPassChecks {
 	private static final float[] QUAD = { -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0 };
 
 	/** The programs of the checks. */
-	private record Programs(ShaderProgram color, ShaderProgram textured, Pipeline colorPipeline, Pipeline texturedPipeline, UniformData push,
+	record Programs(ShaderProgram color, ShaderProgram textured, Pipeline colorPipeline, Pipeline texturedPipeline, UniformData push,
 			UniformData texturedPush) {
 	}
 
@@ -144,7 +144,7 @@ final class VkPassChecks {
 		}
 	}
 
-	private static int rgba(final int r, final int g, final int b, final int a) {
+	static int rgba(final int r, final int g, final int b, final int a) {
 		return r << 24 | g << 16 | b << 8 | a;
 	}
 
@@ -152,7 +152,7 @@ final class VkPassChecks {
 		return new Uri("DATA", path, "gale");
 	}
 
-	private static Programs programs(final VkRenderDevice render) {
+	static Programs programs(final VkRenderDevice render) {
 		final ShaderProgram color = render.loadProgram(VkPassChecks.data("apicheck/native/color.vert"), VkPassChecks.data("apicheck/native/color.frag"));
 		final ShaderProgram textured = render.loadProgram(VkPassChecks.data("apicheck/native/textured.vert"),
 				VkPassChecks.data("apicheck/native/textured.frag"));
@@ -168,13 +168,13 @@ final class VkPassChecks {
 		return new Programs(color, textured, colorPipeline, texturedPipeline, push, texturedPush);
 	}
 
-	private static UniformData tint(final ShaderProgram color, final float r, final float g, final float b) {
+	static UniformData tint(final ShaderProgram color, final float r, final float g, final float b) {
 		final UniformData tint = UniformData.forBinding(2, color.reflection().set(2).binding(0));
 		tint.set(color.uniform("in_tint"), r, g, b, 1f);
 		return tint;
 	}
 
-	private static TransientSlice floats(final Frame frame, final float... values) {
+	static TransientSlice floats(final Frame frame, final float... values) {
 		final TransientSlice slice = frame.transientVertices((long) values.length * Float.BYTES);
 		for (int i = 0; i < values.length; i++) {
 			slice.memory().setAtIndex(ValueLayout.JAVA_FLOAT, i, values[i]);
@@ -182,7 +182,7 @@ final class VkPassChecks {
 		return slice;
 	}
 
-	private static TransientSlice colour(final Frame frame, final int rgba) {
+	static TransientSlice colour(final Frame frame, final int rgba) {
 		final TransientSlice slice = frame.transientVertices(4);
 		slice.memory().set(ValueLayout.JAVA_BYTE, 0, (byte) (rgba >>> 24));
 		slice.memory().set(ValueLayout.JAVA_BYTE, 1, (byte) (rgba >>> 16));
@@ -252,12 +252,12 @@ final class VkPassChecks {
 	}
 
 	@FunctionalInterface
-	private interface Expected {
+	interface Expected {
 		int at(final int x, final int y);
 	}
 
 	/** Compare pixels read back (RGBA8, rows top-down) to what is expected at (x, y) from the bottom-left corner. */
-	private static void requirePixels(final String what, final PixelData pixels, final int width, final int height, final Expected expected) {
+	static void requirePixels(final String what, final PixelData pixels, final int width, final int height, final Expected expected) {
 		VkDeviceSmoke.require(pixels != null, what + ": not delivered");
 		VkDeviceSmoke.require(pixels.width() == width && pixels.height() == height && pixels.format() == TextureFormat.RGBA8,
 				what + ": " + pixels.width() + "x" + pixels.height() + " " + pixels.format());

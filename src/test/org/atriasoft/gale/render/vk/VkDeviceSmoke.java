@@ -221,9 +221,11 @@ public final class VkDeviceSmoke {
 			VkPipelineChecks.run(instance, gpu);
 			// lot R6.5: what draws in a pass, the sets, the barriers, the cost of a draw, each check on a device of its own
 			VkPassChecks.run(instance, gpu);
+			// lot R6.6: copies, blits, mips, then the names in a provoked message (it adds messages: last)
+			VkTransferChecks.run(instance, gpu);
 			if (messenger != null) {
 				final long own = messenger.problems().stream().filter(problem -> problem.contains(VkDeviceSmoke.OWN_LAYER_FILTER)).count();
-				System.out.println("validation: " + messenger.errorCount() + " errors and " + messenger.warningCount() + " warnings, of which the control's and " + own
+				System.out.println("validation: " + messenger.errorCount() + " errors and " + messenger.warningCount() + " warnings, of which the controls' (R6.1, R6.6) and " + own
 						+ " loader warnings about the implicit layers this check turns off; " + messenger.infoCount() + " information messages");
 			}
 		} catch (final Throwable t) {

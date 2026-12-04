@@ -70,7 +70,49 @@ final class BarrierPlanner {
 	record Barrier<T>(T image, int level, int layer, long srcStage, long srcAccess, int oldLayout, long dstStage, long dstAccess, int newLayout) {
 	}
 
+	/**
+	 * One subresource (a level and a layer) a copy, a blit or a mip chain reads or writes.
+	 * @param <T> what names the image
+	 * @param image the image
+	 * @param level its mip level
+	 * @param layer its layer
+	 * @param restLayout its resting layout
+	 * @param depth whether its format is a depth format
+	 */
+	record Sub<T>(T image, int level, int layer, int restLayout, boolean depth) {
+		boolean same(final Sub<T> other) {
+			return this.image.equals(other.image) && this.level == other.level && this.layer == other.layer;
+		}
+	}
+
+	/** The transfer command, which gives the pipeline stage of its barriers. */
+	enum Command {
+		/** {@code vkCmdCopyImage}: the COPY stage. */
+		COPY(Vk.VK_PIPELINE_STAGE_2_COPY_BIT),
+		/** {@code vkCmdBlitImage}: the BLIT stage. */
+		BLIT(Vk.VK_PIPELINE_STAGE_2_BLIT_BIT);
+
+		private final long stage;
+
+		Command(final long stage) {
+			this.stage = stage;
+		}
+	}
+
+	/**
+	 * A global memory barrier (what a copy between buffers needs: a buffer has no layout, and one barrier covers every buffer).
+	 * @param srcStage stages before
+	 * @param srcAccess accesses made available
+	 * @param dstStage stages after
+	 * @param dstAccess accesses made visible
+	 */
+	record MemoryBarrier(long srcStage, long srcAccess, long dstStage, long dstAccess) {
+	}
+
 	private static final long COPIES = Vk.VK_PIPELINE_STAGE_2_COPY_BIT | Vk.VK_PIPELINE_STAGE_2_BLIT_BIT;
+	/** What may read a buffer: the copies, the draws (vertices, indices, blocks). */
+	private static final long BUFFER_USERS = Vk.VK_PIPELINE_STAGE_2_COPY_BIT | Vk.VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT
+			| Vk.VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | Vk.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
 	private static final long FRAGMENT_TESTS = Vk.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | Vk.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
 	private static final long COLOR_OUTPUT = Vk.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 	private static final long COLOR_RW = Vk.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | Vk.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
@@ -240,5 +282,120 @@ final class BarrierPlanner {
 		final Scope to = BarrierPlanner.rest(restLayout, depth);
 		return new Barrier<>(image, level, layer, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.stages(),
 				to.access(), restLayout);
+	}
+
+	/**
+	 * The barriers before a copy or a blit between two subresources: each from its resting layout (its content kept: the target
+	 * is written in part) to TRANSFER_SRC_OPTIMAL or TRANSFER_DST_OPTIMAL. One subresource that is both (the rectangles do not
+	 * touch, the rules refuse the rest) goes to GENERAL, the one layout Vulkan accepts for both.
+	 * @param <T> what names the images
+	 * @param command the command, for the stage
+	 * @param source what it reads
+	 * @param target what it writes
+	 * @return the barriers, one per subresource
+	 */
+	static <T> List<Barrier<T>> beforeTransfer(final Command command, final Sub<T> source, final Sub<T> target) {
+		if (source.same(target)) {
+			final Scope from = BarrierPlanner.rest(source.restLayout(), source.depth());
+			return List.of(new Barrier<>(source.image(), source.level(), source.layer(), from.stages(), Vk.VK_ACCESS_2_NONE, source.restLayout(), command.stage,
+					Vk.VK_ACCESS_2_TRANSFER_READ_BIT | Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_GENERAL));
+		}
+		final Scope fromSource = BarrierPlanner.rest(source.restLayout(), source.depth());
+		final Scope fromTarget = BarrierPlanner.rest(target.restLayout(), target.depth());
+		return List.of(
+				new Barrier<>(source.image(), source.level(), source.layer(), fromSource.stages(), Vk.VK_ACCESS_2_NONE, source.restLayout(), command.stage,
+						Vk.VK_ACCESS_2_TRANSFER_READ_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL),
+				new Barrier<>(target.image(), target.level(), target.layer(), fromTarget.stages(), Vk.VK_ACCESS_2_NONE, target.restLayout(), command.stage,
+						Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL));
+	}
+
+	/**
+	 * The barriers after a copy or a blit: each subresource back to its resting layout, what the target received made available and
+	 * visible to what may use it at rest.
+	 * @param <T> what names the images
+	 * @param command the command, for the stage
+	 * @param source what it read
+	 * @param target what it wrote
+	 * @return the barriers, one per subresource, in the order of {@link #beforeTransfer}
+	 */
+	static <T> List<Barrier<T>> afterTransfer(final Command command, final Sub<T> source, final Sub<T> target) {
+		final Scope toSource = BarrierPlanner.rest(source.restLayout(), source.depth());
+		final Scope toTarget = BarrierPlanner.rest(target.restLayout(), target.depth());
+		if (source.same(target)) {
+			return List.of(new Barrier<>(source.image(), source.level(), source.layer(), command.stage, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+					Vk.VK_IMAGE_LAYOUT_GENERAL, toSource.stages(), toSource.access(), source.restLayout()));
+		}
+		return List.of(
+				new Barrier<>(source.image(), source.level(), source.layer(), command.stage, Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+						toSource.stages(), toSource.access(), source.restLayout()),
+				new Barrier<>(target.image(), target.level(), target.layer(), command.stage, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+						Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, toTarget.stages(), toTarget.access(), target.restLayout()));
+	}
+
+	/**
+	 * The barriers before the mip chain of one layer: level 0 from its resting layout to TRANSFER_SRC_OPTIMAL (its content is the
+	 * source of the chain), every other level from UNDEFINED to TRANSFER_DST_OPTIMAL (the chain overwrites them).
+	 * @param <T> what names the image
+	 * @param image the image
+	 * @param layer the layer
+	 * @param levels number of levels, at least 2
+	 * @param restLayout its resting layout
+	 * @return one barrier per level, the first level first
+	 */
+	static <T> List<Barrier<T>> beforeMips(final T image, final int layer, final int levels, final int restLayout) {
+		final Scope from = BarrierPlanner.rest(restLayout, false);
+		final List<Barrier<T>> barriers = new ArrayList<>(levels);
+		barriers.add(new Barrier<>(image, 0, layer, from.stages(), Vk.VK_ACCESS_2_NONE, restLayout, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT,
+				Vk.VK_ACCESS_2_TRANSFER_READ_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL));
+		for (int level = 1; level < levels; level++) {
+			barriers.add(new Barrier<>(image, level, layer, from.stages(), Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_UNDEFINED, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT,
+					Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL));
+		}
+		return barriers;
+	}
+
+	/**
+	 * The barriers after the blit that made a level of the chain from the one before: that one, read for the last time, goes back to
+	 * its resting layout; this one, written, becomes the source of the next blit (TRANSFER_SRC_OPTIMAL), or, the last of the chain,
+	 * goes back to its resting layout with its writes made available.
+	 * @param <T> what names the image
+	 * @param image the image
+	 * @param layer the layer
+	 * @param level the level just written, from 1
+	 * @param levels number of levels
+	 * @param restLayout its resting layout
+	 * @return two barriers: level - 1, then level
+	 */
+	static <T> List<Barrier<T>> afterMipBlit(final T image, final int layer, final int level, final int levels, final int restLayout) {
+		final Scope rest = BarrierPlanner.rest(restLayout, false);
+		final Barrier<T> read = new Barrier<>(image, level - 1, layer, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_NONE,
+				Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rest.stages(), rest.access(), restLayout);
+		final Barrier<T> written = level == levels - 1
+				? new Barrier<>(image, level, layer, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+						rest.stages(), rest.access(), restLayout)
+				: new Barrier<>(image, level, layer, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+						Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, Vk.VK_ACCESS_2_TRANSFER_READ_BIT,
+						Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+		return List.of(read, written);
+	}
+
+	/**
+	 * The barrier before a copy between buffers: what used the buffers before (earlier copies and uploads wrote them, the draws of
+	 * this frame or of the frames in flight read them as vertices, indices or blocks) is over.
+	 * @return the memory barrier
+	 */
+	static MemoryBarrier beforeBufferCopy() {
+		return new MemoryBarrier(BarrierPlanner.BUFFER_USERS, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_PIPELINE_STAGE_2_COPY_BIT,
+				Vk.VK_ACCESS_2_TRANSFER_READ_BIT | Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT);
+	}
+
+	/**
+	 * The barrier after a copy between buffers: its writes are available to the draws and the copies that follow.
+	 * @return the memory barrier
+	 */
+	static MemoryBarrier afterBufferCopy() {
+		return new MemoryBarrier(Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, BarrierPlanner.BUFFER_USERS,
+				Vk.VK_ACCESS_2_INDEX_READ_BIT | Vk.VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | Vk.VK_ACCESS_2_UNIFORM_READ_BIT | Vk.VK_ACCESS_2_TRANSFER_READ_BIT
+						| Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT);
 	}
 }

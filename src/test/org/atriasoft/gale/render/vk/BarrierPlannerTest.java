@@ -4,12 +4,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.atriasoft.gale.render.LoadOp;
 import org.atriasoft.gale.render.PixelRect;
 import org.atriasoft.gale.render.vk.BarrierPlanner.Barrier;
+import org.atriasoft.gale.render.vk.BarrierPlanner.Command;
 import org.atriasoft.gale.render.vk.BarrierPlanner.Role;
+import org.atriasoft.gale.render.vk.BarrierPlanner.Sub;
 import org.atriasoft.gale.render.vk.BarrierPlanner.Use;
 import org.atriasoft.gale.render.vk.ffi.Vk;
 import org.junit.jupiter.api.Test;
@@ -120,5 +124,128 @@ class BarrierPlannerTest {
 		assertEquals(BarrierPlannerTest.SAMPLED, after.newLayout());
 		assertEquals(Vk.VK_PIPELINE_STAGE_2_COPY_BIT, after.srcStage());
 		assertEquals(Vk.VK_ACCESS_2_NONE, after.srcAccess(), "a copy out writes nothing in the image");
+	}
+
+	/** Replay barriers on the layouts of (image, level, layer): each must start from the layout the subresource is in (UNDEFINED drops it). */
+	private static void apply(final Map<String, Integer> layouts, final List<Barrier<String>> barriers) {
+		for (final Barrier<String> barrier : barriers) {
+			final String key = barrier.image() + ":" + barrier.level() + ":" + barrier.layer();
+			if (barrier.oldLayout() != BarrierPlannerTest.UNDEFINED) {
+				assertEquals(layouts.get(key), barrier.oldLayout(), "the barrier of " + key + " starts from the layout it is in");
+			}
+			layouts.put(key, barrier.newLayout());
+		}
+	}
+
+	private static Sub<String> sub(final String image, final int level, final int layer, final int rest) {
+		return new Sub<>(image, level, layer, rest, false);
+	}
+
+	@Test
+	void aCopyTakesTheSourceToTransferSourceAndTheTargetToTransferTargetAndBackToRest() {
+		final Sub<String> source = BarrierPlannerTest.sub("source", 0, 0, BarrierPlannerTest.SAMPLED);
+		final Sub<String> target = BarrierPlannerTest.sub("target", 3, 1, BarrierPlannerTest.TARGET);
+		final List<Barrier<String>> before = BarrierPlanner.beforeTransfer(Command.COPY, source, target);
+		assertEquals(2, before.size());
+		assertEquals(BarrierPlannerTest.SAMPLED, before.get(0).oldLayout());
+		assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, before.get(0).newLayout());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_READ_BIT, before.get(0).dstAccess());
+		assertEquals(BarrierPlannerTest.TARGET, before.get(1).oldLayout(), "the target keeps what it holds (the copy writes a rectangle)");
+		assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, before.get(1).newLayout());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, before.get(1).dstAccess());
+		assertEquals(3, before.get(1).level());
+		assertEquals(1, before.get(1).layer());
+		assertEquals(Vk.VK_PIPELINE_STAGE_2_COPY_BIT, before.get(1).dstStage());
+		assertEquals(BarrierPlanner.rest(BarrierPlannerTest.TARGET, false).stages(), before.get(1).srcStage(), "waits for what may use it at rest");
+		assertEquals(Vk.VK_ACCESS_2_NONE, before.get(1).srcAccess());
+		final List<Barrier<String>> after = BarrierPlanner.afterTransfer(Command.COPY, source, target);
+		assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, after.get(0).oldLayout());
+		assertEquals(BarrierPlannerTest.SAMPLED, after.get(0).newLayout());
+		assertEquals(Vk.VK_ACCESS_2_NONE, after.get(0).srcAccess(), "the source was only read");
+		assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, after.get(1).oldLayout());
+		assertEquals(BarrierPlannerTest.TARGET, after.get(1).newLayout());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, after.get(1).srcAccess(), "the target's writes are made available");
+		assertEquals(BarrierPlanner.rest(BarrierPlannerTest.TARGET, false).stages(), after.get(1).dstStage());
+		assertEquals(BarrierPlanner.rest(BarrierPlannerTest.TARGET, false).access(), after.get(1).dstAccess());
+		final Map<String, Integer> layouts = new HashMap<>(Map.of("source:0:0", BarrierPlannerTest.SAMPLED, "target:3:1", BarrierPlannerTest.TARGET));
+		BarrierPlannerTest.apply(layouts, before);
+		BarrierPlannerTest.apply(layouts, after);
+		assertEquals(Map.of("source:0:0", BarrierPlannerTest.SAMPLED, "target:3:1", BarrierPlannerTest.TARGET), layouts, "back at rest");
+	}
+
+	@Test
+	void aBlitUsesTheBlitStageAndTwoLevelsOfOneImageAreTwoSubresources() {
+		final List<Barrier<String>> before = BarrierPlanner.beforeTransfer(Command.BLIT, BarrierPlannerTest.sub("image", 0, 0, BarrierPlannerTest.SAMPLED),
+				BarrierPlannerTest.sub("image", 1, 0, BarrierPlannerTest.SAMPLED));
+		assertEquals(2, before.size(), "one barrier per subresource");
+		assertEquals(Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, before.get(0).dstStage());
+		assertEquals(Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, before.get(1).dstStage());
+		assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, before.get(0).newLayout());
+		assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, before.get(1).newLayout());
+		assertEquals(Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, BarrierPlanner.afterTransfer(Command.BLIT, BarrierPlannerTest.sub("image", 0, 0, BarrierPlannerTest.SAMPLED),
+				BarrierPlannerTest.sub("image", 1, 0, BarrierPlannerTest.SAMPLED)).get(1).srcStage());
+	}
+
+	@Test
+	void aSubresourceThatIsBothSourceAndTargetGoesToGeneralAndBack() {
+		final Sub<String> both = BarrierPlannerTest.sub("atlas", 0, 2, BarrierPlannerTest.SAMPLED);
+		final List<Barrier<String>> before = BarrierPlanner.beforeTransfer(Command.COPY, both, both);
+		assertEquals(1, before.size());
+		assertEquals(Vk.VK_IMAGE_LAYOUT_GENERAL, before.get(0).newLayout());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_READ_BIT | Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, before.get(0).dstAccess());
+		final List<Barrier<String>> after = BarrierPlanner.afterTransfer(Command.COPY, both, both);
+		assertEquals(1, after.size());
+		assertEquals(Vk.VK_IMAGE_LAYOUT_GENERAL, after.get(0).oldLayout());
+		assertEquals(BarrierPlannerTest.SAMPLED, after.get(0).newLayout());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, after.get(0).srcAccess());
+	}
+
+	@Test
+	void aMipChainReadsEachLevelInTransferSourceAfterWritingItAndEndsAtRest() {
+		for (final int levels : new int[] { 2, 3, 7 }) {
+			final Map<String, Integer> layouts = new HashMap<>();
+			for (int level = 0; level < levels; level++) {
+				layouts.put("chain:" + level + ":4", BarrierPlannerTest.SAMPLED);
+			}
+			final List<Barrier<String>> before = BarrierPlanner.beforeMips("chain", 4, levels, BarrierPlannerTest.SAMPLED);
+			assertEquals(levels, before.size());
+			assertEquals(BarrierPlannerTest.SAMPLED, before.get(0).oldLayout(), "level 0 is the source: its content is kept");
+			assertEquals(BarrierPlannerTest.UNDEFINED, before.get(1).oldLayout(), "the other levels are overwritten");
+			BarrierPlannerTest.apply(layouts, before);
+			for (int level = 1; level < levels; level++) {
+				assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layouts.get("chain:" + (level - 1) + ":4"), "the blit of level " + level + " reads level "
+						+ (level - 1));
+				assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, layouts.get("chain:" + level + ":4"), "and writes level " + level);
+				final List<Barrier<String>> after = BarrierPlanner.afterMipBlit("chain", 4, level, levels, BarrierPlannerTest.SAMPLED);
+				assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, after.get(1).srcAccess(), "the level written is made available");
+				assertEquals(Vk.VK_PIPELINE_STAGE_2_BLIT_BIT, after.get(1).srcStage());
+				if (level < levels - 1) {
+					assertEquals(Vk.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, after.get(1).newLayout(), "the next blit reads it");
+					assertEquals(Vk.VK_ACCESS_2_TRANSFER_READ_BIT, after.get(1).dstAccess());
+				} else {
+					assertEquals(BarrierPlannerTest.SAMPLED, after.get(1).newLayout(), "the last level goes back to rest");
+					assertEquals(BarrierPlanner.rest(BarrierPlannerTest.SAMPLED, false).stages(), after.get(1).dstStage());
+				}
+				BarrierPlannerTest.apply(layouts, after);
+			}
+			for (int level = 0; level < levels; level++) {
+				assertEquals(BarrierPlannerTest.SAMPLED, layouts.get("chain:" + level + ":4"), "level " + level + " is back at rest");
+			}
+		}
+	}
+
+	@Test
+	void aCopyBetweenBuffersWaitsForTheUsersOfBothAndFeedsTheDrawsThatFollow() {
+		final BarrierPlanner.MemoryBarrier before = BarrierPlanner.beforeBufferCopy();
+		assertEquals(Vk.VK_PIPELINE_STAGE_2_COPY_BIT, before.dstStage());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_READ_BIT | Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, before.dstAccess());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, before.srcAccess(), "earlier copies and uploads wrote");
+		assertTrue((before.srcStage() & Vk.VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT) != 0, "draws of the frames in flight read as vertices and indices");
+		assertTrue((before.srcStage() & Vk.VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT) != 0, "and as blocks");
+		final BarrierPlanner.MemoryBarrier after = BarrierPlanner.afterBufferCopy();
+		assertEquals(Vk.VK_PIPELINE_STAGE_2_COPY_BIT, after.srcStage());
+		assertEquals(Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, after.srcAccess());
+		assertTrue((after.dstAccess() & Vk.VK_ACCESS_2_INDEX_READ_BIT) != 0 && (after.dstAccess() & Vk.VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT) != 0
+				&& (after.dstAccess() & Vk.VK_ACCESS_2_UNIFORM_READ_BIT) != 0);
 	}
 }

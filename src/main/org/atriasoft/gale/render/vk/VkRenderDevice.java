@@ -70,8 +70,8 @@ import org.slf4j.LoggerFactory;
  * views, samplers, uploads, deferred destruction, the capabilities, and the frames ({@link VkFrame}): the window (images of
  * the device, {@link VkWindow}), its captures, the readbacks, the transient slices, the passes that load, clear, store and
  * resolve; the programs and pipelines (R6.4, {@link VkPipelines}: native programs only, VkPipelines made per disposition of
- * pass, the disk cache). What draws in a pass and the resource sets come with R6.5, the copies with R6.6: until then those
- * calls throw a {@link RenderException} that names the lot.
+ * pass, the disk cache). What draws in a pass and the resource sets (R6.5), the copies, blits and mip chains (R6.6,
+ * {@link VkTransfers}).
  * <p>
  * Frames: two in flight, numbered from 1. Each slot has a command pool and two command buffers, the uploads then the passes,
  * submitted together by the close of the frame, which brings the timeline to the index of the frame. beginFrame(n) waits for
@@ -286,12 +286,6 @@ public final class VkRenderDevice implements RenderDevice {
 	 */
 	boolean isLive() {
 		return !this.closed;
-	}
-
-	/** The call of a later lot. */
-	RenderException notYet(final String operation, final String lot) {
-		this.requireUsable(operation);
-		return new RenderException(VkRenderDevice.LABEL, operation + ": not before lot " + lot + " of the Vulkan backend (RENDER_VULKAN.md section 9)", "");
 	}
 
 	/**

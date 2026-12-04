@@ -91,7 +91,6 @@ final class VkRenderDeviceChecks {
 		final GpuBuffer[] kept = new GpuBuffer[1];
 		try {
 			VkDeviceSmoke.check("R6.2 the capabilities of the RenderDevice are printed and sane", () -> VkRenderDeviceChecks.capabilities(render));
-			VkDeviceSmoke.check("R6.2 the calls of the later lots throw a RenderException that names the lot", () -> VkRenderDeviceChecks.later(render));
 			VkDeviceSmoke.check("R6.2 a STATIC buffer (1000 bytes) and a DYNAMIC buffer uploaded at an offset, read back to the byte",
 					() -> VkRenderDeviceChecks.buffers(render));
 			VkDeviceSmoke.check("R6.2 textures uploaded then read back to the byte (8 formats, odd sizes, mip levels, a cube face, an array layer)",
@@ -188,27 +187,6 @@ final class VkRenderDeviceChecks {
 		VkDeviceSmoke.require(caps.depthResolves().contains(DepthResolve.ANY), "depth resolves " + caps.depthResolves());
 	}
 
-	private static void expectLot(final Runnable call, final String lot) {
-		try {
-			call.run();
-		} catch (final RenderException e) {
-			VkDeviceSmoke.require(e.getMessage().contains("lot " + lot), "the message does not name " + lot + ": " + e.getMessage());
-			return;
-		}
-		throw new IllegalStateException("no RenderException (" + lot + ")");
-	}
-
-	private static void later(final VkRenderDevice render) {
-		// the programs and pipelines came with R6.4 (VkPipelineChecks), the sets and the draws with R6.5 (VkPassChecks)
-		final Frame frame = render.beginFrame();
-		try {
-			VkRenderDeviceChecks.expectLot(() -> frame.encoder().copyBuffer(null, 0, null, 0, 0), "R6.6");
-			VkRenderDeviceChecks.expectLot(() -> frame.encoder().generateMipmaps(null), "R6.6");
-		} finally {
-			frame.close();
-		}
-	}
-
 	/**
 	 * What collectIdle did in R6.2, by the rule of the frames (RENDER_VULKAN.md section 4.5): three empty frames. The first
 	 * records what waits, the second destroys what destroyLater gave before it (n + 2), the third gives back the staging of the
@@ -250,7 +228,7 @@ final class VkRenderDeviceChecks {
 		render.destroyLater(dynamic);
 	}
 
-	private static void same(final String what, final byte[] expected, final byte[] read) {
+	static void same(final String what, final byte[] expected, final byte[] read) {
 		if (!Arrays.equals(expected, read)) {
 			final int at = Arrays.mismatch(expected, read);
 			throw new IllegalStateException(what + ": byte " + at + " differs (" + expected.length + " expected, " + read.length + " read; expected "
@@ -770,7 +748,7 @@ final class VkRenderDeviceChecks {
 	}
 
 	/** The bytes of a buffer, after the uploads waiting. */
-	private static byte[] read(final VkRenderDevice render, final GpuBuffer buffer) {
+	static byte[] read(final VkRenderDevice render, final GpuBuffer buffer) {
 		render.flushUploads();
 		final long size = buffer.desc().size();
 		final HostBuffer host = render.memory().createHostBuffer(size, Vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUse.READBACK, "readback");

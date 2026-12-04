@@ -50,8 +50,8 @@ import org.atriasoft.gale.render.vk.ffi.VkRenderingInfo;
  * A frame of the Vulkan device (RENDER_VULKAN.md section 5): the common rules, the command buffer of its passes (begun by
  * beginFrame, ended by {@link #close()}), the transient slices of the frame ring and the copies of the blocks to it, the window,
  * its captures and readbacks, the debug groups. A pass ({@link VkPass}) begins and ends with the barriers of the
- * {@link BarrierPlanner} (its attachments loaded, cleared, stored and resolved) and draws (lot R6.5); the copies and mips come
- * with R6.6: those calls throw a {@link org.atriasoft.gale.render.RenderException} that names the lot. The device submits the
+ * {@link BarrierPlanner} (its attachments loaded, cleared, stored and resolved) and draws (lot R6.5); the copies, blits and
+ * mip chains ({@link VkTransfers}, lot R6.6) are recorded between the passes. The device submits the
  * frame when it closes: the waiting uploads first (their own command buffer), then the passes, with the timeline brought to the
  * index of the frame. Render thread only.
  */
@@ -239,6 +239,10 @@ final class VkFrame implements Frame {
 			}
 		}
 		return desc.depth() != null && ((VulkanTexture) desc.depth().view().texture()).isWindow();
+	}
+
+	private VkTransfers transfers() {
+		return new VkTransfers(this.vk(), this.scratch(), this.commands);
 	}
 
 	private VkDeviceFunctions vk() {
@@ -521,22 +525,37 @@ final class VkFrame implements Frame {
 
 		@Override
 		public void copyBuffer(final GpuBuffer source, final long sourceOffset, final GpuBuffer target, final long targetOffset, final long size) {
-			throw VkFrame.this.device.notYet("copyBuffer", "R6.6");
+			VkFrame.this.device.owned(source, "copyBuffer");
+			VkFrame.this.device.owned(target, "copyBuffer");
+			VkFrame.this.rules.copyBuffer(source, sourceOffset, target, targetOffset, size);
+			VkFrame.this.device.requireFrameLive("copyBuffer");
+			VkFrame.this.transfers().copyBuffer((VulkanBuffer) source, sourceOffset, (VulkanBuffer) target, targetOffset, size);
 		}
 
 		@Override
 		public void copyTexture(final TextureView source, final PixelRect rect, final TextureView target, final int x, final int y) {
-			throw VkFrame.this.device.notYet("copyTexture", "R6.6");
+			VkFrame.this.device.owned(source.texture(), "copyTexture");
+			VkFrame.this.device.owned(target.texture(), "copyTexture");
+			VkFrame.this.rules.copyTexture(source, rect, target, x, y);
+			VkFrame.this.device.requireFrameLive("copyTexture");
+			VkFrame.this.transfers().copyTexture(source, rect, target, x, y);
 		}
 
 		@Override
 		public void blit(final TextureView source, final PixelRect sourceRect, final TextureView target, final PixelRect targetRect, final Filter filter) {
-			throw VkFrame.this.device.notYet("blit", "R6.6");
+			VkFrame.this.device.owned(source.texture(), "blit");
+			VkFrame.this.device.owned(target.texture(), "blit");
+			VkFrame.this.rules.blit(source, sourceRect, target, targetRect, filter);
+			VkFrame.this.device.requireFrameLive("blit");
+			VkFrame.this.transfers().blit(source, sourceRect, target, targetRect, filter);
 		}
 
 		@Override
 		public void generateMipmaps(final GpuTexture texture) {
-			throw VkFrame.this.device.notYet("generateMipmaps", "R6.6");
+			VkFrame.this.device.owned(texture, "generateMipmaps");
+			VkFrame.this.rules.generateMipmaps(texture);
+			VkFrame.this.device.requireFrameLive("generateMipmaps");
+			VkFrame.this.transfers().generateMipmaps((VulkanTexture) texture);
 		}
 
 		/**

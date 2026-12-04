@@ -65,6 +65,7 @@ import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
 import org.atriasoft.gale.render.TextureView;
 import org.atriasoft.gale.render.Topology;
+import org.atriasoft.gale.render.TransferScenarios;
 import org.atriasoft.gale.render.TransientSlice;
 import org.atriasoft.gale.render.UniformData;
 import org.atriasoft.gale.render.UniformRef;
@@ -886,6 +887,16 @@ public final class GlDeviceSmoke {
 			require(device.foreignTargets().size() == 0, "the facade deleting its framebuffer drops its views");
 			GL11C.glDeleteTextures(color);
 			GL30C.glDeleteRenderbuffers(depthBuffer);
+		});
+		// lot R6.6: the same scenarios as the Vulkan check (VkTransferChecks), compared to the numbers TransferScenarios computes
+		check("transfers: the mips of a checkerboard read back level by level, of an array, of an odd size", () -> {
+			TransferScenarios.mips(device, System.out::println);
+			TransferScenarios.mipsOfAnArray(device, System.out::println);
+			TransferScenarios.mipsOfAnOddSize(device, System.out::println);
+		});
+		check("transfers: texture copies and blits read back", () -> {
+			TransferScenarios.textureCopies(device, System.out::println);
+			TransferScenarios.blits(device, System.out::println);
 		});
 		check("frames: the ring grows when a frame asks for more than its region", () -> {
 			final TransientSlice before;
