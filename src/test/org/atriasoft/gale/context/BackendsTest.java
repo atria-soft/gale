@@ -15,6 +15,12 @@ import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowBackendProvider;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * The choice of the render backend and of the window (RENDER_API.md section 6): the providers declared in META-INF/services,
@@ -370,8 +376,20 @@ class BackendsTest {
 	void theLogCarriesTheAnnouncementWhenNoConsumerIsGiven() {
 		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> "no loader");
 		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
-		final Backends.Selection selection = Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windowsWithVulkan());
-		assertEquals("gl", selection.backend().name());
+		final Logger logger = (Logger) LoggerFactory.getLogger(Backends.class);
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			final Backends.Selection selection = Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windowsWithVulkan());
+			assertEquals("gl", selection.backend().name());
+		} finally {
+			logger.detachAppender(appender);
+		}
+		assertEquals(1, appender.list.size(), appender.list.toString());
+		assertEquals(Level.WARN, appender.list.get(0).getLevel());
+		final String line = appender.list.get(0).getFormattedMessage();
+		assertTrue(line.contains("'vulkan' cannot run (no loader)") && line.contains("'gl' (OPENGL) is used instead"), line);
 	}
 
 	@Test

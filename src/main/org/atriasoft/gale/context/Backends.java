@@ -33,9 +33,9 @@ import org.slf4j.LoggerFactory;
 public final class Backends {
 	/** The system property that names the render backend. */
 	public static final String BACKEND_PROPERTY = "gale.backend";
-	private static final Logger LOGGER = LoggerFactory.getLogger(Backends.class);
 	/** The system property that names the window. */
 	public static final String WINDOW_PROPERTY = "gale.window";
+	private static final Logger LOGGER = LoggerFactory.getLogger(Backends.class);
 
 	/**
 	 * What was chosen.
@@ -73,7 +73,8 @@ public final class Backends {
 	/**
 	 * The choice of the system properties among the declared providers.
 	 * @return the backend and the window
-	 * @throws IllegalArgumentException for an unknown name or a window that cannot show the backend, with the names available
+	 * @throws IllegalArgumentException for an unknown name, a backend asked for that cannot run (the reason in the message), no
+	 *         backend that can run, or a window that cannot show the backend, with the names available
 	 */
 	public static Selection select() {
 		return Backends.select(System.getProperty(Backends.BACKEND_PROPERTY), System.getProperty(Backends.WINDOW_PROPERTY),
@@ -87,7 +88,8 @@ public final class Backends {
 	 * @param backends the render backends, the highest priority first
 	 * @param windows the windows, the highest priority first
 	 * @return the backend and the window
-	 * @throws IllegalArgumentException for an unknown name or a window that cannot show the backend, with the names available
+	 * @throws IllegalArgumentException for an unknown name, a backend asked for that cannot run (the reason in the message), no
+	 *         backend that can run, or a window that cannot show the backend, with the names available
 	 */
 	public static Selection select(final String backendName, final String windowName, final List<RenderBackendProvider> backends,
 			final List<WindowBackendProvider> windows) {

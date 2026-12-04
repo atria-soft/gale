@@ -911,7 +911,7 @@ du cache, les programmes et pipelines de `VkRenderDevice` avec leurs vérificati
   - Tests purs ajoutés : `BlendTargetTest`, `VertexSignednessTest`, `VkCapabilitiesTest` (blendables), `VkPipelineKeyTest` (blend refusé,
     clé sans couleur), `PipelineCacheFilesTest` (chemin invalide, fichiers périmés).
 
-**R6.8, faits (2026-12-04).** Deux commits dans gale (le mécanisme et ses tests purs, puis le script) ; GL n'a pas changé.
+**R6.8, faits (2026-12-04).** Trois commits dans gale (le mécanisme et ses tests purs, puis le script) ; GL n'a pas changé.
 
 - **`RenderBackendProvider.unavailable()`** (défaut `null`) : la raison qui rend le backend inutilisable, sondée par `Backends`
   avant l'ouverture de la fenêtre. Un fournisseur ne lève pas ; si le sien lève (`RuntimeException`, `LinkageError`), `Backends`
@@ -957,6 +957,16 @@ du cache, les programmes et pipelines de `VkRenderDevice` avec leurs vérificati
   test d'application qui choisit sans nom chargerait `libvulkan` et le pilote de la machine (le NVIDIA ici). Les tests de
   `BackendsTest` prennent des fournisseurs factices (le vrai `vulkan` n'y est que listé, jamais sondé) ; tout autre test qui passe
   par `Backends.select()` ou `Gale.run` sans `-Dgale.backend` devra poser `gale.backend=gl` ou `null`, ou une sonde factice.
+- **Après relecture** : (1) `BackendsTest` ne sonde plus jamais le vrai `vulkan` (un factice de même nom, priorité et API ; un seul test
+  vérifie que `ServiceLoader` liste les trois avec leurs priorités, sans appeler `unavailable()`). (2) `Backends` vérifie la fenêtre
+  **avant** la sonde : le choix par défaut saute sans sonder un candidat dont l'API n'est pas montrée par la fenêtre demandée
+  (`-Dgale.window`, sinon la fenêtre par défaut ; Vulkan sans fenêtre par défaut est donc sauté et annoncé, plus refusé) ; un backend
+  nommé avec une fenêtre qui ne le montre pas est refusé sans sonde, au même message. Une fenêtre inconnue est refusée avant toute
+  sonde. Quand rien ne peut tourner (`-Dgale.window=headless` et Vulkan indisponible, GL sauté), le message liste chaque raison, la
+  sonde de Vulkan comprise. Tests à sondes comptées ; `VkFallbackRun` ajoute une fenêtre factice qui prend Vulkan par défaut pour que
+  les cas C et E exercent encore la vraie sonde. (3) Deux instances sur un vrai démarrage Vulkan (sonde, puis `create`) : documenté,
+  gardé. (4) `vk-fallback-check.sh` refuse un `GALE_VK_ICD` qui n'est pas lavapipe (`lvp_icd*.json`) sans `GALE_VK_ALLOW_GPU=1`.
+  (5) Le test de l'annonce capte la ligne `WARN` du journal ; les `@throws` de `select` sont à jour.
 
 ## 10. Risques
 
