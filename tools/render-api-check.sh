@@ -6,19 +6,53 @@
 # are built into $OUT/shaders). The pictures of each run go to $OUT/run1 and $OUT/run2 (facade.png, api.png, diff-*.png when they differ). Then the API mode
 # (ApiCheckRun: Gale.run on the same OpenGL, the native twins of the programs, the window read by captureWindow) runs
 # twice, into $OUT/mode1 and $OUT/mode2 (api-mode.rgba, api-mode.png), and its picture must equal the api.rgba of the first
-# run outside cell 7 (the draw of the facade, which a Vulkan device has not), to the pixel. Exit status 0 when all
-# passed, 1 when a check failed or the two runs differ, 2 for a missing tool.
+# run outside cell 7 (the draw of the facade, which a Vulkan device has not), to the pixel.
+# With --backend vulkan, the API mode then runs on the Vulkan device of lavapipe, without a window (-Dgale.window=headless:
+# the window is the device's own image, read by captureWindow), twice: under -Dgale.debug=true (validation layer with its
+# synchronization validation: 0 message required from the instance to its destruction), then without (the vkCmd* functions
+# linked as critical); each picture, into $OUT/vulkan-true and $OUT/vulkan-false, is compared to the GL API mode
+# ($OUT/mode1/api-mode.rgba) cell by cell with the tolerances of VULKAN_TOLERANCES below, and the two must be equal. Only
+# lavapipe is loaded (VK_DRIVER_FILES, implicit layers off), as in vk-device-check.sh: never a real GPU.
+# Exit status 0 when all passed, 1 when a check failed or the two runs differ, 2 for a missing tool.
 set -u
 cd "$(dirname "$0")/.." || exit 2
+BACKEND=gl
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--backend) BACKEND=${2:-}; shift 2 || shift ;;
+		--backend=*) BACKEND=${1#--backend=}; shift ;;
+		*) echo "render-api-check: unknown argument $1 (only --backend gl|vulkan)" >&2; exit 2 ;;
+	esac
+done
+case "$BACKEND" in
+	gl|vulkan) ;;
+	*) echo "render-api-check: unknown backend '$BACKEND' (gl or vulkan)" >&2; exit 2 ;;
+esac
+# The tolerances of the Vulkan API mode against the GL one, per cell (ApiCheckCompare: cell:pixels:largest channel
+# difference, cell:rgb for the alpha left out), measured on lavapipe against llvmpipe (doc/RENDER_VULKAN.md section 9.1, R6.5);
+# every cell not listed is equal to the pixel:
+# - cell 3, the wireframe: its lines are drawn with 4 samples in the Vulkan window (WINDOW_SAMPLES), with 1 in the GL window of
+#   Xvfb, so their edges are partly covered once resolved (measured 284 px, by at most 128);
+# - cell 4, the alpha blend: the GL window of Xvfb has no alpha bits (it reads 255), the Vulkan window is BGRA8 and keeps the
+#   alpha the blend writes (191 where GL reads 255); red, green and blue are equal to the pixel.
+VULKAN_TOLERANCES=(3:300:128 4:rgb)
 command -v Xvfb > /dev/null || { echo "render-api-check: Xvfb is not installed" >&2; exit 2; }
-. ../.island/manifest/java-home.sh
+[ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
+if [ "$BACKEND" = vulkan ]; then
+	ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1' || [ -e /usr/lib/libvulkan.so.1 ] || [ -e /usr/lib64/libvulkan.so.1 ] \
+		|| { echo "render-api-check: libvulkan.so.1 is missing (package vulkan-icd-loader)" >&2; exit 2; }
+	LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
+	[ -f "$LAVAPIPE" ] || { echo "render-api-check: $LAVAPIPE is missing (package vulkan-swrast)" >&2; exit 2; }
+	[ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] \
+		|| { echo "render-api-check: the validation layer is missing (package vulkan-validation-layers)" >&2; exit 2; }
+fi
 OUT=${OUTDIR:-target/render-api-check}
 mkdir -p "$OUT"
 if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
 	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt \
 		-Dmdep.includeScope=test || { echo "render-api-check: the classpath could not be written" >&2; exit 2; }
 fi
-rm -rf "$OUT/shaders" "$OUT/run1" "$OUT/run2" "$OUT/mode1" "$OUT/mode2"
+rm -rf "$OUT/shaders" "$OUT/run1" "$OUT/run2" "$OUT/mode1" "$OUT/mode2" "$OUT/vulkan-true" "$OUT/vulkan-false"
 "$JAVA_HOME/bin/java" -Xmx256m \
 	-cp "target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.shader.ShaderBuild \
 	--sources src/test/resources --out "$OUT/shaders" --work "$OUT/shader-work" \
@@ -62,6 +96,31 @@ if [ -f "$OUT/mode1/api-mode.rgba" ] && [ -f "$OUT/mode2/api-mode.rgba" ] && cmp
 else
 	echo "FAIL the two runs of the API mode differ (or one did not finish): $OUT/mode1/api-mode.rgba, $OUT/mode2/api-mode.rgba"
 	STATUS=1
+fi
+if [ "$BACKEND" = vulkan ]; then
+	# the API mode on lavapipe, no X server: the window is the device's own image
+	kill "$XVFB_PID" 2> /dev/null
+	unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
+	export VK_DRIVER_FILES="$LAVAPIPE"
+	export VK_LOADER_LAYERS_DISABLE='~implicit~'
+	export VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true
+	for DEBUG in true false; do
+		echo "== api mode on Vulkan (lavapipe), -Dgale.debug=$DEBUG"
+		timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.debug=$DEBUG -Dgale.backend=vulkan -Dgale.window=headless -Dgale.vk.device=cpu \
+			-Dgale.vk.pipelineCache=off --enable-native-access=ALL-UNNAMED \
+			-cp "$OUT/shaders:target/test-classes:target/classes:$(cat target/cp-test.txt)" \
+			org.atriasoft.gale.test.apicheck.ApiCheckRun "$OUT/vulkan-$DEBUG" || STATUS=1
+		"$JAVA_HOME/bin/java" -Xmx128m -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" \
+			org.atriasoft.gale.test.apicheck.ApiCheckCompare "$OUT/mode1/api-mode.rgba" "$OUT/vulkan-$DEBUG/api-mode.rgba" \
+			${VULKAN_TOLERANCES[@]+"${VULKAN_TOLERANCES[@]}"} || STATUS=1
+	done
+	if [ -f "$OUT/vulkan-true/api-mode.rgba" ] && [ -f "$OUT/vulkan-false/api-mode.rgba" ] \
+		&& cmp -s "$OUT/vulkan-true/api-mode.rgba" "$OUT/vulkan-false/api-mode.rgba"; then
+		echo "PASS the two runs on Vulkan draw the same pixels"
+	else
+		echo "FAIL the two runs on Vulkan differ (or one did not finish): $OUT/vulkan-true/api-mode.rgba, $OUT/vulkan-false/api-mode.rgba"
+		STATUS=1
+	fi
 fi
 [ "$STATUS" -eq 0 ] && echo "render-api-check: PASS" || echo "render-api-check: FAIL"
 exit "$STATUS"
