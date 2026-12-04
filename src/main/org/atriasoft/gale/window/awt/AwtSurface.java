@@ -20,4 +20,12 @@ public interface AwtSurface extends RenderSurface {
 	 * drew.
 	 */
 	void render();
+
+	/**
+	 * Wait for the vertical blank at the swaps or not (the swap interval of OpenGL), applied at the next render with the
+	 * context current. Any thread.
+	 * @param status true for an interval of 1, false for 0
+	 */
+	default void setVsync(final boolean status) {
+	}
 }

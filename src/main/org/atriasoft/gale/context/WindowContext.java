@@ -16,6 +16,7 @@ import org.atriasoft.gale.render.RenderBackendProvider;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
+import org.atriasoft.gale.window.VsyncSetting;
 import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowListener;
@@ -97,7 +98,21 @@ public final class WindowContext extends GaleContext {
 		if (asked != null && asked.x() > 0 && asked.y() > 0) {
 			size = asked;
 		}
-		return new WindowConfig(WindowContext.DEFAULT_TITLE, size, application.getPosition(), application.getMonitorIndex());
+		return new WindowConfig(WindowContext.DEFAULT_TITLE, size, application.getPosition(), application.getMonitorIndex(),
+				WindowContext.vsync(application.isVsync()));
+	}
+
+	/** The vertical sync a window applies: the property {@code gale.vsync} forces what the application asks. */
+	private static boolean vsync(final boolean asked) {
+		final String property = System.getProperty(VsyncSetting.PROPERTY);
+		if (VsyncSetting.isInvalid(property)) {
+			LOGGER.warn("-D{}={} is neither true nor false: ignored", VsyncSetting.PROPERTY, property);
+		}
+		final boolean effective = VsyncSetting.effective(asked, property);
+		if (effective != asked) {
+			LOGGER.info("Vertical sync {} (forced by -D{}), the application asked it {}", effective ? "on" : "off", VsyncSetting.PROPERTY, asked ? "on" : "off");
+		}
+		return effective;
 	}
 
 	/**
@@ -163,6 +178,11 @@ public final class WindowContext extends GaleContext {
 	@Override
 	protected void setSizeThreadGUI(final Vector2f size) {
 		this.window.setSize(size);
+	}
+
+	@Override
+	protected void setVsyncThreadGUI(final boolean status) {
+		this.window.setVsync(WindowContext.vsync(status));
 	}
 
 	@Override

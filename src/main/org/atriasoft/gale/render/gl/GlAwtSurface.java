@@ -10,18 +10,30 @@ import org.atriasoft.gale.window.awt.AwtSurface;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.awt.AWTGLCanvas;
 import org.lwjgl.opengl.awt.GLData;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The OpenGL surface of the AWT window (RENDER_API.md section 6, the OpenGL half of the former {@code ContextLWJGLAWT}): an
- * {@link AWTGLCanvas} with 4 samples and no vsync. Its context is made at its first render, on the GUI thread, and made again
- * each time the canvas is added to a window anew (lwjgl3-awt disposes it when the canvas is removed): each time the OpenGL
- * capabilities are loaded, the facade gets its defaults (clear colour, alpha blending), then the listener makes the device. A
- * render draws one frame through the listener and swaps the buffers when it drew.
+ * {@link AWTGLCanvas} with 4 samples, without vsync unless the window asks it ({@link #setVsync}). Its context is made at its
+ * first render, on the GUI thread, and made again each time the canvas is added to a window anew (lwjgl3-awt disposes it when
+ * the canvas is removed): each time the OpenGL capabilities are loaded, the swap interval is set ({@link GlSwapInterval}), the
+ * facade gets its defaults (clear colour, alpha blending), then the listener makes the device. A render sets the swap interval
+ * when the setting changed, draws one frame through the listener and swaps the buffers when it drew.
  */
 final class GlAwtSurface implements AwtSurface {
+	private static final Logger LOGGER = LoggerFactory.getLogger(GlAwtSurface.class);
 	/** Samples of the window: the window target of the device has them (WindowTarget). */
 	static final int SAMPLES = 4;
+	/** The interval of the context not set yet (a new context). */
+	private static final int UNSET = -1;
 	private final AWTGLCanvas canvas;
+	/** The swap interval the window asks: 1 with vsync, 0 without (any thread). */
+	private volatile int wantedInterval = 0;
+	/** The swap interval set on the current context (GUI thread). */
+	private int setInterval = GlAwtSurface.UNSET;
+	/** Whether a failure to set the interval was logged (once per surface). */
+	private boolean failureLogged = false;
 
 	/**
 	 * A canvas, not shown yet.
@@ -37,6 +49,8 @@ final class GlAwtSurface implements AwtSurface {
 				System.out.println("OpenGL version: " + this.effective.majorVersion + "." + this.effective.minorVersion
 						+ " (Profile: " + this.effective.profile + ")");
 				GL.createCapabilities();
+				GlAwtSurface.this.setInterval = GlAwtSurface.UNSET;
+				GlAwtSurface.this.applyInterval();
 				OpenGL.clearColor(new Color(0.3f, 0.4f, 0.5f, 1.0f));
 				OpenGL.blendFuncAuto();
 				listener.surfaceCreated();
@@ -44,11 +58,37 @@ final class GlAwtSurface implements AwtSurface {
 
 			@Override
 			public void paintGL() {
+				GlAwtSurface.this.applyInterval();
 				if (listener.drawFrame()) {
 					swapBuffers();
 				}
 			}
 		};
+	}
+
+	/** Set the swap interval asked on the current context when it is not set yet. Context current. */
+	private void applyInterval() {
+		final int wanted = this.wantedInterval;
+		if (wanted == this.setInterval) {
+			return;
+		}
+		// tried once per value: a context that cannot set it keeps the default of its driver
+		this.setInterval = wanted;
+		final String failure = GlSwapInterval.apply(wanted);
+		if (failure == null) {
+			LOGGER.debug("OpenGL swap interval {}", wanted);
+		} else if (wanted == 0) {
+			// no vertical sync to remove (Xvfb, a driver without the extension): its default stays, as before gale set it
+			LOGGER.debug("The OpenGL swap interval cannot be set to 0 ({}): the driver's default stays", failure);
+		} else if (!this.failureLogged) {
+			this.failureLogged = true;
+			LOGGER.info("The OpenGL swap interval cannot be set to {} ({}): the driver's default stays", wanted, failure);
+		}
+	}
+
+	@Override
+	public void setVsync(final boolean status) {
+		this.wantedInterval = status ? 1 : 0;
 	}
 
 	@Override

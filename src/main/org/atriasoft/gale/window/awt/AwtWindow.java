@@ -128,6 +128,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 				return AwtWindow.this.drawFrame();
 			}
 		});
+		// before its first render: the swap interval is set when its context is made
+		this.surface.setVsync(config.vsync());
 		final Component component = this.surface.component();
 		this.frame.add(component, BorderLayout.CENTER);
 		this.frame.pack();
@@ -720,6 +722,14 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	@Override
 	public void setTitle(final String title) {
 		this.frame.setTitle(title);
+	}
+
+	/** The swap interval of the surface, set at its next render. */
+	@Override
+	public void setVsync(final boolean status) {
+		if (this.surface != null) {
+			this.surface.setVsync(status);
+		}
 	}
 
 	@Override

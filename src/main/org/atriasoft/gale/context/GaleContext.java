@@ -1332,6 +1332,21 @@ public abstract class GaleContext {
 	}
 
 	/**
+	 * Wait for the vertical blank at each frame or not (RENDER_VULKAN.md decision V11), on the GUI thread; the property
+	 * {@code gale.vsync} forces it ({@link org.atriasoft.gale.window.VsyncSetting}).
+	 * @param status true to wait for the vertical blank
+	 */
+	public final void setVsync(final boolean status) {
+		postActionToGui(context -> {
+			context.setVsyncThreadGUI(status);
+		});
+	}
+
+	protected void setVsyncThreadGUI(final boolean status) {
+		LOGGER.info("setVsync: NOT implemented ...");
+	}
+
+	/**
 	 * Enable or Disable the decoration on the Windows (availlable only on Desktop)
 	 * @param status "true" to enable decoration / false otherwise
 	 */

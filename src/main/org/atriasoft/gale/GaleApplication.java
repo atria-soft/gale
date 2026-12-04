@@ -24,6 +24,8 @@ public class GaleApplication {
 	private Vector2f windowsSize = new Vector2f(800, 600);
 	private Vector2f windowsPosition = null; //!< null means "let the system center the window"
 	private int monitorIndex = -1; //!< -1 means "use the system default / primary monitor"
+	/** Whether the frames wait for the vertical blank (RENDER_VULKAN.md decision V11): off by default. */
+	private boolean vsync = false;
 
 	public GaleApplication() {
 		LOGGER.trace("Constructor Gale Application");
@@ -97,6 +99,14 @@ public class GaleApplication {
 	 */
 	public String getTitle() {
 		return this.title;
+	}
+
+	/**
+	 * Whether the application asks its frames to wait for the vertical blank ({@link #setVsync}).
+	 * @return what it asked last, false by default
+	 */
+	public boolean isVsync() {
+		return this.vsync;
 	}
 
 	public boolean isDrawingNeeded() {
@@ -377,5 +387,23 @@ public class GaleApplication {
 			return;
 		}
 		context.setTitle(this.title);
+	}
+
+	/**
+	 * Wait for the vertical blank at each frame or not (RENDER_VULKAN.md decision V11): a setting of the application, neutral
+	 * (the swap interval under OpenGL, the present mode under Vulkan), off by default (editors, checks; a game turns it on in its
+	 * options). Called BEFORE {@link Gale#run}, the window opens with it; called AFTER, the window changes it live (Vulkan makes
+	 * its swapchain again at the next frame close). The system property {@code -Dgale.vsync=true|false} forces it, whatever is
+	 * asked here.
+	 * @param status true to wait for the vertical blank
+	 */
+	public void setVsync(final boolean status) {
+		this.vsync = status;
+		final GaleContext context = Gale.getContext();
+		if (context == null) {
+			// Pre-init: the window reads it when it opens (WindowContext).
+			return;
+		}
+		context.setVsync(status);
 	}
 }

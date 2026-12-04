@@ -69,6 +69,15 @@ public interface WindowBackend extends AutoCloseable {
 	void setMonitor(final int index);
 
 	/**
+	 * Wait for the vertical blank or not (RENDER_VULKAN.md decision V11): the swap interval of an OpenGL surface, the present
+	 * mode of the Vulkan swapchain (made again at the next frame close). The caller applied {@link VsyncSetting} already. A
+	 * window that presents nothing keeps it and nothing changes.
+	 * @param status true to wait for the vertical blank
+	 */
+	default void setVsync(final boolean status) {
+	}
+
+	/**
 	 * Show the window full screen or not.
 	 * @param status true for full screen
 	 */

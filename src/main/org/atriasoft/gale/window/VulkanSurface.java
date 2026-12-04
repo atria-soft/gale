@@ -36,7 +36,14 @@ public interface VulkanSurface extends RenderSurface {
 
 	/**
 	 * The size in pixels of what is presented (SDL_GetWindowSizeInPixels), or of the off-screen window.
-	 * @return the size, 0 x 0 while the window has none
+	 * @return the size, 0 x 0 while the window has none (minimised: nothing is presented then)
 	 */
 	Vector2i pixelSize();
+
+	/**
+	 * Whether the frames wait for the vertical blank ({@link WindowBackend#setVsync}): read by the device at each frame close,
+	 * the swapchain made again with another present mode when it changes. Render thread.
+	 * @return the setting of the window now
+	 */
+	boolean vsync();
 }

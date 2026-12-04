@@ -1,6 +1,7 @@
 package org.atriasoft.gale.window.headless;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,6 +24,7 @@ import org.atriasoft.gale.render.nil.NullDevice;
 import org.atriasoft.gale.test.FacadeModeGuard;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
+import org.atriasoft.gale.window.VsyncSetting;
 import org.atriasoft.gale.window.VulkanSurface;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowListener;
@@ -151,6 +153,56 @@ class HeadlessWindowTest {
 		assertEquals(-1, window.run(driver));
 		assertEquals("closing fails", failure.get().getMessage());
 		assertEquals(List.of("surfaceCreated", "isStopRequested", "shutdown", "frameFailed", "finish"), calls);
+	}
+
+	/** Asks the vertical sync before it runs, then the other way at its first frame; reads the window at each frame. */
+	private static final class VsyncApplication extends GaleApplication {
+		private final HeadlessWindow window;
+		private final List<Boolean> seen = new ArrayList<>();
+
+		VsyncApplication(final HeadlessWindow window) {
+			this.window = window;
+			setSize(new Vector2f(16, 16));
+			setVsync(true);
+		}
+
+		@Override
+		public void onDraw(final GaleContext context) {
+			this.seen.add(this.window.isVsync());
+			if (this.seen.size() == 1) {
+				setVsync(false);
+				markDrawingIsNeeded();
+				return;
+			}
+			context.stop(0);
+		}
+	}
+
+	@Test
+	void theVsyncAskedReachesTheWindowAtItsOpeningThenWhileItRuns() {
+		final HeadlessWindow window = new HeadlessWindow();
+		final VsyncApplication application = new VsyncApplication(window);
+		assertEquals(0, new WindowContext(application, new String[0], new NullBackendProvider(), window).run());
+		assertEquals(List.of(true, false), application.seen);
+		assertFalse(application.isVsync());
+	}
+
+	@Test
+	void thePropertyForcesTheVsyncWhateverTheApplicationAsks() {
+		final String before = System.getProperty(VsyncSetting.PROPERTY);
+		System.setProperty(VsyncSetting.PROPERTY, "false");
+		try {
+			final HeadlessWindow window = new HeadlessWindow();
+			final VsyncApplication application = new VsyncApplication(window);
+			assertEquals(0, new WindowContext(application, new String[0], new NullBackendProvider(), window).run());
+			assertEquals(List.of(false, false), application.seen);
+		} finally {
+			if (before == null) {
+				System.clearProperty(VsyncSetting.PROPERTY);
+			} else {
+				System.setProperty(VsyncSetting.PROPERTY, before);
+			}
+		}
 	}
 
 	@Test

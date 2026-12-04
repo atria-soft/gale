@@ -80,6 +80,11 @@ public final class HeadlessWindow implements WindowBackend {
 			final Vector2f current = HeadlessWindow.this.size;
 			return new Vector2i((int) current.x(), (int) current.y());
 		}
+
+		@Override
+		public boolean vsync() {
+			return HeadlessWindow.this.vsync;
+		}
 	};
 
 	private WindowListener listener;
@@ -88,6 +93,8 @@ public final class HeadlessWindow implements WindowBackend {
 	private Vector2f size = Vector2f.ZERO;
 	private boolean pointerGrabbed = false;
 	private boolean fullScreen = false;
+	/** The vertical sync asked: kept, nothing is presented. */
+	private volatile boolean vsync = false;
 
 	@Override
 	public String name() {
@@ -109,6 +116,7 @@ public final class HeadlessWindow implements WindowBackend {
 		this.listener = Objects.requireNonNull(windowListener, "listener");
 		this.surface = api == RenderApi.VULKAN ? this.vulkanSurface : HeadlessWindow.SURFACE;
 		this.title = config.title();
+		this.vsync = config.vsync();
 		this.listener.placed(Vector2f.ZERO, -1);
 		setSize(config.size());
 	}
@@ -171,6 +179,14 @@ public final class HeadlessWindow implements WindowBackend {
 	}
 
 	/**
+	 * The vertical sync last set (kept only: nothing is presented).
+	 * @return true when asked
+	 */
+	public boolean isVsync() {
+		return this.vsync;
+	}
+
+	/**
 	 * Whether full screen was asked.
 	 * @return true when asked
 	 */
@@ -207,6 +223,12 @@ public final class HeadlessWindow implements WindowBackend {
 	@Override
 	public void setFullScreen(final boolean status) {
 		this.fullScreen = status;
+	}
+
+	/** Kept, and given to a Vulkan device by its surface; nothing is presented, so nothing changes. */
+	@Override
+	public void setVsync(final boolean status) {
+		this.vsync = status;
 	}
 
 	@Override
