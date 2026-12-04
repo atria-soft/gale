@@ -137,9 +137,11 @@ final class VkSwapchain {
 	 * @param slot the frame slot (its acquisition semaphore)
 	 * @param windowWidth the width of the window of the device
 	 * @param windowHeight the height of the window of the device
+	 * @param windowSamples the samples of the window of the device (1: its colour is copied into the image, which needs TRANSFER_DST)
 	 * @return the image, null when nothing is presented for this frame (minimised, no image in time)
+	 * @throws RenderException when the window has 1 sample and the surface does not offer TRANSFER_DST usage
 	 */
-	Acquisition acquire(final long frame, final int slot, final int windowWidth, final int windowHeight) {
+	Acquisition acquire(final long frame, final int slot, final int windowWidth, final int windowHeight, final int windowSamples) {
 		final Vector2i pixels = this.window.pixelSize();
 		final Extent windowExtent = new Extent(windowWidth, windowHeight);
 		if (pixels == null || pixels.x() <= 0 || pixels.y() <= 0 || windowExtent.isEmpty()) {
@@ -148,7 +150,7 @@ final class VkSwapchain {
 		}
 		final boolean vsync = this.window.vsync();
 		if (SwapchainRules.mustRemake(this.swapchain != 0, this.stale, this.madeVsync, vsync, this.madeFor, windowExtent)) {
-			if (!this.make(vsync, windowExtent)) {
+			if (!this.make(vsync, windowExtent, windowSamples)) {
 				this.skipped++;
 				return null;
 			}
@@ -171,7 +173,7 @@ final class VkSwapchain {
 					return new Acquisition(index, this.images[index], this.views[index], this.extent, semaphore, this.rendered[index]);
 				case REMAKE_AND_RETRY:
 					LOGGER.debug("Frame {}: the swapchain is out of date at the acquisition, made again", frame);
-					if (attempt > 0 || !this.make(vsync, windowExtent)) {
+					if (attempt > 0 || !this.make(vsync, windowExtent, windowSamples)) {
 						this.stale = true;
 						this.skipped++;
 						return null;
@@ -241,8 +243,11 @@ final class VkSwapchain {
 			}
 			// a single sample: copied (the colour of the window has TRANSFER_SRC then)
 			final VkBarriers begin = new VkBarriers(scratch, 2).add(BarrierPlanner.beforeCopyOut(color, 0, 0, color.restLayout(), false));
-			begin.image(image.image(), Vk.VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_NONE, Vk.VK_IMAGE_LAYOUT_UNDEFINED,
-					Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+			// the first scope of the transition is the stage the submission waits the acquisition at (the colour output, as the resolve
+			// above): a COPY source stage would not follow that wait, the transition and the copy could run before the presentation
+			// engine released the image
+			begin.image(image.image(), Vk.VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, Vk.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, Vk.VK_ACCESS_2_NONE,
+					Vk.VK_IMAGE_LAYOUT_UNDEFINED, Vk.VK_PIPELINE_STAGE_2_COPY_BIT, Vk.VK_ACCESS_2_TRANSFER_WRITE_BIT, Vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 			begin.record(vk, commands);
 			final MemorySegment region = VkImageCopy.allocate(scratch);
 			for (final MemorySegment layers : new MemorySegment[] { VkImageCopy.srcSubresource(region), VkImageCopy.dstSubresource(region) }) {
@@ -311,8 +316,9 @@ final class VkSwapchain {
 	/**
 	 * Make the swapchain (again): the queue idle first when one exists, the old one given as {@code oldSwapchain} then destroyed.
 	 * @return false when nothing can be presented at this size (the surface has no pixel: minimised)
+	 * @throws RenderException when the window has 1 sample and the surface does not offer TRANSFER_DST usage
 	 */
-	private boolean make(final boolean vsync, final Extent windowExtent) {
+	private boolean make(final boolean vsync, final Extent windowExtent, final int windowSamples) {
 		final VkInstanceFunctions instance = this.device.instance().functions();
 		final MemorySegment physical = this.device.physicalDevice();
 		final VkScratch scratch = this.device.scratch();
@@ -364,7 +370,11 @@ final class VkSwapchain {
 		if (wanted.isEmpty()) {
 			return false;
 		}
-		// a single-sample window is copied into the image
+		// a single-sample window is copied into the image: no copy pass is drawn in its place, the surface must allow the copy
+		if (windowSamples == 1 && (usage & Vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) {
+			throw new RenderException(VkSwapchain.LABEL, "the surface does not offer TRANSFER_DST image usage, which a window of 1 sample needs (its colour is copied into the "
+					+ "image of the swapchain): keep the default of 4 samples, which are resolved into the image", "");
+		}
 		final int imageUsage = Vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (usage & Vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 		final int mode = SwapchainRules.presentMode(vsync, modes);
 		final int imageCount = SwapchainRules.imageCount(minImages, maxImages);

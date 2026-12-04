@@ -1017,7 +1017,8 @@ public final class VkRenderDevice implements RenderDevice {
 			}
 			// a window never drawn has nothing to show
 			if (this.swapchain != null && this.window != null) {
-				shown = this.swapchain.acquire(index, (int) Math.floorMod(index, (long) this.slots.length), this.windowWidth, this.windowHeight);
+				shown = this.swapchain.acquire(index, (int) Math.floorMod(index, (long) this.slots.length), this.windowWidth, this.windowHeight,
+						this.window.samples());
 				if (shown != null) {
 					this.swapchain.record(slot.passes(), this.window, shown);
 				}

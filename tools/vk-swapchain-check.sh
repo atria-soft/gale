@@ -10,6 +10,8 @@
 #             offscreen driver cannot minimise, nothing is presented while minimised), the vertical sync turned on once at run time
 #             (MAILBOX, then FIFO), 0 validation message, the last frame captured;
 #   offscreen (-Dgale.window=headless, no swapchain): the same frames, the capture to compare.
+#   present-1sample (the sdl window, -Dgale.vk.windowSamples=1, a test knob): the colour of the window is copied into the image
+#             instead of resolved (the barrier of the acquisition, the copy, the layout of the presentation), the same checks.
 # Both with -Dgale.debug=true, then the present run again without debug. The captures must be equal to the byte.
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package or build.
 set -u
@@ -65,7 +67,8 @@ run present-debug present true
 grep -q "SDL window .* on the video driver 'offscreen'" "$OUT/present-debug.log" || { echo "FAIL present-debug: not the sdl window on the offscreen driver"; STATUS=1; }
 run offscreen-debug offscreen true -Dgale.window=headless
 run present present false
-for NAME in present-debug present; do
+run present-1sample-debug present true -Dgale.vk.windowSamples=1
+for NAME in present-debug present present-1sample-debug; do
 	if [ -f "$OUT/$NAME.rgba" ] && [ -f "$OUT/offscreen-debug.rgba" ] && cmp -s "$OUT/$NAME.rgba" "$OUT/offscreen-debug.rgba"; then
 		echo "capture of $NAME equal to the off-screen one ($(stat -c %s "$OUT/$NAME.rgba") bytes)"
 	else
