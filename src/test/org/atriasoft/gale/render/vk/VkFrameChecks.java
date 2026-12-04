@@ -206,12 +206,13 @@ final class VkFrameChecks {
 		VkDeviceSmoke.require(more.buffer() != small.buffer() && more.offset() == 8 * VkFrameChecks.MIB, "the slice after the growth is at " + more.offset()
 				+ " of " + more.buffer());
 		VkDeviceSmoke.require(render.pendingDestroyCount() == pending + 1, "the old buffer does not wait for its destruction");
-		VkDeviceSmoke.require(small.memory().get(ValueLayout.JAVA_BYTE, 0) == 7, "the slice of the old buffer was lost in the frame");
+		VkDeviceSmoke.require(small.memory().get(ValueLayout.JAVA_BYTE, 0) == 7 && !small.buffer().isDestroyed(),
+				"the slice of the old buffer is not usable any more in the frame");
 		first.close();
 		render.beginFrame().close();
 		VkDeviceSmoke.require(render.pendingDestroyCount() == pending + 1, "the old buffer was destroyed one frame later");
 		final Frame third = render.beginFrame();
-		VkDeviceSmoke.require(render.pendingDestroyCount() == pending, "the old buffer was not destroyed two frames later");
+		VkDeviceSmoke.require(render.pendingDestroyCount() == pending && small.buffer().isDestroyed(), "the old buffer was not destroyed two frames later");
 		try {
 			small.memory().get(ValueLayout.JAVA_BYTE, 0);
 			throw new IllegalArgumentException("a slice of the destroyed buffer was still readable");

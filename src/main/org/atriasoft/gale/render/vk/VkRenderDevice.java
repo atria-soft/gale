@@ -615,10 +615,10 @@ public final class VkRenderDevice implements RenderDevice {
 		this.windowWidth = width;
 		this.windowHeight = height;
 		if (this.window != null) {
-			this.retireInternal(this.window.colorTexture());
-			this.retireInternal(this.window.depthTexture());
+			this.retireInternal(this.window.colorTexture(), true);
+			this.retireInternal(this.window.depthTexture(), true);
 			if (this.window.capture() != null) {
-				this.retireInternal(this.window.capture());
+				this.retireInternal(this.window.capture(), true);
 			}
 			this.window = null;
 		}
@@ -643,7 +643,7 @@ public final class VkRenderDevice implements RenderDevice {
 				depth = this.makeTexture(new TextureDesc("window.depth", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, this.windowWidth, this.windowHeight, 1, 1,
 						samples, EnumSet.of(TextureUsage.DEPTH_TARGET)), true);
 			} catch (final RuntimeException | Error e) {
-				this.retireInternal(color);
+				this.retireInternal(color, true);
 				throw e;
 			}
 			this.window = new VkWindow(color, depth, this.windowWidth, this.windowHeight, samples);
@@ -751,6 +751,8 @@ public final class VkRenderDevice implements RenderDevice {
 	private void collect(final long index) {
 		for (final VulkanObject object : this.retired.takeDue(index)) {
 			this.live.remove(object);
+			// the old buffer of a ring was kept usable until now
+			object.markDestroyed();
 			try {
 				object.release();
 			} catch (final RuntimeException e) {
@@ -972,11 +974,16 @@ public final class VkRenderDevice implements RenderDevice {
 	/**
 	 * Destroy an object of the device once the frames in flight are over (a ring that grew, the window made again). Render thread.
 	 * @param object the object
+	 * @param unusable whether it is marked destroyed now (the old images of the window); a ring that grew keeps its old buffer
+	 *        usable until then, as GL does: the slices taken in the frame before the growth stay valid in it
 	 */
-	void retireInternal(final VulkanObject object) {
+	void retireInternal(final VulkanObject object, final boolean unusable) {
 		synchronized (this.lifecycleLock) {
-			if (this.closed || !object.markDestroyed()) {
+			if (this.closed) {
 				return; // the teardown releases it with the live objects
+			}
+			if (unusable && !object.markDestroyed()) {
+				return;
 			}
 			this.retired.add(object, this.lastBegun);
 		}

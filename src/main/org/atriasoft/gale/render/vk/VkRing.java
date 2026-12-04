@@ -126,7 +126,7 @@ final class VkRing {
 			// the new buffer first: when it cannot be made, the ring is as it was
 			final VulkanBuffer grown = this.makeBuffer(this.allocator.bufferBytesFor(placement.grownRegion()));
 			// the slices already taken in this frame stay in the old buffer, destroyed once the frames in flight are over
-			this.device.retireInternal(this.buffer);
+			this.device.retireInternal(this.buffer, false);
 			this.buffer = grown;
 			this.allocator.grow(placement.grownRegion());
 			placement = VkRing.place(this.allocator, bytes, alignment, false);
