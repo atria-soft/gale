@@ -113,6 +113,14 @@ public enum UniformType {
 	}
 
 	/**
+	 * Tell if the type is an unsigned integer.
+	 * @return true for uint
+	 */
+	public boolean isUnsigned() {
+		return this == UINT;
+	}
+
+	/**
 	 * Tell if the type is a bool.
 	 * @return true for bool
 	 */

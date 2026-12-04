@@ -162,6 +162,12 @@ public final class RenderRules {
 				throw new IllegalArgumentException("attribute at location " + input.location() + " is " + attribute.format()
 						+ " but the shader reads " + input.type() + " (INT and UINT formats feed integer inputs only)");
 			}
+			if (attribute.format().isInteger() && attribute.format().isUnsigned() != input.type().isUnsigned()) {
+				// Vulkan fails the creation of the pipeline: the base type of the attribute (SINT, UINT) must be the shader's
+				throw new IllegalArgumentException("attribute at location " + input.location() + " is " + attribute.format() + ", "
+						+ (attribute.format().isUnsigned() ? "unsigned" : "signed") + ", but the shader reads " + input.type() + ", "
+						+ (input.type().isUnsigned() ? "unsigned" : "signed") + " (INT formats feed int and ivecN inputs, UINT feeds uint)");
+			}
 		}
 	}
 

@@ -1,6 +1,9 @@
 package org.atriasoft.gale.render;
 
-/** INT and UINT formats are read as integers (ivec/uint in the shader), as VertexArray does since 3c96bf0. */
+/**
+ * INT and UINT formats are read as integers (int and ivecN for the INT formats, uint for UINT: the signedness must match the
+ * input of the shader, {@link RenderRules#checkPipeline}), as VertexArray does since 3c96bf0.
+ */
 public enum VertexFormat {
 	/** One float. */
 	FLOAT(4, 1, false),
@@ -55,5 +58,13 @@ public enum VertexFormat {
 	 */
 	public boolean isInteger() {
 		return this.integer;
+	}
+
+	/**
+	 * Tell if the shader reads the attribute as an unsigned integer ({@code uint}); the other integer formats are signed.
+	 * @return true for UINT
+	 */
+	public boolean isUnsigned() {
+		return this == UINT;
 	}
 }
