@@ -451,7 +451,9 @@ public final class RenderApiCheck {
 		static final float[] C1_FRONT = RenderApiCheck.rect(-0.5f, -0.5f, 0.5f, 0.5f, 0.5f, RenderApiCheck.RED);
 		static final float[] C2_UNDER = RenderApiCheck.rect(-0.75f, -0.75f, 0.75f, 0.75f, 0.5f, RenderApiCheck.GREEN);
 		static final float[] C2_OVER = RenderApiCheck.rect(-0.5f, -1f, 0.5f, 1f, 0.5f, RenderApiCheck.RED);
-		static final float[] C3_WIRE = RenderApiCheck.triangle(new float[] { -0.75f, -0.75f, 0.75f, -0.75f, 0f, 0.75f }, 0.5f,
+		// its base is 0.32 px above a pixel boundary (not on it, -0.75): a line exactly between two rows goes to one or the other
+		// by the rule of the rasterizer (llvmpipe's GL and lavapipe differ), which the grids are not there to compare
+		static final float[] C3_WIRE = RenderApiCheck.triangle(new float[] { -0.75f, -0.74f, 0.75f, -0.74f, 0f, 0.75f }, 0.5f,
 				RenderApiCheck.YELLOW);
 		static final float[] C4_RECT = RenderApiCheck.rect(-1f, -1f, 1f, 1f, 0.5f, RenderApiCheck.MAGENTA_HALF);
 		static final float[] C5_TRIANGLE = RenderApiCheck.triangle(new float[] { -0.8f, -0.7f, 0.9f, -0.3f, -0.2f, 0.85f }, 0.25f,

@@ -103,8 +103,10 @@ public final class VkRenderDevice implements RenderDevice {
 	static final long FRAME_RING_REGION = 4L << 20;
 	/** Region of one frame in the staging ring (section 4.4); it does not grow. */
 	static final long STAGING_RING_REGION = 8L << 20;
-	/** The samples of the window, as the framebuffer 0 of GL; the closest count the device has. */
-	static final int WINDOW_SAMPLES = 4;
+	/** The property that sets the samples of the window: a test knob of the checks (render-api-check.sh runs with 1), never set by an application. */
+	static final String WINDOW_SAMPLES_PROPERTY = "gale.vk.windowSamples";
+	/** The samples of the window, as the framebuffer 0 of GL (4); the closest count the device has. {@value #WINDOW_SAMPLES_PROPERTY} changes it for a check. */
+	static final int WINDOW_SAMPLES = Math.max(1, Integer.getInteger(VkRenderDevice.WINDOW_SAMPLES_PROPERTY, 4));
 	/** The format of the window: the one of a swapchain, so that the pipelines are the same with a screen or without. */
 	static final TextureFormat WINDOW_FORMAT = TextureFormat.BGRA8;
 

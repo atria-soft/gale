@@ -8,10 +8,12 @@
 # twice, into $OUT/mode1 and $OUT/mode2 (api-mode.rgba, api-mode.png), and its picture must equal the api.rgba of the first
 # run outside cell 7 (the draw of the facade, which a Vulkan device has not), to the pixel.
 # With --backend vulkan, the API mode then runs on the Vulkan device of lavapipe, without a window (-Dgale.window=headless:
-# the window is the device's own image, read by captureWindow), twice: under -Dgale.debug=true (validation layer with its
-# synchronization validation: 0 message required from the instance to its destruction), then without (the vkCmd* functions
-# linked as critical); each picture, into $OUT/vulkan-true and $OUT/vulkan-false, is compared to the GL API mode
-# ($OUT/mode1/api-mode.rgba) cell by cell with the tolerances of VULKAN_TOLERANCES below, and the two must be equal. Only
+# the window is the device's own image, read by captureWindow), four times: with 1 sample in the window (the test knob
+# -Dgale.vk.windowSamples=1: the GL window of Xvfb has 1) then with the default 4, each under -Dgale.debug=true (validation layer
+# with its synchronization validation: 0 message required from the instance to its destruction), then without (the vkCmd*
+# functions linked as critical); the pictures go to $OUT/vulkan-s1-true, -s1-false, -s4-true and -s4-false. The 1-sample ones are
+# compared to the GL API mode ($OUT/mode1/api-mode.rgba) cell by cell, to the pixel (the alpha of cell 4 aside, see below); the 4-sample
+# ones to the 1-sample one with the tolerance of cell 3 (VULKAN_4_SAMPLES); debug and not must be equal at each count. Only
 # lavapipe is loaded (VK_DRIVER_FILES, implicit layers off), as in vk-device-check.sh: never a real GPU.
 # Exit status 0 when all passed, 1 when a check failed or the two runs differ, 2 for a missing tool.
 set -u
@@ -28,14 +30,14 @@ case "$BACKEND" in
 	gl|vulkan) ;;
 	*) echo "render-api-check: unknown backend '$BACKEND' (gl or vulkan)" >&2; exit 2 ;;
 esac
-# The tolerances of the Vulkan API mode against the GL one, per cell (ApiCheckCompare: cell:pixels:largest channel
-# difference, cell:rgb for the alpha left out), measured on lavapipe against llvmpipe (doc/RENDER_VULKAN.md section 9.1, R6.5);
-# every cell not listed is equal to the pixel:
-# - cell 3, the wireframe: its lines are drawn with 4 samples in the Vulkan window (WINDOW_SAMPLES), with 1 in the GL window of
-#   Xvfb, so their edges are partly covered once resolved (measured 284 px, by at most 128);
+# The rules of the Vulkan API mode against the GL one (ApiCheckCompare: cell:pixels:largest channel difference, cell:rgb for the
+# alpha left out); every cell not listed is equal to the pixel:
 # - cell 4, the alpha blend: the GL window of Xvfb has no alpha bits (it reads 255), the Vulkan window is BGRA8 and keeps the
 #   alpha the blend writes (191 where GL reads 255); red, green and blue are equal to the pixel.
-VULKAN_TOLERANCES=(3:300:128 4:rgb)
+VULKAN_RULES=(4:rgb)
+# The 4-sample window against the 1-sample one: only the edges of the wireframe of cell 3 are partly covered once resolved
+# (measured 249 px, by at most 128); the rest is equal to the pixel.
+VULKAN_4_SAMPLES=(3:260:128)
 command -v Xvfb > /dev/null || { echo "render-api-check: Xvfb is not installed" >&2; exit 2; }
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
 if [ "$BACKEND" = vulkan ]; then
@@ -52,7 +54,7 @@ if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
 	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt \
 		-Dmdep.includeScope=test || { echo "render-api-check: the classpath could not be written" >&2; exit 2; }
 fi
-rm -rf "$OUT/shaders" "$OUT/run1" "$OUT/run2" "$OUT/mode1" "$OUT/mode2" "$OUT/vulkan-true" "$OUT/vulkan-false"
+rm -rf "$OUT/shaders" "$OUT/run1" "$OUT/run2" "$OUT/mode1" "$OUT/mode2" "$OUT"/vulkan-s*
 "$JAVA_HOME/bin/java" -Xmx256m \
 	-cp "target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.shader.ShaderBuild \
 	--sources src/test/resources --out "$OUT/shaders" --work "$OUT/shader-work" \
@@ -104,23 +106,32 @@ if [ "$BACKEND" = vulkan ]; then
 	export VK_DRIVER_FILES="$LAVAPIPE"
 	export VK_LOADER_LAYERS_DISABLE='~implicit~'
 	export VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true
-	for DEBUG in true false; do
-		echo "== api mode on Vulkan (lavapipe), -Dgale.debug=$DEBUG"
-		timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.debug=$DEBUG -Dgale.backend=vulkan -Dgale.window=headless -Dgale.vk.device=cpu \
-			-Dgale.vk.pipelineCache=off --enable-native-access=ALL-UNNAMED \
-			-cp "$OUT/shaders:target/test-classes:target/classes:$(cat target/cp-test.txt)" \
-			org.atriasoft.gale.test.apicheck.ApiCheckRun "$OUT/vulkan-$DEBUG" || STATUS=1
-		"$JAVA_HOME/bin/java" -Xmx128m -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" \
-			org.atriasoft.gale.test.apicheck.ApiCheckCompare "$OUT/mode1/api-mode.rgba" "$OUT/vulkan-$DEBUG/api-mode.rgba" \
-			${VULKAN_TOLERANCES[@]+"${VULKAN_TOLERANCES[@]}"} || STATUS=1
+	for SAMPLES in 1 4; do
+		for DEBUG in true false; do
+			echo "== api mode on Vulkan (lavapipe), $SAMPLES sample(s) in the window, -Dgale.debug=$DEBUG"
+			timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.debug=$DEBUG -Dgale.backend=vulkan -Dgale.window=headless -Dgale.vk.device=cpu \
+				-Dgale.vk.windowSamples=$SAMPLES -Dgale.vk.pipelineCache=off --enable-native-access=ALL-UNNAMED \
+				-cp "$OUT/shaders:target/test-classes:target/classes:$(cat target/cp-test.txt)" \
+				org.atriasoft.gale.test.apicheck.ApiCheckRun "$OUT/vulkan-s$SAMPLES-$DEBUG" || STATUS=1
+			if [ "$SAMPLES" = 1 ]; then
+				REFERENCE="$OUT/mode1/api-mode.rgba"
+				RULES=("${VULKAN_RULES[@]}")
+			else
+				REFERENCE="$OUT/vulkan-s1-$DEBUG/api-mode.rgba"
+				RULES=("${VULKAN_4_SAMPLES[@]}")
+			fi
+			"$JAVA_HOME/bin/java" -Xmx128m -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" \
+				org.atriasoft.gale.test.apicheck.ApiCheckCompare "$REFERENCE" "$OUT/vulkan-s$SAMPLES-$DEBUG/api-mode.rgba" \
+				"${RULES[@]}" || STATUS=1
+		done
+		if [ -f "$OUT/vulkan-s$SAMPLES-true/api-mode.rgba" ] && [ -f "$OUT/vulkan-s$SAMPLES-false/api-mode.rgba" ] \
+			&& cmp -s "$OUT/vulkan-s$SAMPLES-true/api-mode.rgba" "$OUT/vulkan-s$SAMPLES-false/api-mode.rgba"; then
+			echo "PASS the two runs on Vulkan with $SAMPLES sample(s) draw the same pixels"
+		else
+			echo "FAIL the two runs on Vulkan with $SAMPLES sample(s) differ (or one did not finish): $OUT/vulkan-s$SAMPLES-true, $OUT/vulkan-s$SAMPLES-false"
+			STATUS=1
+		fi
 	done
-	if [ -f "$OUT/vulkan-true/api-mode.rgba" ] && [ -f "$OUT/vulkan-false/api-mode.rgba" ] \
-		&& cmp -s "$OUT/vulkan-true/api-mode.rgba" "$OUT/vulkan-false/api-mode.rgba"; then
-		echo "PASS the two runs on Vulkan draw the same pixels"
-	else
-		echo "FAIL the two runs on Vulkan differ (or one did not finish): $OUT/vulkan-true/api-mode.rgba, $OUT/vulkan-false/api-mode.rgba"
-		STATUS=1
-	fi
 fi
 [ "$STATUS" -eq 0 ] && echo "render-api-check: PASS" || echo "render-api-check: FAIL"
 exit "$STATUS"

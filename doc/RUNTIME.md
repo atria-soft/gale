@@ -45,6 +45,10 @@ turns the cache off (logged once), and `<uuid>.bin*.tmp` files older than an hou
 
 A cache that cannot be read or written costs only time: it is logged, never thrown.
 
+`-Dgale.vk.windowSamples=N` (default 4, the samples of the window as the framebuffer 0 of GL; the closest count the device has) is a
+**test knob**, read by the checks only: `tools/render-api-check.sh --backend vulkan` runs the API mode with 1, the samples of the GL window
+of Xvfb, to compare the two to the pixel. An application does not set it.
+
 **Choice and fallback.** Before any window exists, `Backends` asks the backend it is about to take whether it can run here
 (`RenderBackendProvider.unavailable()`: the reason, or `null`). Vulkan answers with a probe: an instance of its own, then the
 choice of the device with the requirements of `RENDER_VULKAN.md` section 3 (no loader, no Vulkan 1.3 device, a missing feature,
