@@ -403,7 +403,8 @@ avec le plan, qui prévoyait un pool par frame pour le set 0) : les sets d'annea
 **Y.** Fenêtre retournée par un viewport de hauteur négative (`y = H − y_gl`, `height = −h`), cibles hors écran non retournées,
 face avant inversée par l'état dynamique (`RENDER_API.md` §7) ; scissor, rectangles d'effacement et `renderArea` convertis pour
 la fenêtre (`y' = H − y − h`) ; relecture d'une cible hors écran retournée sur le CPU (la mémoire est celle de GL), celle de la
-fenêtre non. Une classe pure, testée. `gl_FragCoord` diffère dans la passe fenêtre (bruit de `fogComposite` : toléré).
+fenêtre non. Une classe pure, testée. Dans la fenêtre, `gl_FragCoord.y` et `dFdy` comptent
+du haut sous Vulkan et du bas sous GL (seul le tramage de `fogComposite.frag:193` s'en sert : sans effet visible, toléré).
 
 ## 7. Fenêtre et surface
 
@@ -998,6 +999,41 @@ dementia n'avaient pas à être recompilés).
   fenêtre (cellule 4 ci-dessus) : une swapchain en `compositeAlpha` opaque l'ignore, il faudra choisir si `captureWindow` met
   255. Une piste hors lot : pour une disposition de passe sans couleur, un pipeline sans étage de fragments quand le SPIR-V
   n'écrit que des sorties de couleur (ni `discard` ni `FragDepth`) éviterait l'avertissement ci-dessus et du travail.
+
+- **Après relecture (2026-12-04).** Sept corrections, un commit chacune, gale seul :
+  - **Set 2 seul** : `PassRules.setDrawUniforms` (pipeline connu) et `checkDrawState` (au dessin) refusent un set 2 qui porte plus
+    que son bloc Draw, `IllegalArgumentException` « holds more than its Draw block », sur GL, nul et Vulkan (avant : Vulkan
+    seul, `IllegalStateException` ; ce que dit la ligne « GL ne le peut pas non plus » plus haut n'était pas vrai de GL, qui
+    l'acceptait). L'assert de `VkDescriptors.drawSet` reste en filet. Appelants : `sky.frag:15`, `fogComposite.frag:22`,
+    `apicheck/color.vert`, `shadow.frag`, `litShadow.frag` n'ont que Draw en set 2. Test pur `PassRulesDrawAloneTest`.
+  - **0 message de validation, sans filtre** : la passe d'ombre de la grille dessine avec `color.vert` + `depthOnly.frag`
+    (jumeau de `depthPass.frag` d'ege, sans sortie de couleur ; natif et hérité, empreinte de réflexion régénérée par
+    `refresh-shader-fixtures.sh`) ; `ApiCheckRun` n'écarte plus rien. La grille GL reste à 0 px (mêmes sommets, même profondeur).
+  - **Cellule 3 exacte** : `-Dgale.vk.windowSamples=N` (défaut 4 ; réglage d'essai, `VkRenderDevice.WINDOW_SAMPLES_PROPERTY`,
+    doc/RUNTIME.md) ; le script lance le mode API Vulkan avec 1 échantillon (celui de la fenêtre GL de Xvfb), debug puis sans,
+    contre GL au pixel (seule la cellule 4 garde une règle), puis avec 4 (debug et sans donnent les mêmes octets ; comparé au passage à
+    1 échantillon avec `3:260:128`, mesuré 249 px, écart 128). L'écart « 4 échantillons » de 284 px n'était qu'une partie du
+    constat : à 1 échantillon, 94 px de la cellule 3 différaient encore, la **base horizontale du triangle** : à `y = -0.75` elle
+    tombe pile entre deux rangées (8,0 px) et llvmpipe (GL) et lavapipe départagent l'égalité de l'autre côté. La grille la
+    remonte de 0,32 px (`-0.74`, `Scene.C3_WIRE`, les deux grilles) : plus d'égalité à départager, 0 px.
+  - **Cellule 4, l'alpha** : règle `4:blend` d'`ApiCheckCompare` : rouge, vert, bleu égaux à GL, et l'alpha attendu de la
+    définition de la grille (`RenderApiCheck.C4_BLENDED_ALPHA` = 0,5 × 0,5 + (1 − 0,5) = 0,75 → **191** dans le rectangle de
+    scissor mélangé, 255 ailleurs dans la cellule). Mesuré : 0 pixel faux.
+  - **Zone de la passe** : `PassRules.setScissor`, `clearColor` et `clearDepth` refusent un rectangle hors de la zone de la passe
+    (`RenderPassDesc.area`, les attachements sinon) sur tous les backends : GL écrivait hors zone, Vulkan coupait. Appelants :
+    seul `ege` `ViewPass` pose un scissor (sa zone même, bornée à la cible) ; aucun module n'appelle `clearColor`/`clearDepth`
+    de l'API avec un rectangle. `VkRects.inArea` reste en filet.
+  - **Variantes d'un set à anneau** : `VkDescriptors.collect` (appelé par le `beginFrame` qui détruit l'ancien buffer d'anneau)
+    libère aussi les variantes des `VulkanResourceSet` qui en ont (registre `ringSets`, rempli à la première variante, vidé à
+    `release`) ; `VkPassChecks` le vérifie (1 variante, 1 set Draw, 3 sets une fois l'ancien anneau détruit, le set encore vivant).
+  - **Re-liaison** : `VkPass.firstToBind` (pure, sans allocation) donne le plus petit set à relier ; `VkPassSetsTest` (+2). Le
+    reste d'`applySets` (choix des poignées par l'anneau et les sets, remplissage de la mémoire native, `vkCmdBindDescriptorSets`)
+    n'est pas séparé : il demanderait un objet par dessin, ce que la mesure du coût d'un dessin interdit ; `VkPassChecks` le
+    couvre sur le vrai (cinq colonnes de sets).
+  Vérifié : `gl-device-check.sh` 25 PASS, `vk-device-check.sh`, `render-api-check.sh` (GL 0 px) et `--backend vulkan`
+  (1 échantillon : toutes les cellules au pixel hors l'alpha de la cellule 4, qui vaut 191/255 ; 0 message de validation, debug
+  et sans) ; gale installé, ege, dementia, eMapFactory, eMapFactoryZeroK compilent ; `dementia/tools/reference-images.sh compare`
+  `REF_MAX_PIXELS=0 REF_FUZZ=0` : 6 scènes, 0 px.
 
 **R6.8, faits (2026-12-04).** Trois commits dans gale (le mécanisme et ses tests purs, puis le script) ; GL n'a pas changé.
 
