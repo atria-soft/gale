@@ -144,6 +144,8 @@ public final class VkRenderDevice implements RenderDevice {
 	private int submissions;
 	private int framesSubmitted;
 	private VkFrame current;
+	/** Whether a capture consumer is running (render thread): it may not begin a frame, the index of the next is not taken yet. */
+	private boolean deliveringCaptures;
 	/** A failure the next endFrame throws after recording the captures (the checks of the failure path), then forgets. */
 	private RuntimeException endFrameFailure;
 	private VkWindow window;
@@ -754,6 +756,9 @@ public final class VkRenderDevice implements RenderDevice {
 	@Override
 	public Frame beginFrame() {
 		this.requireUsable("beginFrame");
+		if (this.deliveringCaptures) {
+			throw new IllegalStateException("beginFrame: called by a window capture consumer, which runs while the previous frame is delivered");
+		}
 		if (this.current != null) {
 			throw new IllegalStateException("beginFrame: frame " + this.current.index() + " is still open");
 		}
@@ -981,7 +986,12 @@ public final class VkRenderDevice implements RenderDevice {
 			return;
 		}
 		this.device.waitTimeline(this.captures.lastFrame());
-		this.captures.deliverAll();
+		this.deliveringCaptures = true;
+		try {
+			this.captures.deliverAll();
+		} finally {
+			this.deliveringCaptures = false;
+		}
 	}
 
 	/**

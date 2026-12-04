@@ -116,6 +116,8 @@ final class VkFrameChecks {
 				() -> VkFrameChecks.noWindowSize(instance, gpu));
 		VkDeviceSmoke.check("R6.3 a frame whose end fails before its uploads are taken: the copies in its staging slice are dropped, the next frames upload right",
 				() -> VkFrameChecks.onDevice(instance, gpu, VkFrameChecks::failedEndFrame));
+		VkDeviceSmoke.check("R6.3 a capture consumer that begins a frame is refused (the next index is not taken while it runs), the frames go on",
+				() -> VkFrameChecks.onDevice(instance, gpu, VkFrameChecks::consumerBeginsFrame));
 		VkDeviceSmoke.check("R6.3 abandon() from another thread with a frame in flight, then close() on the render thread: captures dropped, nothing left",
 				() -> VkFrameChecks.abandonElsewhere(instance, gpu));
 		VkDeviceSmoke.check("R6.3 abandon() from another thread while a pass is open: every call refused, the pass and the frame close without a crash, nothing left",
@@ -608,5 +610,26 @@ final class VkFrameChecks {
 		render.beginFrame().close();
 		VkDeviceSmoke.require(render.pendingUploadCount() == 0, "uploads wait after empty frames");
 		render.destroyLater(texture);
+	}
+
+	private static void consumerBeginsFrame(final VkRenderDevice render) {
+		final Frame first = render.beginFrame();
+		VkFrameChecks.clearWindow(first, VkFrameChecks.ORANGE);
+		final List<String> seen = new ArrayList<>();
+		first.captureWindow(pixels -> {
+			try {
+				render.beginFrame();
+				seen.add("accepted");
+			} catch (final IllegalStateException expected) {
+				seen.add("refused");
+			}
+		});
+		first.close();
+		// the consumer runs when the next frame begins: its own beginFrame is refused, the outer one gives frame 2
+		final Frame second = render.beginFrame();
+		VkDeviceSmoke.require(seen.equals(List.of("refused")), "the consumer's beginFrame: " + seen);
+		VkDeviceSmoke.require(second.index() == 2, "frame " + second.index() + " after the consumer, 2 expected");
+		second.close();
+		render.beginFrame().close();
 	}
 }
