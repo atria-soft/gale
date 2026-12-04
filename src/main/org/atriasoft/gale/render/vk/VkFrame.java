@@ -122,36 +122,42 @@ final class VkFrame implements Frame {
 	@Override
 	public WindowTarget window() {
 		this.rules.requireOpen("window");
+		this.device.requireFrameLive("window");
 		return this.device.window();
 	}
 
 	@Override
 	public CommandEncoder encoder() {
 		this.rules.requireOpen("encoder");
+		this.device.requireFrameLive("encoder");
 		return this.encoder;
 	}
 
 	@Override
 	public TransientSlice transientVertices(final long bytes) {
 		this.rules.checkTransient(bytes, "Vertices");
+		this.device.requireFrameLive("transientVertices");
 		return this.device.transientSlice(this.index, bytes, VkRenderDevice.TRANSIENT_ALIGNMENT);
 	}
 
 	@Override
 	public TransientSlice transientIndices(final long bytes) {
 		this.rules.checkTransient(bytes, "Indices");
+		this.device.requireFrameLive("transientIndices");
 		return this.device.transientSlice(this.index, bytes, VkRenderDevice.TRANSIENT_ALIGNMENT);
 	}
 
 	@Override
 	public TransientSlice transientUniforms(final long bytes) {
 		this.rules.checkTransient(bytes, "Uniforms");
+		this.device.requireFrameLive("transientUniforms");
 		return this.device.transientSlice(this.index, bytes, Math.max(VkRenderDevice.TRANSIENT_ALIGNMENT, this.device.capabilities().uniformOffsetAlignment()));
 	}
 
 	@Override
 	public void captureWindow(final Consumer<PixelData> consumer) {
 		this.rules.requireOpen("captureWindow");
+		this.device.requireFrameLive("captureWindow");
 		Objects.requireNonNull(consumer, "consumer");
 		// the images of the window now (a new one leaves UNDEFINED with the uploads of this frame); a window without a size
 		// throws here, before the capture is kept: the close of the frame must not fail on it
@@ -180,6 +186,14 @@ final class VkFrame implements Frame {
 	void endOpenPass() {
 		if (this.pass != null) {
 			this.pass.recordEnd();
+			this.pass = null;
+		}
+	}
+
+	/** The device was closed during the frame: nothing more is recorded (the pass left open is forgotten, not ended). */
+	void discard() {
+		if (this.pass != null) {
+			this.pass.ended = true;
 			this.pass = null;
 		}
 	}
@@ -475,6 +489,7 @@ final class VkFrame implements Frame {
 		public ReadbackTicket readback(final TextureView source, final PixelRect rect) {
 			VkFrame.this.device.owned(source.texture(), "readback");
 			VkFrame.this.rules.readback(source, rect);
+			VkFrame.this.device.requireFrameLive("readback");
 			final VulkanTexture texture = (VulkanTexture) source.texture();
 			final HostBuffer buffer = VkFrame.this.device.readbackBuffer((long) rect.width() * rect.height() * texture.desc().format().bytesPerPixel(),
 					texture.label() + " readback");
@@ -489,6 +504,7 @@ final class VkFrame implements Frame {
 		@Override
 		public void pushDebugGroup(final String label) {
 			VkFrame.this.rules.pushDebugGroup(label);
+			VkFrame.this.device.requireFrameLive("pushDebugGroup");
 			final VkDeviceFunctions vk = VkFrame.this.vk();
 			if (vk.hasVkCmdBeginDebugUtilsLabelEXT()) {
 				try (VkScratch.Mark mark = VkFrame.this.scratch().mark()) {
@@ -503,7 +519,8 @@ final class VkFrame implements Frame {
 		public void popDebugGroup() {
 			VkFrame.this.rules.popDebugGroup();
 			final VkDeviceFunctions vk = VkFrame.this.vk();
-			if (vk.hasVkCmdEndDebugUtilsLabelEXT()) {
+			// a close path: nothing is recorded once the device is closed
+			if (VkFrame.this.device.isLive() && vk.hasVkCmdEndDebugUtilsLabelEXT()) {
 				vk.vkCmdEndDebugUtilsLabelEXT(VkFrame.this.commands);
 			}
 		}
@@ -523,7 +540,10 @@ final class VkFrame implements Frame {
 		void recordEnd() {
 			if (!this.ended) {
 				this.ended = true;
-				VkFrame.this.recordEnd(this.attached);
+				// closed or abandoned during the frame: nothing more is recorded (the frame is not submitted)
+				if (VkFrame.this.device.isLive()) {
+					VkFrame.this.recordEnd(this.attached);
+				}
 			}
 		}
 

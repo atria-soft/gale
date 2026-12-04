@@ -230,10 +230,33 @@ public final class VkRenderDevice implements RenderDevice {
 	private void requireUsable(final String operation) {
 		this.guard.require(operation);
 		if (this.closed) {
-			// closed or abandoned from another thread: the render thread finishes it here, at its first call
-			this.teardown();
+			// closed or abandoned from another thread: the render thread finishes it here, at its first call; an open frame
+			// still records on the handles, so the teardown waits for its end (endFrame)
+			if (this.current == null) {
+				this.teardown();
+			}
 			throw new IllegalStateException(operation + ": the device is closed");
 		}
+	}
+
+	/**
+	 * What a frame checks before it touches a Vulkan handle (a command, an image): the device must be neither closed nor
+	 * abandoned. Nothing is torn down here: the frame in progress finishes first (its end does the teardown).
+	 * @param operation the call, for the message
+	 */
+	void requireFrameLive(final String operation) {
+		this.guard.require(operation);
+		if (this.closed) {
+			throw new IllegalStateException(operation + ": the device is closed");
+		}
+	}
+
+	/**
+	 * Whether the device accepts commands: neither closed nor abandoned.
+	 * @return true while it is usable
+	 */
+	boolean isLive() {
+		return !this.closed;
 	}
 
 	/** The call of a later lot. */
@@ -826,8 +849,14 @@ public final class VkRenderDevice implements RenderDevice {
 	 * back: its staging, its captures and readbacks (dropped).
 	 */
 	void endFrame(final VkFrame frame) {
-		// closed by another thread: the teardown sees the frame still open (its readbacks are dropped with it)
-		this.requireUsable("Frame.close");
+		this.guard.require("Frame.close");
+		if (this.closed) {
+			// closed or abandoned while the frame was open: it is not submitted, and the teardown that waited for its end runs now
+			// (it drops what the frame held)
+			frame.discard();
+			this.teardown();
+			return;
+		}
 		this.current = null;
 		final long index = frame.index();
 		final Slot slot = this.slot(index);
@@ -947,7 +976,9 @@ public final class VkRenderDevice implements RenderDevice {
 	public void flushCaptures() {
 		this.guard.require("flushCaptures");
 		if (this.closed) {
-			this.teardown();
+			if (this.current == null) {
+				this.teardown();
+			}
 			return;
 		}
 		this.requireNoFrame("flushCaptures");
@@ -1145,6 +1176,11 @@ public final class VkRenderDevice implements RenderDevice {
 	/** On the render thread the teardown now, elsewhere a line that says who owes it. */
 	private void finish(final String what) {
 		if (this.guard.isRenderThread()) {
+			if (this.current != null) {
+				// the frame still records on the handles: it ends first, and the end of the frame does the teardown
+				LOGGER.info("The Vulkan device is {} while frame {} is open: the Vulkan objects are destroyed when the frame closes", what, this.current.index());
+				return;
+			}
 			this.teardown();
 			return;
 		}

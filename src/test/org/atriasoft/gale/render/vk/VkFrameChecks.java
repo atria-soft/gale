@@ -15,6 +15,7 @@ import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.ColorAttachment;
+import org.atriasoft.gale.render.CommandEncoder;
 import org.atriasoft.gale.render.DepthAttachment;
 import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.GpuBuffer;
@@ -115,6 +116,10 @@ final class VkFrameChecks {
 				() -> VkFrameChecks.noWindowSize(instance, gpu));
 		VkDeviceSmoke.check("R6.3 abandon() from another thread with a frame in flight, then close() on the render thread: captures dropped, nothing left",
 				() -> VkFrameChecks.abandonElsewhere(instance, gpu));
+		VkDeviceSmoke.check("R6.3 abandon() from another thread while a pass is open: every call refused, the pass and the frame close without a crash, nothing left",
+				() -> VkFrameChecks.closedDuringFrame(instance, gpu, true));
+		VkDeviceSmoke.check("R6.3 close() on the render thread mid-frame: the teardown waits for the end of the frame, every call refused, nothing left",
+				() -> VkFrameChecks.closedDuringFrame(instance, gpu, false));
 		if (messenger != null) {
 			VkDeviceSmoke.check("R6.3 0 validation message (synchronization included) from the frames", () -> {
 				final List<String> found = VkDeviceSmoke.unexpected(messenger, from);
@@ -499,6 +504,75 @@ final class VkFrameChecks {
 		} catch (final IllegalStateException expected) {
 			// dropped
 		}
+		VkFrameChecks.requireGone(render, instance, devicesBefore);
+	}
+
+	/** A call that the closed device must refuse with an IllegalStateException. */
+	private static void requireRefused(final String what, final Runnable call) {
+		try {
+			call.run();
+		} catch (final IllegalStateException expected) {
+			return;
+		}
+		throw new IllegalArgumentException(what + " was accepted by a closed device");
+	}
+
+	/**
+	 * The device closed (close on the render thread) or abandoned (another thread) while a frame is open with a pass, a debug
+	 * group, a capture and a ring: the Vulkan objects must not be destroyed under the frame. Every later call is refused, the pass
+	 * and the frame close, and the frame's close does the teardown; the frame is not submitted, its capture dropped.
+	 */
+	private static void closedDuringFrame(final VulkanInstance instance, final GpuInfo gpu, final boolean elsewhere) throws InterruptedException {
+		final int devicesBefore = instance.openDevices().size();
+		final VkRenderDevice render = VkFrameChecks.makeDevice(instance, gpu);
+		final List<String> delivered = new ArrayList<>();
+		final GpuTexture texture = render.createTexture(new TextureDesc("closed in a frame", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 4, 4, 1, 1, 1,
+				EnumSet.of(TextureUsage.TRANSFER_DST, TextureUsage.TRANSFER_SRC)));
+		final Frame frame = render.beginFrame();
+		final WindowTarget window = frame.window();
+		frame.captureWindow(pixels -> delivered.add("capture"));
+		frame.transientUniforms(256);
+		final CommandEncoder encoder = frame.encoder();
+		encoder.pushDebugGroup("closed in a frame");
+		final RenderPassEncoder pass = encoder.beginPass(new RenderPassDesc("open", List.of(new ColorAttachment(window.color(), LoadOp.CLEAR,
+				StoreOp.STORE, VkFrameChecks.ORANGE, null)), new DepthAttachment(window.depth(), LoadOp.CLEAR, StoreOp.DONT_CARE, 1f, null, null), null));
+		if (elsewhere) {
+			final AtomicReference<Throwable> failure = new AtomicReference<>();
+			final Thread other = new Thread(() -> {
+				try {
+					render.abandon();
+				} catch (final Throwable t) {
+					failure.set(t);
+				}
+			}, "another thread");
+			other.start();
+			other.join();
+			if (failure.get() != null) {
+				throw new IllegalStateException("on another thread: " + failure.get(), failure.get());
+			}
+		} else {
+			render.close();
+		}
+		VkDeviceSmoke.require(instance.openDevices().size() == devicesBefore + 1, "the device was destroyed under an open frame");
+		VkFrameChecks.requireRefused("upload", () -> render.upload(texture, new TextureRegion(0, 0, 4, 4, 0, 0), MemorySegment.ofArray(new byte[64])));
+		VkFrameChecks.requireRefused("createBuffer", () -> render.createBuffer(new BufferDesc("late", 16, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC), null));
+		VkFrameChecks.requireRefused("setPipeline", () -> pass.setPipeline(null));
+		VkFrameChecks.requireRefused("transientUniforms", () -> frame.transientUniforms(256));
+		VkFrameChecks.requireRefused("captureWindow", () -> frame.captureWindow(pixels -> delivered.add("late capture")));
+		VkFrameChecks.requireRefused("window", frame::window);
+		VkFrameChecks.requireRefused("encoder", frame::encoder);
+		VkFrameChecks.requireRefused("beginPass", () -> encoder.beginPass(new RenderPassDesc("late", List.of(new ColorAttachment(window.color(), LoadOp.CLEAR,
+				StoreOp.STORE, VkFrameChecks.ORANGE, null)), null, null)));
+		VkFrameChecks.requireRefused("readback", () -> encoder.readback(TextureView.of(texture), new PixelRect(0, 0, 4, 4)));
+		VkFrameChecks.requireRefused("beginFrame", render::beginFrame);
+		VkDeviceSmoke.require(instance.openDevices().size() == devicesBefore + 1, "a refused call destroyed the device under the open frame");
+		// the close paths do not throw and record nothing
+		pass.close();
+		encoder.popDebugGroup();
+		frame.close();
+		VkDeviceSmoke.require(delivered.isEmpty(), "the capture of a frame that was never submitted was delivered: " + delivered);
+		VkDeviceSmoke.require(render.framesSubmitted() == 0, "a frame of a closed device was submitted");
+		render.close();
 		VkFrameChecks.requireGone(render, instance, devicesBefore);
 	}
 }
