@@ -108,8 +108,7 @@ public final class Backends {
 	 */
 	public static Selection select(final String backendName, final String windowName, final List<RenderBackendProvider> backends,
 			final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
-		final RenderBackendProvider backend = Backends.chooseBackend(backendName, backends, announcement);
-		return new Selection(backend, Backends.chooseWindow(windowName, backend, windows));
+		return Backends.choose(backendName, windowName, backends, windows, announcement);
 	}
 
 	/**
@@ -133,49 +132,108 @@ public final class Backends {
 		return reason.strip().replaceAll("\\s*\\R\\s*", "; ");
 	}
 
-	private static RenderBackendProvider chooseBackend(final String name, final List<RenderBackendProvider> backends,
-			final Consumer<String> announcement) {
+	private static Selection choose(final String backendName, final String windowName, final List<RenderBackendProvider> backends,
+			final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
 		if (backends.isEmpty()) {
 			throw new IllegalArgumentException("No render backend found on the class path: the service file META-INF/services/"
 					+ RenderBackendProvider.class.getName() + " is missing (a shaded or jlinked jar that dropped it?)");
 		}
-		if (Backends.isBlank(name)) {
-			final List<String> skipped = new ArrayList<>();
-			boolean draws = false;
-			for (final RenderBackendProvider backend : backends) {
-				if (backend.api() == RenderApi.NONE) {
-					continue;
-				}
-				draws = true;
-				final String reason = Backends.probe(backend);
-				if (reason == null) {
-					if (!skipped.isEmpty()) {
-						announcement.accept(String.join("; ", skipped) + "; the render backend '" + backend.name() + "' (" + backend.api()
-								+ ") is used instead (ask for one with -D" + Backends.BACKEND_PROPERTY + "=NAME to refuse any replacement)");
-					}
-					return backend;
-				}
-				skipped.add("the render backend '" + backend.name() + "' cannot run (" + Backends.oneLine(reason) + ")");
-			}
-			if (draws) {
-				throw new IllegalArgumentException("No render backend can run: " + String.join("; ", skipped));
-			}
-			throw new IllegalArgumentException("No render backend draws: available " + Backends.names(backends, RenderBackendProvider::name)
-					+ " (the null backend draws nothing: ask for it with -D" + Backends.BACKEND_PROPERTY + "=null)");
+		if (windows.isEmpty()) {
+			throw new IllegalArgumentException("No window found on the class path: the service file META-INF/services/"
+					+ WindowBackendProvider.class.getName() + " is missing (a shaded or jlinked jar that dropped it?)");
 		}
-		final String wanted = Backends.normalized(name);
+		if (!Backends.isBlank(windowName) && !Backends.hasWindowNamed(windows, Backends.normalized(windowName))) {
+			throw new IllegalArgumentException("Unknown window '" + windowName + "' (-D" + Backends.WINDOW_PROPERTY + "): available "
+					+ Backends.names(windows, WindowBackendProvider::name));
+		}
+		if (Backends.isBlank(backendName)) {
+			return Backends.chooseByPriority(windowName, backends, windows, announcement);
+		}
+		final String wanted = Backends.normalized(backendName);
 		for (final RenderBackendProvider backend : backends) {
 			if (backend.name().equals(wanted)) {
+				// the window first: a window that cannot show the API is refused without probing (a probe costs an instance)
+				final WindowBackendProvider window = Backends.chooseWindow(windowName, backend, windows);
 				final String reason = Backends.probe(backend);
 				if (reason != null) {
 					throw new IllegalArgumentException("The render backend '" + backend.name() + "' (-D" + Backends.BACKEND_PROPERTY
 							+ ") cannot run, and no other is taken in its place: " + reason);
 				}
-				return backend;
+				return new Selection(backend, window);
 			}
 		}
-		throw new IllegalArgumentException("Unknown render backend '" + name + "' (-D" + Backends.BACKEND_PROPERTY + "): available "
+		throw new IllegalArgumentException("Unknown render backend '" + backendName + "' (-D" + Backends.BACKEND_PROPERTY + "): available "
 				+ Backends.names(backends, RenderBackendProvider::name));
+	}
+
+	/**
+	 * The default choice: the backends that draw by decreasing priority, the first that the window asked for (or its default)
+	 * can show and that has no reason not to run wins; the ones the window cannot show are skipped without a probe.
+	 */
+	private static Selection chooseByPriority(final String windowName, final List<RenderBackendProvider> backends,
+			final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
+		final List<String> skipped = new ArrayList<>();
+		RenderBackendProvider windowRefused = null;
+		boolean draws = false;
+		boolean probeFailed = false;
+		for (final RenderBackendProvider backend : backends) {
+			if (backend.api() == RenderApi.NONE) {
+				continue;
+			}
+			draws = true;
+			final WindowBackendProvider window = Backends.windowFor(windowName, backend, windows);
+			if (window == null) {
+				if (windowRefused == null) {
+					windowRefused = backend;
+				}
+				skipped.add("the render backend '" + backend.name() + "' (" + backend.api() + ") is skipped, "
+						+ (Backends.isBlank(windowName) ? "no window shows it by default" : "the window '" + Backends.normalized(windowName) + "' cannot show it"));
+				continue;
+			}
+			final String reason = Backends.probe(backend);
+			if (reason == null) {
+				if (!skipped.isEmpty()) {
+					announcement.accept(String.join("; ", skipped) + "; the render backend '" + backend.name() + "' (" + backend.api()
+							+ ") is used instead (ask for one with -D" + Backends.BACKEND_PROPERTY + "=NAME to refuse any replacement)");
+				}
+				return new Selection(backend, window);
+			}
+			probeFailed = true;
+			skipped.add("the render backend '" + backend.name() + "' cannot run (" + Backends.oneLine(reason) + ")");
+		}
+		if (!draws) {
+			throw new IllegalArgumentException("No render backend draws: available " + Backends.names(backends, RenderBackendProvider::name)
+					+ " (the null backend draws nothing: ask for it with -D" + Backends.BACKEND_PROPERTY + "=null)");
+		}
+		if (!probeFailed && windowRefused != null) {
+			// nothing was probed: the usual refusal of the window, for the backend of the highest priority
+			Backends.chooseWindow(windowName, windowRefused, windows);
+		}
+		throw new IllegalArgumentException("No render backend can run: " + String.join("; ", skipped));
+	}
+
+	/** The window that shows the API of the backend for the name asked (blank: its default), null when there is none. */
+	private static WindowBackendProvider windowFor(final String name, final RenderBackendProvider backend,
+			final List<WindowBackendProvider> windows) {
+		final String wanted = Backends.isBlank(name) ? null : Backends.normalized(name);
+		for (final WindowBackendProvider window : windows) {
+			if (!window.supports(backend.api())) {
+				continue;
+			}
+			if (wanted == null ? window.defaultFor(backend.api()) : window.name().equals(wanted)) {
+				return window;
+			}
+		}
+		return null;
+	}
+
+	private static boolean hasWindowNamed(final List<WindowBackendProvider> windows, final String wanted) {
+		for (final WindowBackendProvider window : windows) {
+			if (window.name().equals(wanted)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static WindowBackendProvider chooseWindow(final String name, final RenderBackendProvider backend,

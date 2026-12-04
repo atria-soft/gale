@@ -13,6 +13,7 @@ import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.window.WindowBackend;
+import org.atriasoft.gale.window.WindowBackendProvider;
 
 /**
  * Not a unit test: the choice and the fallback of lot R6.8 in tools/vk-fallback-check.sh (RENDER_VULKAN.md sections 2 and 9),
@@ -61,6 +62,29 @@ public final class VkFallbackRun {
 		}
 	}
 
+	/** A window that takes Vulkan by default, as the SDL3 window of R6.7 will: without it Vulkan is skipped before any probe. */
+	private static final class DefaultVulkanWindow implements WindowBackendProvider {
+		@Override
+		public String name() {
+			return "sdl";
+		}
+
+		@Override
+		public int priority() {
+			return 10;
+		}
+
+		@Override
+		public boolean supports(final RenderApi api) {
+			return api == RenderApi.VULKAN;
+		}
+
+		@Override
+		public WindowBackend create() {
+			throw new UnsupportedOperationException("never opened here");
+		}
+	}
+
 	/** An application that draws nothing and stops at once. */
 	private static final class QuietApplication extends GaleApplication {
 		@Override
@@ -87,7 +111,9 @@ public final class VkFallbackRun {
 		}
 		backends.sort(Comparator.comparingInt(RenderBackendProvider::priority).reversed());
 		final String window = expected.equals(VkBackendProvider.NAME) ? "headless" : null;
-		final Backends.Selection selection = Backends.select(null, window, backends, Backends.windowBackends());
+		final List<WindowBackendProvider> windows = new ArrayList<>(Backends.windowBackends());
+		windows.add(new DefaultVulkanWindow());
+		final Backends.Selection selection = Backends.select(null, window, backends, windows);
 		System.out.println("SELECTED backend=" + selection.backend().name() + " window=" + selection.window().name());
 		return selection.backend().name().equals(expected) ? 0 : 1;
 	}

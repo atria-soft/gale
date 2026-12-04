@@ -950,8 +950,9 @@ du cache, les programmes et pipelines de `VkRenderDevice` avec leurs vérificati
   refus puis repli. Le repli ne va que jusqu'au choix : GL ne peut pas ouvrir de fenêtre sans affichage (la fenêtre `headless`
   ne le montre pas), donc rien n'est ouvert.
 - **Pour R6bis** : passer `VkBackendProvider.PRIORITY` à 200 suffit au mécanisme ; il faut alors que le défaut ait une fenêtre
-  (SDL3, R6.7, `defaultFor`), faute de quoi le choix donne le refus « No window shows the render API VULKAN ... by default » au lieu
-  de se replier ; les éditeurs qui doivent rester en GL posent `gale.backend=gl` avant `Gale.run` (§2).
+  (SDL3, R6.7, `defaultFor`), faute de quoi le choix par défaut saute Vulkan sans le sonder et se replie sur GL, en l'annonçant
+  (avant la relecture : refus « No window shows the render API VULKAN ... by default ») ; les éditeurs qui doivent rester en GL
+  posent `gale.backend=gl` avant `Gale.run` (§2).
   **Attention aux tests** : dès que Vulkan passe devant GL, le choix par défaut appelle la vraie sonde, et un `mvn test` ou un
   test d'application qui choisit sans nom chargerait `libvulkan` et le pilote de la machine (le NVIDIA ici). Les tests de
   `BackendsTest` prennent des fournisseurs factices (le vrai `vulkan` n'y est que listé, jamais sondé) ; tout autre test qui passe

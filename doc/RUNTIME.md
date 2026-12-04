@@ -52,12 +52,14 @@ choice of the device with the requirements of `RENDER_VULKAN.md` section 3 (no l
 
 | | Backend can run | Backend cannot run |
 |---|---|---|
-| no `-Dgale.backend` | the highest priority that draws (never `null`), the ones below are not probed | the next one, and **one** `WARN` line of `org.atriasoft.gale.context.Backends`: `the render backend 'vulkan' cannot run (REASON); the render backend 'gl' (OPENGL) is used instead (ask for one with -Dgale.backend=NAME to refuse any replacement)`; none can run: `No render backend can run: ...` |
+| no `-Dgale.backend` | the highest priority that draws (never `null`) **and that the window asked (`-Dgale.window`, else its default window) can show**, the ones below are not probed | the next one, and **one** `WARN` line of `org.atriasoft.gale.context.Backends`: `the render backend 'vulkan' cannot run (REASON); the render backend 'gl' (OPENGL) is used instead (ask for one with -Dgale.backend=NAME to refuse any replacement)`; none can run: `No render backend can run: ...` |
 | `-Dgale.backend=NAME` | that one | no fallback: `Gale.run` throws a `GaleStartException`: `Can not allocate the interface of the GUI: The render backend 'vulkan' (-Dgale.backend) cannot run, and no other is taken in its place: REASON` |
 
 Until Vulkan becomes the default (R6bis, priority 200), `gl` (100) is chosen first and Vulkan is never probed without
-`-Dgale.backend=vulkan`. The window is chosen after the backend, for the backend that was taken: a window named that cannot show
-its API is refused as usual. Only what the probe sees without a surface falls back: a window that cannot present, a device lost at
+`-Dgale.backend=vulkan`. The window is checked **before** the probe: a candidate whose API the window asked cannot show (or that
+has no default window: Vulkan before R6.7) is skipped without a probe and announced like the others; a backend named with
+`-Dgale.backend` and a window that cannot show it is refused without a probe, with the same message as ever. When nothing can
+run, the message lists every reason (the probes and the windows). Only what the probe sees without a surface falls back: a window that cannot present, a device lost at
 the start, stops the application (`stop(1)`). `tools/vk-fallback-check.sh` runs both cases with the real probe.
 
 An unknown name, or a window that cannot show the backend (`headless` with `gl`, `awt` with `null` or `vulkan`, no window named
