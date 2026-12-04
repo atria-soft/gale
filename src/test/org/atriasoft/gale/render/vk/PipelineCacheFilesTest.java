@@ -1,17 +1,24 @@
 package org.atriasoft.gale.render.vk;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.function.Function;
 
 import org.atriasoft.gale.render.vk.ffi.Vk;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Where the pipeline cache lives (a pure function of the property, the setting, os.name and the environment) and when its data fits. */
 class PipelineCacheFilesTest {
@@ -122,5 +129,26 @@ class PipelineCacheFilesTest {
 				System.setProperty(PipelineCacheFiles.PROPERTY, before);
 			}
 		}
+	}
+
+	@Test
+	void aTemporaryFileOfAKilledWriteIsDeletedOnceStale(@TempDir final Path folder) throws IOException {
+		final String name = PipelineCacheFiles.fileName(PipelineCacheFilesTest.UUID);
+		final Instant now = Instant.parse("2026-12-04T12:00:00Z");
+		final Path old = Files.createFile(folder.resolve(name + "123.tmp"));
+		final Path young = Files.createFile(folder.resolve(name + "456.tmp"));
+		final Path otherDevice = Files.createFile(folder.resolve("ffff" + name + "789.tmp"));
+		final Path cache = Files.createFile(folder.resolve(name));
+		final Path unrelated = Files.createFile(folder.resolve(name + ".log"));
+		Files.setLastModifiedTime(old, FileTime.from(now.minus(Duration.ofHours(2))));
+		Files.setLastModifiedTime(young, FileTime.from(now.minus(Duration.ofMinutes(10))));
+		Files.setLastModifiedTime(otherDevice, FileTime.from(now.minus(Duration.ofDays(9))));
+		Files.setLastModifiedTime(cache, FileTime.from(now.minus(Duration.ofDays(9))));
+		Files.setLastModifiedTime(unrelated, FileTime.from(now.minus(Duration.ofDays(9))));
+		assertEquals(1, PipelineCacheFiles.deleteStaleTemporaries(folder, name, now));
+		assertFalse(Files.exists(old));
+		assertTrue(Files.exists(young) && Files.exists(otherDevice) && Files.exists(cache) && Files.exists(unrelated), "only the stale temporary file of this cache");
+		assertEquals(0, PipelineCacheFiles.deleteStaleTemporaries(folder, name, now));
+		assertEquals(0, PipelineCacheFiles.deleteStaleTemporaries(folder.resolve("absent"), name, now), "no folder, nothing to clean");
 	}
 }

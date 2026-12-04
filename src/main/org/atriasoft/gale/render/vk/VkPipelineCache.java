@@ -8,6 +8,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.atriasoft.gale.render.DeviceLostException;
@@ -85,6 +86,10 @@ final class VkPipelineCache {
 			uuid = VkPhysicalDeviceProperties.pipelineCacheUUID(properties).toArray(ValueLayout.JAVA_BYTE);
 		}
 		this.file = this.directory.resolve(PipelineCacheFiles.fileName(uuid));
+		final int stale = PipelineCacheFiles.deleteStaleTemporaries(this.directory, this.file.getFileName().toString(), Instant.now());
+		if (stale > 0) {
+			LOGGER.info("Vulkan pipeline cache {}: {} stale temporary files of an interrupted write deleted", this.directory, stale);
+		}
 		final byte[] data = this.read(vendorId, deviceId, uuid);
 		long made = 0;
 		long usedBytes = 0;

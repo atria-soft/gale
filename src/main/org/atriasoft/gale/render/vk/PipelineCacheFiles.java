@@ -1,9 +1,14 @@
 package org.atriasoft.gale.render.vk;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Locale;
@@ -22,7 +27,7 @@ import org.slf4j.LoggerFactory;
  * {@code $XDG_CACHE_HOME/atriasoft/gale/vulkan} ({@code ~/.cache} without it), Windows
  * {@code %LOCALAPPDATA%\atriasoft\gale\vulkan}, macOS {@code ~/Library/Caches/atriasoft/gale/vulkan}. The file:
  * {@code <pipelineCacheUUID>.bin}, its header checked against the device (vendor, device, UUID). Pure, but for
- * {@link #configured()}, which reads the process.
+ * {@link #configured()}, which reads the process, and {@link #deleteStaleTemporaries}, which cleans a folder.
  */
 final class PipelineCacheFiles {
 	/** The system property: {@code off}, or the folder of the cache. */
@@ -33,6 +38,8 @@ final class PipelineCacheFiles {
 	static final long MAX_BYTES = 64L << 20;
 	/** The cache is written every so many pipelines made (and when the device closes). */
 	static final int SAVE_EVERY = 64;
+	/** A temporary file of a write is stale (its writer was killed) once it is this old. */
+	static final Duration STALE_TEMPORARY = Duration.ofHours(1);
 	/** Size of the header of version one: headerSize, headerVersion, vendorID, deviceID, pipelineCacheUUID. */
 	static final int HEADER_BYTES = 16 + Vk.VK_UUID_SIZE;
 	/** The folders under the cache folder of the platform. */
@@ -134,6 +141,39 @@ final class PipelineCacheFiles {
 			out.append(separator).append(one);
 		}
 		return out.toString();
+	}
+
+	/**
+	 * Delete the temporary files a write that was killed left beside the cache file of a device ({@code <file>*.tmp}), older than
+	 * {@link #STALE_TEMPORARY}: a younger one may be the write of another process. A failure is ignored (the file stays).
+	 * @param directory the folder of the cache
+	 * @param fileName the name of the cache file ({@link #fileName})
+	 * @param now the time to compare with
+	 * @return how many files were deleted
+	 */
+	static int deleteStaleTemporaries(final Path directory, final String fileName, final Instant now) {
+		int deleted = 0;
+		if (!Files.isDirectory(directory)) {
+			return 0;
+		}
+		try (DirectoryStream<Path> stale = Files.newDirectoryStream(directory, entry -> {
+			final String name = entry.getFileName().toString();
+			return name.startsWith(fileName) && name.endsWith(".tmp") && Files.isRegularFile(entry);
+		})) {
+			for (final Path entry : stale) {
+				try {
+					if (Files.getLastModifiedTime(entry).toInstant().plus(PipelineCacheFiles.STALE_TEMPORARY).isBefore(now)) {
+						Files.delete(entry);
+						deleted++;
+					}
+				} catch (final IOException e) {
+					LOGGER.debug("The stale temporary file {} stays: {}", entry, e.toString());
+				}
+			}
+		} catch (final IOException | RuntimeException e) {
+			LOGGER.debug("The folder {} could not be listed for stale temporary files: {}", directory, e.toString());
+		}
+		return deleted;
 	}
 
 	/**

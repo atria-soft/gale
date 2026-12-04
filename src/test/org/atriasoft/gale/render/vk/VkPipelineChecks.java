@@ -5,6 +5,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -343,7 +346,11 @@ final class VkPipelineChecks {
 			System.out.println("  run 1: " + first.compiled() + " VkPipelines compiled, " + first.hits() + " from the cache (feedback on " + first.feedbacks() + "), "
 					+ first.saved() + " bytes written to " + first.file().getFileName());
 
+			// a temporary file a killed write left, two hours old: deleted when the cache is opened (cacheRun requires the folder to hold the file alone)
+			final Path stale = Files.createFile(folder.resolve(first.file().getFileName() + "4242.tmp"));
+			Files.setLastModifiedTime(stale, FileTime.from(Instant.now().minus(Duration.ofHours(2))));
 			final Run second = VkPipelineChecks.cacheRun(instance, gpu, folder);
+			VkDeviceSmoke.require(!Files.exists(stale), "the stale temporary file stays");
 			VkDeviceSmoke.require(second.ignored() == null && second.loaded() == written.length, "second run: read " + second.loaded() + " of " + written.length
 					+ " bytes" + (second.ignored() == null ? "" : ", ignored: " + second.ignored()));
 			VkDeviceSmoke.require(second.compiled() == VkPipelineChecks.PER_RUN, "second run: " + second);
