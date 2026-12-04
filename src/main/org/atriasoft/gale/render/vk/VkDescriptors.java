@@ -3,10 +3,13 @@ package org.atriasoft.gale.render.vk;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.atriasoft.gale.render.BindingLayout;
 import org.atriasoft.gale.render.GpuTexture;
@@ -28,8 +31,8 @@ import org.atriasoft.gale.render.vk.ffi.VkWriteDescriptorSet;
  * block has one per buffer of the frame ring (its {@code UNIFORM_BUFFER_DYNAMIC} points at the buffer, the draws give the
  * offset of their slice), and the Draw block given by {@code setDrawUniforms} alone (set 2 without a {@code ResourceSet}) has a
  * set of the device per set layout, buffer of the ring and block size. Once a ring buffer is destroyed (the ring grew, two
- * frames went by), the sets of the device made for it are freed by the next beginFrame, those of a {@code ResourceSet} when it
- * makes its next one or goes. Render thread.
+ * frames went by), the sets made for it, the device's and those of the {@code ResourceSet}s that have some, are freed by the
+ * beginFrame that destroys it (a {@code ResourceSet} also frees them when it goes). Render thread.
  */
 final class VkDescriptors {
 	/** Sets of a pool. */
@@ -53,6 +56,8 @@ final class VkDescriptors {
 	private final VulkanDevice device;
 	private final List<Long> pools = new ArrayList<>();
 	private final Map<DrawKey, Allocated> drawSets = new HashMap<>();
+	/** The resource sets that hold sets per ring buffer (a View, a Draw): their variants of a destroyed buffer are freed by collect. */
+	private final Set<VulkanResourceSet> ringSets = Collections.newSetFromMap(new IdentityHashMap<>());
 	private int live;
 
 	/**
@@ -232,13 +237,40 @@ final class VkDescriptors {
 	}
 
 	/**
-	 * Free the sets of the device whose ring buffer was destroyed by the frame that begins (the frames that used it are over).
-	 * Render thread, from beginFrame.
+	 * Free the sets, of the device and of the resource sets, whose ring buffer was destroyed by the frame that begins (the frames
+	 * that used it are over). Render thread, from beginFrame.
 	 */
 	void collect() {
 		if (!this.drawSets.isEmpty()) {
 			this.freeStale();
 		}
+		for (final VulkanResourceSet set : this.ringSets) {
+			set.freeStale();
+		}
+	}
+
+	/**
+	 * A resource set made its first set for a ring buffer: collect frees the sets of the buffers destroyed.
+	 * @param set the resource set
+	 */
+	void holdsRingSets(final VulkanResourceSet set) {
+		this.ringSets.add(set);
+	}
+
+	/**
+	 * A resource set goes (it freed its own sets).
+	 * @param set the resource set
+	 */
+	void forgetsRingSets(final VulkanResourceSet set) {
+		this.ringSets.remove(set);
+	}
+
+	/**
+	 * Number of resource sets that hold sets for ring buffers.
+	 * @return the count
+	 */
+	int ringSetCount() {
+		return this.ringSets.size();
 	}
 
 	/** Free the sets of the device whose ring buffer is destroyed (the frames that used it are over). */
@@ -280,6 +312,7 @@ final class VkDescriptors {
 	/** Destroy the pools (and every set still in them). Render thread, once the GPU no longer uses them. */
 	void close() {
 		this.drawSets.clear();
+		this.ringSets.clear();
 		for (final long pool : this.pools) {
 			this.device.functions().vkDestroyDescriptorPool(this.device.handle(), pool, MemorySegment.NULL);
 		}

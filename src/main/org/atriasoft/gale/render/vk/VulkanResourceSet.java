@@ -13,8 +13,8 @@ import org.atriasoft.gale.render.SetLayout;
  * A resource set of the Vulkan device (RENDER_VULKAN.md section 6): a VkDescriptorSet of a durable pool, written once. A set
  * whose binding 0 is a ring block (View, Draw) has one per buffer of the frame ring, made at the first draw that copies its block
  * into that buffer: the ring grows by a new buffer, and a block copied before the growth stays in the old one for the rest of
- * its frame. The sets of a ring buffer destroyed since (two frames after the growth) are freed when the next one is made; every
- * set goes with the resource set, two frames after its destroyLater. The textures and buffers it holds are not its own.
+ * its frame. The sets of a ring buffer destroyed since (two frames after the growth) are freed by the beginFrame that destroys it
+ * ({@link VkDescriptors#collect()}); every set goes with the resource set, two frames after its destroyLater. The textures and buffers it holds are not its own.
  */
 final class VulkanResourceSet extends VulkanObject implements ResourceSet {
 	private final SetLayout layout;
@@ -86,7 +86,6 @@ final class VulkanResourceSet extends VulkanObject implements ResourceSet {
 		if (known != null) {
 			return known.set();
 		}
-		this.freeStale();
 		final VkDescriptors.Allocated made = this.descriptors.allocate(this.setLayout, this.label() + " in " + ring.label());
 		try {
 			this.descriptors.write(made.set(), this.layout, this.bindings, ring);
@@ -95,11 +94,12 @@ final class VulkanResourceSet extends VulkanObject implements ResourceSet {
 			throw e;
 		}
 		this.variants.put(ring, made);
+		this.descriptors.holdsRingSets(this);
 		return made.set();
 	}
 
-	/** Free the sets of the ring buffers destroyed since: no frame in flight uses them. */
-	private void freeStale() {
+	/** Free the sets of the ring buffers destroyed since: no frame in flight uses them. Render thread, from {@link VkDescriptors#collect()}. */
+	void freeStale() {
 		final Iterator<Map.Entry<VulkanBuffer, VkDescriptors.Allocated>> entries = this.variants.entrySet().iterator();
 		while (entries.hasNext()) {
 			final Map.Entry<VulkanBuffer, VkDescriptors.Allocated> entry = entries.next();
@@ -127,5 +127,6 @@ final class VulkanResourceSet extends VulkanObject implements ResourceSet {
 			this.descriptors.free(variant);
 		}
 		this.variants.clear();
+		this.descriptors.forgetsRingSets(this);
 	}
 }

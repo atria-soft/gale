@@ -394,13 +394,20 @@ final class VkPassChecks {
 		final VkDescriptors descriptors = render.descriptors();
 		VkDeviceSmoke.require(descriptors.drawSetCount() == 2 && descriptors.liveSets() == 5,
 				descriptors.drawSetCount() + " Draw sets and " + descriptors.liveSets() + " sets, 2 and 5 expected (1 durable, 2 variants, 2 Draw)");
+		// the ring set is still alive: the beginFrame that destroys the old ring buffer frees its variant for it (not the next draw)
+		render.beginFrame().close();
+		render.beginFrame().close();
+		VkDeviceSmoke.require(ring.variantCount() == 1 && descriptors.drawSetCount() == 1 && descriptors.liveSets() == 3,
+				ring.variantCount() + " variants, " + descriptors.drawSetCount() + " Draw sets and " + descriptors.liveSets()
+						+ " sets once the old ring buffer is destroyed, 1, 1 and 3 expected (1 durable, 1 variant, 1 Draw)");
 		render.destroyLater(ringSet);
 		render.destroyLater(textureSet);
 		render.beginFrame().close();
-		VkDeviceSmoke.require(descriptors.liveSets() == 5, "sets freed one frame after their destroyLater");
+		VkDeviceSmoke.require(descriptors.liveSets() == 3 && descriptors.ringSetCount() == 1, "sets freed one frame after their destroyLater");
 		render.beginFrame().close();
 		VkDeviceSmoke.require(descriptors.drawSetCount() == 1 && descriptors.liveSets() == 1, descriptors.drawSetCount() + " Draw sets and "
 				+ descriptors.liveSets() + " sets two frames later, 1 and 1 expected (the Draw set of the old ring buffer freed with it)");
+		VkDeviceSmoke.require(descriptors.ringSetCount() == 0, "the released ring set is still held by the descriptors");
 		System.out.println("  " + descriptors.poolCount() + " descriptor pool, sets per ring buffer freed with it");
 		render.destroyLater(texture);
 		render.destroyLater(target);
