@@ -454,7 +454,6 @@ final class VkPass implements RenderPassEncoder {
 	 * pipeline layout whose set layouts up to it differ), every set the program uses again, a call per run of consecutive sets.
 	 */
 	private void applySets(final ProgramReflection reflection, final VkLayouts.ProgramLayout programLayout) {
-		int from = SetLayout.SET_COUNT;
 		for (int set = 0; set < SetLayout.SET_COUNT; set++) {
 			final SetLayout setLayout = reflection.set(set);
 			if (setLayout == null) {
@@ -462,11 +461,8 @@ final class VkPass implements RenderPassEncoder {
 				continue;
 			}
 			this.want(set, setLayout, programLayout);
-			if (from == SetLayout.SET_COUNT && (this.wantedHandles[set] != this.setHandles[set] || this.wantedOffsets[set] != this.setOffsets[set]
-					|| !VkPass.compatible(this.setBoundWith[set], programLayout, set))) {
-				from = set;
-			}
 		}
+		final int from = VkPass.firstToBind(this.wantedHandles, this.wantedOffsets, this.setHandles, this.setOffsets, this.setBoundWith, programLayout);
 		if (from == SetLayout.SET_COUNT) {
 			return;
 		}
@@ -502,6 +498,28 @@ final class VkPass implements RenderPassEncoder {
 		if (count > 0) {
 			this.bindSets(programLayout, first, count, dynamicCount);
 		}
+	}
+
+	/**
+	 * The lowest set the next draw must bind again: one it uses whose handle or dynamic offset is not the bound one, or that is no
+	 * longer compatible with the pipeline layout it was bound with. The sets above it are disturbed by binding it. Pure, no allocation.
+	 * @param wantedHandles the VkDescriptorSet each set of the draw needs, {@link #NO_SET} for a set the program does not use
+	 * @param wantedOffsets the dynamic offset each needs (-1 without a ring block)
+	 * @param handles the VkDescriptorSet bound at each set
+	 * @param offsets the dynamic offset bound at each set
+	 * @param boundWith the pipeline layout each set was bound with, null for none
+	 * @param programLayout the pipeline layout of the draw
+	 * @return the set, {@link SetLayout#SET_COUNT} when everything the program uses is bound
+	 */
+	static int firstToBind(final long[] wantedHandles, final int[] wantedOffsets, final long[] handles, final int[] offsets,
+			final VkLayouts.ProgramLayout[] boundWith, final VkLayouts.ProgramLayout programLayout) {
+		for (int set = 0; set < SetLayout.SET_COUNT; set++) {
+			if (wantedHandles[set] != VkPass.NO_SET && (wantedHandles[set] != handles[set] || wantedOffsets[set] != offsets[set]
+					|| !VkPass.compatible(boundWith[set], programLayout, set))) {
+				return set;
+			}
+		}
+		return SetLayout.SET_COUNT;
 	}
 
 	private void bindSets(final VkLayouts.ProgramLayout programLayout, final int first, final int count, final int dynamicCount) {
