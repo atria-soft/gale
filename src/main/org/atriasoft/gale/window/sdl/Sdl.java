@@ -65,11 +65,13 @@ final class Sdl {
 	private static Sdl loaded;
 	private static String failure;
 	private static boolean probed;
+	private static int openWindows;
 	private static String videoFailure;
 
 	private final MethodHandle setHint;
 	private final MethodHandle init;
 	private final MethodHandle quitSubSystem;
+	private final MethodHandle quit;
 	private final MethodHandle getError;
 	private final MethodHandle getCurrentVideoDriver;
 	private final MethodHandle createWindow;
@@ -94,6 +96,7 @@ final class Sdl {
 		this.setHint = Sdl.link(library, "SDL_SetHint", FunctionDescriptor.of(bool, pointer, pointer));
 		this.init = Sdl.link(library, "SDL_Init", FunctionDescriptor.of(bool, int32));
 		this.quitSubSystem = Sdl.link(library, "SDL_QuitSubSystem", FunctionDescriptor.ofVoid(int32));
+		this.quit = Sdl.link(library, "SDL_Quit", FunctionDescriptor.ofVoid());
 		this.getError = Sdl.link(library, "SDL_GetError", FunctionDescriptor.of(pointer));
 		this.getCurrentVideoDriver = Sdl.link(library, "SDL_GetCurrentVideoDriver", FunctionDescriptor.of(pointer));
 		this.createWindow = Sdl.link(library, "SDL_CreateWindow", FunctionDescriptor.of(pointer, pointer, int32, int32, int64));
@@ -315,6 +318,39 @@ final class Sdl {
 			this.quitSubSystem.invokeExact(flags);
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_Quit}: everything SDL initialised is shut down (its hints, its video driver). Called by the window that closes
+	 * last, after {@link #quitSubSystem}.
+	 */
+	void quit() {
+		try {
+			this.quit.invokeExact();
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/** One more window opened (SDL_Init made): counted, so that the last to close can call {@link #quit()}. */
+	static void windowOpened() {
+		synchronized (Sdl.LOCK) {
+			Sdl.openWindows++;
+		}
+	}
+
+	/**
+	 * One window closed (its video left): when it was the last one, SDL is quit.
+	 * @param sdl the library
+	 */
+	static void windowClosed(final Sdl sdl) {
+		synchronized (Sdl.LOCK) {
+			Sdl.openWindows--;
+			if (Sdl.openWindows <= 0) {
+				Sdl.openWindows = 0;
+				sdl.quit();
+			}
 		}
 	}
 

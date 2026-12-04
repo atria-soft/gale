@@ -142,14 +142,23 @@ public final class SdlWindow implements WindowBackend {
 			throw new RenderException(SdlWindow.NAME, "SDL_Init(SDL_INIT_VIDEO) failed: " + sdl.error(), "");
 		}
 		this.library = sdl;
+		Sdl.windowOpened();
+		try {
+			this.create(config, sdl);
+		} catch (final RuntimeException | Error e) {
+			// the window made by SDL_CreateWindow, the video and SDL itself do not stay behind
+			this.close();
+			throw e;
+		}
+	}
+
+	/** What follows SDL_Init: the window made, then what is read from it; whatever throws, {@link #open} closes. */
+	private void create(final WindowConfig config, final Sdl sdl) {
 		final int width = Math.max(1, (int) config.size().x());
 		final int height = Math.max(1, (int) config.size().y());
 		final MemorySegment made = sdl.createWindow(config.title(), width, height, Sdl.WINDOW_VULKAN | Sdl.WINDOW_RESIZABLE);
 		if (made.address() == 0) {
-			final String error = sdl.error();
-			sdl.quitSubSystem(Sdl.INIT_VIDEO);
-			this.library = null;
-			throw new RenderException(SdlWindow.NAME, "SDL_CreateWindow failed: " + error, "");
+			throw new RenderException(SdlWindow.NAME, "SDL_CreateWindow failed: " + sdl.error(), "");
 		}
 		this.window = made;
 		this.windowId = sdl.windowId(made);
@@ -337,7 +346,7 @@ public final class SdlWindow implements WindowBackend {
 		return List.of();
 	}
 
-	/** Destroy the window and leave SDL's video; once. The surface was destroyed with the device before. */
+	/** Destroy the window, leave SDL's video and, for the last window, quit SDL; once. The surface was destroyed with the device before. */
 	@Override
 	public void close() {
 		if (this.closed) {
@@ -350,6 +359,8 @@ public final class SdlWindow implements WindowBackend {
 		}
 		if (this.library != null) {
 			this.library.quitSubSystem(Sdl.INIT_VIDEO);
+			// the last window out shuts SDL down
+			Sdl.windowClosed(this.library);
 		}
 		if (this.arena != null) {
 			this.arena.close();
