@@ -223,7 +223,11 @@ public interface DrawExtras {
 - **`Light.range`** : `ege:lights.glsl` gagne `float range` après `radius` (décalage 72 : la structure std140 reste à 80 o, les
   programmes d'ege ne le lisent pas) ; `LightBlock` l'écrit depuis la portée de la lumière, `Request.lights` le porte. Le terrain
   (eMapRender et dementia) lit `range` (sa portée : « plus de lumière au-delà ») ; `lampPalette` lit `radius` (la taille de la
-  source, le sens d'ege). Deux sens, deux membres : aucun shader ne change de calcul.
+  source, le sens d'ege). Deux sens, deux membres : aucun shader ne change de calcul. **0 veut dire illimité** : la règle d'un shader
+  qui lit `range` est `if (range <= 0.0 || distance < range)` (puis un fondu vers `range`) ; une lumière sans portée, un soleil et un
+  emplacement vide valent 0 et n'éteignent rien. Elle est écrite dans `ege:lights.glsl`. `EngineLight` donne à une lampe locale la
+  portée que la lampe porte (`Light.getRange()` au-dessus de 0), sinon celle de `setLightRange(lampe, …)`, sinon celle du moteur
+  (50 m) : c'est la distance avec laquelle elle est choisie et celle que le shader lit.
 - **`ShapeRenderer`** : le fondu `CONSTANT_ALPHA` (clé du pipeline, `setBlendConstant(0, 0, 0, a)` par groupe) et le test sans
   écriture, pour les lueurs du combat, le voile, les repères et le labo de carte ; les facteurs d'alpha égaux à ceux de
   `glBlendFunc(CONSTANT_ALPHA, ONE_MINUS_CONSTANT_ALPHA)`, qui s'applique aussi à l'alpha (les images comparent les quatre canaux).
@@ -231,6 +235,9 @@ public interface DrawExtras {
 - **Vues sans ombre et engines choisis** : `Environement.render(delta, SceneView, ViewPass, RenderOptions)` avec
   `RenderOptions.engines(nom…)` (aujourd'hui `EngineSkybox`, `EngineRender`) et `RenderOptions.withoutShadows()` (le set 0 écrit avec
   `Shadows.none()`). Une telle vue n'a pas de `renderAhead` : elle n'entre pas dans la paire de `ScenePasses` (8.2, correction 6).
+  L'étape de vue du moteur d'ombres ne tourne pas non plus (`wants("shadow")` faux, même si les engines nommés l'incluent) : les cartes
+  de la vue principale et son `renderAhead` ne sont jamais refaites ni consommées par une incruste. Un repli de la façade y écrit
+  `in_shadowCasterCount = 0`.
 
 ### 2.2 Le terrain (R4.4b)
 
@@ -565,7 +572,7 @@ que le suivant doit savoir, comme `RENDER_R4.md` §8.
 - `56b0842` `ShapeRenderer` : `fadedLines` / `fadedTriangles` en `CONSTANT_ALPHA` (`setBlendConstant(0, 0, 0, fade)` après `setPipeline`) ; une pipeline et une seule par groupe (topologie, test, écriture, mélange) ; le test sans écriture de profondeur existait déjà.
 - `e17cec3` `RenderOptions` : `Environement.render(delta, view, pass, options)`, `RenderOptions.engines(noms...)`, `.withoutShadows()`, `Environement.getRenderOptions()`, `RenderContext.setShadows`.
 
-**Écarts avec le texte** : (1) l'acceptation de `DrawExtras` se décide par requête, non au chargement du programme (le refus est mis en cache par programme, les extras sont par composant). (2) Le « test sans écriture de profondeur » de `ShapeRenderer` n'a rien demandé : la clé de pipeline le portait déjà ; seul le mélange a été ajouté. (3) Une vue sans ombres ne ferme pas la façade : un repli de la façade qui avait lié les ombres avant les garde (l'appelant éteint le soleil pour ceux-là, comme avant). (4) Un nom de moteur qu'aucune étape ne porte est signalé une fois (WARN) et ne dessine rien.
+**Écarts avec le texte** : (1) l'acceptation de `DrawExtras` se décide par requête, non au chargement du programme (le refus est mis en cache par programme, les extras sont par composant). (2) Le « test sans écriture de profondeur » de `ShapeRenderer` n'a rien demandé : la clé de pipeline le portait déjà ; seul le mélange a été ajouté. (3) ~~Une vue sans ombres ne ferme pas la façade~~ : corrigé à la revue, un repli de la façade écrit zéro lanceur. (4) Un nom de moteur qu'aucune étape ne porte est signalé une fois (WARN) et ne dessine rien.
 
 **Pixels** (tout au pixel près, aucune référence réenregistrée) :
 - scene-check hérité et natif : 4 scènes, 0 px chacune ;
@@ -576,7 +583,13 @@ que le suivant doit savoir, comme `RENDER_R4.md` §8.
 **Cliquets et suite** : cliquet de façade d'ege 61 / 2 inchangé ; suite d'ege 324 tests verts (306 avant, +18), en une fois, sur l'arbre final. `-o compile -Dexec.skip=true` de eMapRender, eMapFactory, eMapFactoryZeroK, dementia, eArchi/lab et des exemples d'ege : tous verts.
 
 **Ce que R4.4b doit savoir** :
-- `Light.range` n'est lu par aucun programme d'ege : seuls ceux de eMapRender le liront (`in_lights[i].range`, 0 = pas de portée). `EngineLight` ne remplit que ce que la lampe porte.
-- Un `DrawExtras` écrit dans le bloc Draw : le bloc persiste d'un dessin à l'autre, donc ne changer `version()` que quand une valeur change ; un nom que le programme ne déclare pas est ignoré, un nom de Draw/push étranger que les extras ne déclarent pas refuse le programme.
+- `Light.range` n'est lu par aucun programme d'ege : seuls ceux de eMapRender le liront (`in_lights[i].range`, 0 = pas de portée). `EngineLight` donne à une lampe locale la portée qu'elle porte, sinon celle du moteur ; 0 = illimité (`range <= 0 || d < range`).
+- Un `DrawExtras` écrit dans le bloc Draw : le bloc persiste d'un dessin à l'autre, donc ne changer `version()` que quand une valeur change ; un nom que le programme ne déclare pas est ignoré, un nom de Draw/push étranger que les extras ne déclarent pas refuse le programme ; des extras qui déclarent un nom qu'ege écrit lui-même (membre de `Draw` ou des push constants d'ege, bloc de la vue) sont refusés (un WARN, la façade dessine).
 - Les incrustes de dementia : `RenderOptions.engines(EngineSkybox.ENGINE_NAME, EngineRender.ENGINE_NAME).withoutShadows()` ; pas de `renderAhead` pour elles (elles ne font pas partie de la paire) ; elles utilisent la carte factice faite par le `renderAhead` de la vue principale, plus tôt dans l'image.
 - `ShapeRenderer.fadedLines(...)` : le facteur est un état dynamique (`setBlendConstant`) ; NaN est le marqueur interne de « non fondu », ne pas le passer.
+
+**Revue** (2026-12-05, ege `b868d70`..`15c1e3c`, poussés ; chaque commit laisse la suite verte) :
+- Une vue sans ombre : un repli de la façade n'écrivait pas `in_shadowCasterCount` (`ShadowRender` sortait sur un moteur nul) et montrait les ombres de la vue principale ; il écrit désormais 0 (`b868d70`, `ShadowRenderTest`). `wants("shadow")` est faux pour de telles options, l'étape de vue du moteur d'ombres ne tourne plus (elle refaisait les cartes pour la caméra de l'incruste et vidait `drawnAhead` de la vue principale ; `0e34c7a`, test : la matrice de la cascade reste la même instance). `RenderOptions` copie les noms (doublon accepté, nul refusé avec une raison ; `a185577`).
+- `range` : 0 = illimité (`range <= 0 || d < range`), écrit dans §2.1, `lights.glsl` et `ege/CLAUDE.md` (qui disait « n'affiche rien »). La portée de la lampe (> 0) l'emporte sur celle du moteur pour le choix des lampes d'un objet et pour la valeur écrite (§9 et le code s'accordent ; `97b1e25`, test `TestEngineLightNearest`).
+- `DrawExtras` : des extras qui nomment ce qu'ege écrit (membres de `Draw` et des push constants d'ege, bloc de la vue) sont refusés avec un WARN, la façade dessine ; le writer lève aussi (`aa11b7b`, tests). Plus d'allocation par dessin pour `Request.extras` ni pour `accepts` (réponse gardée par identité des extras ; `3b502ab`, test : `names()` n'est plus lu). Le journal de chargement dit qui dessine par quelle voie quand un programme a des uniforms étrangers (`b373ce6`). Test de la remise à vrai des ombres du contexte après une vue qui échoue (`15c1e3c`).
+- Vérifié : suite d'ege 334 tests verts (324 + 10), cliquet 61 / 2 inchangé ; scene-check hérité et natif (GL) 4 scènes à 0 px, `--backend vulkan` 24 verdicts sur 24 dans leurs tolérances (hérité et natif), 0 message de validation ; dementia 6 scènes à 0 px (clone scratch, `cp.txt` sur le dépôt Maven privé de cet ege, queue `~/.m2`) ; `-o compile -Dexec.skip=true` d'eMapRender, des deux éditeurs, de dementia, d'eArchi/lab et des exemples d'ege verts.
