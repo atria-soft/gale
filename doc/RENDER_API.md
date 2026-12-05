@@ -975,7 +975,7 @@ et `tools/gl-device-check.sh` (une vérification par sujet, dont `GlInterop`).
 - **Frames** : `beginFrame` attend la fence de la frame `n - 2` (`FrameFences`, pure : pas de 1 s, `DeviceLostException` après 10 s), avance
   `lastBegun`, supprime ce qui a été retiré deux frames plus tôt et ouvre la région de la frame dans l'anneau ; `GlFrame.close` sert les captures
   (`readWindow`, framebuffer 0, lignes du haut en bas), rend l'état à la façade, puis pose la fence (`frameEnded`). La fenêtre (taille lue dans
-  `GL_VIEWPORT` à la construction, échantillons, format de profondeur) change par `setWindowSize`, refusé frame ouverte.
+  `GL_VIEWPORT` à la construction, échantillons, format de profondeur) change par `setWindowSize`, refusé frame ouverte ; sous GL, `setWindowSize` écrit aussi le viewport et la boîte de scissor (comme la façade, suivi d'état compris) quand ils couvraient toute l'ancienne fenêtre (OpenGL ne les change pas au redimensionnement, et une vue de l'API en prend le rectangle dans le suivi : §8.11 de RENDER_R4.md) ; un viewport choisi par l'application reste.
 - **Anneau** (`GlRing` + `RingAllocator`, pur) : un buffer persistant cohérent (`MAP_WRITE | PERSISTENT | COHERENT`), une région de 4 Mo par
   frame en vol, allocation à pointeur alignée (16 o pour sommets et index, `uniformOffsetAlignment` pour les blocs). **Épuisement** : la région
   double (par 4 Ko) jusqu'à 256 Mo, l'ancien buffer est retiré (supprimé deux frames plus tard) ; au-delà, `RenderException` « exhausted », jamais
