@@ -17,6 +17,8 @@ import java.util.function.IntConsumer;
 import java.util.function.LongConsumer;
 
 import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.backend3d.GlState;
+import org.atriasoft.gale.backend3d.PixelRect;
 import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.DebugSetting;
@@ -711,10 +713,50 @@ public final class GlDevice implements RenderDevice {
 			throw new IllegalStateException("setWindowSize: frame " + this.current.index() + " is open");
 		}
 		if (width != this.windowWidth || height != this.windowHeight) {
+			final int previousWidth = this.windowWidth;
+			final int previousHeight = this.windowHeight;
 			this.windowWidth = width;
 			this.windowHeight = height;
 			this.window = null;
+			followWindow(previousWidth, previousHeight, width, height);
 		}
+	}
+
+	/**
+	 * OpenGL sets the viewport and the scissor box once, when the context meets its window: a resize leaves them at the old
+	 * size, and a view drawn through the API takes its viewport from the tracker ({@link GlInterop#currentTarget}), so it
+	 * would keep drawing in the old rectangle of a larger window. A viewport (or a scissor box) that covered the whole window
+	 * follows it, written as the facade writes it; one the application chose, or that the tracker never saw while OpenGL has
+	 * a chosen one, stays. Render thread, the context current (the window is resized between two frames).
+	 * @param previousWidth the width of the window before
+	 * @param previousHeight the height of the window before
+	 * @param width the new width
+	 * @param height the new height
+	 */
+	private void followWindow(final int previousWidth, final int previousHeight, final int width, final int height) {
+		final GlState tracker = this.cache.tracker();
+		final PixelRect viewport = tracker.getViewport();
+		if (viewport == null ? GlDevice.coversWindow(glBox(GL11C.GL_VIEWPORT), previousWidth, previousHeight)
+				: GlDevice.coversWindow(viewport, previousWidth, previousHeight)) {
+			GL11C.glViewport(0, 0, width, height);
+			tracker.setViewport(0, 0, width, height);
+		}
+		final PixelRect scissor = tracker.getScissor();
+		if (scissor == null ? GlDevice.coversWindow(glBox(GL11C.GL_SCISSOR_BOX), previousWidth, previousHeight)
+				: GlDevice.coversWindow(scissor, previousWidth, previousHeight)) {
+			GL11C.glScissor(0, 0, width, height);
+			tracker.setScissor(0, 0, width, height);
+		}
+	}
+
+	private static PixelRect glBox(final int parameter) {
+		final int[] box = new int[4];
+		GL11C.glGetIntegerv(parameter, box);
+		return new PixelRect(box[0], box[1], box[2], box[3]);
+	}
+
+	private static boolean coversWindow(final PixelRect box, final int width, final int height) {
+		return box.x() == 0 && box.y() == 0 && box.width() == width && box.height() == height;
 	}
 
 	/**

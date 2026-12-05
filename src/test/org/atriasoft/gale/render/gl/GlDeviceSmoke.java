@@ -642,6 +642,51 @@ public final class GlDeviceSmoke {
 				fresh.destroyLater(map);
 			}
 		});
+		check("window: a resize takes the viewport and the scissor box that covered the window along, a viewport the application chose stays", () -> {
+			final int[] savedViewport = new int[4];
+			final int[] savedScissor = new int[4];
+			GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, savedViewport);
+			GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, savedScissor);
+			try {
+				GL11C.glViewport(0, 0, 640, 480);
+				GL11C.glScissor(0, 0, 640, 480);
+				try (GlDevice fresh = new GlDevice(new GlStateCache())) {
+					// the tracker never saw the viewport: OpenGL has the window's, the one the device was made for
+					final int[] box = new int[4];
+					fresh.setWindowSize(640, 480);
+					fresh.setWindowSize(1000, 700);
+					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					require(Arrays.equals(box, new int[] { 0, 0, 1000, 700 }), "OpenGL's viewport follows the window " + Arrays.toString(box));
+					GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, box);
+					require(Arrays.equals(box, new int[] { 0, 0, 1000, 700 }), "OpenGL's scissor box follows the window " + Arrays.toString(box));
+					// what a view drawn through the API takes as its rectangle is what the tracker says
+					GlInterop.Target target = GlInterop.currentTarget(fresh);
+					require(target.viewport().equals(new PixelRect(0, 0, 1000, 700)), "the view's viewport is the new window: " + target.viewport());
+					require(target.clip().equals(new PixelRect(0, 0, 1000, 700)), "the view's clip is the new window: " + target.clip());
+					// a second resize, the tracker now knows the first
+					fresh.setWindowSize(1600, 1200);
+					target = GlInterop.currentTarget(fresh);
+					require(target.viewport().equals(new PixelRect(0, 0, 1600, 1200)), "the viewport follows again: " + target.viewport());
+					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					require(Arrays.equals(box, new int[] { 0, 0, 1600, 1200 }), "OpenGL's viewport follows again " + Arrays.toString(box));
+					// a viewport the application chose (a part of the window, as the facade sets it) is not touched
+					GL11C.glViewport(10, 20, 300, 200);
+					fresh.cache().tracker().setViewport(10, 20, 300, 200);
+					fresh.setWindowSize(800, 600);
+					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					require(Arrays.equals(box, new int[] { 10, 20, 300, 200 }), "a chosen viewport stays " + Arrays.toString(box));
+					require(GlInterop.currentTarget(fresh).viewport().equals(new PixelRect(10, 20, 300, 200)), "the tracker keeps the chosen viewport");
+					// the same size twice changes nothing
+					GL11C.glViewport(0, 0, 800, 600);
+					fresh.cache().tracker().setViewport(0, 0, 800, 600);
+					fresh.setWindowSize(800, 600);
+					require(GlInterop.currentTarget(fresh).viewport().equals(new PixelRect(0, 0, 800, 600)), "the same size keeps the viewport");
+				}
+			} finally {
+				GL11C.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
+				GL11C.glScissor(savedScissor[0], savedScissor[1], savedScissor[2], savedScissor[3]);
+			}
+		});
 		check("passes: a resolve is the pass's own write, no hand-back, and the scissor test the facade had is back", () -> {
 			try (GlDevice fresh = new GlDevice(new GlStateCache())) {
 				final GlStateCache cache = fresh.cache();
