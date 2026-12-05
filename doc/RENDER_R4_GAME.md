@@ -556,3 +556,27 @@ ewol R4.2, S1 : en parallèle de tout ; images sous Vulkan (R6.10) après R4.2 e
 
 Chaque sous-lot écrit ici ses commits, ses écarts avec ce texte, ses comptes de pixels (exacts), ses restitutions, ses cliquets et ce
 que le suivant doit savoir, comme `RENDER_R4.md` §8.
+
+### R4.4a : ce qu'ege donne d'abord (2026-12-05)
+
+**Commits** (ege, `develop`, poussés ; chacun laisse la suite d'ege verte) :
+- `9b0b0ac` `Light.range` : `float range` à l'offset 72 de `ege:lights.glsl` (la structure reste de 80 octets), écrit par `LightBlock` (0 pour une lampe absente), recopié par `EngineLight` (soleil, lampes proches, portée propre ou `lightRange`) ; par défaut 0 = aucune portée donnée.
+- `8683b2c` `DrawExtras` (`names()`, `version()`, `write(DrawWriter)`) et `ComponentRender.setDrawExtras`, pris par les 7 composants de maillage ; `MeshDrawer.Request.extras(...)`. Programme accepté ou refusé par `names()` (un nom étranger au bloc Draw / aux constantes que les extras ne déclarent pas refuse le programme, vers la façade ; le refus est par requête, pas mis en cache au chargement) ; blocs aux décalages de la réflexion ; `version()` inchangée = rien de réécrit ; nom absent du programme ignoré.
+- `56b0842` `ShapeRenderer` : `fadedLines` / `fadedTriangles` en `CONSTANT_ALPHA` (`setBlendConstant(0, 0, 0, fade)` après `setPipeline`) ; une pipeline et une seule par groupe (topologie, test, écriture, mélange) ; le test sans écriture de profondeur existait déjà.
+- `e17cec3` `RenderOptions` : `Environement.render(delta, view, pass, options)`, `RenderOptions.engines(noms...)`, `.withoutShadows()`, `Environement.getRenderOptions()`, `RenderContext.setShadows`.
+
+**Écarts avec le texte** : (1) l'acceptation de `DrawExtras` se décide par requête, non au chargement du programme (le refus est mis en cache par programme, les extras sont par composant). (2) Le « test sans écriture de profondeur » de `ShapeRenderer` n'a rien demandé : la clé de pipeline le portait déjà ; seul le mélange a été ajouté. (3) Une vue sans ombres ne ferme pas la façade : un repli de la façade qui avait lié les ombres avant les garde (l'appelant éteint le soleil pour ceux-là, comme avant). (4) Un nom de moteur qu'aucune étape ne porte est signalé une fois (WARN) et ne dessine rien.
+
+**Pixels** (tout au pixel près, aucune référence réenregistrée) :
+- scene-check hérité et natif : 4 scènes, 0 px chacune ;
+- scene-check `--backend vulkan` : 4 scènes dans leurs tolérances (comptes identiques à ceux de R4.3h), 0 message de validation (8 exécutions, « validation: 0 message from the instance to its destruction ») ;
+- dementia, 6 scènes (`REF_FUZZ=0 REF_MAX_PIXELS=0`) : 0 px chacune, depuis un clone scratch dont `target/cp.txt` nomme l'ege de cet arbre (dépôt Maven privé, `maven.repo.local.tail` = `~/.m2`), jamais le `cp.txt` partagé ;
+- captures des éditeurs : non faites, `ShapeRenderer` n'est utilisé ni par eMapFactory ni par eMapFactoryZeroK, le changement est additif (mélange par défaut inchangé).
+
+**Cliquets et suite** : cliquet de façade d'ege 61 / 2 inchangé ; suite d'ege 324 tests verts (306 avant, +18), en une fois, sur l'arbre final. `-o compile -Dexec.skip=true` de eMapRender, eMapFactory, eMapFactoryZeroK, dementia, eArchi/lab et des exemples d'ege : tous verts.
+
+**Ce que R4.4b doit savoir** :
+- `Light.range` n'est lu par aucun programme d'ege : seuls ceux de eMapRender le liront (`in_lights[i].range`, 0 = pas de portée). `EngineLight` ne remplit que ce que la lampe porte.
+- Un `DrawExtras` écrit dans le bloc Draw : le bloc persiste d'un dessin à l'autre, donc ne changer `version()` que quand une valeur change ; un nom que le programme ne déclare pas est ignoré, un nom de Draw/push étranger que les extras ne déclarent pas refuse le programme.
+- Les incrustes de dementia : `RenderOptions.engines(EngineSkybox.ENGINE_NAME, EngineRender.ENGINE_NAME).withoutShadows()` ; pas de `renderAhead` pour elles (elles ne font pas partie de la paire) ; elles utilisent la carte factice faite par le `renderAhead` de la vue principale, plus tôt dans l'image.
+- `ShapeRenderer.fadedLines(...)` : le facteur est un état dynamique (`setBlendConstant`) ; NaN est le marqueur interne de « non fondu », ne pas le passer.
