@@ -205,7 +205,9 @@ OpenGL.enable(OpenGL.Flag.flag_depthTest);                   // Enable depth tes
 OpenGL.enable(OpenGL.Flag.flag_cullFace);                    // Enable face culling
 ```
 
-**Important flags:** `flag_blend`, `flag_depthTest`, `flag_cullFace`, `flag_back`, `flag_front`, `flag_alphaTest`, `flag_texture2D`, `flag_lineSmooth`, `flag_stencilTest`, `flag_scissorTest`
+**Important flags:** `flag_blend`, `flag_depthTest`, `flag_cullFace`, `flag_alphaTest`, `flag_texture2D`, `flag_lineSmooth`, `flag_stencilTest`, `flag_scissorTest`
+
+`flag_back` is not a capability of `glEnable` (GL_BACK is a face of `glCullFace`, the default one): enabling it is a `GL_INVALID_ENUM`, nothing calls it any more (the textures stopped in lot R4.3i).
 
 Note: Flags use **deferred state management** - changes are batched and applied efficiently.
 

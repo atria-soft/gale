@@ -186,7 +186,6 @@ public class ResourceTexture2 extends Resource {
 		OpenGL.bindTexture2D(this.texId);
 		if (this.dataColorSpace == TextureColorMode.rgb) {
 			OpenGL.enable(OpenGL.Flag.flag_cullFace);
-			OpenGL.enable(OpenGL.Flag.flag_back);
 		}
 	}
 
@@ -317,7 +316,6 @@ public class ResourceTexture2 extends Resource {
 		}
 		if (this.dataColorSpace == TextureColorMode.rgb) {
 			OpenGL.disable(OpenGL.Flag.flag_cullFace);
-			OpenGL.disable(OpenGL.Flag.flag_back);
 		}
 	}
 
