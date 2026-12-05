@@ -1,0 +1,556 @@
+# Lot R4, suite : eMapRender (R4.4) et dementia (R4.5) sur l'API de rendu
+
+Date : 2026-12-05. Document de conception, à relire **avant tout code**. Il prolonge `RENDER_R4.md` (R4.1 et R4.3, faits) pour
+eMapRender (R4.4) et dementia (R4.5). Ce que `RENDER_R4.md` décide ou constate n'est pas rediscuté : graphe de passes dans ege
+(Q-R4-1), un seul point de conversion vers [0, 1] et son arrondi accepté (Q-R4-2, faits 8.7 et 8.9), loader3d décrit et ege
+construit (Q-R4-3), `scene-check` (Q-R4-4) ; pas de repli de la façade là où elle ne tourne pas ; textures demandées tôt et
+redemandées ; `renderAhead` et `renderView` par paire, `renderAfter` par le propriétaire de la vue ; une restitution par passe de
+l'API fermée (8.8) ; comptes de pixels exacts (8.7) ; jamais le `cp.txt` partagé de dementia (8.9). Les chemins `module/…:ligne`
+renvoient à `develop` au 2026-12-05 : gale `6ad95cf`, ege `4156447`, eMapRender `994aa6f`, dementia `b1278a63`, eMapFactory
+`01e9052`, eMapFactoryZeroK `4c3163d`.
+
+**Pourquoi un fichier à part.** `RENDER_R4.md` a 760 lignes, plus que l'outil de lecture n'en rend d'un coup, et ses faits (§8)
+grandissent encore : R4.3h y écrit pendant que ce texte s'écrit, en fin de fichier, là où un §9 et un §10 iraient ; deux sessions qui
+ajoutent en fin de fichier se gênent à chaque rebase. Ici : la conception de R4.4 et R4.5, puis leurs faits (§9). R4.2 (ewol) et
+R4.6 (éditeurs) pourront faire de même.
+
+## 0. En bref
+
+- **Inventaire** : eMapRender 5 `OpenGL.` / 0 `GlInterop.` (son plafond, sans troisième compteur), 10 shaders hérités, aucun natif ;
+  dementia **157 / 0** dans 10 fichiers (`InsetRenderer` 53, `CombatRenderer` 23, `TreeRenderer` 17, `GameSceneWidget` 15,
+  `LabView` 15, `UnderwaterView` 12, `ObstacleRenderer` 8, `LabPainter` 6, `LitMeshRenderer` 6, `GlPrograms` 2), plus ce que le
+  cliquet ne voit pas : 36 imports de `gale.backend3d`, environ 49 appels d'uniforms par nom, `ResourceColored3DObject` dans 4
+  fichiers, deux lanceurs d'ombre de la façade ; 8 shaders hérités (surface, terrain, lampPalette, impostor) et 5 natifs (ciel,
+  brouillard).
+- **Deux faits qui changent le plan.** (1) Le terrain du jeu n'est pas celui d'eMapRender : dementia donne ses propres shaders
+  (`terrainShaders`, `SkyScene:44-45`) ; le `terrain.*` d'eMapRender n'a aucun utilisateur à l'exécution. (2) Les trois shaders
+  éclairés de dementia (terrain, surface, lampPalette) partagent un bloc « Surface light » que dementia pose **une fois par frame
+  sur le programme** de la façade, partagé par le cache de gale (`SkyScene.ProgramShading`, `ShadingUniforms`) ; sous l'API un
+  programme n'a plus d'état : ces valeurs vont dans le `Draw` de chaque dessin, par un mécanisme d'ege que R4.4a ajoute
+  (`DrawExtras`, §2.1). C'est aussi ce qui lève le refus de `lampPalette` (« uniforms inconnus », `RENDER_R4.md` 8.4).
+- **eMapRender (R4.4)** : terrain et maillages texturés par le `MeshDrawer` d'ege (set 0, `ege:lights.glsl` avec la portée, set 2,
+  push constants), jumeaux natifs, le terrain lanceur de l'API ; repli de la façade sous GL pour un programme que l'API refuse (le
+  terrain de dementia jusqu'à R4.5c) ; `WaterPlane`, dessiné par les seuls éditeurs dans leur `onDrawScene`, attend R4.6.
+- **dementia (R4.5)** : la frame décrite par des `SceneView` (vue principale, vignettes, arme), toute la 3D dans les passes de l'API ;
+  le brouillard reste une passe de dementia, et ce qui passe sur l'image (traits, arme, voile sous l'eau) entre dans sa passe ; ne
+  restent à la façade que les appels qui rendent à ewol son état, jusqu'à R4.2.
+- **Pixels** : R4.4 et les sous-lots de structure gardent les 6 scènes à 0 px ; ceux qui passent des surfaces à l'API (R4.5c surtout)
+  changeront des pixels aux contacts et aux faces confondues, par l'arrondi [0, 1] déjà accepté pour ege. La règle est à trancher
+  **avant** (Q-R4-6).
+- **Vulkan** : la première configuration est un banc 3D de dementia sans ewol (`dementia/tools/scene-bench.sh --backend vulkan`,
+  lavapipe, sans fenêtre), à la fin de R4.5 (Q-R4-8) ; les 6 images sous Vulkan attendent en plus R4.2 ; la partie complète, S1.
+- **Sous-lots** : R4.4a (ege), R4.4b (eMapRender), R4.5a à R4.5f (dementia). Questions Q-R4-6 à Q-R4-10 (§8).
+
+## 1. Inventaire (develop, 2026-12-05)
+
+### 1.1 Compteurs
+
+| Module | `OpenGL.` (cliquet) | `GlInterop.` | imports `gale.backend3d` (non comptés) | uniforms par nom de `ResourceProgram` (non comptés) | `ResourceColored3DObject` | shaders hérités / natifs |
+|---|---|---|---|---|---|---|
+| eMapRender | **5** (plafond 5) | 0 | 3 (`OpenGL` ×2, `OpenGL.RenderMode`) | 17 sites (7 `getUniform` dans une boucle sur 8 lumières, soit 59 recherches ; 10 `uniformFloat` / `uniformInt`) | 1 (`WaterPlane`) | 10 / 0 |
+| dementia | **157** (plafond 157) | 0 | 36 (`OpenGL` 10, `Flag` 8, `RenderMode` 5, `VertexArray` 3, `BlendFactor` 3, `PixelRect` 2, `Usage` 2, `TextureFormat`, `ProgramStatus`, `FrameCapture`) | ≈ 49 (`ShadingUniforms` 18, `LitMeshRenderer` 12, `ObstacleRenderer` 12, `TreeRenderer` 5, `GlPrograms` 1, `SkyScene` 1) | 4 fichiers (`CombatRenderer`, `InsetRenderer`, `UnderwaterView`, `LabPainter` ; `LabView` l'appelle) | 8 / 5 |
+| eMapFactory, ZeroK | 2 chacun (`BillboardText3D:77` `getCameraMatrix`, `ToolMapHeight:1489` (`:1490` dans ZeroK) `blendFuncAuto`) | 0 | 2 | — | leurs outils (R4.6) | — |
+
+- **Cliquet d'eMapRender** : `FacadeRatchetTest:28-31` (`OPENGL_CEILING = 5`, `GL_INTEROP_CEILING = 0`), commentaires, chaînes et
+  imports retirés ; pas de troisième compteur (il entre en R4.4b, comme dans loader3d et ege).
+- **Cliquet de dementia** : `FacadeRatchetTest:42`, `:49` (157 / 0 ; règle `:99-101`, `:139-143`). `OpenGL.ClearFlag.x` compte deux
+  fois sur une ligne (`InsetRenderer:383`, `:384`, `:409`). Les types imbriqués employés sans préfixe (`Flag.`, `RenderMode.`,
+  `Usage.`, `BlendFactor.`, `VertexArray.`) font 66 usages non comptés (`InsetRenderer` 20, `CombatRenderer` 12, `TreeRenderer` 9,
+  `LitMeshRenderer` 7, `LabView` 5, `LabPainter` 4, `GameSceneWidget` 3, `UnderwaterView` 3, `ObstacleRenderer` 3).
+  `PixelRect` et `FrameCapture` vivent dans `backend3d` sans être la façade : ils restent.
+
+### 1.2 eMapRender
+
+| Fichier | Façade et usages cachés | Ce que c'est | Sous-lot |
+|---|---|---|---|
+| `components/ComponentRenderTerrain.java` | 4 `OpenGL.` (`:173-174` cartes d'ombre liées par nom GL depuis l'unité 2, `:179` unité 0, `:183` `updateAllFlags`) ; `ResourceProgram` (`:67`, `:100`) et ses uniforms (`:194-262`) ; `ShadowRender` d'ege (`:154-168`) avec `EngineShadow.getActiveShadowCount` (`:162`), `getLightSpaceMatrix(0)` comme clé de changement (`:164`), `getShadowTextureId(i)` (`:173-174`) | dessin d'un tronçon : programme donné par l'appelant (défaut `terrain.*`, `MapSceneBuilder:59-60`), lumières du tronçon (`TerrainLights.select`, ≤ 8 : `sendSuns:207-216`, `sendLocalLights:223-248`, `sendLight:250-263`), ambiance (`TerrainLights.DEFAULT_AMBIENT`, `:116`), ombres | R4.4b |
+| `components/ComponentRenderMeshTextured.java` | 1 (`:91` `updateAllFlags`) ; `ResourceProgram.create` (`:34`) ; `LightRender` et `ShadowRender` d'ege (`:65-66`) | maillages du mode `TEXTURE` (`TerrainChunk`, `TerrainMeshBuilder`, `basicTextured.*`), dessinés `:93` | R4.4b |
+| `components/ComponentTerrainGeometry.java` | 0 (import de `OpenGL.RenderMode`) ; `ResourceVirtualArrayObject` (`:39-44`, `:86-117`, `:74-76`) | VAO d'un tronçon **sans index** (positions 0, normales 2, couleurs 3 en `vec4`), `TRIANGLE` (`:103`) ; **lanceur d'ombre de la façade** (`:31`, `renderShadowDepth()` `:110-118`), enregistré par `MapScene.setTerrainCastsShadow` (`MapScene:120-140`), coupé par défaut, coupé dans dementia | R4.4b |
+| `rendering/WaterPlane.java` | `ResourceColored3DObject` (`:18`, `:50`) | plan d'eau des éditeurs, dans leur `onDrawScene` (`eMapFactory/ApplScene:474`) | R4.6 |
+| `components/ComponentTerrainTexture.java` | `ResourceTexture2` (`:18-31`) | texture du mode `TEXTURE` | lue par R4.4b |
+
+13 tests, tous sans écran (`FacadeRatchetTest`, `LwjglImportRatchetTest`, et ceux de `builder/` et `components/` : géométrie,
+bornes, lumières par tronçon, assemblage du shader du terrain). `eMapRender/CLAUDE.md` : dépendances emap, ege, loader3d, gale,
+slf4j, pas d'ewol ; lumières du terrain choisies par tronçon, jamais par `LightRender` ; ni ombre ni lumière locale pour `terrainFlat`
+et `ComponentRenderMeshTextured`.
+
+### 1.3 Les shaders d'eMapRender
+
+Tous en `#version 400 core`, aucun jumeau natif.
+
+| Shaders | Dessinés à l'exécution par | Remarques | Sort |
+|---|---|---|---|
+| `terrain.vert/.frag` | **personne** : défaut de `MapSceneBuilder`, que dementia remplace par les siens ; les éditeurs n'ont pas de `ComponentRenderTerrain` ; seuls `buildFrom` et les tests (`MapSceneTest`, `TerrainShaderAssemblyTest`) | `#include "shadow/csm.glsl"` **sans préfixe** (`terrain.frag:57`) ; `struct Light` avec `range` (la portée), là où ege a `radius` (la taille de la source) | jumeau natif devenu le défaut, l'hérité supprimé (R4.4b) |
+| `basicTextured.*` | `ComponentRenderMeshTextured` : mode texturé des éditeurs (`MapSceneBuilder.createTexturedChunkEntities`, `eMapFactory/ApplScene:145`) ; dementia si une de ses cartes est en `TEXTURE` (à vérifier en R4.4b) | lumières, `in_textureBase` | jumeau natif (R4.4b) |
+| `terrainFlat.*` | `ComponentRenderMeshFlatColor` d'ege (éditeurs) et `WireframeRenderer` : **déjà par l'API**, programme hérité compilé par le périphérique GL (8.4) | | R4.6 |
+| `basicPalette.*` | `ComponentRenderMeshPalette` d'ege pour les objets des éditeurs (`ToolObjectPlacer:86`, `MapProject:451`, `DeleteEntityAction:40`) | | R4.6 |
+| `wireframeOverlay.*` | surcouche de `WireframeRenderer` (pilote 4) | | R4.6 |
+
+### 1.4 dementia : la façade, fichier par fichier
+
+| Fichier | `OpenGL.` | Ce que ces appels font | Sous-lot |
+|---|---|---|---|
+| `render/inset/InsetRenderer.java` | 53 | état sauvé et rendu autour des vignettes (`:208-263`) ; ciel et brouillard hors écran (`:370-385`) ; drapeaux de la scène (`:393-409`) ; engines appelés un à un avec la pile de matrices (`EngineSkybox`, `EngineRender` : `ENGINE_TYPES:93`, `drawScene:439-460`) ; repères translucides (`:479-490`, `CONSTANT_ALPHA`, sans profondeur) | R4.5a (vues), R4.5e (le reste) |
+| `render/CombatRenderer.java` | 23 | décalques opaques sous `polygonOffset(-1, -2)` (`drawDecals:2227-2236`, `DECAL_OFFSET_*:272-273`) ; lueurs par groupe (`drawGlow:2243-2268` : `CONSTANT_ALPHA`, `blendColor`, jamais d'écriture de profondeur, test coupé pour les éclairs à la première personne `:2161`) ; mélange rendu (`:961-963`, `:2287-2289`) ; matrice de la lunette (`:833-841`) ; profondeur effacée avant l'arme (`:2311`) | R4.5c (décalques), R4.5d |
+| `render/TreeRenderer.java` | 17 | atlas des imposteurs (`:212-223`), tampon des imposteurs (`:455`), passes éclairée et imposteurs (`:470-489`, mélange coupé), frustum et matrices lus dans la pile (`:471`, `:481-482`), texture rendue (`:524`) | R4.5c |
+| `scene/GameSceneWidget.java` | 15 | caméra, projection, viewport (`:469-493`) ; test de profondeur (`:509`) ; projection du brouillard (`:529`) ; profondeur coupée, effacée, pile rendue (`:540-543`) ; mélange rendu à ewol (`:548-549`) ; viewport d'ewol lu (`:648`) | R4.5a ; le rendu à ewol : R4.2 |
+| `lab/LabView.java` (labo de carte) | 15 | caméra (`:363`), pile et viewport (`:379-381`), drapeaux (`:394-401`), profondeur coupée, effacée, pile (`:415-418`), mélange (`:425-426`) | R4.5e ; le rendu à ewol : R4.2 |
+| `render/UnderwaterView.java` | 12 | voile plein écran par `ResourceColored3DObject` : matrices, identité, `ALPHA`, sans profondeur (`:90-102`) | R4.5d |
+| `render/ObstacleRenderer.java` | 8 | mélange coupé puis rendu (`:309`, `:325-326`), matrices lues (`:311-313`), `updateAllFlags` et `drawElements` (`:332-335`) ; VAO (`:80-84`, `:171-179`, `:330`) ; `ShadowRender` (`:79`, `:168`, `:316-323`) | R4.5c |
+| `lab/LabPainter.java` | 6 | surcouche translucide du labo de carte (`CONSTANT_ALPHA` par couleur, test de profondeur, `:32-46`) | R4.5e |
+| `render/LitMeshRenderer.java` | 6 | envois (`:104`, `:343`), matrices lues (`:329-331`), `updateAllFlags` (`:337`) ; `VertexArray` (`:102-221`, `:297`, `:354`) ; `ShadowRender` (`:101`, `:213`) | R4.5c |
+| `render/GlPrograms.java` | 2 | `programStatus(currentProgram())`, un diagnostic | part avec le dernier `ResourceProgram` (R4.5c) |
+
+Les lanceurs `render/TreeShadowCaster.java` et `render/ObstacleShadowCaster.java` n'ont qu'un import de `OpenGL.RenderMode` (non
+compté ; `RenderMode.TRIANGLE` à `:44`) et dessinent par la façade (`VertexArray.drawArrays`, `ResourceVirtualArrayObject`
+`:19-44`) : R4.5b. Les 17 autres fichiers où `OpenGL.` apparaît (`TerrainQuery:11`, `ZoomView:35`, `SmokeFogCells:14`…) ne l'ont
+qu'en commentaire.
+
+### 1.5 dementia : les shaders
+
+| Shaders (`dementia/data/…`) | Dessinés par | Includes, uniforms | Portage |
+|---|---|---|---|
+| `terrain.vert/.frag` (400) | `ComponentRenderTerrain` d'eMapRender, programme `SkyScene.TERRAIN_*` (`GameScene:169`, `MainMenuWindow:554`, `LabScene:78`) | **aucune include** (les uniforms de `csm.glsl` déclarés en clair) ; bloc « Surface light » (`in_toLight` … `in_bodyLift`, `in_surfaceSet`) ; `Light.range` ; 4 varyings | R4.5c : set 0, `ege:shadow/csm_view.glsl`, `ege:lights.glsl`, le bloc dans `Draw` |
+| `surface.vert/.frag` (400) | `LitMeshRenderer:192-193`, `ObstacleRenderer:140-141`, par `ShaderAssembler` d'ege | `#include "shadow/csm.glsl"` sans préfixe (`:24`) ; bloc « Surface light » ; 5 varyings | R4.5c |
+| `lampPalette.vert/.frag` (400) | `ComponentRenderMeshPalette` d'ege (`LampEntities:51-52`, `:112`) ; bloc posé par `SkyScene:48`, `:156` | include sans préfixe (`:37`) ; bloc « Surface light » plus `in_body`, `in_heldLight`, `in_dynamicCount`, `DynamicLight in_dynamic[]` ; **varyings en tableaux** (`io_toLightVector[8]`, `io_fragPosLightSpace[12]`) ; refusé par `MeshDrawer.refusal()` (`MeshDrawer:464-470`), donc dessiné par la façade | R4.5c, §3.4 |
+| `impostor.vert/.frag` (400) | `TreeRenderer:133`, `:480-485` (`ResourceProgram.create`, sans assembleur) | 2 / 2 uniforms ; `discard` (découpe alpha) | R4.5c, mécanique (`terminateInvocation`) |
+| `sky/sky.*`, `fog/fogComposite.*`, `fog/fogCopy.frag` (450) | `SkyRenderer`, `FogRenderer` | natifs (R2.9, pilote 3), `Draw` au set 2 | rien |
+
+Le bloc « Surface light » est copié mot pour mot dans `surface.frag`, `terrain.frag` et `lampPalette.frag` ; `ShaderResourcesTest`
+compare les copies et épingle les expressions, que `SurfaceLight` reproduit sur le CPU pour `NightReadabilityTest` (lisibilité de
+nuit, une règle d'équité). Le portage change les **déclarations** (uniforms libres → membres du `Draw`), jamais une expression.
+Aucune variable que dementia pose ne manque à son shader ; le pom a `shader-check` (`validate`, `:216-240`) et `shader-build`
+(`compile`, `:241-263`).
+
+### 1.6 Mélange et profondeur, dessin par dessin
+
+| Dessin | Mélange | Profondeur | Lit |
+|---|---|---|---|
+| ciel (`SkyRenderer:180`, API) | opaque | coupée | — |
+| terrain, obstacles, arbres, maillages éclairés | coupé par chaque dessinateur de dementia ; celui laissé par ewol pour le terrain et les lampes (à mesurer) | test, écriture | — ; `impostor.frag` découpe par `discard` |
+| décalques (`CombatRenderer:2227`) | coupé | test, écriture, `polygonOffset(-1, -2)` | — |
+| lueurs du combat (traits, éclairs, rayons, flammes) | `CONSTANT_ALPHA` par groupe, `blendColor(0, 0, 0, a)` | test (sauf éclairs à la première personne), jamais d'écriture | la profondeur, par le test |
+| brouillard (API) | opaque | `ALWAYS`, écriture (`gl_FragDepth`) | couleur et profondeur résolues, hauteurs |
+| voile sous l'eau | `ALPHA` | coupée | — |
+| repères des vignettes | `CONSTANT_ALPHA` | coupée | — |
+| surcouche du labo de carte | `CONSTANT_ALPHA` | test | — |
+
+Aucun dessin additif. gale a déjà ce qu'il faut : `BlendState.CONSTANT_ALPHA` (« CombatRenderer fades »),
+`RenderPassEncoder.setBlendConstant`, `clearDepth(rect, profondeur)` dans une passe (l'arme), `DepthBias(constant, pente, clamp)`.
+
+### 1.7 La frame d'aujourd'hui (`GameSceneWidget.onDraw:465-551`)
+
+1. Sans pixel : ciel de la frame, brouillard préparé (`:627-656`, 4 échantillons si l'antialiasing), cascades qui suivent la vue
+   (`SunShadows.follow`), niveaux de détail des arbres (`prepareObstacles`, `ObstacleRenderer:295`).
+2. `env.renderShadowMaps("default")` (`:485`) : passes `AHEAD` de l'API ; les lanceurs de dementia y dessinent par la façade.
+3. La vue : `SceneTarget.openPass` (brouillard : hors écran, MSAA résolue à la fermeture, `SceneTarget:241`) ou, sans brouillard,
+   `clearFacadeView` + `ViewPass.open` sur la fenêtre. Dedans : ciel par l'API, `handToFacade()`, `env.render(20, "default")`
+   (terrain d'eMapRender, lampes : façade), `combatRenderer.beginFrame` (les formes de la frame, partagées avec les vignettes),
+   arbres puis obstacles et détails, passe monde du combat (corps, décors, objets, décalques, lueurs), tout par la façade **dans** la
+   passe.
+4. Après la vue : `FogRenderer.composite` (`:529`, une passe de l'API sur la fenêtre au rectangle de la vue : une passe `AFTER`
+   faite à la main, `env.renderAfter` n'est pas appelé) ; puis, par la façade, sur la fenêtre, **hors de toute passe** :
+   `renderOverlay` (traits translucides, arme, ampoules, fondus par le brouillard) et le voile sous l'eau.
+5. Profondeur coupée et effacée, pile rendue, HUD par ewol (`HudRenderer`, `CompositingGC` / `CompositingText`), mélange rendu à
+   ewol, puis les vignettes (`drawInsets`) et leur HUD (`:595`).
+
+**Vignettes** (`InsetRenderer:205`, champ de tir seulement) : côté et dessus. Chacune dans sa `SceneTarget` (échantillons de la
+fenêtre) quand il y a du brouillard, sinon sur la fenêtre ; ciel, puis `EngineSkybox` et `EngineRender` appelés un à un avec la
+pile de la façade, obstacles, passe monde du combat ; brouillard, surcouche, voile. **Sans ombre** : `InsetShadows.suspend` éteint
+les corps célestes et refait le choix des lanceurs (`InsetShadows:40-58`), les récepteurs voient zéro lanceur.
+
+**Labos** : le labo d'armes est un `Lab` du kit d'ege (`WeaponLab`, sur l'API depuis R4.3g) : rien à faire ici. Le labo de carte
+(`lab/LabView`, `--lab`) est un petit rendu du jeu : cartes (`:378`), `ViewPass.open` (`:386`), ciel, `env.render`,
+`LitMeshRenderer`, `LabPainter`.
+
+### 1.8 Ce que dementia appelle dans ege et eMapRender, et ce qui change
+
+| Appel d'aujourd'hui | Où | Devient | Sous-lot |
+|---|---|---|---|
+| `env.renderShadowMaps("default")`, `env.render(20, "default")` | `GameSceneWidget:485`, `:510` ; `LabView:378`, `:395` | `env.renderAhead(vue)`, `env.render(delta, vue, passe)`, `env.renderAfter(delta, vue, passe)` (R4.3h) | R4.5a |
+| `engine.render(delta, caméra)` sur `EngineSkybox` et `EngineRender`, pile posée à la main | `InsetRenderer:449` | `env.render(delta, vue, passe, RenderOptions)` : engines nommés, sans ombre (§2.1) | R4.4a, R4.5a |
+| `InsetShadows.suspend` / `resume` | `InsetShadows:40-58` | set 0 de la vignette écrit avec `Shadows.none()` (cartes factices, zéro lanceur : la même arithmétique) | R4.5a |
+| `ShadowCaster.renderShadowDepth()` | `TreeShadowCaster`, `ObstacleShadowCaster` | `drawsThroughRenderApi()` + `renderShadowDepth(ShadowDepthDraw)` | R4.5b |
+| `ShadowRender`, `EngineShadow.getShadowTextureId` / `getLightSpaceMatrix` | `LitMeshRenderer:101`, `:213`, `ObstacleRenderer:79`, `:168`, `:316-323` | set 0 de la vue (`SceneDraw.set0()`, `ViewSet0.bind`) | R4.5c |
+| `ShaderAssembler.program` | `LitMeshRenderer:192`, `ObstacleRenderer:141`, `SkyScene:78` | programmes natifs chargés par le périphérique | R4.5c |
+| `ComponentRenderMeshPalette(vert, frag)` + bloc posé sur le programme partagé | `LampEntities:112`, `SkyScene:48`, `:156` | constructeur à quatre `Uri` (natif) + `setDrawExtras` | R4.4a, R4.5c |
+| `MapSceneBuilder.stepped(…).terrainShaders(vert, frag)` + `ShadingUniforms` sur le programme partagé | `GameScene:168-173`, `MainMenuWindow:552-588`, `LabScene:77-82`, `SkyScene:44-49`, `:80` | shaders natifs + `MapScene.setTerrainExtras(DrawExtras)` | R4.4b, R4.5c |
+| `ComponentRenderTerrain.getLights`, `TerrainLights.setAmbient`, `MapScene.getGroundChunkEntities` | `SkyScene:148-150`, `:208-209`, `GameScene:279` | inchangés | — |
+| `ResourceColored3DObject` | `CombatRenderer:381`, `:468`, `:2258` ; `InsetRenderer:133`, `:161`, `:485` ; `UnderwaterView:39`, `:98` ; `LabPainter:24`, `:41` | `ShapeRenderer` d'ege, fondu `CONSTANT_ALPHA` (R4.4a) | R4.5d, R4.5e |
+| `ViewPass.clearFacadeView`, pile de matrices, `blendFuncAuto` pour ewol | `GameSceneWidget`, `InsetRenderer`, `LabView` | derrière `SceneView.facadeUsable()`, jusqu'à R4.2 | R4.5a, R4.5e |
+
+### 1.9 Ce que les six images voient
+
+| Scène | Ce qu'elle couvre |
+|---|---|
+| `village_day` | terrain (shaders de dementia), obstacles et bâtiments, arbres (éclairés, imposteurs), lampes, ciel, trois cascades, HUD |
+| `night_fog`, `night_fog_msaa` | les mêmes de nuit, lampes allumées, brouillard ; la cible à 1 puis 4 échantillons et sa résolution |
+| `range` | vignettes (deux vues, brouillard par vignette, sans ombre), tirs, éclair de bouche, arme |
+| `range_impacts` | bulle, boule de feu et éclair d'une roquette : les fondus `CONSTANT_ALPHA` |
+| `menu` | l'interface d'ewol |
+
+Elles ne voient pas : le voile sous l'eau, la lunette (`ZoomView`, `ScopeOverlay`, projection de l'arme), le labo de carte, le
+terrain lanceur (coupé). Les décalques ne se voient que si un tir touche une surface : à vérifier sur l'image de différence de
+R4.5c. D'où Q-R4-10 et les captures du labo (§6).
+
+## 2. eMapRender sur l'API (R4.4)
+
+### 2.1 Ce qu'ege ajoute d'abord (R4.4a)
+
+Quatre ajouts, tous pour les appelants qui donnent leurs programmes ou leurs vues à ege ; rien n'en change pour ege lui-même.
+
+```java
+/** Values a caller writes into the Draw block of the programs it gives to ege; names resolved once per program. */
+public interface DrawExtras {
+	/** The uniforms this caller writes: a program whose other uniforms ege writes is accepted. */
+	Set<String> names();
+	/** Changes whenever a value changes: the block is copied again only then. */
+	long version();
+	/** Write the values by name; a name the program does not declare is skipped (UniformRef ABSENT). */
+	void write(DrawWriter writer);
+}
+```
+
+- **`DrawExtras`** : `MeshDrawer.Request.extras(DrawExtras…)` ; `MeshDrawer.refusal()` n'écarte plus un programme dont chaque uniform
+  inconnu d'ege est dans `names()` ; l'écrivain résout chaque nom une fois, comme `DrawBinder` (un membre absent est ignoré). Sous GL,
+  un programme hérité a déjà tous ses uniforms libres dans `Draw` (`RENDER_R4.md` §3.3) : le même code sert les deux dialectes.
+  `ComponentRender.setDrawExtras` pour les composants d'ege (les lampes de dementia). **Pourquoi le `Draw` et pas le set 0** (la
+  question que `RENDER_R4.md` §3.3 laissait à R4.5) : `gale:view_scene.glsl` reste générique, sans état propre au jeu ; une partie de
+  ces valeurs change par dessin (`in_body`, `in_heldLight`) et doit être au `Draw` de toute façon ; le coût est une copie d'environ
+  0,5 Ko de plus par dessin (bloc « Surface light » et 8 lumières dynamiques), réutilisée tant que `version()` ne change pas, pour
+  quelques centaines de dessins par frame : moins de 1 Mo dans l'anneau. Un set 3 « valeurs de l'application par vue » serait un
+  changement de la convention de gale (trois sets) : seulement si la mesure de R4.5c le demande.
+- **`Light.range`** : `ege:lights.glsl` gagne `float range` après `radius` (décalage 72 : la structure std140 reste à 80 o, les
+  programmes d'ege ne le lisent pas) ; `LightBlock` l'écrit depuis la portée de la lumière, `Request.lights` le porte. Le terrain
+  (eMapRender et dementia) lit `range` (sa portée : « plus de lumière au-delà ») ; `lampPalette` lit `radius` (la taille de la
+  source, le sens d'ege). Deux sens, deux membres : aucun shader ne change de calcul.
+- **`ShapeRenderer`** : le fondu `CONSTANT_ALPHA` (clé du pipeline, `setBlendConstant(0, 0, 0, a)` par groupe) et le test sans
+  écriture, pour les lueurs du combat, le voile, les repères et le labo de carte ; les facteurs d'alpha égaux à ceux de
+  `glBlendFunc(CONSTANT_ALPHA, ONE_MINUS_CONSTANT_ALPHA)`, qui s'applique aussi à l'alpha (les images comparent les quatre canaux).
+  Les écarts de sémantique avec `ResourceColored3DObject` (`RENDER_R4.md` §3.6, points 1 à 3) sont revus à chaque appel de dementia.
+- **Vues sans ombre et engines choisis** : `Environement.render(delta, SceneView, ViewPass, RenderOptions)` avec
+  `RenderOptions.engines(nom…)` (aujourd'hui `EngineSkybox`, `EngineRender`) et `RenderOptions.withoutShadows()` (le set 0 écrit avec
+  `Shadows.none()`). Une telle vue n'a pas de `renderAhead` : elle n'entre pas dans la paire de `ScenePasses` (8.2, correction 6).
+
+### 2.2 Le terrain (R4.4b)
+
+- **Maillage** : `ComponentTerrainGeometry` donne une `MeshDraw` faite à chaque dessin depuis `ResourceVirtualArrayObject.drawInfo()`
+  (flux 0 position, 2 normale, 3 couleur `vec4` ; sans index ; `TRIANGLES` ; sans couche), jamais gardée (8.1, « Pour R4.3c »).
+- **Dessinateur** : `ComponentRenderTerrain` passe par `apiDrawer(context)` comme les composants d'ege (8.4) : un `MeshDrawer` par
+  couple de shaders dans le `SceneDraw` d'`EngineRender`.
+- **Lumières** : `TerrainLights.select(bornes)` (≤ 8 par tronçon) en `Request.lights`, avec `range` ; soleils (`in_sunCount`,
+  `in_lightCount`) et ambiance (`in_ambient`) par un `DrawExtras` interne à eMapRender ; les valeurs de l'appelant par
+  `MapScene.setTerrainExtras(DrawExtras)`, données à chaque tronçon.
+- **Ombres** : un programme natif lit le set 0 (`gale:view_scene.glsl`, `ege:shadow/csm_view.glsl`) ; un programme hérité sous GL a
+  ses cartes au set 1 et ses matrices au `Draw` (les deux dialectes de `RENDER_R4.md` §3.3) : plus de `getShadowTextureId`, de
+  `ShadowRender` ni de `GlInterop.glName`.
+- **État** : celui que la façade applique aujourd'hui, mesuré par la sonde de R4.3c (mélange, culling, profondeur) dans dementia et
+  dans les éditeurs. Le terrain de dementia est dessiné après `handToFacade()` dans l'état laissé par ewol (`GameSceneWidget:548-549`
+  rallume le mélange à chaque frame) : `ALPHA` avec un alpha de 1 donne les mêmes couleurs et le même alpha qu'`OPAQUE`, mais seule la
+  sonde dit si `terrain.frag` sort partout un alpha de 1 (8.4 : seule la sonde avait vu l'écart du mélange).
+- **Repli** (règle de R4.3c) : un programme que l'API refuse (le terrain de dementia tant qu'il ne déclare pas son bloc, R4.5c), ou qui
+  ne charge pas, est dessiné par la façade sous GL (une ligne `INFO`), rien sous Vulkan (un `WARN`).
+- **Shaders** : `terrainNative.vert/.frag` (portage mécanique de `terrain.*`, `range` gardé, l'include sans préfixe remplacé par le set
+  0 et `csm_view`) devient le défaut de `MapSceneBuilder` ; l'hérité `terrain.*` est supprimé (aucun utilisateur à l'exécution ;
+  `TerrainShaderAssemblyTest` suit), et la `csm.glsl` héritée d'ege perd un includer. `basicTexturedNative.*` à côté de
+  `basicTextured.*`. Le `pom` d'eMapRender gagne `shader-check` et `shader-build` (`glslc`, `spirv-cross`) ; `-Dexec.skip=true` :
+  pas de sorties natives, le terrain par défaut ne se dessine pas (un avertissement ; personne ne s'en sert).
+
+### 2.3 Maillages texturés, lanceur, ce qui reste
+
+- **`ComponentRenderMeshTextured`** par le `MeshDrawer`, comme les composants texturés d'ege : set 1 (`MaterialSets`, la texture du
+  terrain, son `samplerDesc()`), lumières par `LightBlock` (ce que faisait `LightRender`), set 0 pour les ombres ; repli de la façade
+  sous GL.
+- **Lanceur** : `ComponentTerrainGeometry` répond `drawsThroughRenderApi()` et donne ses flux (`drawInfo()`, positions seules, sans
+  index) à `ShadowDepthDraw.draw` ; son `renderShadowDepth()` de la façade reste vide. Coupé par défaut ; dementia ne l'allume pas.
+- **`WaterPlane`** reste à la façade : il n'est dessiné que dans l'`onDrawScene` des éditeurs, avec leurs outils (R4.6, par
+  `ShapeRenderer`).
+- **Cliquet** : troisième compteur (imports de `gale.backend3d`, uniforms par nom, `ResourceColored3DObject`), valeurs mesurées.
+  `OpenGL.` ≈ 5 → ≈ 5 : les replis de la façade restent, comme dans ege, et partent avec elle.
+
+### 2.4 Les éditeurs
+
+R4.4 ne commet rien dans les éditeurs. Ils changent pourtant à l'exécution : le mode texturé d'eMapFactory passe par l'API. Vérifiés
+comme en R4.3h (Xvfb à soi, `-Dgale.debug=true`, `MESA_DEBUG=1`, harnais `ScriptedEditor` hors dépôt) : mode texturé, couleur unie,
+fil de fer, plan d'eau, un objet posé et sélectionné ; 0 px ou un écart expliqué (les outils de `onDrawScene`, par la façade en
+[-1, 1], posés sur un terrain dessiné en [0, 1]), aucune erreur GL.
+
+## 3. dementia sur l'API (R4.5)
+
+### 3.1 La frame cible
+
+```
+// GameSceneWidget.onDraw ; sous GL, les appels qui rendent à ewol son état restent, derrière facadeUsable(), jusqu'à R4.2
+main = new SceneView("default", camera, projection /* [-1, 1] */, rect /* pixels du framebuffer */)
+prepare(frame)                       // hors de toute passe : ciel, brouillard, LOD, formes du combat, tampons et atlas
+env.renderAhead(main)                // AHEAD : cartes d'ombre, tous les lanceurs par l'API ; render.prepare, skybox.prepare
+view = fogged ? sceneTarget.openPass(horizon) : ViewPass.open(rect, horizon)
+try (view) {
+	sky.draw(view, …)                // BACKGROUND (déjà sur l'API)
+	env.render(delta, main, view)    // OPAQUE : terrain (eMapRender), lampes (ege)
+	obstacles.render(view, main)     // OPAQUE : arbres, imposteurs, obstacles, détails
+	combat.renderWorld(view, main)   // OPAQUE : corps, décors, objets, décalques ; TRANSPARENT : lueurs du monde
+	env.renderAfter(delta, main, view)
+	if (!fogged) over(view, main)    // traits, arme (sa vue, profondeur effacée), ampoules, voile
+}                                    // fermeture : résolution MSAA (couleur, profondeur ANY) si hors écran
+if (fogged) {
+	try (post = fogRenderer.composite(sceneTarget, main, rect)) {   // passe sur la fenêtre, au rectangle de la vue
+		over(post, main)
+	}
+}
+// HUD (ewol) ; puis chaque vignette : sa SceneView, sa SceneTarget, son brouillard, son over ; puis leur HUD (ewol)
+```
+
+- **Rien n'est envoyé dans une passe** (règle d'envoi, `RENDER_API.md` §2.2) : aujourd'hui `beginFrame` tourne dans la passe de la vue
+  (`GameSceneWidget:518`) et `LitMeshRenderer` envoie ses tableaux au dessin (`:104`, `:343`). Les formes refaites à chaque frame vont
+  dans l'anneau de la frame (`ViewPass.transientVertices`, valable toute la frame : partagées par la vue principale et les
+  vignettes, comme aujourd'hui) ; la géométrie qui dure (arbres, obstacles, imposteurs, atlas) dans des `GpuBuffer` et `GpuTexture`
+  faits ou refaits dans `prepare`, les anciens par `destroyLater`.
+- **Tous les dessinateurs prennent la `SceneView`** : projection, caméra, frustum (`TreeRenderer:471` lit aujourd'hui la pile).
+- **L'ordre ne change pas** (`RENDER_R4.md` §3.4) : ciel, `env.render` (terrain, lampes), arbres, obstacles, passe monde du combat.
+- **Le brouillard reste une passe de dementia** (Q-R4-7) : `SceneTarget` et `FogRenderer` sont sur l'API depuis le pilote 3 ;
+  `composite` ouvre sa passe sur la fenêtre au rectangle de la vue et `over` s'y enregistre après le quad, testé contre la profondeur
+  que le brouillard écrit (`gl_FragDepth`). Ce qui se dessinait par la façade hors de toute passe (`renderOverlay`, le voile) entre
+  dans une passe : sous Vulkan rien ne se dessine hors passe. Sans brouillard, `over` est la fin de la passe de la vue, sur la même
+  profondeur qu'aujourd'hui.
+- **L'arme** a sa projection (`viewModelProjection`, la lunette : `CombatRenderer:833-841`) : une `SceneView` à elle (même caméra,
+  projection de l'arme), son set 0 écrit avec les ombres de la vue principale (la recherche d'ombre part de la position du monde, pas
+  de la projection), lié après `clearDepth(rect, 1)` dans la passe (aujourd'hui `CombatRenderer:2311`).
+
+### 3.2 Les vignettes
+
+- Chaque vignette est une `SceneView` (`inset.side`, `inset.top` : caméra et projection de `InsetCamera.View`, rectangle de la
+  vignette) sans `renderAhead` ; `env.render(delta, vignette, passe, RenderOptions.engines(EngineSkybox, EngineRender).withoutShadows())`
+  remplace l'appel des engines un à un et `InsetShadows` : les récepteurs voient zéro lanceur comme aujourd'hui, et les cascades de
+  la vue principale ne sont plus rechoisies au milieu de la frame.
+- Une `SceneTarget` par vignette (échantillons de la fenêtre), son brouillard et son `over` (repères par `ShapeRenderer`
+  `CONSTANT_ALPHA` sans profondeur, voile) comme la vue principale.
+- La sauvegarde de l'état autour des vignettes (viewport, scissor, pile : `InsetRenderer:208-263`) ne sert plus qu'à ewol : derrière
+  `facadeUsable()` jusqu'à R4.2.
+
+### 3.3 Arbres, obstacles, maillages éclairés, décalques
+
+- **Un programme `surfaceNative`** pour `LitMeshRenderer` (formes du combat, corps, décors, objets, décalques, arme),
+  `ObstacleRenderer` (obstacles, détails, braises) et la passe éclairée des arbres : set 0 de la vue (`SceneDraw.set0()`), bloc
+  « Surface light » et valeurs par dessin au `Draw` par l'écrivain de `ShadingUniforms` devenu un `DrawExtras`, transformée en push
+  constant. Les dessinateurs de dementia font leurs pipelines et leurs blocs eux-mêmes, sur le modèle de `SkyRenderer` et
+  `FogRenderer` (objets faits au premier dessin, refaits sur un autre périphérique, rendus par `destroyLater`).
+- **Pipelines** : `OPAQUE` (chaque dessinateur coupe le mélange aujourd'hui), culling mesuré par la sonde, `LESS_WRITE` ; décalques :
+  le même plus `DepthBias(-2, -1, 0)` (`polygonOffset(-1, -2)` : constante −2, pente −1).
+- **Imposteurs** : `impostorNative` (`discard` → `terminateInvocation`), l'atlas en `GpuTexture` avec l'échantillonneur de la
+  texture d'aujourd'hui (`samplerDesc()` ; ses mips, si GL les fait, par `MipTexture` d'ege : à vérifier), les quads dans un
+  `GpuBuffer` refait quand les niveaux de détail changent.
+- **Terrain** : les shaders natifs de dementia donnés à eMapRender (`terrainShaders`) et le même `DrawExtras` par
+  `MapScene.setTerrainExtras` : plus de `ProgramShading` sur un programme partagé.
+
+### 3.4 Les lampes et `lampPalette`
+
+- Dessinées par `ComponentRenderMeshPalette` d'ege, constructeur à quatre `Uri` (natif), `setDrawExtras(ombrage)` : le bloc
+  « Surface light », `in_body`, `in_heldLight`, `in_dynamicCount` et `in_dynamic[]` (tableau de structures std140 au `Draw`),
+  `in_surfaceSet` écrit à 1. Le refus « uniforms inconnus » (8.4) tombe.
+- **L'include sans préfixe** (`shadow/csm.glsl`, résolu aujourd'hui dans la bibliothèque d'ege par `ShaderAssembler`) devient
+  `gale:view_scene.glsl` + `ege:shadow/csm_view.glsl` ; `in_shadowMap[12]` est indexé dynamiquement (`shaderSampledImageArrayDynamicIndexing`,
+  exigé par le backend Vulkan ; le commentaire `lampPalette.frag:20` parle de la règle de GLSL 4.00).
+- **Les varyings en tableaux** (`io_toLightVector[8]`, `io_fragPosLightSpace[12]`), que `ShaderBuild` refuse entre étages, sont
+  aplatis en varyings nommés comme pour les shaders natifs de `scene-check` (8.4, écart 7) : l'arithmétique ne change pas. Il y en a
+  alors environ 25 emplacements, au-dessus des 16 que Vulkan garantit (`maxVertexOutputComponents` = 64) ; lavapipe, les GPU de bureau
+  et le Steam Deck en ont 128. Le programme vérifie la capacité à sa création (une erreur claire, pas une image fausse). Les calculer
+  dans l'étage de fragment depuis `io_worldPosition`, comme `terrain` et `surface`, changerait l'arithmétique : seulement si un GPU
+  visé n'a pas ces composantes.
+- `DrawBinder` cherche aussi `in_material`, absent de `lampPalette` : ignoré.
+
+### 3.5 Translucides et ce qui passe sur l'image
+
+- **Lueurs** (`drawGlow`) : `ShapeRenderer` en `CONSTANT_ALPHA`, `setBlendConstant` par groupe dans l'ordre de `visibleGroups`, test
+  sans écriture (sans test pour les éclairs à la première personne) ; à l'étape `TRANSPARENT` pour celles du monde, dans `over` pour
+  celles de l'arme.
+- **Voile sous l'eau** : un quad sur le rectangle de la vue, `ALPHA`, sans profondeur, mêmes couleur et opacité (uniforme, plafond
+  0,45).
+- **Repères des vignettes** (`CONSTANT_ALPHA`, sans profondeur), **surcouche du labo de carte** (`CONSTANT_ALPHA`, test).
+- **Le fondu par le brouillard** se calcule sur le CPU (`FogField` du tick, `FogMemo`) : inchangé.
+
+### 3.6 Ce qui reste à la façade
+
+- **Jusqu'à R4.2** : le HUD, le HUD des vignettes, le menu (ewol) ; dans `GameSceneWidget`, `InsetRenderer` et `LabView`, les appels
+  qui rendent à ewol son état : sa caméra 2D (`getCameraMatrix`, `push`, `pop`, `setCameraMatrix`), le test de profondeur coupé et
+  la profondeur effacée avant le HUD, le mélange rallumé après, le viewport lu (`GameSceneWidget:648`), le viewport et
+  `clearFacadeView` d'une vue sur la fenêtre sous GL (la passe les lit, R4.3h). Tous derrière `SceneView.facadeUsable()`, sautés là
+  où la façade ne tourne pas. Estimation : **≈ 25 `OpenGL.`** à la fin de R4.5 (`GameSceneWidget` ≈ 10, `InsetRenderer` ≈ 10,
+  `LabView` ≈ 6), `GlInterop.` 0, le compteur caché réduit aux imports de `OpenGL` et `Flag` de ces trois fichiers (plus `PixelRect` et `FrameCapture`, qui
+  vivent dans `backend3d` sans être la façade).
+- **Jusqu'à S1** : rien du dessin. Sous GL le jeu garde sa fenêtre AWT ; S1 donne ses entrées à la fenêtre SDL3.
+- **Fin de R4 pour ces modules** : les replis de la façade d'eMapRender et ces ≈ 25 appels partent avec la façade. Les appelants de
+  `TransformRender`, `ShadowRender`, `getShadowTextureId`, `GlInterop.glName`, `ShaderAssembler` et des lanceurs de la façade ont
+  disparu : ege peut les supprimer, avec la `csm.glsl` héritée une fois R4.3i fait (les « zéros d'ege » de `RENDER_R4.md` §4).
+
+### 3.7 La profondeur [0, 1] dans le jeu
+
+- **Toujours un seul point de conversion** : le CPU reste en [-1, 1] (projection de la `SceneView`, frustum, cascades, inverses du
+  brouillard dans `FogUniforms`) ; le set 0 est écrit en [0, 1] par ege. Les blocs de dementia qui portent une projection la
+  convertissent par `ClipSpace.zeroToOne` ; le ciel n'en a pas besoin (profondeur coupée).
+- **Le brouillard** lit la profondeur résolue, une profondeur fenêtre, et reconstruit par `depth * 2 - 1` avec l'inverse de la
+  projection [-1, 1] : juste dans les deux conventions (`RENDER_R4.md` §3.7), inchangé.
+- **Ce qui changera des pixels** : la profondeur fenêtre de l'API égale celle de la façade à quelques unités des 24 bits près (8.7 ;
+  8.9 a mesuré −4 à +2 hors du sol coupé par le plan proche). Classes attendues : (1) contacts avec le sol (pieds, obstacles et arbres
+  plantés dans le terrain) ; (2) faces confondues des modèles ; (3) **décalques** : leur biais (−2 unités, −1 de pente) est de l'ordre
+  de cet arrondi, un décalque dans une convention posé sur un terrain dans l'autre peut perdre des pixels ; d'où terrain et
+  décalques dans le même sous-lot (R4.5c) ; (4) brouillard : une distance reconstruite depuis une profondeur à quelques unités près ;
+  l'effet sur la transmittance est attendu bien sous un niveau, à mesurer (ablation : brouillard nourri de l'ancienne profondeur).
+  Pas de grand quad coupé par le plan proche dans le jeu (le terrain est en tronçons) : à confirmer par les comptes aux contacts.
+
+## 4. Sous Vulkan
+
+### 4.1 La première configuration de dementia
+
+| Configuration | Sous Vulkan | Ce qu'il faut |
+|---|---|---|
+| **banc 3D sans ewol** (`dementia/tools/scene-bench.sh`, `record` et `compare`, `--backend vulkan`, Q-R4-8) : `village_day`, `night_fog`, `night_fog_msaa`, `range`, `range_impacts` dessinées par la frame du jeu dans la fenêtre de la frame, sans HUD ni menu ; sous GL (Xvfb, llvmpipe) puis sous Vulkan (`-Dgale.window=headless`, lavapipe seul), comparées région par région comme `scene-check` (8.10) | **la première : R4.5f, à la fin de R4.5** | R4.4a, R4.4b, R4.5a à R4.5e (toute la 3D sur l'API, shaders natifs, la frame sortie du widget) ; gale et ege tels quels (R4.3h fait) ; **ni R4.2 ni S1** |
+| `reference-images.sh compare --backend vulkan` : les 6 scènes, `-Dgale.backend=vulkan -Dgale.window=headless`, fenêtre à 1 échantillon (`-Dgale.vk.windowSamples=1`, comme les références sous Xvfb), comparées aux références GL avec une tolérance par scène | après R4.2 : la moitié « images » de R6.10 | R4.2 (§4.2) ; `--capture` ne prend aucune entrée : pas besoin de S1 |
+| partie complète (`smoke.sh`, `play.sh`) dans la fenêtre SDL3 | après S1 : R6.10 entier, porte de R6bis | S1 (§4.3) |
+| éditeurs | non, par décision (AWT + GL, R6bis) | — |
+
+Le banc prend la frame à la `SceneView`, il ne passe ni par un widget ni par la façade : la classe qui dessine la 3D d'une frame
+(sortie de `GameSceneWidget.onDraw`, appelée par le widget et par le banc) est la même. La MSAA de `night_fog_msaa` demande
+`DepthResolve.ANY`, que le backend Vulkan donne en `SAMPLE_ZERO` (lavapipe l'a, R6). Tolérances attendues (mesurées en R4.5f,
+écrites dans le script, chaque nombre justifié) : bords MSAA llvmpipe contre lavapipe, lignes d'un pixel (s'il y en a dans la 3D du jeu :
+les repères des vignettes), filtrage des textures à la limite d'un texel (8.10 : environ 300 pixels à 1 niveau), mips de
+l'atlas (R6.6), orientation des cibles hors écran sous Vulkan (non retournées, `RENDER_API.md` §7 : les coordonnées du quad du
+brouillard restent justes).
+
+### 4.2 Ce qu'il faut de R4.2 (ewol), exactement
+
+1. **Des passes de fenêtre** : ewol dessine ses widgets dans des passes sur la fenêtre de la frame (effacée à la première, `LOAD`
+   ensuite) et appelle un widget qui ouvre ses propres passes (`GameSceneWidget`, `Ege3DSceneWidget`, les `LabView`) **hors** de
+   toute passe d'ewol, ou lui donne la sienne ; dementia doit pouvoir enchaîner ses passes (ombres, cible de la scène, brouillard),
+   le HUD par-dessus, les passes des vignettes, puis leur HUD (`GameSceneWidget:545-550`, `:595`).
+2. **Le rectangle du widget en pixels du framebuffer** (pas en pixels logiques du lot de mise en page) et la projection 2D donnée par
+   ewol : la fin de `getCameraMatrix` / `push` / `pop` et du viewport lu (`GameSceneWidget:648`).
+3. **`CompositingGC`, `CompositingText`, `CompositingImage` sur l'API** (HUD, `ScopeOverlay`, HUD des vignettes, menu), capables de
+   dessiner dans une passe que le widget a ouverte ou qu'ewol ouvre en `LOAD` sur la fenêtre ; sans profondeur.
+4. **Plus de `GlInterop.currentTarget` ni de `ViewPass.clearFacadeView`** : `ViewPass.open(rect)` sans façade va dans la fenêtre de
+   la frame (existe depuis R4.3h).
+5. Plus d'état rendu par le widget (mélange, `blendFuncAuto` après le HUD) : chaque dessin d'ewol porte le sien.
+6. Un cliquet de la façade pour ewol (aucun aujourd'hui, environ 104 usages), qui finit à 0.
+
+### 4.3 Ce qu'il faut de S1
+
+1. Les entrées de la fenêtre SDL3 traduites en `WindowListener` (clavier, boutons, molette, mouvement relatif et capture du pointeur
+   pour la visée, saisie de texte des menus), plein écran, écrans, focus (`RENDER_VULKAN.md` §9.1, R6.7, « Pour S1 »).
+2. **De quoi piloter `smoke.sh`** : il lance le jeu sous Xvfb et le pilote par `xdotool` et `import`. SDL3 fait la surface lui-même :
+   son pilote vidéo x11 sur Xvfb avec lavapipe garderait `xdotool` (à essayer en S1) ; sinon des entrées injectées sans X (pilote
+   `offscreen`, `--debug-api` ou un script d'entrées). Les images de référence n'en ont pas besoin.
+3. L'essai sur un vrai GPU (`VkWindowDemo`, puis le jeu), par l'utilisateur.
+
+## 5. Sous-lots
+
+Chaque sous-lot fait un ou deux commits par dépôt, garde tous les builds verts, et laisse les **6 scènes de dementia à 0 px**
+(`REF_FUZZ=0 REF_MAX_PIXELS=0`) **sauf accord de l'utilisateur** : un écart est mesuré, rangé par classe, montré, jamais réenregistré
+sans lui (Q-R4-6). Les éditeurs sont vérifiés à l'exécution quand eMapRender ou ege change ce qu'ils dessinent. « Sonde » = les
+restitutions par frame et l'état appliqué (`GlStateCache`, non commise), données dans les faits.
+
+| Lot | Dépôts, commits | Contenu | Prouvé par | En parallèle | Cliquets (estimés) |
+|---|---|---|---|---|---|
+| **R4.4a** ce qu'ege doit aux appelants | ege 1–2 | `DrawExtras` (`MeshDrawer`, `ComponentRender.setDrawExtras`), `Light.range`, `ShapeRenderer` en `CONSTANT_ALPHA` et test sans écriture, `RenderOptions` (engines nommés, vue sans ombre) | périphérique nul : programme accepté ou refusé selon `names()`, blocs aux décalages de la réflexion, `version()` réutilisée, nom absent ignoré, `range` à 72 dans une structure de 80 o, pipelines et constante par groupe, facteurs d'alpha, vue sans ombre (cartes factices, zéro lanceur) ; `scene-check` 4 scènes à 0 px (hérité et natif) et sous Vulkan dans ses tolérances ; dementia 6 × 0 px ; éditeurs : compilés (aucun appel) | R4.2, S1 | ege 61 / 2 inchangé |
+| **R4.4b** eMapRender sur l'API | eMapRender 2 (code et shaders ; cliquet et `CLAUDE.md`) | §2.2 et §2.3 : terrain et texturés par le `MeshDrawer`, `terrainNative` par défaut et `basicTexturedNative`, `terrain.*` hérité supprimé, lanceur de l'API, `pom` des shaders, `MapScene.setTerrainExtras`, troisième compteur | tests sur le périphérique nul (un dessin par tronçon, `MeshDraw` sans index, lumières et `range`, set 0 natif contre set 1 hérité, extras, repli d'un programme qui déclare un uniform inconnu, lanceur dans chaque cascade) ; dementia 6 × 0 px (son terrain refusé, dessiné par la façade, la ligne `INFO` au journal) ; éditeurs à l'exécution (§2.4) ; sonde | R4.5a, R4.5b (autre dépôt) | eMapRender ≈ 5 / 0 (replis), caché mesuré |
+| **R4.5a** la frame par `SceneView` | dementia 1–2 | `SceneView` de la vue, des vignettes et de l'arme ; `renderAhead` / `render` / `renderAfter` ; vignettes par `RenderOptions`, `InsetShadows` supprimé ; `prepare` hors passe (anneau pour les formes) ; `over` dans la passe du brouillard ou en fin de vue ; dessinateurs encore à la façade, nourris par le pont GL ; troisième compteur dans le cliquet de dementia (imports de `gale.backend3d`, uniforms par nom, `ResourceColored3DObject`, comme loader3d, ege et eMapRender), valeur mesurée | 6 × 0 px ; `village_day` et `night_fog` sous `-Dgale.debug=true` + `MESA_DEBUG=1` ; sonde (restitutions inchangées : `village_day` 4, `night_fog` 5, `range` 9) ; tests de dementia (vignette sans ombre) | R4.4b | 157 → ≈ 150 ; caché mesuré (≈ 90 : 36 imports, ≈ 49 appels, 4 fichiers à `ResourceColored3DObject`) |
+| **R4.5b** lanceurs d'ombre | dementia 1 | `TreeShadowCaster`, `ObstacleShadowCaster` sur l'API (leurs sommets dans des `GpuBuffer` faits dans `prepare`, ou `drawInfo()`) | cartes relues texel par texel, avant / après (méthode de 8.3 : lumière orthographique, conversion après le produit, identiques au bit hors des sommets nés d'un découpage) ; 6 × 0 px attendus ; sonde : plus d'état de la façade dans les passes d'ombre | R4.4b | `OpenGL.` inchangé ; caché ≈ −4 |
+| **R4.5c** la scène opaque | dementia 2 (shaders et écrivain ; dessinateurs), eMapRender 0–1 | §3.3 et §3.4 : `surface`, `terrain`, `lampPalette`, `impostor` natifs ; `LitMeshRenderer`, `ObstacleRenderer`, `TreeRenderer` ; terrain par eMapRender et lampes par ege avec le `DrawExtras` de l'ombrage ; décalques en `DepthBias` ; `ShaderAssembler`, `ShadowRender`, `GlPrograms` et les shaders hérités partis (Q-R4-9) | comptes exacts par scène ; **ablation par dessinateur** dans le scratch (un seul passé à l'API à la fois) pour ranger chaque pixel dans une classe de §3.7 ; sonde d'état par dessinateur contre la façade ; `ShaderResourcesTest`, `NightReadabilityTest` ; tests sur le périphérique nul ; temps d'enregistrement de la vue avant / après (`village_day`, `range`) ; Q-R4-6 | — (visible : en série) | ≈ 150 → ≈ 113 |
+| **R4.5d** translucides et `over` | dementia 1 | lueurs, éclairs à la première personne, arme et lunette (`SceneView` de l'arme, `clearDepth`), voile, par `ShapeRenderer` et `surfaceNative` | `range`, `range_impacts` comptes exacts ; scènes de Q-R4-10 ; sonde d'état (facteurs de mélange, constante) | — (en série) | ≈ 113 → ≈ 82 |
+| **R4.5e** vignettes et labo de carte | dementia 1 | le reste d'`InsetRenderer` (rectangles des passes, repères), `LabView` et `LabPainter` du labo de carte ; le rendu à ewol derrière `facadeUsable()` | `range` ; labo de carte par `smoke.sh` (`--lab`, captures `building` et `roofless`) avant / après, compte exact ; labo d'armes : 6 captures inchangées | — (en série) | ≈ 82 → **≈ 25** / 0 |
+| **R4.5f** banc 3D et Vulkan | dementia 1–2, gale doc | la frame 3D sortie du widget ; `SceneBenchApplication` (sources de test) ; `tools/scene-bench.sh` (`record`, `compare`, `--backend vulkan`) ; tolérances par région | GL : 5 scènes, deux dessins égaux ; Vulkan : dans les tolérances, 0 message de validation (synchronisation comprise, avec et sans debug), deux tirages égaux ; 6 × 0 px (le jeu inchangé) | la partie GL dès R4.5a | — |
+
+```
+R4.4a (ege) ──┬── R4.4b (eMapRender) ─────────┐
+              └── R4.5a ── R4.5b ──────────────┴── R4.5c ── R4.5d ── R4.5e ── R4.5f
+ewol R4.2, S1 : en parallèle de tout ; images sous Vulkan (R6.10) après R4.2 et R4.5e ; partie complète après S1
+```
+
+- **En série** : R4.5b à R4.5e se voient dans les images ; un écart doit être attribué à un seul sous-lot, mesuré contre la même base.
+  R4.5a et R4.5b peuvent s'échanger (0 px attendus tous deux).
+- **R4.5c est un seul sous-lot** pour que terrain, obstacles, arbres, corps et décalques changent de convention ensemble : par
+  dessinateur, chaque étape créerait des contacts entre une surface en [0, 1] et une en [-1, 1], des écarts transitoires à expliquer
+  puis à réexpliquer. L'attribution se fait par ablation dans le scratch, pas par des commits intermédiaires.
+- **Coordination avec la session ewol**, qui commet dans dementia, les éditeurs et ege, et installe dans `~/.m2` :
+  - chaque sous-lot travaille dans des **clones de scratch** à `origin/develop` de chaque dépôt qu'il touche ou mesure (ege,
+    eMapRender, dementia, et les éditeurs pour les vérifications à l'exécution), jamais dans les copies partagées ; `git pull --rebase`
+    avant de pousser, jamais de `push --force`, push avec le `core.sshcommand` du dépôt ;
+  - **le `cp.txt` de dementia se construit dans le clone** (`dependency:build-classpath` sur un dépôt Maven privé,
+    `-Dmaven.repo.local=…` et `-Dmaven.repo.local.tail=~/.m2/repository`, la méthode des labos en 8.10), **jamais celui de la copie
+    partagée** (8.9) ; le journal du jeu doit montrer une ligne que seul le nouveau code écrit et aucun shader hérité supprimé chargé ;
+  - installation dans `~/.m2` seulement depuis l'arbre poussé, dans l'ordre du build (ege, eMapRender, dementia), l'heure notée dans
+    les faits (la session ewol construit contre `~/.m2` ; incident de 23 h 37 en 8.10) ;
+  - fichiers de dementia que les deux sessions touchent (`GameSceneWidget`, `InsetRenderer`, `HudRenderer`, `lab/LabView`,
+    `MainMenuWindow`) : les commits de R4.5 passent entre les siens, rebasés juste avant de pousser ; si elle a du travail non poussé sur
+    ces fichiers, attendre ou s'accorder par l'utilisateur ;
+  - ege (R4.4a) : la session ewol y commet aussi (adoption de ses lots) : un commit, rebasé ; eMapRender ne dépend pas d'ewol : R4.4b
+    est libre ;
+  - le lot de mise en page d'ewol passe les widgets en pixels logiques : les rectangles des `SceneView` restent en pixels du
+    framebuffer, à vérifier avec une échelle d'interface différente de 1 dès qu'il est fusionné (`RENDER_R4.md` §6).
+
+## 6. Vérifications
+
+- **Images de dementia** : `tools/reference-images.sh compare`, compte exact (`REF_FUZZ=0 REF_MAX_PIXELS=0`), avant et après chaque
+  commit de comportement, plus `village_day` et `night_fog` sous `-Dgale.debug=true` + `MESA_DEBUG=1` pour les sous-lots visibles ; un
+  écart : l'image de différence, une classe par groupe de pixels (§3.7), l'ablation qui le prouve.
+- **Tests sur le périphérique nul** dans dementia et eMapRender, sur le modèle de `SkyRendererTest` et `FogRendererTest` : dessins
+  dans une passe, blocs aux décalages de la réflexion, état des pipelines, sets refaits à la génération, `release` par
+  `destroyLater`, pas de dessin sans passe. Ils exigent les sorties des shaders natifs (`-Dexec.skip=true` les fait échouer).
+- **Sonde** (non commise) : état appliqué par dessinateur, façade contre API (mélange, facteurs, constante, culling, profondeur,
+  décalage) ; restitutions par frame.
+- **Cartes d'ombre** relues texel par texel (R4.5b), comme en 8.3.
+- **Éditeurs** à l'exécution (R4.4a si `ShapeRenderer` les touche, R4.4b) ; **labos** : labo de carte par `smoke.sh --lab`, labo
+  d'armes par ses 6 captures (R4.5e).
+- **`scene-check`** d'ege pour R4.4a, GL et Vulkan ; **banc 3D** de dementia pour R4.5f.
+- Lancés sous `lourd -c`, sorties dans des fichiers ; jamais le jeu ni les éditeurs hors de leurs scripts (Xvfb à soi).
+
+## 7. Risques
+
+- **Parité des pixels.** (1) L'arrondi [0, 1] aux contacts, aux faces confondues et sous les décalques (§3.7) : attendu en R4.5c,
+  règle de Q-R4-6. (2) L'état du pipeline doit égaler celui de la façade, mélange laissé par ewol compris (le terrain et les lampes
+  dessinés après `handToFacade()`) : la sonde, pas les images, le prouve (8.4). (3) `CONSTANT_ALPHA` : mêmes facteurs pour la
+  couleur et l'alpha que `glBlendFunc`, même constante par groupe, même ordre de groupes : les images comptent l'alpha. (4) Le
+  brouillard sur une profondeur à quelques unités près : mesuré par ablation. (5) MSAA : rien ne change sous GL (la cible est sur
+  l'API depuis le pilote 3) ; sous Vulkan, profondeur résolue par l'échantillon 0 contre le blit de GL, couleur résolue par chaque
+  pilote : une tolérance pour `night_fog_msaa`. (6) Échantillonneurs : l'atlas des imposteurs et la texture du mode `TEXTURE` gardent
+  le `samplerDesc()` de la façade. (7) `lampPalette` : varyings aplatis sans changer l'arithmétique (§3.4), 25 emplacements.
+- **`lampPalette`, résumé** : include sans préfixe, uniforms inconnus, varyings en tableaux, `in_dynamic[]` en std140, indexation
+  dynamique des cartes ; chacun a sa réponse en §3.4 ; ce qui reste est la limite de composantes, vérifiée à la création.
+- **Performance et restitutions.** Les restitutions par frame **ne baissent pas** avec R4.4 et R4.5 tant qu'ewol dessine par la
+  façade : chaque passe de l'API qui se ferme en compte une (8.8), et la frame en garde autant (`village_day` 4 : trois cascades et la
+  vue ; `night_fog` 5 : plus le brouillard ; `range` 9 : plus deux vignettes et leur brouillard). La ligne « R4.4, R4.5 : les passes
+  d'ombre reviennent à 0 » de `RENDER_R4.md` §3.8 se lit donc ainsi ; elles tombent à 0 avec R4.2, ou à 1 par frame avec une
+  restitution paresseuse dans gale (8.8, remède (b)), sans effet sur les pixels. Chaque restitution est un diff du suivi d'état, de
+  l'ordre de la microseconde. Sur le CPU, le chemin de l'API retire les appels d'uniforms par nom (≈ 49 sites, dont des boucles de
+  lumières par tronçon) et ajoute une copie de `Draw` par dessin (≤ 1,5 Ko) : à mesurer en R4.5c (temps d'enregistrement de la vue,
+  `village_day` et `range`). Les formes du combat passent par l'anneau : sa taille suit le combat (`range_impacts`). Sous Vulkan,
+  pipelines faits au premier dessin (à-coup), gardés par le cache disque de gale.
+- **Équité et déterminisme** (`dementia/CLAUDE.md`, `doc/RULES_RENDER.md`). La simulation ne dépend jamais du rendu : aucun sous-lot ne
+  touche les paquets de simulation, d'IA ou de télémétrie ; la frame sortie du widget (R4.5f) ne doit pas les faire atteindre une
+  classe de rendu (`SkyIsolationTest`, `ModeIndependenceTest` restent verts, le coureur sans tête aussi). Les effets sur le brouillard
+  se fondent avec le brouillard dessiné : le fondu reste calculé sur le CPU, au tick, et `over` reste après le brouillard. Une
+  explosion ne cache jamais un combattant longtemps, une fumée ne dépasse pas 55 % : ces plafonds sont des valeurs du CPU, mais un
+  mélange « proche » (`ALPHA` au lieu de `CONSTANT_ALPHA`) changerait l'opacité vue : états égaux au facteur près. Le voile sous l'eau
+  reste uniforme, plafonné à 0,45, sans brouillard de distance. La lisibilité de nuit tient aux expressions du bloc « Surface light » :
+  copiées au caractère près (`ShaderResourcesTest`, `SurfaceLight`, `NightReadabilityTest`). Les vignettes restent au champ de tir,
+  sans ombre comme aujourd'hui. Les lumières brèves restent filtrées sur le CPU (entendues et en vue). Les captures restent
+  déterministes (deux dessins égaux sous llvmpipe, deux tirages égaux sous lavapipe) et ne lisent pas l'horloge murale.
+- **Couplage avec ewol** : la frame dépend jusqu'à R4.2 de l'état qu'ewol laisse et rend ; le contrat de passes de §4.2 est à écrire
+  avec la session ewol avant que R4.2 fige le sien ; pixels logiques (§5).
+- **Couverture** : voile, lunette, labo de carte hors des six images (Q-R4-10) ; le mode `TEXTURE` du jeu inconnu (R4.4b vérifie).
+- **Build** : eMapRender exigera `glslc` et `spirv-cross` comme ege et dementia (`init-maven-repo.sh` sans eux : `-Dexec.skip=true`,
+  sans sorties natives).
+
+## 8. Questions
+
+| # | Question | Options (recommandation d'abord) |
+|---|---|---|
+| Q-R4-6 | Les sous-lots qui passent des surfaces du jeu à l'API (R4.5c surtout, puis R4.5d et R4.5e ; R4.4b dans les éditeurs) changeront des pixels par l'arrondi [0, 1] accepté pour ege (8.7, 8.9). Quelle règle ? | **(a) par sous-lot** : compte exact, chaque pixel rangé dans une classe (contact, faces confondues, décalque, brouillard) par ablation dans le scratch, montré à l'utilisateur ; après son accord, les références réenregistrées dans un commit à part de dementia, si bien que le filet revient à 0 px pour le sous-lot suivant. (b) une seule fois, à la fin de R4.5 : entre-temps le filet ne tient plus à 0 px et une régression se cache parmi les écarts attendus. (c) une passe de l'API en [-1, 1] sous GL pour garder 0 px : rouvre Q-R4-2, GL et Vulkan ne dessineraient plus la même profondeur. |
+| Q-R4-7 | Le brouillard : passe de dementia ou passe `AFTER` du graphe d'ege (`RENDER_R4.md` §3.1 le plaçait en `AFTER`) ? | **(a) il reste une passe de dementia** (`SceneTarget`, `FogRenderer`, sur l'API depuis le pilote 3), appelée par le propriétaire de la vue après `renderAfter`, avec `over` dans sa passe : rien ne bouge de ce qui est déjà juste et à 0 px, rien à ajouter au pool d'ege. (b) un engine de dementia déclare une passe `AFTER`, la cible de la scène entre dans le pool (`TargetSpec` avec échantillons et cible de résolution, à ajouter à ege) : validation du graphe et générations d'ege pour un seul lecteur, plus de code dans ege pendant que la session ewol y commet. |
+| Q-R4-8 | Un banc 3D de dementia sans ewol, première configuration sous Vulkan ? | **(a) oui, R4.5f** : la frame 3D sortie du widget, une application de test et `tools/scene-bench.sh`, comme `scene-check` : premier dessin du jeu sous Vulkan sans attendre R4.2, tolérances GL / Vulkan de la 3D mesurées avant d'y ajouter l'interface ; la frame découpée sert aussi R4.2. (b) non : attendre R4.2, puis `reference-images.sh --backend vulkan` d'emblée (les écarts de l'interface et de la 3D arrivent ensemble). |
+| Q-R4-9 | Un repli de la façade dans les dessinateurs de dementia ? | **(a) aucun** : le build de dementia exige déjà `glslc` et `spirv-cross` (`shader-check` à `validate`) ; un programme natif qui ne charge pas est une `ERROR` et rien n'est dessiné, comme le kit de labo (R4.3g) ; les shaders hérités sont supprimés dans le commit qui les porte, le cliquet descend d'autant. Conséquence : un jar de dementia fait avec `-Dexec.skip=true` n'a plus de 3D. (b) le repli d'ege (hérité sous GL) : garde la façade, les shaders hérités et `ShaderAssembler` jusqu'à la fin de R4 pour un cas que le build empêche déjà. |
+| Q-R4-10 | Des scènes de référence pour ce que les six ne voient pas ? | **(a) deux scènes de plus, enregistrées avant R4.5d sur le code d'avant** : `scope` (la lunette : projection de l'arme, `ScopeOverlay`) et `underwater` (le voile, plafonné à 0,45 par équité) ; elles servent aussi les tolérances de R6.10. (b) des captures avant / après dans le scratch, par des scènes hors dépôt ou `smoke.sh`, refaites par chaque sous-lot : pas de filet durable. |
+
+## 9. Faits
+
+Chaque sous-lot écrit ici ses commits, ses écarts avec ce texte, ses comptes de pixels (exacts), ses restitutions, ses cliquets et ce
+que le suivant doit savoir, comme `RENDER_R4.md` §8.

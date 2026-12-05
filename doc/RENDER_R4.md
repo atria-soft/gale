@@ -8,7 +8,8 @@ avant ses shaders (Q1 à Q5 de `RENDER_API.md` §9). Les chemins `module/…:lig
 
 **Pourquoi un fichier à part.** `RENDER_API.md` est la conception de R2 et le journal de ses lots (plus de 1600 lignes) ; R4 touche
 sept dépôts et aura les faits de chacun de ses sous-lots, comme R6 dans `RENDER_VULKAN.md`. Les autres parties de R4 (ewol R4.2,
-eMapRender R4.4, dementia R4.5, éditeurs R4.6) pourront y ajouter leur section.
+eMapRender R4.4, dementia R4.5, éditeurs R4.6) pourront y ajouter leur section. R4.4 et R4.5 ont leur propre fichier,
+`RENDER_R4_GAME.md` (2026-12-05).
 
 ## 0. En bref
 

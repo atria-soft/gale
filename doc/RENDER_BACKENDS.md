@@ -246,6 +246,10 @@ Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
 > vue d'ege (`ViewPass`) ; sans la capacité `wireframe`, surcouche omise et lignes seules pleines ; aucun changement de gale.
 > **Suite pour loader3d (R4.1) et ege (R4.3) : conception dans `doc/RENDER_R4.md`** (2026-12-04, à relire avant tout code ;
 > inventaire, graphe de passes minimal d'ege, sous-lots R4.1 et R4.3a à R4.3i, questions Q-R4-1 à Q-R4-5 en §7, tranchées le 2026-12-04 : les recommandations).
+> **Suite pour eMapRender (R4.4) et dementia (R4.5) : conception dans `doc/RENDER_R4_GAME.md`** (2026-12-05, à relire avant
+> tout code ; inventaire, valeurs de l'appelant au bloc `Draw` (`DrawExtras`), terrain sur le `MeshDrawer` d'ege, frame du jeu
+> par `SceneView`, première configuration sous Vulkan (un banc 3D sans ewol), ce que R4.2 et S1 doivent donner, sous-lots R4.4a-b
+> et R4.5a-f, questions Q-R4-6 à Q-R4-10 en §8).
 
 Du bas vers le haut, un sous-lot par module :
 
