@@ -33,7 +33,7 @@ class FacadeRatchetTest {
 	/** The facade and the bridge themselves. */
 	private static final List<String> EXCLUDED = List.of("org/atriasoft/gale/backend3d/OpenGL.java", "org/atriasoft/gale/render/gl/GlInterop.java");
 	/** Uses of {@code OpenGL.} allowed: debt to remove by lot R4 of gale/doc/RENDER_BACKENDS.md. */
-	private static final int OPENGL_CEILING = 188;
+	private static final int OPENGL_CEILING = 180;
 	/** Uses of {@code GlInterop.} allowed. */
 	private static final int GL_INTEROP_CEILING = 21;
 
