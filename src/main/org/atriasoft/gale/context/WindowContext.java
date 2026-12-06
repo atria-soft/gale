@@ -184,6 +184,11 @@ public final class WindowContext extends GaleContext {
 	}
 
 	@Override
+	protected void acceptExternalDropThreadGUI(final boolean accept) {
+		this.window.acceptDrop(accept);
+	}
+
+	@Override
 	public boolean isGrabPointerEvents() {
 		return this.window.isPointerGrabbed();
 	}
@@ -306,6 +311,11 @@ public final class WindowContext extends GaleContext {
 		public void keyboard(final KeySpecial special, final KeyKeyboard key, final KeyStatus status, final boolean repeat,
 				final char character) {
 			operatingSystemsetKeyboard(special, key, status, repeat, character);
+		}
+
+		@Override
+		public void drag(final DragStatus status, final Vector2f position, final DropData data) {
+			operatingSystemDrag(status, position, data);
 		}
 	}
 

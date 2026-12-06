@@ -407,6 +407,38 @@ public abstract class GaleContext {
 	}
 
 	/**
+	 * Tell the window whether the drag of another program would be taken where the pointer is now (an answer to
+	 * {@link GaleApplication#onExternalDrag}): the window system shows the pointer accordingly. A window that takes no drop
+	 * ignores it.
+	 * @param accept true when a drop there would be taken
+	 */
+	public final void acceptExternalDrop(final boolean accept) {
+		postActionToGui(context -> {
+			context.acceptExternalDropThreadGUI(accept);
+		});
+	}
+
+	protected void acceptExternalDropThreadGUI(final boolean accept) {
+		// no window: nothing to show
+	}
+
+	/**
+	 * A drag from another program over the window (called by the window, on its thread): queued for the application.
+	 * @param status where the drag stands
+	 * @param pos where the pointer is, origin at the bottom-left of the surface
+	 * @param data what it carries
+	 */
+	public void operatingSystemDrag(final DragStatus status, final Vector2f pos, final DropData data) {
+		postActionAsync(context -> {
+			final GaleApplication appl = context.getApplication();
+			if (appl == null) {
+				return;
+			}
+			appl.onExternalDrag(status, pos, data);
+		});
+	}
+
+	/**
 	 * display the virtual keyboard (for touch system only)
 	 */
 	public final void keyboardShow() {

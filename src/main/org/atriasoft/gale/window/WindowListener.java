@@ -1,6 +1,8 @@
 package org.atriasoft.gale.window;
 
 import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.context.DragStatus;
+import org.atriasoft.gale.context.DropData;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
@@ -65,4 +67,14 @@ public interface WindowListener {
 	 * @param character the character of a {@link KeyKeyboard#CHARACTER} key, 0 otherwise
 	 */
 	void keyboard(final KeySpecial special, final KeyKeyboard key, final KeyStatus status, final boolean repeat, final char character);
+
+	/**
+	 * A drag from another program (files from the file manager, a text) over the window. A window that takes no drop never
+	 * calls it.
+	 * @param status where the drag stands
+	 * @param position where the pointer is, origin at the bottom-left of the surface
+	 * @param data what it carries (its content only at {@link DragStatus#DROP})
+	 */
+	default void drag(final DragStatus status, final Vector2f position, final DropData data) {
+	}
 }

@@ -6,6 +6,8 @@ import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.context.ClipboardList;
 import org.atriasoft.gale.context.Cursor;
+import org.atriasoft.gale.context.DragStatus;
+import org.atriasoft.gale.context.DropData;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
@@ -249,6 +251,21 @@ public class GaleApplication {
 			final int pointerID,
 			final Vector2f pos,
 			final KeyStatus state) {
+
+	}
+
+	/**
+	 * A drag from another program over the window: files from the file manager, a text. Called on the GUI thread, in the
+	 * order of the window system: {@link DragStatus#ENTER}, {@link DragStatus#OVER} while it moves (only the kind of
+	 * {@code data} is known), then {@link DragStatus#DROP} with the files or the text, or {@link DragStatus#LEAVE} when the
+	 * user went away or cancelled. The application answers with {@link GaleContext#acceptExternalDrop(boolean)} so that the
+	 * pointer shows whether a drop there is taken; the answer reaches the window through the GUI queue, so the window system
+	 * applies it from the next move on. Nothing by default.
+	 * @param status where the drag stands
+	 * @param pos where the pointer is, origin at the bottom-left of the window
+	 * @param data what it carries
+	 */
+	public void onExternalDrag(final DragStatus status, final Vector2f pos, final DropData data) {
 
 	}
 

@@ -27,3 +27,7 @@ predefined AWT cursors, Java2D glyphs for the shapes AWT lacks, a transparent cu
 records the cursor (HeadlessWindow.cursor()). No custom image cursor with a hotspot (not done). Tests HeadlessCursorTest, AwtCursorsTest.
 2026-12-06 U6 review fixes: a cursor asked before the window exists is applied when WindowContext opens it; AwtWindow robot/cursor volatile and the
 stored shape shows again when the grab ends; java.awt.Cursor lives in AwtNativeCursors (the name clashes with gale's Cursor, no inline FQN elsewhere).
+2026-12-06 U7 drops from other programs: GaleApplication.onExternalDrag(DragStatus, pos, DropData) on the GUI thread; the content (files as
+List<Path>, or text) comes at DROP only (AWT gives it there), ENTER/OVER carry the kind alone. The application answers with
+GaleContext.acceptExternalDrop (accepted by default, reset at ENTER; a refused drop ends as LEAVE). AWT: AwtDropTarget (Java file list, X11
+text/uri-list through UriList, plain text). SDL: no drop yet. Headless: simulateDrag/isDropAccepted. Dragging out to other programs: not done.

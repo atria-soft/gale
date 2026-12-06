@@ -127,6 +127,15 @@ public interface WindowBackend extends AutoCloseable {
 	}
 
 	/**
+	 * Whether the application takes the drag of another program where the pointer is now (on the GUI thread): the window
+	 * system shows the pointer accordingly (a copy, or a refusal) until the next answer. A window that takes no drop (SDL for
+	 * now) keeps the default, which does nothing.
+	 * @param accept true when a drop there would be taken
+	 */
+	default void acceptDrop(final boolean accept) {
+	}
+
+	/**
 	 * Whether the pointer is grabbed.
 	 * @return true when grabbed
 	 */

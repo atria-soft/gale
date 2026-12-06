@@ -7,6 +7,8 @@ import java.util.Objects;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.gale.context.Cursor;
+import org.atriasoft.gale.context.DragStatus;
+import org.atriasoft.gale.context.DropData;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.window.FrameDriver;
@@ -18,7 +20,7 @@ import org.atriasoft.gale.window.WindowListener;
 
 /**
  * A window without a screen ({@code -Dgale.window=headless}, the default of the null backend; RENDER_API.md section 6): no
- * window, no input. Its surface has no graphic API for the null backend; for Vulkan it is a {@link VulkanSurface} that needs
+ * window, no input (a test plays the drags of other programs with {@link #simulateDrag}). Its surface has no graphic API for the null backend; for Vulkan it is a {@link VulkanSurface} that needs
  * no instance extension and makes no surface, so the device draws its window off screen (RENDER_VULKAN.md section 7:
  * {@code -Dgale.backend=vulkan -Dgale.window=headless} runs an application without an X server). Its loop runs on the thread
  * that calls {@link #run} (the GUI thread and the render thread of the application): the device is made first, then the events
@@ -93,6 +95,8 @@ public final class HeadlessWindow implements WindowBackend {
 	private boolean fullScreen = false;
 	/** The vertical sync asked: kept, nothing is presented. */
 	private volatile boolean vsync = false;
+	/** The answer of the application to a drag of another program ({@link #acceptDrop}). */
+	private volatile boolean dropAccepted = true;
 
 	@Override
 	public String name() {
@@ -246,6 +250,41 @@ public final class HeadlessWindow implements WindowBackend {
 	 */
 	public Cursor cursor() {
 		return this.cursor;
+	}
+
+	/** Kept: a test reads the last answer with {@link #isDropAccepted()}. */
+	@Override
+	public void acceptDrop(final boolean accept) {
+		this.dropAccepted = accept;
+	}
+
+	/**
+	 * The answer of the application to the drag of another program, for where the pointer is.
+	 * @return true when a drop there would be taken (true until the application answers)
+	 */
+	public boolean isDropAccepted() {
+		return this.dropAccepted;
+	}
+
+	/**
+	 * Act as a window system to which another program drags something (files from the file manager, a text): the
+	 * application gets it as from a real window, through the queue of its GUI thread. A test calls, for a drop of files,
+	 * {@code simulateDrag(ENTER, p, DropData.SOME_FILES)}, {@code OVER} as the pointer moves, then
+	 * {@code simulateDrag(DROP, p, DropData.ofFiles(paths))} (or {@code LEAVE}).
+	 * @param status where the drag stands
+	 * @param position where the pointer is, origin at the bottom-left of the window
+	 * @param data what it carries
+	 * @throws IllegalStateException before the window is open
+	 */
+	public void simulateDrag(final DragStatus status, final Vector2f position, final DropData data) {
+		if (this.listener == null) {
+			throw new IllegalStateException("the headless window is not open");
+		}
+		if (status == DragStatus.ENTER) {
+			this.dropAccepted = true;
+		}
+		this.listener.drag(Objects.requireNonNull(status, "status"), Objects.requireNonNull(position, "position"),
+				Objects.requireNonNull(data, "data"));
 	}
 
 	@Override

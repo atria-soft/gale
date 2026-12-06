@@ -84,6 +84,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	private volatile Robot robot = null;
 	/** The shapes of the cursor, made once. */
 	private final AwtCursors cursors = new AwtCursors();
+	/** The drops of other programs on the surface (files, texts): made when the window opens. */
+	private AwtDropTarget dropTarget;
 	/** The shape asked last, shown unless the pointer is grabbed. */
 	private volatile Cursor cursor = Cursor.arrow;
 
@@ -173,6 +175,7 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		component.addMouseMotionListener(this);
 		component.addKeyListener(this);
 		component.addMouseWheelListener(this);
+		this.dropTarget = new AwtDropTarget(component, this.listener);
 		deliverFocusTraversalKeys(component);
 		this.frame.transferFocus();
 	}
@@ -242,6 +245,14 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		this.cursor = Objects.requireNonNull(newCursor, "cursor");
 		if (this.frame != null && this.robot == null) {
 			showCursor();
+		}
+	}
+
+	/** The pointer of a drag of another program shows a copy, or a refusal, as the application answered. */
+	@Override
+	public void acceptDrop(final boolean accept) {
+		if (this.dropTarget != null) {
+			this.dropTarget.setAccept(accept);
 		}
 	}
 

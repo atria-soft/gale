@@ -46,6 +46,18 @@ the exit code (the headless window returns it from `Gale.run`). Override
 | `onKeyboard(special, type, value, state)` | `KeySpecial`, `KeyKeyboard`, `Character`, `KeyStatus` |
 | `onPointer(special, type, pointerID, pos, state)` | `KeySpecial`, `KeyType`, `int`, `Vector2f`, `KeyStatus` |
 | `onClipboardEvent(clipboardID)` | Clipboard event |
+| `onExternalDrag(status, pos, data)` | `DragStatus` (`ENTER`, `OVER`, `LEAVE`, `DROP`), `Vector2f`, `DropData` |
+
+**Drops from other programs.** Files or a text dragged from another program (a file manager, a browser) reach
+`onExternalDrag` on the GUI thread, the position with its origin at the bottom-left of the window. While the drag
+moves (`ENTER`, `OVER`) the data says only its kind (`DropData.SOME_FILES`, `DropData.SOME_TEXT`, empty content: AWT
+gives the content at the drop only); `DROP` carries it (`DropData.files()`, a `List<Path>`, or `DropData.text()`).
+The application answers for where the pointer is with `GaleContext.acceptExternalDrop(boolean)` (taken by default,
+reset at each `ENTER`): the window shows the copy or the refused cursor, and a refused drop never comes as `DROP`
+(a `LEAVE` instead). The AWT window reads the Java file list, X11's `text/uri-list` (`UriList.parse`, `file:` URIs
+only) and plain text; SDL has no drop yet. `HeadlessWindow.simulateDrag(status, pos, data)` plays the part of the
+window system in a test and `isDropAccepted()` reads the last answer (`HeadlessDropTest`). Dragging out of the
+application to another program is not done.
 
 ### Window Management Methods
 
