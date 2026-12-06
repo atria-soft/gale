@@ -2,6 +2,8 @@ package org.atriasoft.gale.window.awt;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.atriasoft.etk.math.Vector2f;
+
 /**
  * The rule of the first motion of a grabbed pointer, the one of {@code SdlInput}: under a grab the window sends the move
  * from the centre of the window, and the first motion that follows the grab (or the return of the focus during it) is
@@ -39,6 +41,17 @@ final class GrabbedMotion {
 	 */
 	boolean dropsMotion() {
 		return this.grabbed.get() && this.dropNext.getAndSet(false);
+	}
+
+	/**
+	 * The pointer enters or leaves the window.
+	 * @param position its absolute position in the window
+	 * @return the position to send, or null when nothing is sent: while grabbed, the aim reads positions as deltas (a fast
+	 *         flick leaves the canvas before the Robot recentres: at x = 1300 that is about 6 rad of yaw), and ewol's leave
+	 *         releases its grab of the events. The aim never moves by more than the real motion.
+	 */
+	Vector2f crossing(final Vector2f position) {
+		return this.grabbed.get() ? null : position;
 	}
 
 	/**

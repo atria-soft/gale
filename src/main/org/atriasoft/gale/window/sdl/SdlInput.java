@@ -348,13 +348,22 @@ public final class SdlInput {
 		}
 	}
 
-	/** The pointer entered the window ({@code SDL_EVENT_WINDOW_MOUSE_ENTER}), at its last known position. */
+	/**
+	 * The pointer entered the window ({@code SDL_EVENT_WINDOW_MOUSE_ENTER}), at its last known position. Nothing is sent
+	 * while grabbed: that position is absolute, the aim would read it as a delta (as AWT's {@code GrabbedMotion.crossing}).
+	 */
 	public void enter() {
+		if (this.grabbed) {
+			return;
+		}
 		this.listener.pointer(this.special, KeyType.mouse, KeyStatus.enter, 0, this.cursor);
 	}
 
-	/** The pointer left the window ({@code SDL_EVENT_WINDOW_MOUSE_LEAVE}), from its last known position. */
+	/** The pointer left the window ({@code SDL_EVENT_WINDOW_MOUSE_LEAVE}), from its last known position; nothing while grabbed, as {@link #enter}. */
 	public void leave() {
+		if (this.grabbed) {
+			return;
+		}
 		this.listener.pointer(this.special, KeyType.mouse, KeyStatus.leave, 0, this.cursor);
 	}
 

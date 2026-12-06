@@ -607,19 +607,24 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 
 	@Override
 	public void mouseEntered(final MouseEvent e) {
-		// TODO Auto-generated method stub
-		//LOGGER.info("Mouse entered:" + e.getX() + " " + e.getY());
-		this.cursorPos = new Vector2f(e.getX(), this.decoratedWindowsSize.y() - e.getY());
+		final Vector2f position = this.grabbedMotion.crossing(new Vector2f(e.getX(), this.decoratedWindowsSize.y() - e.getY()));
+		if (position == null) {
+			// grabbed: an absolute position would reach the aim as a delta
+			return;
+		}
+		this.cursorPos = position;
 		this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.enter, 0, this.cursorPos);
 	}
 
 	@Override
 	public void mouseExited(final MouseEvent e) {
-		// TODO Auto-generated method stub
-		//LOGGER.info("Mouse exited:" + e.getX() + " " + e.getY());
-		this.cursorPos = new Vector2f(e.getX(), this.decoratedWindowsSize.y() - e.getY());
+		final Vector2f position = this.grabbedMotion.crossing(new Vector2f(e.getX(), this.decoratedWindowsSize.y() - e.getY()));
+		if (position == null) {
+			// grabbed: a fast flick leaves the canvas before the Robot recentres, and the position would reach the aim as a delta
+			return;
+		}
+		this.cursorPos = position;
 		this.listener.pointer(this.guiKeyBoardMode, KeyType.mouse, KeyStatus.leave, 0, this.cursorPos);
-		//this.frame.mouseMove(e, 200, 200);
 	}
 
 	@Override

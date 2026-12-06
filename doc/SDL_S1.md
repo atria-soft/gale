@@ -734,3 +734,8 @@ Fait le 2026-12-06 (gale : le commit `[FIX]` de ce correctif ; dementia : `AimGr
 3. **Mesuré** (`dementia/tools/smoke-inputs.sh OUT both`, Xvfb à soi, llvmpipe, `lourd -c`) : le mouvement d'amorçage de 1 px qui suit le clic de capture est jeté sous AWT comme sous SDL (lacet et tangage inchangés ; sans le jet, AWT donnait un lacet de 3,08 et un tangage de -1,41
    d'un coup, le saut du pointeur au centre) ; puis quatre mouvements de 40 px à gauche donnent un lacet de -0,8, quatre à droite +0,8, deux de 20 px en bas un tangage de +0,2, en haut -0,2 : **les quatre directions se valent, et les deux fenêtres donnent les mêmes valeurs**
    (lacet et tangage égaux à chaque instantané). Dans ce passage, une fois le premier mouvement jeté, aucun mouvement ne se perd (le point 4 (b) de S1.5 comptait ce premier jet) ; le point 4 (c) est traité côté dementia (`AimGrab`).
+
+### Revue de l'AWT jeté : faits
+
+Fait le 2026-12-06, après la revue du correctif ci-dessus.
+1. **Entrée et sortie sous la capture** : `AwtWindow.mouseEntered/mouseExited` et `SdlInput.enter/leave` envoyaient `KeyStatus.enter/leave` avec une position absolue ; ewol en fait `input.motion(pos)`, que la vue de la visée lit comme un delta. Sous AWT, un geste rapide quitte le canevas avant que le `Robot` recentre : un lacet d'environ 6 rad d'un coup. Le `leave` d'ewol relâche aussi sa capture des événements. **Rien n'est envoyé tant que la capture est prise** (`GrabbedMotion.crossing`, `SdlInput.grabbed`) : la visée ne bouge jamais de plus que le mouvement réel. Tests : `GrabbedMotionTest.anExitOutsideTheCanvasWhileGrabbed...`, `SdlInputTest.underTheGrabTheEnterAndLeaveEvents...`.

@@ -538,6 +538,23 @@ class SdlInputTest {
 	}
 
 	@Test
+	void underTheGrabTheEnterAndLeaveEventsSendNoPositionSoTheAimDoesNotJump() {
+		this.input.motion(1300, 400, 1, 1);
+		this.input.grab(true);
+		this.input.motion(0, 0, 999, 999); // the recentring
+		this.recorder.clear();
+		this.input.leave();
+		this.input.enter();
+		assertEquals(List.of(), this.recorder.pointers, "an absolute position would reach the aim as a delta");
+		this.input.motion(0, 0, 2, 3);
+		assertEquals(List.of("move 0 -2.0,3.0"), this.recorder.pointers, "the aim still follows the real motion");
+		this.input.grab(false);
+		this.recorder.clear();
+		this.input.leave();
+		assertEquals(1, this.recorder.pointers.size(), "released: the events come back");
+	}
+
+	@Test
 	void theModifiersOfThePointerEventsAreTheKeysHeld() {
 		this.input.modifiers(CTRL | SHIFT);
 		this.input.button(1, true, 0, 0);
