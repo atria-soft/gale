@@ -409,6 +409,19 @@ class SdlInputTest {
 	}
 
 	@Test
+	void inTextModeTheTextSdlSendsForAMetaChordIsNotTypedAfterTheShortcut() {
+		this.input.textMode(true);
+		// SDL's x11 driver sends the text of Meta and a letter as well as the key
+		this.input.key(SC_Q, SdlKeys.KMOD_LGUI, true, false);
+		this.input.text("a");
+		this.input.key(SC_Q, SdlKeys.KMOD_LGUI, false, false);
+		assertEquals(List.of("down 'a'", "up 'a'"), this.recorder.keys, "the shortcut, once");
+		this.recorder.clear();
+		this.input.text("a");
+		assertEquals(List.of("down 'a'", "up 'a'"), this.recorder.keys, "released: the same text is typed again");
+	}
+
+	@Test
 	void aTextEventWithSeveralCharactersIsOnePairEach() {
 		this.input.textMode(true);
 		this.input.text("aé\n\t");

@@ -28,7 +28,8 @@ import org.slf4j.LoggerFactory;
  * layout types (Shift, Caps Lock and AltGr applied, Ctrl, Alt and Meta not), Enter being {@code '\n'}; a release carries the
  * character of its press; an auto-repeat is a release then a press, both flagged as repeat.</li>
  * <li>In text mode the characters come from {@link #text}: a key with a character sends nothing, unless held with Ctrl, Alt or
- * Meta (and without AltGr) so the shortcuts keep their letter.</li>
+ * Meta (and without AltGr) so the shortcuts keep their letter; the text SDL sends for such a key (it does for Meta under x11) is
+ * not typed again while the key is held.</li>
  * <li>The keys that arrive while the window has no focus are ignored; losing the focus releases what is held.</li>
  * </ul>
  */
@@ -44,8 +45,11 @@ public final class SdlInput {
 	/** The wheel: pointer number toward the user. */
 	private static final int WHEEL_TOWARD = 4;
 
-	/** What a key held sent when it was pressed: its release says the same. */
-	private record Held(KeyKeyboard key, char character) {
+	/**
+	 * What a key held sent when it was pressed: its release says the same.
+	 * @param chord true for a key sent in text mode only because Ctrl, Alt or Meta is held: SDL may send the text of it too
+	 */
+	private record Held(KeyKeyboard key, char character, boolean chord) {
 	}
 
 	private final WindowListener listener;
@@ -211,7 +215,7 @@ public final class SdlInput {
 	/** What a key pressed sends, null for nothing. */
 	private Held resolve(final int scancode, final int mod, final KeyKeyboard named) {
 		if (named != null) {
-			return new Held(named, (char) 0);
+			return new Held(named, (char) 0, false);
 		}
 		final boolean numLock = (mod & SdlKeys.KMOD_NUM) != 0;
 		final boolean chord = (mod & (SdlKeys.KMOD_CTRL | SdlKeys.KMOD_ALT | SdlKeys.KMOD_GUI)) != 0
@@ -222,13 +226,13 @@ public final class SdlInput {
 				// a printable character of the keypad: SDL sends it as text too, it would arrive twice
 				return null;
 			}
-			return new Held(KeyKeyboard.CHARACTER, fixed);
+			return new Held(KeyKeyboard.CHARACTER, fixed, this.textMode);
 		}
 		if (this.textMode && !chord) {
 			return null;
 		}
 		final char typed = SdlKeys.characterOf(this.layout.keyCode(scancode, mod & SdlKeys.KMOD_TYPING));
-		return typed == 0 ? null : new Held(KeyKeyboard.CHARACTER, typed);
+		return typed == 0 ? null : new Held(KeyKeyboard.CHARACTER, typed, this.textMode);
 	}
 
 	/**
@@ -242,12 +246,25 @@ public final class SdlInput {
 		}
 		for (int index = 0; index < text.length(); index++) {
 			final char typed = text.charAt(index);
-			if (Character.isISOControl(typed)) {
+			if (Character.isISOControl(typed) || this.isChordCharacter(typed)) {
 				continue;
 			}
 			this.listener.keyboard(this.special, KeyKeyboard.CHARACTER, KeyStatus.down, false, typed);
 			this.listener.keyboard(this.special, KeyKeyboard.CHARACTER, KeyStatus.up, false, typed);
 		}
+	}
+
+	/**
+	 * Whether a key held in text mode already sent this character as a shortcut: SDL's x11 driver sends the text of Meta and a
+	 * letter too (Ctrl and Alt send none), which would type the letter after the shortcut. S1.2 facts.
+	 */
+	private boolean isChordCharacter(final char typed) {
+		for (final Held pressed : this.held.values()) {
+			if (pressed.chord() && pressed.character() == typed) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
