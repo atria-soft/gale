@@ -493,3 +493,31 @@ relatif (delta de recentrage) ; (c) §2.9 : `-Dorg.lwjgl.opengl.explicitInit=tru
 intervalle d'échange non garanti sous Xvfb ; (d) §2.3 : ignorer les touches reçues hors focus. Rien ne remet en cause S1.1 à S1.4.
 **Pour le suivant** : un Xvfb partagé entre sessions peut changer de numéro, vérifier le propriétaire du socket avant d'y envoyer des
 touches (`ss -xlp | grep X<n>`) ; `setxkbmap fr` sur Xvfb ne change pas ce que dit `setxkbmap -query`.
+
+### S1.1 : faits
+
+Fait le 2026-12-06 (gale `6792400`, `afd55a4`, `75fca75`) : la traduction pure et le crochet de saisie de texte ; rien n'est branché dans `SdlWindow` (S1.2). Tests : `SdlInputTest` (36), `SdlKeysTest` (7),
+`WindowTextInputTest` (1), `BackendSeamRatchetTest` vert (aucun `org.lwjgl` hors `render.gl`).
+
+1. **API de `window.sdl.SdlInput`** (publique, sans FFM, un fil) : `new SdlInput(WindowListener, KeyLayout)` ; la fenêtre appelle une méthode par
+   événement SDL : `key(scancode, mod, down, repeat)`, `text(String)`, `motion(x, y, xrel, yrel)`, `button(sdlButton, down, x, y)`,
+   `wheel(y, mouseX, mouseY)` (le troisième argument du design, `wheel(y)`, est la position du pointeur : `mouse_x`, `mouse_y` de l'événement),
+   `enter()`, `leave()`, `focus(boolean)`, plus l'état voulu par la fenêtre : `surface(hauteurPixels, densité)` (à rappeler à chaque
+   `PIXEL_SIZE_CHANGED`), `textMode(boolean)` (avec `SDL_StartTextInput` / `SDL_StopTextInput`), `grab(boolean)` (avec
+   `SDL_SetWindowRelativeMouseMode` réussi : le premier mouvement suivant est jeté), `modifiers(mod)` (`SDL_GetModState`, avant les événements
+   de pointeur). `KeyLayout.keyCode(scancode, mod)` est `SDL_GetKeyFromScancode(scancode, mod, false)` ; `SdlInput` lui passe `mod & KMOD_TYPING`
+   (Maj, verrou Maj, AltGr, verrou numérique ; sans Ctrl, Alt ni Méta). `SdlKeys` porte les tables de scancodes et les constantes `KMOD_*`, `SC_*`,
+   `KEYCODE_*_MASK` : `S1.2` les vérifie contre les en-têtes (`cc`), comme prévu au §2.1, au lieu de les mettre dans `Sdl`.
+2. **Écarts avec le texte du design** : (a) le pavé numérique est traduit à la main, pas par la disposition (SDL3 donne aux touches `KP_*` un keycode
+   à masque de scancode, donc sans caractère) : avec le verrou numérique, chiffres, `.` ; sans lui, `End`, flèches, pages, `Origine`, `Inser` et le point
+   supprime (`0x7F`) ; `/ * - + = ,` toujours ; (b) Maj droite donne `SHIFT_RIGHT` (AWT donnait `SHIFT_LEFT`), comme le §2.2.1 le disait ;
+   (c) la perte de focus relâche aussi les touches tenues (SDL le fait déjà avant `FOCUS_LOST` : rien n'est envoyé deux fois) et remet Maj, Ctrl, Alt
+   et Méta à zéro dans le `KeySpecial` ; le relâchement d'un bouton qui arrive après (S1.0, fait 4) est jeté ; (d) la fenêtre est **prise pour
+   focalisée au départ** : `SdlWindow` doit appeler `focus(...)` selon `SDL_WINDOW_INPUT_FOCUS` à l'ouverture, et à `FOCUS_GAINED` / `FOCUS_LOST` ;
+   (e) la répétition d'une touche qui n'a rien envoyé (un caractère en mode texte) n'envoie rien ; une répétition sans appui vu est jetée.
+3. **`getCapsLock` / `getNumLock`** : aucun appelant dans ewol, ege, dementia, eMapFactory, eMapFactoryZeroK (recherche faite, §2.2.6) : l'état du
+   verrou à la place de la touche tenue ne change rien pour eux.
+4. **Le crochet** : `WindowBackend.textInput(boolean)` (défaut vide) ; `WindowContext` y envoie `keyboardShowThreadGUI` / `keyboardHideThreadGUI`.
+   AWT et headless n'écrivent donc plus la ligne `INFO` « keyboardShow: NOT implemented » (le défaut de `GaleContext` n'est plus appelé).
+5. **Pour S1.2** : lire `SDL_EVENT_KEY_DOWN` aux décalages du §2.1 et ne jamais passer `event.key` ; `SDL_EVENT_MOUSE_WHEEL` : `y` en flottant (le cumul
+   est dans `SdlInput`, pas besoin de `integer_y`) ; pas de `SDL_GetKeyFromScancode` dans les tests (`KeyLayout` est une lambda).

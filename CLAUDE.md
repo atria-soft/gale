@@ -17,7 +17,7 @@ Gale is the low-level windowing and rendering layer used by Ewol. It provides ap
 | Passes, copies | `VkPass`, `BarrierPlanner` (pure), `VkRects` (pure), `VkTransfers` (copies, blits, mip chains) |
 | Window | `VkWindow` (the device's own window images), `VkSwapchain`, `SwapchainRules` (pure) |
 
-`org.atriasoft.gale.window.sdl` (R6.7): the SDL3 window, its few functions bound by hand through FFM (`Sdl`, `SdlWindow`, `SdlWindowProvider`), Vulkan only; the inputs are lot S1 (design: doc/SDL_S1.md). The generator `VkBindgen` and `VkRegistry` are test sources (`render.vk.gen`).
+`org.atriasoft.gale.window.sdl` (R6.7): the SDL3 window, its few functions bound by hand through FFM (`Sdl`, `SdlWindow`, `SdlWindowProvider`), Vulkan only; the inputs are lot S1 (design: doc/SDL_S1.md): `SdlInput` (S1.1, pure, tested without SDL) translates SDL's input events into `WindowListener` events with AWT's exact contract, `SdlKeys` holds its scancode tables, `KeyLayout` the layout character; the window does not call them yet (S1.2). The generator `VkBindgen` and `VkRegistry` are test sources (`render.vk.gen`).
 
 **Rules for agents on `render.vk` and its checks:**
 - **No `libvulkan` or SDL3 in `mvn test` (V9).** What is pure is tested there (fake providers in `BackendsTest`); the rest runs in the `tools/vk-*` scripts.
