@@ -60,6 +60,52 @@ only) and plain text; SDL has no drop yet. `HeadlessWindow.simulateDrag(status, 
 window system in a test and `isDropAccepted()` reads the last answer (`HeadlessDropTest`). Dragging out of the
 application to another program is not done.
 
+### Platform: pick a color anywhere on the screen (lot U18)
+
+`GaleContext.pickScreenColor(Consumer<ColorPickResult>)` starts an eyedropper over the whole screen, not only the
+application. It never blocks and may be called from any thread; the callback runs once, on the application queue (like
+the input events), with a `ColorPickResult`: `status()` is `PICKED` (`color()` is the opaque color), `CANCELLED` (the
+user pressed Escape or closed the picker of the system, or the application called `cancel()` on the returned
+`ColorPickHandle`), `UNSUPPORTED` (no way to pick here) or `FAILED` (`message()` says what went wrong). A pick under
+way is given up with `ColorPickHandle.cancel()` (any thread, more than once). `GaleContext.isScreenPickSupported()` is
+cheap and says whether to offer the feature at all (an eyedropper button is hidden when it is false); a `true` is not a
+promise, the pick can still end `UNSUPPORTED`.
+
+The AWT window tries, in order (`window.pick.ChainedScreenPicker`: an `UNSUPPORTED` hands over to the next way, any
+other result ends the pick, so a user who closed the first picker is not shown a second one):
+
+1. **The freedesktop portal**, `org.freedesktop.portal.Screenshot.PickColor` (`PortalScreenPicker`): the desktop shows
+   its own picker; the only way under Wayland. gale keeps a D-Bus connection of its own (`DBusPortalBus`, on
+   **dbus-java** 5.2.2, `dbus-java-core` and `dbus-java-transport-native-unixsocket`: pure JDK unix sockets, no JNI,
+   logs through slf4j, a plain classpath dependency, gale has no `module-info`) because the connection that asks must
+   stay open until the `Response` signal: the portal closes the requests of a caller that disconnects, and the signal
+   goes to the caller alone, so `gdbus call` (which exits at the reply) or a `gdbus monitor` cannot do it. Closing the
+   connection is how a cancel ends the request. The order is the documented one: the listening for
+   `org.freedesktop.portal.Request.Response` on the path of the request (known beforehand from the `handle_token`: the
+   unique name without its colon, dots as underscores) is set (`AddMatch`) before `PickColor` is called, with the
+   unique name of the portal's owner as sender, and a signal from any other sender is ignored. The picker talks to the
+   bus through the `PortalBus` interface, so `PortalScreenPickerTest` uses a fake one. The bus address is
+   `DBUS_SESSION_BUS_ADDRESS` (the library reads path and abstract sockets), else `$XDG_RUNTIME_DIR/bus`. No answer
+   within 300 s (`-Dgale.pick.timeoutSeconds=N`) counts as a cancel. Everything that goes wrong before the portal has
+   given a request is `UNSUPPORTED`, so the chain falls through to the `Robot`: no session bus, no portal (the bus tries
+   to start it), no `PickColor`, an error reply (`Spawn.*`, `ServiceUnknown`, `NoReply`...), no reply in 20 s.
+   `-Dgale.pick.portal=false` skips this way.
+2. **A `Robot`** (`AwtScreenPicker`), on X11, Windows and macOS, never under Wayland (`SessionKind`: a client reads a
+   black screen there): the screens are captured first, then one undecorated, always-on-top window per screen shows its
+   capture with a cross cursor and a magnifier of the pixels around the pointer (the hex value under it). A click takes
+   the color of the capture, Escape or another button gives up. Working on a capture needs no transparent window, so it
+   works under Xvfb and on any window manager; the color is the one seen when the pick began.
+
+There is no third way "inside the application window only": a `Robot` covers the window of the application wherever one
+exists, and the OpenGL surface cannot be read back without a frame capture.
+
+`HeadlessWindow` plays the platform in a test: `simulatePickSupport(true)` (not supported by default, so the tests that
+do not look at a picker are not shown one), then `simulatePick(Color)`, `simulatePickCancel()` or
+`simulatePickFailure(String)` answer the pick under way (`isPickPending()`); tests `HeadlessPickTest`,
+`PortalScreenPickerTest` (against a fake `PortalBus`), `DBusPortalBusTest` (the real library on a private `dbus-daemon`
+with a fake portal, skipped without the daemon), `ChainedScreenPickerTest`. A context that is not a `WindowContext` overrides `isScreenPickSupportedImpl` and
+`pickScreenColorImpl`; the default is unsupported. The SDL window has no way to pick yet.
+
 ### Window Management Methods
 
 | Method | Description |

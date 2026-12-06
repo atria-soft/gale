@@ -30,12 +30,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
 
 import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.context.ColorPickHandle;
+import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.key.KeyKeyboard;
@@ -49,6 +52,10 @@ import org.atriasoft.gale.window.SurfaceListener;
 import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowListener;
+import org.atriasoft.gale.window.pick.ChainedScreenPicker;
+import org.atriasoft.gale.window.pick.PortalScreenPicker;
+import org.atriasoft.gale.window.pick.ScreenPicker;
+import org.atriasoft.gale.window.pick.SessionKind;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -92,6 +99,9 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	private AwtDropTarget dropTarget;
 	/** The shape asked last, shown unless the pointer is grabbed. */
 	private volatile Cursor cursor = Cursor.arrow;
+	/** The ways to pick a color on the screen, in order of preference. */
+	private final ScreenPicker screenPicker = new ChainedScreenPicker(List.of(new PortalScreenPicker(),
+			new AwtScreenPicker(SessionKind.detect(System.getenv(), System.getProperty("os.name")))));
 
 	@Override
 	public String name() {
@@ -259,6 +269,20 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		if (this.frame != null && this.robot == null) {
 			showCursor();
 		}
+	}
+
+	@Override
+	public boolean canPickScreenColor() {
+		return this.screenPicker.isSupported();
+	}
+
+	/**
+	 * The portal of the desktop first (the only way under Wayland), then a {@link Robot} over a capture of the screens
+	 * ({@link AwtScreenPicker}; X11, Windows, macOS).
+	 */
+	@Override
+	public ColorPickHandle pickScreenColor(final Consumer<ColorPickResult> onResult) {
+		return this.screenPicker.pick(onResult);
 	}
 
 	/** The pointer of a drag of another program shows a copy, or a refusal, as the application answered. */

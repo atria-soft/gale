@@ -3,8 +3,10 @@ package org.atriasoft.gale.context;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Dimension2f;
@@ -26,6 +28,7 @@ import org.atriasoft.gale.key.KeyType;
 import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.resource.ResourceManager;
+import org.atriasoft.gale.window.pick.OneShot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -420,6 +423,58 @@ public abstract class GaleContext {
 
 	protected void acceptExternalDropThreadGUI(final boolean accept) {
 		// no window: nothing to show
+	}
+
+	/**
+	 * Whether {@link #pickScreenColor} can work on this platform (an eyedropper button is hidden when it cannot). Cheap, any
+	 * thread. A {@code true} is not a promise: the pick can still end with {@link ColorPickResult#unsupported()}.
+	 * @return true when worth offering
+	 */
+	public final boolean isScreenPickSupported() {
+		return isScreenPickSupportedImpl();
+	}
+
+	/**
+	 * Pick a color anywhere on the screen, not only in the application: the platform shows its picker (the portal of the
+	 * desktop under Wayland, a capture of the screens with a magnifier elsewhere) and the user clicks a point. Callable from
+	 * any thread, never blocks. {@code onResult} is called once, on the application queue (like the input events), with the
+	 * color, a cancel, or why there is none ({@link ColorPickResult#unsupported()}, {@link ColorPickResult#failed(String)}).
+	 * @param onResult receives the one result
+	 * @return the handle that gives the pick up ({@link ColorPickHandle#cancel()} ends it with a cancel)
+	 */
+	public final ColorPickHandle pickScreenColor(final Consumer<ColorPickResult> onResult) {
+		Objects.requireNonNull(onResult, "onResult");
+		final OneShot once = new OneShot(result -> postActionAsync(context -> onResult.accept(result)));
+		try {
+			final ColorPickHandle handle = pickScreenColorImpl(once);
+			return () -> {
+				handle.cancel();
+				once.accept(ColorPickResult.cancelled());
+			};
+		} catch (final RuntimeException ex) {
+			LOGGER.warn("the pick of a color failed to start", ex);
+			once.accept(ColorPickResult.failed(String.valueOf(ex.getMessage())));
+			return ColorPickHandle.NONE;
+		}
+	}
+
+	/**
+	 * The platform side of {@link #isScreenPickSupported()}: no way to pick by default.
+	 * @return true when a pick can be started
+	 */
+	protected boolean isScreenPickSupportedImpl() {
+		return false;
+	}
+
+	/**
+	 * The platform side of {@link #pickScreenColor}: start the pick and give the result to {@code onResult}, once, on any
+	 * thread. The default has no way to pick.
+	 * @param onResult receives the result
+	 * @return the handle that gives the pick up
+	 */
+	protected ColorPickHandle pickScreenColorImpl(final Consumer<ColorPickResult> onResult) {
+		onResult.accept(ColorPickResult.unsupported());
+		return ColorPickHandle.NONE;
 	}
 
 	/**

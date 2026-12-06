@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
@@ -201,6 +202,16 @@ public final class WindowContext extends GaleContext {
 	@Override
 	protected void acceptExternalDropThreadGUI(final boolean accept) {
 		this.window.acceptDrop(accept);
+	}
+
+	@Override
+	protected boolean isScreenPickSupportedImpl() {
+		return this.window.canPickScreenColor();
+	}
+
+	@Override
+	protected ColorPickHandle pickScreenColorImpl(final Consumer<ColorPickResult> onResult) {
+		return this.window.pickScreenColor(onResult);
 	}
 
 	@Override

@@ -2,8 +2,11 @@ package org.atriasoft.gale.window;
 
 import java.awt.image.BufferedImage;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.context.ColorPickHandle;
+import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
@@ -141,6 +144,27 @@ public interface WindowBackend extends AutoCloseable {
 	 * @param accept true when a drop there would be taken
 	 */
 	default void acceptDrop(final boolean accept) {
+	}
+
+	/**
+	 * Whether {@link #pickScreenColor} can work here: the platform has a way to pick a color anywhere on the screen. Cheap,
+	 * callable from any thread. A window that has none keeps the default, false.
+	 * @return true when a pick can be started
+	 */
+	default boolean canPickScreenColor() {
+		return false;
+	}
+
+	/**
+	 * Start the pick of a color anywhere on the screen (any thread, does not block): the user points at a pixel, and
+	 * {@code onResult} gets the color, a cancel or a failure, once, on any thread (the context queues it for the
+	 * application). A window with no way to pick answers {@link ColorPickResult#unsupported()} at once.
+	 * @param onResult receives the one result
+	 * @return the handle that gives the pick up
+	 */
+	default ColorPickHandle pickScreenColor(final Consumer<ColorPickResult> onResult) {
+		onResult.accept(ColorPickResult.unsupported());
+		return ColorPickHandle.NONE;
 	}
 
 	/**

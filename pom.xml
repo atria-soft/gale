@@ -197,7 +197,20 @@
 			<version>2.18.3</version>
 		</dependency>
 
-		<!-- generate with https://www.lwjgl.org/customize -->
+		<!-- D-Bus client of the screen color picker (window.pick.PortalScreenPicker): pure JDK unix sockets, no JNI; logs
+				through slf4j -->
+			<dependency>
+				<groupId>com.github.hypfvieh</groupId>
+				<artifactId>dbus-java-core</artifactId>
+				<version>5.2.2</version>
+			</dependency>
+			<dependency>
+				<groupId>com.github.hypfvieh</groupId>
+				<artifactId>dbus-java-transport-native-unixsocket</artifactId>
+				<version>5.2.2</version>
+			</dependency>
+
+			<!-- generate with https://www.lwjgl.org/customize -->
 		<dependency>
 			<groupId>org.lwjgl</groupId>
 			<artifactId>lwjgl</artifactId>

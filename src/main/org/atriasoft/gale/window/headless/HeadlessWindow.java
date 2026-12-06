@@ -3,9 +3,14 @@ package org.atriasoft.gale.window.headless;
 import java.lang.foreign.MemorySegment;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
+import org.atriasoft.etk.Color;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.context.ColorPickHandle;
+import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.DragStatus;
 import org.atriasoft.gale.context.DropData;
@@ -17,6 +22,7 @@ import org.atriasoft.gale.window.VulkanSurface;
 import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowListener;
+import org.atriasoft.gale.window.pick.OneShot;
 
 /**
  * A window without a screen ({@code -Dgale.window=headless}, the default of the null backend; RENDER_API.md section 6): no
@@ -97,6 +103,10 @@ public final class HeadlessWindow implements WindowBackend {
 	private volatile boolean vsync = false;
 	/** The answer of the application to a drag of another program ({@link #acceptDrop}). */
 	private volatile boolean dropAccepted = true;
+	/** Whether the window takes the pick of a color ({@link #simulatePickSupport}). */
+	private volatile boolean pickSupported = false;
+	/** The pick that waits for a test to answer it. */
+	private final AtomicReference<OneShot> pendingPick = new AtomicReference<>();
 
 	@Override
 	public String name() {
@@ -285,6 +295,85 @@ public final class HeadlessWindow implements WindowBackend {
 		}
 		this.listener.drag(Objects.requireNonNull(status, "status"), Objects.requireNonNull(position, "position"),
 				Objects.requireNonNull(data, "data"));
+	}
+
+	/** Whether a test made the window able to pick a color ({@link #simulatePickSupport}). */
+	@Override
+	public boolean canPickScreenColor() {
+		return this.pickSupported;
+	}
+
+	/**
+	 * Start a pick that a test answers: {@link #simulatePick}, {@link #simulatePickCancel} or {@link #simulatePickFailure}.
+	 * Unsupported (answered at once) unless {@link #simulatePickSupport} turned the support on.
+	 */
+	@Override
+	public ColorPickHandle pickScreenColor(final Consumer<ColorPickResult> onResult) {
+		final OneShot once = new OneShot(onResult);
+		if (!this.pickSupported) {
+			once.accept(ColorPickResult.unsupported());
+			return ColorPickHandle.NONE;
+		}
+		final OneShot previous = this.pendingPick.getAndSet(once);
+		if (previous != null) {
+			previous.accept(ColorPickResult.cancelled());
+		}
+		return () -> {
+			this.pendingPick.compareAndSet(once, null);
+			once.accept(ColorPickResult.cancelled());
+		};
+	}
+
+	/**
+	 * Make the window able, or not, to pick a color (not by default, so an application that offers a picker is not shown one
+	 * in the tests that do not look at it).
+	 * @param supported true to accept picks
+	 */
+	public void simulatePickSupport(final boolean supported) {
+		this.pickSupported = supported;
+	}
+
+	/**
+	 * Whether a pick waits for an answer.
+	 * @return true between {@link #pickScreenColor} and its result
+	 */
+	public boolean isPickPending() {
+		final OneShot current = this.pendingPick.get();
+		return current != null && !current.isDone();
+	}
+
+	/**
+	 * The user clicks a point: the pick under way gets this color.
+	 * @param color the color of the point
+	 * @throws IllegalStateException when no pick waits
+	 */
+	public void simulatePick(final Color color) {
+		takePending().accept(ColorPickResult.picked(Objects.requireNonNull(color, "color")));
+	}
+
+	/**
+	 * The user gives up (Escape, the picker of the system closed): the pick under way is cancelled.
+	 * @throws IllegalStateException when no pick waits
+	 */
+	public void simulatePickCancel() {
+		takePending().accept(ColorPickResult.cancelled());
+	}
+
+	/**
+	 * The platform fails: the pick under way ends with a failure.
+	 * @param message what went wrong
+	 * @throws IllegalStateException when no pick waits
+	 */
+	public void simulatePickFailure(final String message) {
+		takePending().accept(ColorPickResult.failed(message));
+	}
+
+	private OneShot takePending() {
+		final OneShot current = this.pendingPick.getAndSet(null);
+		if (current == null || current.isDone()) {
+			throw new IllegalStateException("no color pick is waiting");
+		}
+		return current;
 	}
 
 	@Override

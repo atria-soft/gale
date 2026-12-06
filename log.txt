@@ -31,3 +31,24 @@ stored shape shows again when the grab ends; java.awt.Cursor lives in AwtNativeC
 List<Path>, or text) comes at DROP only (AWT gives it there), ENTER/OVER carry the kind alone. The application answers with
 GaleContext.acceptExternalDrop (accepted by default, reset at ENTER; a refused drop ends as LEAVE). AWT: AwtDropTarget (Java file list, X11
 text/uri-list through UriList, plain text). SDL: no drop yet. Headless: simulateDrag/isDropAccepted. Dragging out to other programs: not done.
+
+2026-12-06 U18 pick a color anywhere on the screen: GaleContext.pickScreenColor(Consumer<ColorPickResult>) -> ColorPickHandle and
+isScreenPickSupported(); result (PICKED/CANCELLED/UNSUPPORTED/FAILED) queued on the application queue, once (OneShot). WindowBackend gets
+canPickScreenColor/pickScreenColor defaults (unsupported); AwtWindow chains PortalScreenPicker then AwtScreenPicker (window/pick,
+window/awt). DEVIATION from the brief: no gdbus subprocess. Checked on this machine: the portal's Response signal is unicast to the caller
+(a gdbus monitor never sees it) and the request is closed when the caller's connection drops, so a `gdbus call` that exits cancels the
+pick. gale therefore keeps a D-Bus connection of its own until the Response; closing it is the cancel. DECISION (review of U18): the
+first version had a hand-written D-Bus client (wire writer/reader, EXTERNAL auth); replaced by dbus-java 5.2.2 (dbus-java-core +
+dbus-java-transport-native-unixsocket, pure JDK unix sockets, no JNI, slf4j; gale is not modular so a plain classpath dependency; the
+root CLAUDE.md prefers generic libraries). DBusPortalBus is the only class that touches it, behind the PortalBus interface that the
+tests fake (PortalScreenPickerTest); DBusPortalBusTest runs the real library on a private dbus-daemon with a fake portal (color struct
+(ddd) in a Variant read, an impostor signal ignored, portal error, bus without portal). The library forces the sender of a match rule to
+be a unique name, so the portal's owner is resolved first (StartServiceByName if not running), then AddMatch on the request path, then
+PickColor; the answer's sender is checked. Anything that goes wrong before the portal gave a request (no PickColor, Spawn.*, NoReply,
+no reply in 20 s) is UNSUPPORTED so the chain falls through to the Robot; ChainedScreenPicker keeps the handle of the latest way
+(cancel race). Real session (labwc, unlocked): owner found, request handle equal to the expected path, no Response in 10 s (nobody
+clicked), connection closed; a real color was not obtained. Robot way: capture of the screens + one undecorated always-on-top window per
+screen (works under Xvfb, never under Wayland: SessionKind). Not built: the "own window only" third way (a Robot already covers the
+window; the GL surface cannot be read without a frame capture). Headless: simulatePickSupport/simulatePick/simulatePickCancel/
+simulatePickFailure, unsupported by default. Properties: gale.pick.timeoutSeconds (300), gale.pick.portal (true). SDL window: no pick
+yet.

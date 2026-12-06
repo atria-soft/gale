@@ -117,6 +117,7 @@ Maven module of the multi-module project (see the root `CLAUDE.md` for the build
 | `esvg` | SVG rendering (EsvgDocument) for texture loading |
 | `LWJGL` | Native OpenGL, AWT integration (modules `lwjgl`, `lwjgl-opengl`, `lwjgl-jawt` pinned to the core version, `lwjgl3-awt`; no glfw, openal, stb, assimp) |
 | `jackson-databind` | Reflection files of the shader build (`render.shader`) |
+| `dbus-java` | D-Bus client of the screen color picker (`window.pick.DBusPortalBus`): `dbus-java-core` + `dbus-java-transport-native-unixsocket` 5.2.2, pure JDK, slf4j |
 | `SLF4J` | Logging |
 
 ## Common Pitfalls
