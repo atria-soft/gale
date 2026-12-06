@@ -496,7 +496,7 @@ touches (`ss -xlp | grep X<n>`) ; `setxkbmap fr` sur Xvfb ne change pas ce que d
 
 ### S1.1 : faits
 
-Fait le 2026-12-06 (gale `6792400`, `afd55a4`, `75fca75`) : la traduction pure et le crochet de saisie de texte ; rien n'est branché dans `SdlWindow` (S1.2). Tests : `SdlInputTest` (36), `SdlKeysTest` (7),
+Fait le 2026-12-06 (gale `f03e18d`, `e14e241`, `e6974d3`) : la traduction pure et le crochet de saisie de texte ; rien n'est branché dans `SdlWindow` (S1.2). Tests : `SdlInputTest` (36), `SdlKeysTest` (7),
 `WindowTextInputTest` (1), `BackendSeamRatchetTest` vert (aucun `org.lwjgl` hors `render.gl`).
 
 1. **API de `window.sdl.SdlInput`** (publique, sans FFM, un fil) : `new SdlInput(WindowListener, KeyLayout)` ; la fenêtre appelle une méthode par
