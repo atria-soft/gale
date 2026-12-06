@@ -420,6 +420,7 @@ for _ in $(seq 50); do
 	kill -0 "$GAME_PID" 2> /dev/null || break
 	sleep 0.2
 done
+grep '^I input latency' "$LOG" | sed 's/^/     /'
 if grep -q "^sdl-input-run: PASS" "$APP_LOG"; then
 	echo "ok   the application ended by itself"
 else

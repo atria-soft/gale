@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The inputs of the SDL3 window without X (doc/SDL_S1.md sections 2.1 and 3.2, lot S1.2). Needs a build of the module with its
-# test classes (mvn -o test-compile); run it under `lourd -c`. Two checks, neither needs a display, a real GPU or a keyboard:
+# test classes (mvn -o test-compile); run it under `lourd -c`. Three checks, none needs a display, a real GPU or a keyboard:
 #   1. the constants and the offsets of the structures of SDL that Sdl and SdlKeys hold (the event types, the scancodes, the key
 #      modifiers, where the key, the text, the motion, the button and the wheel events keep their fields), against the headers
 #      of SDL3 as the C compiler reads them (SdlConstantsCheck writes a C program and prints the Java values; the two must be
@@ -11,7 +11,10 @@
 #      onPointer with what AWT gave: the layout character, release with the character of the press, repeat as a release then a
 #      press, Ctrl and a letter, Enter 0x0A, the keypad, text mode (a character once), the pointer in pixels from the bottom, the
 #      buttons 1 2 3 6 7, the wheel 5 and 4, the grab (relative mouse, when the driver grants it: the offscreen driver does not),
-#      losing and regaining the focus. The disposition (AZERTY), the dead keys and the relative mouse are proven by
+#      losing and regaining the focus; the delay of the inputs inside gale (SDL's stamp to the end of onPointer / onKeyboard, printed).
+#   3. SdlPaceRun, the same window and driver (lot S1.3): the loop keeps to the frame budget (at most 60 images a second, vsync off), and
+#      an action posted to the GUI queue from another thread wakes the idle loop at once (median under 2 ms, instead of the 10 ms of
+#      the idle wait). The disposition (AZERTY), the dead keys and the relative mouse are proven by
 #      sdl-x11-input-check.sh, which has a keyboard.
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package or build.
 set -u
@@ -76,6 +79,16 @@ grep -E "^I " "$OUT/events.log" | sed 's/^/     /'
 grep -q "on the video driver 'offscreen'" "$OUT/push.log" || { echo "FAIL not the offscreen video driver of SDL"; STATUS=1; }
 if [ "$GOT" -ne 0 ]; then
 	echo "FAIL SdlInputRun: exit status $GOT (log: $OUT/push.log)"
+	STATUS=1
+fi
+
+echo "=== the loop of the window: the frame budget and the wake-up (offscreen video driver, Vulkan on lavapipe, vsync off)"
+timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan \
+	--enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.window.sdl.SdlPaceRun > "$OUT/pace.log" 2>&1
+GOT=$?
+grep -E "^(ok|FAIL|     |sdl-pace-run)" "$OUT/pace.log"
+if [ "$GOT" -ne 0 ]; then
+	echo "FAIL SdlPaceRun: exit status $GOT (log: $OUT/pace.log)"
 	STATUS=1
 fi
 [ "$STATUS" -eq 0 ] && echo "sdl-input-check: all passed"

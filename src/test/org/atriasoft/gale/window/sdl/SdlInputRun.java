@@ -21,6 +21,7 @@ import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.context.GaleContext;
+import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
@@ -273,6 +274,7 @@ public final class SdlInputRun {
 						return;
 					}
 					case F11 -> {
+						this.logLatency();
 						this.context.stop();
 						return;
 					}
@@ -325,6 +327,13 @@ public final class SdlInputRun {
 			}
 		}
 
+		/** The delay of the inputs inside gale so far (lot S1.3): SDL's stamp to the end of the actions that gave them to the application. */
+		private void logLatency() {
+			if (this.context instanceof final WindowContext windowContext && windowContext.getWindow() instanceof final SdlWindow sdlWindow) {
+				line("I input latency, SDL stamp to onPointer / onKeyboard done: " + sdlWindow.inputLatency());
+			}
+		}
+
 		/** One step per frame: the previous step is checked (its events have been processed since), the next one is run. */
 		private void play(final GaleContext drawing) throws Throwable {
 			if (this.pusher == null) {
@@ -334,6 +343,7 @@ public final class SdlInputRun {
 				this.check(this.steps.get(this.next - 1));
 			}
 			if (this.next >= this.steps.size()) {
+				this.logLatency();
 				drawing.stop();
 				return;
 			}
