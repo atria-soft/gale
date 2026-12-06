@@ -560,8 +560,8 @@ Fait le 2026-12-06 (gale `c74db15`, `4bdffa3`, `5665592`, `6e09b62`) : les entr�
    - **Recentrage relatif** : **non reproduit**. Sous SDL 3.4.20 x11 (XI2), `SDL_SetWindowRelativeMouseMode(true)` et le retour du focus **n'envoient aucun mouvement de
      recentrage** (pointeur loin du centre, dans un coin, ou hors de la fenêtre) ; le « (540, 350) » de S1.0 (fait 2) venait d'un `xdotool mousemove` **absolu**, dont le delta est
      la téléportation du pointeur. Conséquence : la règle « jeter le premier mouvement après `grab(true)` et après le retour du focus » (S1.1, revue) **jette un vrai mouvement**
-     (le journal DEBUG le dit : `Motion dropped ... xrel 10.0 yrel 5.0`) : un seul mouvement par prise de capture, sans effet de jeu, mais inutile sur X11. Gardée telle quelle (décision de
-     S1.1) ; à retirer, ou à restreindre à un delta aberrant, si l'essai de S1.6 (Wayland, labwc) n'en montre pas non plus. Elle est dans `SdlInput.grab` / `focus` / `motion`.
+     (le journal DEBUG le dit : `Motion dropped ... xrel 10.0 yrel 5.0`) : **un mouvement par prise de capture ET un par retour du focus pendant la capture** (le focus qui revient
+     réarme le jet), sans effet de jeu, mais inutile sur X11. Gardée telle quelle (décision de S1.1) ; à retirer, ou à restreindre à un delta aberrant, si l'essai de S1.6 (Wayland, labwc) n'en montre pas non plus. Elle est dans `SdlInput.grab` / `focus` / `motion`.
    - À la fin de la capture SDL **remet le pointeur où il était** et l'envoie comme un `MOUSE_MOTION` absolu (`P move` à la position d'avant la prise), à attendre dans une suite.
 4. **Pilote `offscreen`** : `SDL_SetWindowRelativeMouseMode` y échoue (« That operation is not supported ») : `sdl-input-check.sh` saute les deux étapes de capture (loguées
    `skip`) ; le fenêtrage a le focus à l'ouverture (`SDL_WINDOW_INPUT_FOCUS` vrai) ; `SDL_PushEvent` d'un `TEXT_INPUT` garde le pointeur de texte jusqu'au tirage suivant
@@ -572,3 +572,16 @@ Fait le 2026-12-06 (gale `c74db15`, `4bdffa3`, `5665592`, `6e09b62`) : les entr�
    donnait `-0.0` (`5665592`) ; (e) `Meta` et `AltGr` du `KeySpecial` sont ceux du `mod` de chaque événement.
 6. **Pour S1.3 et la suite** : la boucle de `SdlWindow.run` n'a pas changé (`SDL_WaitEventTimeout` ≤ 10 ms) ; S1.5 peut reprendre `sdl-x11-input-check.sh` pour la recherche de la
    fenêtre (`xdotool search --pid` marche avec `SDL_Vulkan` sur x11 ; `windowfocus` obligatoire sans gestionnaire de fenêtres) ; `-Dorg.lwjgl.opengl.explicitInit=true` reste pour S1.4.
+
+**Revue de S1.2 (2026-12-06, avant S1.3)** (gale `9bcd0da`, `b185774`, `17b8095`, `1e31532`) : (1) `grabPointer(false)` dont `SDL_SetWindowRelativeMouseMode(false)` échoue ne dit plus rien au
+traducteur (avant : le `WARN` puis `input.grab(false)`, la fenêtre se croyait libre alors que SDL gardait la capture) ; un refus dans un sens comme dans l'autre ne change rien ; l'étape
+« a grab SDL refused changes nothing » de `SdlInputRun` le vérifie sous `offscreen` (qui refuse). (2) **Bac à sable des deux scripts** : `DBUS_SESSION_BUS_ADDRESS`, `XMODIFIERS`,
+`GTK_IM_MODULE`, `QT_IM_MODULE`, `SDL_IM_MODULE` retirés, `XDG_RUNTIME_DIR` vers un dossier vide de la sortie (libdbus trouve aussi le bus à `$XDG_RUNTIME_DIR/bus`),
+`SDL_VIDEO_ALLOW_SCREENSAVER=1` (SDL n'appelle pas `SDL_DBus_ScreensaverInhibit`), `LIBGL_ALWAYS_SOFTWARE=1` et `__GLX_VENDOR_LIBRARY_NAME=mesa` pour S1.4 ; sans cela, avec une méthode de
+saisie configurée, les étapes de texte passaient par son démon. (3) `xev` n'est plus sous `timeout 60` (le jeu a 300 s : les étapes tardives de focus pouvaient échouer pour rien ; le
+nettoyage le tue) et le piège `EXIT` est posé **avant** `Xvfb`. (4) Tests purs : « défocaliser, capturer, refocaliser » jette **un** mouvement ; « relâcher la capture sans focus, refocaliser »
+n'en jette aucun ; dans le script x11, un mouvement relatif épuise d'abord le jet de la capture avant `windowfocus`, de sorte que le jet du retour du focus est bien celui qui agit
+(`(4, 2)` y est jeté, `(3, 1)` vu). **Risque 3, à regarder à l'essai de S1.6** : la correction du texte de Méta (`c74db15`) jette le `TEXT_INPUT` d'un caractère déjà envoyé par une touche
+d'accord tenue ; elle suppose que le texte arrive après la touche et dans le même ordre que sous X11 (xdotool, sans méthode de saisie). Avec une méthode de saisie asynchrone (le texte validé
+plus tard, ou sans la touche) ou sous Wayland (l'ordre touche / texte du compositeur), un caractère pourrait arriver deux fois ou pas du tout : à essayer avec un champ de texte, Méta +
+lettre et une méthode de saisie sur la session de l'utilisatrice.
