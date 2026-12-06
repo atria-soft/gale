@@ -13,6 +13,7 @@ import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.window.FrameDriver;
+import org.atriasoft.gale.window.GlContextSurface;
 import org.atriasoft.gale.window.RenderSurface;
 import org.atriasoft.gale.window.VulkanSurface;
 import org.atriasoft.gale.window.WindowBackend;
@@ -23,7 +24,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The window of SDL3 ({@code -Dgale.window=sdl}, RENDER_VULKAN.md section 7, lot R6.7): it shows the Vulkan backend, the device
- * presenting to its surface through a swapchain. Minimal: the window ({@code SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE}), its
+ * presenting to its surface through a swapchain, and, since lot S1.4, the OpenGL backend (see below). The window
+ * ({@code SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE}), its
  * title, size and position, its surface and the instance extensions it needs, and a loop on the calling thread (as the headless
  * window: the device first, then per loop the events, a frame, the events again) that reads the closing, the size in pixels,
  * the moves, the minimisation (no pixel then: nothing is presented) and what asks to draw again. The inputs are lot S1 (doc/SDL_S1.md):
@@ -33,6 +35,14 @@ import org.slf4j.LoggerFactory;
  * are logged once and nothing happens. Its loop ({@link SdlLoop}) is the main thread of SDL: it paces its frames as AWT's does, and
  * an action posted to the GUI queue from another thread wakes its event wait ({@link #wakeUp}, an event of our own type pushed with
  * {@code SDL_PushEvent}); the delay of the inputs inside gale is measured ({@link InputLatency}, lot S1.3).
+ * <p>
+ * <b>OpenGL</b> (lot S1.4, doc/SDL_S1.md section 2.9): for {@link RenderApi#OPENGL} the window is made with {@code SDL_WINDOW_OPENGL}, the
+ * attributes of AWT's canvas (8 bits per channel, 24 of depth, double buffer, 4 samples) and a compatibility profile (the legacy shaders
+ * have no {@code #version}). Where no visual has the samples (a window refused by SDL, not only a context) the window is made again
+ * without them, one {@code INFO} line. {@code SDL_GL_CreateContext} makes the context current on the thread that opens the window, the
+ * thread of the loop; the OpenGL backend loads its functions through {@link GlContextSurface#procAddress} ({@code SDL_GL_GetProcAddress}),
+ * and {@link GlPresenter} sets the swap interval ({@code SDL_GL_SetSwapInterval}, a best effort) and swaps the buffers after a frame that
+ * drew. The context is destroyed before the window.
  */
 public final class SdlWindow implements WindowBackend {
 	/** Its name for {@code -Dgale.window}. */
@@ -87,7 +97,40 @@ public final class SdlWindow implements WindowBackend {
 		}
 	};
 
+	/** The surface of the OpenGL API: the context of the window, its loader of functions. */
+	private final GlContextSurface glSurface = new GlContextSurface() {
+		@Override
+		public RenderApi api() {
+			return RenderApi.OPENGL;
+		}
+
+		@Override
+		public boolean isValid() {
+			return SdlWindow.this.window != null && SdlWindow.this.glContext != null;
+		}
+
+		@Override
+		public void runWithContext(final Runnable work) {
+			SdlWindow.this.makeContextCurrent();
+			work.run();
+		}
+
+		@Override
+		public long procAddress(final String name) {
+			return SdlWindow.this.sdl().glProcAddress(name);
+		}
+	};
+
+	/** The samples of the window GL asks by default (AWT's canvas asks the same): the window target of the device has them. */
+	static final int GL_SAMPLES = 4;
+	/** {@code -Dgale.gl.samples=N}: the samples the OpenGL window asks ({@value #GL_SAMPLES} by default; 0 or 1 asks none). */
+	static final String GL_SAMPLES_PROPERTY = "gale.gl.samples";
 	private Sdl library;
+	private RenderApi api = RenderApi.VULKAN;
+	private MemorySegment glContext;
+	private boolean swapFailureLogged;
+	/** The driver took a swap interval of 1: the swap waits for the vertical blank. */
+	private volatile boolean swapBlocks;
 	private MemorySegment window;
 	private int windowId;
 	private WindowListener listener;
@@ -131,8 +174,8 @@ public final class SdlWindow implements WindowBackend {
 	/**
 	 * Open the window: SDL's video initialised (its signal handlers left to the JVM), the window made at the size asked, placed
 	 * at the position asked (else where the window system puts it), then the listener told where it is and its size in pixels.
-	 * @throws IllegalArgumentException for another API than Vulkan
-	 * @throws RenderException when SDL cannot initialise its video or make the window (the error of SDL in the message), or on
+	 * @throws IllegalArgumentException for another API than Vulkan or OpenGL
+	 * @throws RenderException when SDL cannot initialise its video or make the window or its context (the error of SDL in the message), or on
 	 *         macOS when the calling thread is not the main thread of the process (SDL's video aborts the process there)
 	 */
 	@Override
@@ -140,9 +183,10 @@ public final class SdlWindow implements WindowBackend {
 		if (this.window != null || this.closed) {
 			throw new IllegalStateException("the SDL window is open already");
 		}
-		if (api != RenderApi.VULKAN) {
-			throw new IllegalArgumentException("the SDL window shows the render API VULKAN only, not " + api);
+		if (api != RenderApi.VULKAN && api != RenderApi.OPENGL) {
+			throw new IllegalArgumentException("the SDL window shows the render APIs VULKAN and OPENGL only, not " + api);
 		}
+		this.api = api;
 		this.listener = Objects.requireNonNull(windowListener, "listener");
 		final String thread = Sdl.mainThreadProblem();
 		if (thread != null) {
@@ -168,10 +212,8 @@ public final class SdlWindow implements WindowBackend {
 	private void create(final WindowConfig config, final Sdl sdl) {
 		final int width = Math.max(1, (int) config.size().x());
 		final int height = Math.max(1, (int) config.size().y());
-		final MemorySegment made = sdl.createWindow(config.title(), width, height, Sdl.WINDOW_VULKAN | Sdl.WINDOW_RESIZABLE);
-		if (made.address() == 0) {
-			throw new RenderException(SdlWindow.NAME, "SDL_CreateWindow failed: " + sdl.error(), "");
-		}
+		final MemorySegment made = this.api == RenderApi.OPENGL ? this.createGlWindow(config.title(), width, height, sdl)
+				: this.createVulkanWindow(config.title(), width, height, sdl);
 		this.window = made;
 		this.windowId = sdl.windowId(made);
 		this.arena = Arena.ofConfined();
@@ -202,6 +244,99 @@ public final class SdlWindow implements WindowBackend {
 		this.listener.resized(new Vector2f(this.pixelWidth, this.pixelHeight));
 	}
 
+	private MemorySegment createVulkanWindow(final String title, final int width, final int height, final Sdl sdl) {
+		final MemorySegment made = sdl.createWindow(title, width, height, Sdl.WINDOW_VULKAN | Sdl.WINDOW_RESIZABLE);
+		if (made.address() == 0) {
+			throw new RenderException(SdlWindow.NAME, "SDL_CreateWindow failed: " + sdl.error(), "");
+		}
+		return made;
+	}
+
+	/**
+	 * The window and the context of OpenGL: with the samples asked ({@link #glSamples}), else without them. A visual without multisampling
+	 * makes SDL refuse the window, not the context, so the attempt without samples makes the window again.
+	 * The context is current on this thread when it returns ({@code glContext} set).
+	 */
+	private MemorySegment createGlWindow(final String title, final int width, final int height, final Sdl sdl) {
+		String failure = "";
+		final int asked = SdlWindow.glSamples();
+		for (final int samples : asked > 0 ? new int[] { asked, 0 } : new int[] { 0 }) {
+			SdlWindow.glAttributes(sdl, samples);
+			final MemorySegment made = sdl.createWindow(title, width, height, Sdl.WINDOW_OPENGL | Sdl.WINDOW_RESIZABLE);
+			if (made.address() == 0) {
+				failure = "SDL_CreateWindow failed: " + sdl.error();
+			} else {
+				final MemorySegment context = sdl.glCreateContext(made);
+				if (context.address() != 0) {
+					this.glContext = context;
+					if (samples == 0 && asked > 0) {
+						LOGGER.info("The OpenGL window has no multisample visual ({}): it is made again with 1 sample", failure);
+					}
+					LOGGER.info("SDL OpenGL context: {} samples, {} alpha bits, {} depth bits", Math.max(1, sdl.glAttribute(Sdl.GL_MULTISAMPLESAMPLES)),
+							sdl.glAttribute(Sdl.GL_ALPHA_SIZE), sdl.glAttribute(Sdl.GL_DEPTH_SIZE));
+					return made;
+				}
+				failure = "SDL_GL_CreateContext failed: " + sdl.error();
+				sdl.destroyWindow(made);
+			}
+			LOGGER.debug("The OpenGL window with {} samples: {}", samples, failure);
+		}
+		throw new RenderException(SdlWindow.NAME, failure + " (a display with OpenGL 4.5 is needed: SDL_VIDEO_DRIVER, LIBGL_ALWAYS_SOFTWARE for Mesa)", "");
+	}
+
+	/**
+	 * The samples the OpenGL window asks: {@value #GL_SAMPLES_PROPERTY}, {@value #GL_SAMPLES} when it is not a whole number; 1 or less
+	 * (no multisampling) gives 0.
+	 * @return the samples, 0 for none
+	 */
+	static int glSamples() {
+		final int samples = Integer.getInteger(SdlWindow.GL_SAMPLES_PROPERTY, SdlWindow.GL_SAMPLES);
+		return samples > 1 ? samples : 0;
+	}
+
+	/** The attributes of the next OpenGL window: those of AWT's canvas (its visual has no alpha), a compatibility profile, the samples asked (0: none). */
+	private static void glAttributes(final Sdl sdl, final int samples) {
+		sdl.glSetAttribute(Sdl.GL_RED_SIZE, 8);
+		sdl.glSetAttribute(Sdl.GL_GREEN_SIZE, 8);
+		sdl.glSetAttribute(Sdl.GL_BLUE_SIZE, 8);
+		// no destination alpha: the visual of the window of AWT has none (its canvas takes the depth of the screen), a blend must not write one
+		sdl.glSetAttribute(Sdl.GL_ALPHA_SIZE, 0);
+		sdl.glSetAttribute(Sdl.GL_DOUBLEBUFFER, 1);
+		sdl.glSetAttribute(Sdl.GL_DEPTH_SIZE, 24);
+		sdl.glSetAttribute(Sdl.GL_STENCIL_SIZE, 0);
+		sdl.glSetAttribute(Sdl.GL_CONTEXT_PROFILE_MASK, Sdl.GL_CONTEXT_PROFILE_COMPATIBILITY);
+		sdl.glSetAttribute(Sdl.GL_MULTISAMPLEBUFFERS, samples > 0 ? 1 : 0);
+		sdl.glSetAttribute(Sdl.GL_MULTISAMPLESAMPLES, samples);
+	}
+
+	/** Make the context of the window current on the calling thread when it is not (the thread of the loop: it stays so). */
+	private void makeContextCurrent() {
+		if (this.window == null || this.glContext == null) {
+			throw new IllegalStateException("the SDL window has no OpenGL context");
+		}
+		final Sdl sdl = this.sdl();
+		if (sdl.glCurrentContext().address() != this.glContext.address() && !sdl.glMakeCurrent(this.window, this.glContext)) {
+			throw new RenderException(SdlWindow.NAME, "SDL_GL_MakeCurrent failed: " + sdl.error(), "");
+		}
+	}
+
+	/** Present the frame the application drew (OpenGL). */
+	private void swapBuffers() {
+		if (!this.sdl().glSwapWindow(this.requireWindow()) && !this.swapFailureLogged) {
+			this.swapFailureLogged = true;
+			LOGGER.warn("SDL_GL_SwapWindow failed: {}", this.sdl().error());
+		}
+	}
+
+	/** The swap interval of the context, silently when the driver cannot (Xvfb has no swap control): the loop holds the frame rate. */
+	private boolean setSwapInterval(final int interval) {
+		final boolean set = this.sdl().glSetSwapInterval(interval);
+		if (set) {
+			this.swapBlocks = interval == 1;
+		}
+		return set;
+	}
+
 	/** The pixels of the surface for one coordinate of the window (1 when SDL does not say). */
 	private float density() {
 		final float density = this.sdl().windowPixelDensity(this.requireWindow());
@@ -218,7 +353,10 @@ public final class SdlWindow implements WindowBackend {
 
 	@Override
 	public RenderSurface surface() {
-		return this.window == null ? null : this.surface;
+		if (this.window == null) {
+			return null;
+		}
+		return this.api == RenderApi.OPENGL ? this.glSurface : this.surface;
 	}
 
 	/**
@@ -234,8 +372,15 @@ public final class SdlWindow implements WindowBackend {
 		if (this.window == null) {
 			throw new IllegalStateException("the SDL window is not open");
 		}
+		// OpenGL: the swap interval and the swap around each frame, the context current from the opening
+		final FrameDriver frames = this.api == RenderApi.OPENGL
+				? new GlPresenter(driver, () -> this.vsync, this::setSwapInterval, this::swapBuffers)
+				: driver;
 		try {
-			driver.surfaceCreated();
+			if (this.api == RenderApi.OPENGL) {
+				this.makeContextCurrent();
+			}
+			frames.surfaceCreated();
 			final Sdl sdl = this.sdl();
 			new SdlLoop(new SdlLoop.Source() {
 				@Override
@@ -270,12 +415,12 @@ public final class SdlWindow implements WindowBackend {
 				public long vsyncPeriodNanos() {
 					return SdlWindow.this.vsyncPeriodNanos();
 				}
-			}, driver, this::inputsDelivered).run();
+			}, frames, this::inputsDelivered).run();
 		} catch (final Throwable ex) {
 			driver.frameFailed(ex);
 		}
 		try {
-			driver.shutdown(this.surface);
+			driver.shutdown(this.surface());
 		} catch (final Throwable ex) {
 			driver.frameFailed(ex);
 		} finally {
@@ -287,11 +432,15 @@ public final class SdlWindow implements WindowBackend {
 	/**
 	 * The period of the display when the presentation blocks on the vertical sync: the application asked for it (a FIFO swapchain,
 	 * the only mode of {@code SwapchainRules.presentMode} then), the window is not minimised (nothing is presented then) and SDL
-	 * knows the refresh rate of the display.
+	 * knows the refresh rate of the display. Under OpenGL the swap blocks only when the driver took the interval of 1 (Xvfb does not: the
+	 * loop then paces itself).
 	 * @return nanoseconds, 0 when the presentation does not pace the loop
 	 */
 	private long vsyncPeriodNanos() {
-		return !this.vsync || this.minimized ? 0L : displayPeriodNanos();
+		if (!this.vsync || this.minimized || (this.api == RenderApi.OPENGL && !this.swapBlocks)) {
+			return 0L;
+		}
+		return this.displayPeriodNanos();
 	}
 
 	/**
@@ -555,6 +704,11 @@ public final class SdlWindow implements WindowBackend {
 		this.closed = true;
 		synchronized (this.wakeLock) {
 			this.wakeOpen = false;
+		}
+		if (this.glContext != null) {
+			// before the window: the context is made on it
+			this.library.glDestroyContext(this.glContext);
+			this.glContext = null;
 		}
 		if (this.window != null) {
 			this.library.destroyWindow(this.window);

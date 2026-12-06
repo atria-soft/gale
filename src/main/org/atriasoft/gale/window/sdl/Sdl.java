@@ -28,8 +28,32 @@ final class Sdl {
 	static final long WINDOW_MINIMIZED = 0x0000000000000040L;
 	/** {@code SDL_WINDOW_INPUT_FOCUS}: the window has the keyboard focus. */
 	static final long WINDOW_INPUT_FOCUS = 0x0000000000000200L;
+	/** {@code SDL_WINDOW_OPENGL}. */
+	static final long WINDOW_OPENGL = 0x0000000000000002L;
 	/** {@code SDL_WINDOW_VULKAN}. */
 	static final long WINDOW_VULKAN = 0x0000000010000000L;
+	/** {@code SDL_GL_RED_SIZE}, the first of the attributes of an OpenGL context ({@code SDL_GLAttr}). */
+	static final int GL_RED_SIZE = 0;
+	/** {@code SDL_GL_GREEN_SIZE}. */
+	static final int GL_GREEN_SIZE = 1;
+	/** {@code SDL_GL_BLUE_SIZE}. */
+	static final int GL_BLUE_SIZE = 2;
+	/** {@code SDL_GL_ALPHA_SIZE}. */
+	static final int GL_ALPHA_SIZE = 3;
+	/** {@code SDL_GL_DOUBLEBUFFER}. */
+	static final int GL_DOUBLEBUFFER = 5;
+	/** {@code SDL_GL_DEPTH_SIZE}. */
+	static final int GL_DEPTH_SIZE = 6;
+	/** {@code SDL_GL_STENCIL_SIZE}. */
+	static final int GL_STENCIL_SIZE = 7;
+	/** {@code SDL_GL_MULTISAMPLEBUFFERS}. */
+	static final int GL_MULTISAMPLEBUFFERS = 13;
+	/** {@code SDL_GL_MULTISAMPLESAMPLES}. */
+	static final int GL_MULTISAMPLESAMPLES = 14;
+	/** {@code SDL_GL_CONTEXT_PROFILE_MASK}. */
+	static final int GL_CONTEXT_PROFILE_MASK = 20;
+	/** {@code SDL_GL_CONTEXT_PROFILE_COMPATIBILITY}. */
+	static final int GL_CONTEXT_PROFILE_COMPATIBILITY = 0x0002;
 	/** {@code SDL_EVENT_QUIT}. */
 	static final int EVENT_QUIT = 0x100;
 	/** {@code SDL_EVENT_WINDOW_EXPOSED}. */
@@ -155,6 +179,15 @@ final class Sdl {
 	private final MethodHandle getCurrentDisplayMode;
 	private final MethodHandle vulkanGetInstanceExtensions;
 	private final MethodHandle vulkanCreateSurface;
+	private final MethodHandle glSetAttribute;
+	private final MethodHandle glGetAttribute;
+	private final MethodHandle glCreateContext;
+	private final MethodHandle glDestroyContext;
+	private final MethodHandle glMakeCurrent;
+	private final MethodHandle glGetCurrentContext;
+	private final MethodHandle glSwapWindow;
+	private final MethodHandle glSetSwapInterval;
+	private final MethodHandle glGetProcAddress;
 
 	private Sdl(final SymbolLookup library) {
 		final ValueLayout pointer = ValueLayout.ADDRESS;
@@ -192,6 +225,15 @@ final class Sdl {
 		this.getCurrentDisplayMode = Sdl.link(library, "SDL_GetCurrentDisplayMode", FunctionDescriptor.of(pointer, ValueLayout.JAVA_INT));
 		this.vulkanGetInstanceExtensions = Sdl.link(library, "SDL_Vulkan_GetInstanceExtensions", FunctionDescriptor.of(pointer, pointer));
 		this.vulkanCreateSurface = Sdl.link(library, "SDL_Vulkan_CreateSurface", FunctionDescriptor.of(bool, pointer, pointer, pointer, pointer));
+		this.glSetAttribute = Sdl.link(library, "SDL_GL_SetAttribute", FunctionDescriptor.of(bool, int32, int32));
+		this.glGetAttribute = Sdl.link(library, "SDL_GL_GetAttribute", FunctionDescriptor.of(bool, int32, pointer));
+		this.glCreateContext = Sdl.link(library, "SDL_GL_CreateContext", FunctionDescriptor.of(pointer, pointer));
+		this.glDestroyContext = Sdl.link(library, "SDL_GL_DestroyContext", FunctionDescriptor.of(bool, pointer));
+		this.glMakeCurrent = Sdl.link(library, "SDL_GL_MakeCurrent", FunctionDescriptor.of(bool, pointer, pointer));
+		this.glGetCurrentContext = Sdl.link(library, "SDL_GL_GetCurrentContext", FunctionDescriptor.of(pointer));
+		this.glSwapWindow = Sdl.link(library, "SDL_GL_SwapWindow", FunctionDescriptor.of(bool, pointer));
+		this.glSetSwapInterval = Sdl.link(library, "SDL_GL_SetSwapInterval", FunctionDescriptor.of(bool, int32));
+		this.glGetProcAddress = Sdl.link(library, "SDL_GL_GetProcAddress", FunctionDescriptor.of(pointer, pointer));
 	}
 
 	/**
@@ -726,6 +768,128 @@ final class Sdl {
 				return 0L;
 			}
 			return out.get(ValueLayout.JAVA_LONG, 0);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_SetAttribute}: an attribute of the next window and context (before {@code SDL_CreateWindow}).
+	 * @param attribute an {@code SDL_GLAttr}
+	 * @param value its value
+	 * @return false when SDL refuses it
+	 */
+	boolean glSetAttribute(final int attribute, final int value) {
+		try {
+			return (boolean) this.glSetAttribute.invokeExact(attribute, value);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_GetAttribute}: what the window and context made have of an attribute.
+	 * @param attribute an {@code SDL_GLAttr}
+	 * @return its value, -1 when SDL cannot say
+	 */
+	int glAttribute(final int attribute) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment value = call.allocate(ValueLayout.JAVA_INT);
+			if (!(boolean) this.glGetAttribute.invokeExact(attribute, value)) {
+				return -1;
+			}
+			return value.get(ValueLayout.JAVA_INT, 0);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_CreateContext}: a context for the window, current on the calling thread.
+	 * @param window the window, made with {@link #WINDOW_OPENGL}
+	 * @return the context, a null segment when SDL fails
+	 */
+	MemorySegment glCreateContext(final MemorySegment window) {
+		try {
+			return (MemorySegment) this.glCreateContext.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_DestroyContext}.
+	 * @param context the context
+	 * @return false when SDL fails
+	 */
+	boolean glDestroyContext(final MemorySegment context) {
+		try {
+			return (boolean) this.glDestroyContext.invokeExact(context);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_MakeCurrent}: the context of the window current on the calling thread.
+	 * @param window the window
+	 * @param context its context
+	 * @return false when SDL fails
+	 */
+	boolean glMakeCurrent(final MemorySegment window, final MemorySegment context) {
+		try {
+			return (boolean) this.glMakeCurrent.invokeExact(window, context);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_GetCurrentContext}.
+	 * @return the context current on the calling thread, a null segment when none
+	 */
+	MemorySegment glCurrentContext() {
+		try {
+			return (MemorySegment) this.glGetCurrentContext.invokeExact();
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_SwapWindow}: present what the window drew.
+	 * @param window the window
+	 * @return false when SDL fails
+	 */
+	boolean glSwapWindow(final MemorySegment window) {
+		try {
+			return (boolean) this.glSwapWindow.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_SetSwapInterval}: the vertical sync of the current context.
+	 * @param interval 0 (no wait) or 1 (the vertical blank)
+	 * @return false when the driver cannot (Xvfb has no swap control)
+	 */
+	boolean glSetSwapInterval(final int interval) {
+		try {
+			return (boolean) this.glSetSwapInterval.invokeExact(interval);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_GetProcAddress}: the address of an OpenGL function of the current context.
+	 * @param name the function, e.g. {@code glClear}
+	 * @return its address, 0 when the context has none
+	 */
+	long glProcAddress(final String name) {
+		try (Arena call = Arena.ofConfined()) {
+			return ((MemorySegment) this.glGetProcAddress.invokeExact(call.allocateFrom(name))).address();
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}
