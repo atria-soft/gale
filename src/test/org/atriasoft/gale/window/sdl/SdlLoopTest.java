@@ -332,8 +332,12 @@ class SdlLoopTest {
 	void theApplicationEndingDuringTheWaitEndsTheLoop() {
 		final FakeSource source = new FakeSource();
 		final FakeDriver driver = new FakeDriver(source, 1 * SdlLoopTest.MS, 100, index -> true);
-		source.arrivals.add(source.now + 4 * SdlLoopTest.MS);
-		new SdlLoop(source, driver, () -> driver.stop = true).run();
+		final long arrival = source.now + 4 * SdlLoopTest.MS;
+		source.arrivals.add(arrival);
+		// the application asks its end only once the event of the wait reached it: before, the loop must not stop on its own
+		new SdlLoop(source, driver, () -> driver.stop = driver.stop || source.now >= arrival).run();
 		assertEquals(1, driver.frameStarts.size(), "one frame, then the stop asked while it waited");
+		assertEquals(arrival, source.now, "the wait ended with the event that carried the stop, not at the end of the budget");
+		assertEquals(1, source.waits.size(), "and nothing waited after it");
 	}
 }
