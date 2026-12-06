@@ -298,7 +298,23 @@ public final class SdlWindow implements WindowBackend {
 	 * @return the samples, 0 for none
 	 */
 	static int glSamples() {
-		final int samples = Integer.getInteger(SdlWindow.GL_SAMPLES_PROPERTY, SdlWindow.GL_SAMPLES);
+		return SdlWindow.glSamples(System.getProperty(SdlWindow.GL_SAMPLES_PROPERTY));
+	}
+
+	/**
+	 * The samples a value of {@value #GL_SAMPLES_PROPERTY} asks.
+	 * @param value the property, null when it is not set
+	 * @return the samples ({@value #GL_SAMPLES} when the value is not a whole number), 0 for none (1 or less)
+	 */
+	static int glSamples(final String value) {
+		int samples = SdlWindow.GL_SAMPLES;
+		if (value != null) {
+			try {
+				samples = Integer.decode(value.trim());
+			} catch (final NumberFormatException ex) {
+				// not a number: the default
+			}
+		}
 		return samples > 1 ? samples : 0;
 	}
 
