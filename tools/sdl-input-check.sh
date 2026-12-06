@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# The inputs of the SDL3 window without X (doc/SDL_S1.md sections 2.1 and 3.2, lot S1.2). Needs a build of the module with its
+# test classes (mvn -o test-compile); run it under `lourd -c`. Two checks, neither needs a display, a real GPU or a keyboard:
+#   1. the constants and the offsets of the structures of SDL that Sdl and SdlKeys hold (the event types, the scancodes, the key
+#      modifiers, where the key, the text, the motion, the button and the wheel events keep their fields), against the headers
+#      of SDL3 as the C compiler reads them (SdlConstantsCheck writes a C program and prints the Java values; the two must be
+#      equal; nothing of SDL is loaded). Needs cc and the headers (package sdl3).
+#   2. SdlInputRun in the sdl window under SDL's `offscreen` video driver and Vulkan on lavapipe only (implicit layers off, never
+#      the NVIDIA driver, as vk-swapchain-check.sh): the application pushes real SDL structures into the queue (SDL_PushEvent: keys,
+#      text, motion, buttons, wheel, enter, leave, focus), one step per frame, and compares what Gale.run gives its onKeyboard and
+#      onPointer with what AWT gave: the layout character, release with the character of the press, repeat as a release then a
+#      press, Ctrl and a letter, Enter 0x0A, the keypad, text mode (a character once), the pointer in pixels from the bottom, the
+#      buttons 1 2 3 6 7, the wheel 5 and 4, the grab (relative mouse, when the driver grants it: the offscreen driver does not),
+#      losing and regaining the focus. The disposition (AZERTY), the dead keys and the relative mouse are proven by
+#      sdl-x11-input-check.sh, which has a keyboard.
+# Exit status 0 when all passed, 1 when one failed, 2 for a missing package or build.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+[ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
+ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1' || [ -e /usr/lib/libvulkan.so.1 ] || [ -e /usr/lib64/libvulkan.so.1 ] \
+	|| { echo "sdl-input-check: libvulkan.so.1 is missing (package vulkan-icd-loader)" >&2; exit 2; }
+ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
+	|| { echo "sdl-input-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }
+command -v cc > /dev/null || { echo "sdl-input-check: no C compiler (cc)" >&2; exit 2; }
+[ -f "${SDL_INCLUDE:-/usr/include}/SDL3/SDL.h" ] || { echo "sdl-input-check: SDL3/SDL.h is missing (package sdl3)" >&2; exit 2; }
+LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
+[ -f "$LAVAPIPE" ] || { echo "sdl-input-check: $LAVAPIPE is missing (package vulkan-swrast)" >&2; exit 2; }
+case "$(basename "$LAVAPIPE")" in
+	lvp_icd*.json) ;;
+	*) [ "${GALE_VK_ALLOW_GPU:-}" = 1 ] \
+		|| { echo "sdl-input-check: GALE_VK_ICD=$LAVAPIPE is not lavapipe (lvp_icd*.json): refused (GALE_VK_ALLOW_GPU=1 to allow)" >&2; exit 2; } ;;
+esac
+[ -f target/test-classes/org/atriasoft/gale/window/sdl/SdlInputRun.class ] || { echo "sdl-input-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
+OUT=${OUTDIR:-target/sdl-input-check}
+rm -rf "$OUT"
+mkdir -p "$OUT"
+if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
+	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
+		|| { echo "sdl-input-check: the classpath could not be written" >&2; exit 2; }
+fi
+CP="target/test-classes:target/classes:$(cat target/cp-test.txt)"
+STATUS=0
+
+echo "=== constants and offsets against the headers of SDL3"
+"$JAVA_HOME/bin/java" -Xmx128m -cp "$CP" org.atriasoft.gale.window.sdl.SdlConstantsCheck c 2> /dev/null > "$OUT/constants.c" \
+	&& cc -I"${SDL_INCLUDE:-/usr/include}" -o "$OUT/constants" "$OUT/constants.c" 2> "$OUT/cc.log" \
+	&& "$OUT/constants" | sort > "$OUT/constants.c.txt" \
+	&& "$JAVA_HOME/bin/java" -Xmx128m -cp "$CP" org.atriasoft.gale.window.sdl.SdlConstantsCheck java 2> /dev/null | sort > "$OUT/constants.java.txt" \
+	|| { echo "FAIL the constants program could not be built or run (see $OUT/cc.log)"; STATUS=1; }
+if [ -s "$OUT/constants.c.txt" ] && diff "$OUT/constants.c.txt" "$OUT/constants.java.txt" > "$OUT/constants.diff"; then
+	echo "ok   $(wc -l < "$OUT/constants.java.txt") constants and offsets equal to the headers"
+else
+	echo "FAIL the constants of Sdl or SdlKeys differ from the headers (< the C compiler, > Java):"
+	head -20 "$OUT/constants.diff"
+	STATUS=1
+fi
+
+echo "=== the pushed events, through the sdl window of Gale.run (offscreen video driver, Vulkan on lavapipe)"
+unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
+export SDL_VIDEO_DRIVER=offscreen
+export VK_DRIVER_FILES="$LAVAPIPE"
+export VK_LOADER_LAYERS_DISABLE='~implicit~'
+export LP_NUM_THREADS=${LP_NUM_THREADS:-4}
+timeout -k 5 180 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan \
+	--enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.window.sdl.SdlInputRun push "$OUT/events.log" > "$OUT/push.log" 2>&1
+GOT=$?
+grep -E "^(ok|FAIL|skip|sdl-input-run|  )" "$OUT/push.log"
+grep -E "^I " "$OUT/events.log" | sed 's/^/     /'
+grep -q "on the video driver 'offscreen'" "$OUT/push.log" || { echo "FAIL not the offscreen video driver of SDL"; STATUS=1; }
+if [ "$GOT" -ne 0 ]; then
+	echo "FAIL SdlInputRun: exit status $GOT (log: $OUT/push.log)"
+	STATUS=1
+fi
+[ "$STATUS" -eq 0 ] && echo "sdl-input-check: all passed"
+exit "$STATUS"
