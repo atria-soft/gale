@@ -532,7 +532,7 @@ Lacunes de tests comblées : fraction négative de la molette (`1c648ac`), captu
 
 ### S1.2 : faits
 
-Fait le 2026-12-06 (gale `3c29148`, `dd41387`, `c9f7547`, `83dc9a2`) : les entrées de SDL3 branchées dans la fenêtre `sdl`, et les deux scripts. Plein écran,
+Fait le 2026-12-06 (gale `c74db15`, `4bdffa3`, `5665592`, `6e09b62`) : les entrées de SDL3 branchées dans la fenêtre `sdl`, et les deux scripts. Plein écran,
 écrans et densité (autre que la lecture de `SDL_GetWindowPixelDensity` pour les positions) restent à faire : `setFullScreen` et `setMonitor` journalisent encore.
 
 1. **Ce que S1.2 branche** : `SdlWindow.java:179-181` crée `SdlInput` avec `KeyLayout = SDL_GetKeyFromScancode(scancode, mod, false)` (jamais `event.key`), lui
@@ -551,7 +551,7 @@ Fait le 2026-12-06 (gale `3c29148`, `dd41387`, `c9f7547`, `83dc9a2`) : les entr�
    - **Pavé numérique en mode texte** : SDL (x11) envoie la touche **et** `TEXT_INPUT` (`KP_1` + verrou numérique → `"1"`, `/` aussi). Sans le correctif de la revue
      (`7fea23e`) le caractère arrivait deux fois ; avec lui une fois (étape « in text mode the keypad arrives once »). Entrée du pavé (`'\n'`) et Suppr restent des touches.
    - **Méta + lettre en mode texte** : SDL (x11) envoie **aussi** `TEXT_INPUT "a"` (comme pour Maj et AltGr) ; **Ctrl + lettre** et **Alt + lettre** n'envoient **aucun**
-     texte. La lettre du raccourci arrivait donc deux fois avec Méta : corrigé (`3c29148`) : le texte d'un caractère déjà envoyé par une touche d'accord tenue est jeté.
+     texte. La lettre du raccourci arrivait donc deux fois avec Méta : corrigé (`c74db15`) : le texte d'un caractère déjà envoyé par une touche d'accord tenue est jeté.
    - **AltGr, `RALT` ou `MODE`** : cela dépend de la variante. `fr` et `us -variant intl` : `mod = SDL_KMOD_MODE` (0x4000), la touche 108 est `SDL_SCANCODE_MODE`, et la
      troisième couche s'applique (`AltGr + e` → `€` sous `fr`, `é` sous `intl`) ; `us` : la touche 108 est **`RALT`** (0x200), pas de troisième couche (`e`). Dans les trois cas
      la touche arrive à gale comme `ALT_RIGHT` et le `KeySpecial` a `altRight` : `SdlInput.modifiers` lit déjà `RALT | MODE`.
@@ -569,6 +569,6 @@ Fait le 2026-12-06 (gale `3c29148`, `dd41387`, `c9f7547`, `83dc9a2`) : les entr�
 5. **Écarts et réserves** : (a) `enter` est envoyé à la **dernière position connue** (SDL n'en donne pas) : sous x11 un `MOUSE_MOTION` le suit aussitôt (ewol efface le survol à
    `enter` et le remet au mouvement) ; (b) `NUM_LOCK` : à l'allumage appui et relâchement portent `N`, à l'extinction l'appui porte `N` et le relâchement `-` (le `mod` de SDL
    pour la touche elle-même) ; (c) la touche morte hors d'un champ ne donne rien (S1.0), puis la lettre est elle-même ; (d) `-xrel` d'un delta nul
-   donnait `-0.0` (`c9f7547`) ; (e) `Meta` et `AltGr` du `KeySpecial` sont ceux du `mod` de chaque événement.
+   donnait `-0.0` (`5665592`) ; (e) `Meta` et `AltGr` du `KeySpecial` sont ceux du `mod` de chaque événement.
 6. **Pour S1.3 et la suite** : la boucle de `SdlWindow.run` n'a pas changé (`SDL_WaitEventTimeout` ≤ 10 ms) ; S1.5 peut reprendre `sdl-x11-input-check.sh` pour la recherche de la
    fenêtre (`xdotool search --pid` marche avec `SDL_Vulkan` sur x11 ; `windowfocus` obligatoire sans gestionnaire de fenêtres) ; `-Dorg.lwjgl.opengl.explicitInit=true` reste pour S1.4.
