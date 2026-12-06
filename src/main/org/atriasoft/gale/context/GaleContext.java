@@ -941,15 +941,10 @@ public abstract class GaleContext {
 			final KeyStatus state,
 			final boolean isARepeateKey,
 			final Character charValue) {
-		KeyStatus tmpState = state;
-		if (isARepeateKey) {
-			if (tmpState == KeyStatus.down) {
-				tmpState = KeyStatus.downRepeat;
-			} else {
-				tmpState = KeyStatus.upRepeat;
-			}
-		}
-		operatingSystemsetKeyboard2(special, type, state, charValue);
+		// A held key: one down, then downRepeat for each repeat, then one up at the real release. A repeat is never a
+		// release: an up flagged as repeat stays an up (upRepeat is no longer sent).
+		final KeyStatus sent = isARepeateKey && state == KeyStatus.down ? KeyStatus.downRepeat : state;
+		operatingSystemsetKeyboard2(special, type, sent, charValue);
 	}
 
 	public void operatingSystemsetKeyboard2(

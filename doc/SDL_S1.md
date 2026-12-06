@@ -13,7 +13,7 @@ ege `57b882f`, dementia `0ce07898` ; les éditeurs, à la copie partagée (gale 
 - **Oui, sans changer ewol ni dementia.** Les événements de SDL3 se traduisent dans l'API d'entrée de gale telle qu'elle est
   (`WindowListener.pointer` / `keyboard`, `KeySpecial`, identifiants de boutons, signes du mouvement relatif), à condition de
   reproduire **à l'identique** ce que fait `AwtWindow` : caractère de la disposition (pas le *keycode* de l'événement), relâchement
-  avec le caractère de l'appui, paires haut + bas à la répétition, molette en 4 / 5, `(-dx, +dy)` sous capture. Ce contrat devient
+  avec le caractère de l'appui, répétition en appuis marqués (jamais de relâchement, depuis le 2026-12-06), molette en 4 / 5, `(-dx, +dy)` sous capture. Ce contrat devient
   une classe pure, testée sans SDL.
 - **La saisie de texte est déjà demandée par ewol** : `TextField` et `TextArea` appellent `keyboardShow()` / `keyboardHide()` à la
   prise et à la perte du focus (`TextField.java:748`, `:756`, `TextArea.java:680`, `:688`), que gale journalise sans rien faire
@@ -56,7 +56,7 @@ le fil de `Gale.run`. Le fil `GaleAsync` (`PeriodicThread`, 100 ms) ne porte que
 | Touches sans caractère | `KeyKeyboard` (43 valeurs, `KeyKeyboard.java`) : flèches, pages, `START` (Origine), `END`, F1-F12, modificateurs gauche / droite, verrous, `INSERT`, `CONTEXT_MENU`… | raccourcis de fenêtre d'ewol (`EwolContext.java:339-352`) |
 | Touches à caractère | `CHARACTER` + le caractère **tapé dans la disposition** (Maj, AltGr et verrou compris) ; avec Ctrl seul, celui de la touche sans Ctrl (`TypedCharacters`) ; Entrée **`'\n'`**, Tab `0x09`, Échap `0x1B`, Retour arrière `0x08`, Suppr `0x7F` | dementia lie par caractère en minuscule (`KeyChord.java:44-57`, `:82`), préréglage AZERTY `zqsd` + rangée `&é"'(-è_ç` (`KeyBindings.java:50-52`) ; ewol : Ctrl + `c` minuscule (`EventShortCut.java:171-196`) |
 | Relâchement | avec **le caractère de l'appui** (Maj relâchée avant la touche : `'2'` appuyé reste `'2'` au relâchement) (`TypedCharacters`) | filtres de dementia (`AutoRepeatFilter`, `KeyPressFilter`) ; sinon une touche resterait tenue |
-| Répétition | X11 : relâchement, puis **haut + bas** marqués « répétition » ; ailleurs haut + bas (`:501-513`, `:477-484`) ; gale **perd** le drapeau (`GaleContext.java:857-865` calcule `downRepeat` puis passe `state`) | `AutoRepeatFilter.java:67-76` (garde les répétitions des actions tenues, jette celles des actions à un coup) ; ewol agit à l'appui (`TextField.java:563`) |
+| Répétition | **Depuis le 2026-12-06** : une touche tenue donne **un `down`, des `downRepeat`, puis un seul `up`** au vrai relâchement ; une répétition n'est jamais un relâchement et `upRepeat` n'est plus envoyé. AWT retient le relâchement de la paire X11 (relâchement + appui de même `when`) jusqu'à l'appui qui le suit, au prochain événement de touche, au début de la frame suivante (sauf si l'appui de la paire attend dans la file) ou à la perte du focus (`KeyRepeats`) ; hors X11 l'appui d'une touche déjà tenue est un `downRepeat`. `GaleContext` passe `downRepeat`. Avant : relâchement puis haut + bas marqués, drapeau perdu dans `GaleContext` | `AutoRepeatFilter.java:67-76` (garde les répétitions des actions tenues, jette celles des actions à un coup) ; ewol agit à l'appui (`TextField.java:563`) |
 | Modificateurs | `KeySpecial` tenu par la fenêtre à partir des touches : verrou Maj = **tenu**, pas l'état du verrou ; Maj droite envoie `SHIFT_LEFT` (`:392-401`) ; Alt → `ALT_LEFT`, AltGr → `ALT_RIGHT` ; `insert` basculé au relâchement d'Inser | ewol (raccourcis), dementia (accroupi sur Ctrl : le caractère reste la lettre) |
 | Saisie de texte | aucune : `keyTyped` ignoré, donc **ni touche morte ni méthode de saisie** (`:524-527`) | — |
 
@@ -102,9 +102,10 @@ le fil de `Gale.run`. Le fil `GaleAsync` (`PeriodicThread`, 100 ms) ne porte que
 
 ### 1.5 Constats en passant (hors S1, signalés)
 
-1. `GaleContext.java:857-865` perd le drapeau de répétition : `downRepeat` n'arrive jamais. **Le corriger change ewol** : sa porte
-   `setKeyboardRepeat(true)` (`EwolContext.java:472`) se fermerait, et un widget qui ne l'ouvre pas (`TextField`) ne répéterait plus
-   Retour arrière. À décider avec la session ewol ; S1 reproduit le comportement d'aujourd'hui.
+1. **Corrigé le 2026-12-06** : `GaleContext` perdait le drapeau de répétition (`downRepeat` n'arrivait jamais) et une répétition
+   était une paire haut + bas. Le contrat est maintenant un `down`, des `downRepeat`, un `up` (§1.4, ligne « Répétition ») ; ewol
+   ouvre sa porte `getKeyboardRepeat()` aux widgets qui éditent ou naviguent, dementia a adapté `AutoRepeatFilter` et
+   `KeyPressFilter` (voir le `log.txt` de chacun).
 2. `GaleApplication.setCursor:301` passe `this.cursor` au lieu de son argument.
 3. ewol : `InputManager.java:102` appelle `grabPointerEvents` dans un commentaire (la capture d'ewol n'atteint pas gale) ;
    `TextField.java:321-323` déréférence `ClipBoard.get()`, toujours nul.
@@ -164,9 +165,9 @@ caractère **modifié** (§1.2), et dementia lie ses actions à ces caractères.
 4. **Relâchement avec ce que l'appui a envoyé** : la table des touches tenues est indexée par scancode, donc indépendante de Maj,
    d'AltGr et d'un changement de disposition entre l'appui et le relâchement (mieux qu'AWT, dont les touches sans code d'AWT
    changeaient de numéro avec AltGr). Un relâchement sans appui vu n'envoie rien.
-5. **Répétition** : `repeat = true` d'une touche qui a envoyé un appui → **haut puis bas**, tous deux marqués répétition, avec le même
-   caractère : la suite d'AWT hors X11 (SDL filtre déjà les faux relâchements de X11). `GaleContext` perd le drapeau comme aujourd'hui
-   (§1.5) : ewol, ege et dementia voient exactement la même suite.
+5. **Répétition** : `repeat = true` d'une touche qui a envoyé un appui → **un appui marqué répétition** (`downRepeat`), avec le même
+   caractère, jamais de relâchement (SDL filtre déjà les faux relâchements de X11) ; le seul `up` vient au vrai relâchement. Même
+   suite qu'AWT depuis le 2026-12-06 (avant : haut puis bas marqués, drapeau perdu dans `GaleContext`).
 6. **`KeySpecial` lu dans `mod`** à chaque événement de clavier (et `SDL_GetModState` pour le pointeur), plutôt que tenu à la main :
    Maj, Ctrl, Alt, Méta gauche et droite, AltGr = `RALT` ou `MODE` → `altRight`. Écart voulu : le verrou Maj et le verrou numérique
    deviennent **l'état du verrou** (AWT : la touche tenue) ; aucun appelant ne lit `getCapsLock` pour taper (les caractères arrivent
@@ -323,7 +324,7 @@ hors de `smoke.sh` (`dementia/CLAUDE.md:47-64`) ; aucune fenêtre sur l'écran d
 
 1. **Tests purs** (`mvn test`, sans SDL) : `SdlInputTest` et `SdlKeysTest` sur des suites d'événements, avec une disposition AZERTY
    factice : chaque ligne du §1.2 (positions, boutons, molette 5 / 4 et cumul, mouvement par bouton tenu, `(-xrel, +yrel)`,
-   relâchement avec le caractère de l'appui sous Maj et AltGr, haut + bas à la répétition, Ctrl + lettre, Entrée `'\n'`, Tab, Échap,
+   relâchement avec le caractère de l'appui sous Maj et AltGr, `downRepeat` à la répétition, Ctrl + lettre, Entrée `'\n'`, Tab, Échap,
    Suppr, rangée `&é"'(-è_ç`, mode texte sans double caractère, accords en mode texte, perte de focus) ; les cas de
    `TypedCharactersTest` repris un par un. Puis une application sur le périphérique **nul** (`HeadlessWindow` + `-Dgale.backend=null`)
    à qui l'on donne ces appels de `WindowListener` : ce qu'`onPointer` / `onKeyboard` reçoivent, au bout de `GaleContext`.
@@ -393,7 +394,7 @@ perdu et sa porte, la capture commentée, le presse-papiers nul) ; plus tard et 
   script de lancement doit garder `LD_PRELOAD` et la couche Vulkan de Steam (S4).
 - **Déterminisme et équité.** Les contrôleurs n'écrivent que `ControlIntent`, la simulation avance par pas fixes de 1/60 s et ne lit
   que la visée absolue (`dementia/CLAUDE.md:146-155`, `GameWorld.java:1500-1516`) : S1 ne change que la source des événements, pas le
-  moment où la frame les échantillonne. La suite d'appels est celle d'AWT (paires de répétition, caractère de l'appui, signes), donc
+  moment où la frame les échantillonne. La suite d'appels est celle d'AWT (répétition en `downRepeat` depuis le 2026-12-06, caractère de l'appui, signes), donc
   `AutoRepeatFilter` et `KeyPressFilter` gardent leur sens. Trois écarts, voulus et sans effet sur l'équité entre joueurs et robots :
   deltas bruts en virgule flottante (Q-S1-2), touches et boutons relâchés à la perte du focus, verrou Maj lu comme état. Les robots et
   l'`intent` de l'API de débogage ne passent pas par la fenêtre.

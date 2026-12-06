@@ -185,7 +185,8 @@ public class GaleApplication {
 	 * @param special Current special key status (ctrl/alt/shift ...).
 	 * @param type Type of the event.
 	 * @param value Unicode value of the char pushed (viable only if type==gale::key::keyboard::character).
-	 * @param state State of the key (up/down/upRepeate/downRepeate)
+	 * @param state State of the key: a held key gives one {@code down}, {@code downRepeat} for each auto-repeat, then one
+	 *        {@code up} at its real release ({@code upRepeat} is never sent)
 	 */
 	public void onKeyboard(
 			final KeySpecial special,

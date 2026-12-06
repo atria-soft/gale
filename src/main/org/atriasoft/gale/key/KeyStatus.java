@@ -3,7 +3,8 @@ package org.atriasoft.gale.key;
 public enum KeyStatus {
 	unknown,
 	down, // available on Keyboard too
-	downRepeat, // available on Keyboard too: the down event us in repeate cycle
+	/** Keyboard: the auto-repeat of a held key. A held key gives one down, downRepeat while held, then one up. */
+	downRepeat,
 	move,
 	pressSingle,
 	pressDouble,
@@ -11,7 +12,12 @@ public enum KeyStatus {
 	pressQuad,
 	pressQuint,
 	up, // available on Keyboard too
-	upRepeat, // available on Keyboard too: the up event us in repeate cycle
+	/**
+	 * Never sent: an auto-repeat is never a release (a held key gives one down, downRepeat while held, then one up).
+	 * @deprecated kept only so that code naming it still compiles
+	 */
+	@Deprecated
+	upRepeat,
 	upAfter, // mouse input & finger input this appear after the single event (depending on some case...)
 	enter,
 	leave,

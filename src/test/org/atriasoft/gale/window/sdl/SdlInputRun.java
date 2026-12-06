@@ -413,11 +413,11 @@ public final class SdlInputRun {
 				this.pusher.key(SdlKeys.SC_KP_1, NONE, true, false);
 				this.pusher.key(SdlKeys.SC_KP_1, NONE, false, false);
 			}, "K down CHARACTER U+0031 N", "K up CHARACTER U+0031 N", "K down END - -", "K up END - -");
-			add("the repeat of a key is a release and a press", () -> {
+			add("the repeat of a key is a press flagged as repeat, never a release", () -> {
 				this.pusher.key(SdlInputRun.SC_B, NONE, true, false);
 				this.pusher.key(SdlInputRun.SC_B, NONE, true, true);
 				this.pusher.key(SdlInputRun.SC_B, NONE, false, false);
-			}, "K down CHARACTER U+0062 -", "K up CHARACTER U+0062 -", "K down CHARACTER U+0062 -", "K up CHARACTER U+0062 -");
+			}, "K down CHARACTER U+0062 -", "K downRepeat CHARACTER U+0062 -", "K up CHARACTER U+0062 -");
 			add("Ctrl and a letter keep the letter", () -> {
 				this.pusher.key(SdlInputRun.SC_C, CTRL, true, false);
 				this.pusher.key(SdlInputRun.SC_C, CTRL, false, false);

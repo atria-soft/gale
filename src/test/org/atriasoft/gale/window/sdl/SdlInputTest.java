@@ -296,19 +296,20 @@ class SdlInputTest {
 	}
 
 	@Test
-	void anAutoRepeatIsAReleaseThenAPressBothFlagged() {
+	void anAutoRepeatIsAPressFlaggedAndNeverARelease() {
 		this.input.key(SC_W, NONE, true, false);
 		this.input.key(SC_W, NONE, true, true);
 		this.input.key(SC_W, NONE, true, true);
 		this.input.key(SC_W, NONE, false, false);
-		assertEquals(List.of("down 'z'", "up repeat 'z'", "down repeat 'z'", "up repeat 'z'", "down repeat 'z'", "up 'z'"), this.recorder.keys);
+		assertEquals(List.of("down 'z'", "down repeat 'z'", "down repeat 'z'", "up 'z'"), this.recorder.keys);
 	}
 
 	@Test
-	void theRepeatOfAKeyWithoutCharacterIsAPairToo() {
+	void theRepeatOfAKeyWithoutCharacterIsAFlaggedPressToo() {
 		this.input.key(SdlKeys.SC_RIGHT, NONE, true, false);
 		this.input.key(SdlKeys.SC_RIGHT, NONE, true, true);
-		assertEquals(List.of("down RIGHT", "up repeat RIGHT", "down repeat RIGHT"), this.recorder.keys);
+		this.input.key(SdlKeys.SC_RIGHT, NONE, false, false);
+		assertEquals(List.of("down RIGHT", "down repeat RIGHT", "up RIGHT"), this.recorder.keys);
 	}
 
 	@Test

@@ -26,7 +26,8 @@ import org.slf4j.LoggerFactory;
  * the recentring of the pointer, is dropped.</li>
  * <li>A key without character is its {@link KeyKeyboard}; any other is {@link KeyKeyboard#CHARACTER} with the character the
  * layout types (Shift, Caps Lock and AltGr applied, Ctrl, Alt and Meta not), Enter being {@code '\n'}; a release carries the
- * character of its press; an auto-repeat is a release then a press, both flagged as repeat.</li>
+ * character of its press; an auto-repeat is a press flagged as repeat, never a release (one press, the repeats, then one
+ * release).</li>
  * <li>In text mode the characters come from {@link #text}: a key with a character sends nothing, unless held with Ctrl, Alt or
  * Meta (and without AltGr) so the shortcuts keep their letter; the text SDL sends for such a key (it does for Meta under x11) is
  * not typed again while the key is held.</li>
@@ -195,10 +196,9 @@ public final class SdlInput {
 			return;
 		}
 		if (pressed != null || repeat) {
-			// The repeat of a key held: a release then a press, as AWT sends it outside X11. A repeat of a key that sent
-			// nothing (a character in text mode) sends nothing.
+			// The repeat of a key held: a press flagged as repeat, never a release (the one up comes at the real release).
+			// A repeat of a key that sent nothing (a character in text mode) sends nothing.
 			if (pressed != null) {
-				this.listener.keyboard(this.special, pressed.key(), KeyStatus.up, true, pressed.character());
 				this.listener.keyboard(this.special, pressed.key(), KeyStatus.down, true, pressed.character());
 			}
 			return;

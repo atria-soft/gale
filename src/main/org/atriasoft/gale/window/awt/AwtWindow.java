@@ -1,9 +1,11 @@
 package org.atriasoft.gale.window.awt;
 
+import java.awt.AWTEvent;
 import java.awt.AWTException;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.EventQueue;
 import java.awt.Frame;
 import java.awt.GraphicsConfiguration;
 import java.awt.GraphicsDevice;
@@ -11,10 +13,12 @@ import java.awt.GraphicsEnvironment;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Robot;
+import java.awt.Toolkit;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.InvocationEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
 import java.awt.event.MouseEvent;
@@ -26,9 +30,7 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -70,8 +72,6 @@ import org.slf4j.LoggerFactory;
 public final class AwtWindow implements WindowBackend, MouseListener, MouseMotionListener, KeyListener, MouseWheelListener {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AwtWindow.class);
 	private static final int MAX_MANAGE_INPUT = 15;
-	/** Longest time between the release and the press of one auto-repeat of a held key, in milliseconds. */
-	private static final long AUTO_REPEAT_PAIR_MS = 2;
 
 	private final boolean[] inputIsPressed = new boolean[AwtWindow.MAX_MANAGE_INPUT];
 	/** The size of the surface, read before each frame: the pointer positions are given from its bottom-left corner. */
@@ -79,9 +79,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	private Vector2f cursorPos = Vector2f.ZERO;
 	private final Vector2f cursorSize = Vector2f.ZERO;
 	private final KeySpecial guiKeyBoardMode = new KeySpecial();
-	private final List<Integer> pressedKey = new ArrayList<>();
-	/** Time of the last release of each key, to tell the auto-repeat of a held key from a key pressed again. */
-	private final Map<Integer, Long> releasedAt = new HashMap<>();
+	/** The keys held and the releases held back, to send a held key as one press, repeats, then one release. */
+	private final KeyRepeats<KeyEvent> keyRepeats = new KeyRepeats<>();
 	/** The character of each key, the same from its press to its release (Control does not make it a control code). */
 	private final TypedCharacters typedCharacters = new TypedCharacters();
 	private JFrame frame;
@@ -200,6 +199,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 			public void focusLost(final FocusEvent e) {
 				// grabbed without the focus, the pointer is the one of the desktop: its motions are not an aim
 				AwtWindow.this.grabbedMotion.focusLost();
+				// a release held back is sent now: the press of its pair would have come with it
+				AwtWindow.this.sendReleases(AwtWindow.this.keyRepeats.takeAll());
 			}
 		});
 		this.dropTarget = new AwtDropTarget(component, this.listener);
@@ -365,6 +366,9 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		return best;
 	}
 
+	/**
+	 * Sends a key: a press (flagged as repeat for the auto-repeat of a held key) or a release, never both for one event.
+	 */
 	private void keyEvent(final KeyEvent e, final boolean pressed, final boolean thisIsAReapeateKey) {
 		//LOGGER.info("event " + thisIsAReapeateKey + "   " + e.getKeyCode() + "   " + e);
 		boolean find = true;
@@ -512,45 +516,25 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 			case KeyEvent.VK_DELETE: // Suppr on keypad
 				find = false;
 				if (this.guiKeyBoardMode.getNumLock()) {
-					if (thisIsAReapeateKey) {
-						this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
-								(!pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, '.');
-					}
 					this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 							(pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, '.');
 				} else {
-					if (thisIsAReapeateKey) {
-						this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
-								(!pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, (char) 0x7F);
-					}
 					this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 							(pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, (char) 0x7F);
 				}
 				break;
 			case KeyEvent.VK_TAB: // special case for TAB
 				find = false;
-				if (thisIsAReapeateKey) {
-					this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
-							(!pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, (char) 0x09);
-				}
 				this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 						(pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, (char) 0x09);
 				break;
 			default:
 				find = false;
 				final char typed = typedCharacter(e, pressed);
-				if (thisIsAReapeateKey) {
-					this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
-							(!pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, typed);
-				}
 				this.listener.keyboard(this.guiKeyBoardMode, KeyKeyboard.CHARACTER,
 						(pressed ? KeyStatus.down : KeyStatus.up), thisIsAReapeateKey, typed);
 		}
 		if (find) {
-			if (thisIsAReapeateKey) {
-				this.listener.keyboard(this.guiKeyBoardMode, keyInput, (!pressed ? KeyStatus.down : KeyStatus.up),
-						thisIsAReapeateKey, (char) 0);
-			}
 			this.listener.keyboard(this.guiKeyBoardMode, keyInput, (pressed ? KeyStatus.down : KeyStatus.up),
 					thisIsAReapeateKey, (char) 0);
 		}
@@ -571,25 +555,37 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 
 	@Override
 	public void keyPressed(final KeyEvent e) {
-		final Integer internalKeyValue = getUniqueIndex(e);
-		// Held already: the system repeats the press without any release (Windows, macOS).
-		final boolean held = this.pressedKey.contains(internalKeyValue);
-		if (!held) {
-			this.pressedKey.add(internalKeyValue);
-		}
-		// X11 repeats a held key as a release and a press that carry the same time.
-		final Long released = this.releasedAt.remove(internalKeyValue);
-		final boolean pairedWithRelease = released != null && e.getWhen() - released <= AUTO_REPEAT_PAIR_MS;
-		keyEvent(e, true, held || pairedWithRelease);
+		// A key held already (Windows, macOS) or the press of an X11 pair: a repeat, its release never sent.
+		final KeyRepeats.Press<KeyEvent> press = this.keyRepeats.pressed(getUniqueIndex(e), e.getWhen());
+		sendReleases(press.releasesFirst());
+		keyEvent(e, true, press.repeat());
 	}
 
 	@Override
 	public void keyReleased(final KeyEvent e) {
-		final Integer internalKeyValue = getUniqueIndex(e);
-		// By value: a key released without its press seen here (focus gained meanwhile) is simply not in the list.
-		this.pressedKey.remove(internalKeyValue);
-		this.releasedAt.put(internalKeyValue, e.getWhen());
-		keyEvent(e, false, false);
+		// Held back: on X11 it may be the first half of an auto-repeat (sent by the next key event, frame or focus loss).
+		sendReleases(this.keyRepeats.released(getUniqueIndex(e), e.getWhen(), e));
+	}
+
+	private void sendReleases(final List<KeyEvent> releases) {
+		for (final KeyEvent release : releases) {
+			keyEvent(release, false, false);
+		}
+	}
+
+	/**
+	 * Before each frame: the releases held back are sent unless the press of their X11 pair waits in the queue. Posting an
+	 * event first moves into the queue the events the toolkit thread has read, so a press read with its release is seen.
+	 */
+	private void sendDueReleases() {
+		if (!this.keyRepeats.holding()) {
+			return;
+		}
+		final EventQueue queue = Toolkit.getDefaultToolkit().getSystemEventQueue();
+		queue.postEvent(new InvocationEvent(this, () -> {}));
+		final AWTEvent next = queue.peekEvent(KeyEvent.KEY_PRESSED);
+		sendReleases(this.keyRepeats.due((key, when) -> next instanceof final KeyEvent press && getUniqueIndex(press) == key
+				&& KeyRepeats.pairs(when, press.getWhen())));
 	}
 
 	@Override
@@ -745,7 +741,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		final long targetFrameMs = frameDriver.frameTimeMs();
 		final long frameDeadlineMs = frameStartMs + targetFrameMs;
 
-		// 1. Process events while we have time budget
+		// 1. Process events while we have time budget (the key releases held back first: they are real by now)
+		sendDueReleases();
 		frameDriver.processEvents();
 
 		// 2. Render (the frame only draws if a redraw is needed)

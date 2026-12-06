@@ -8,8 +8,8 @@
 #   2. SdlInputRun in the sdl window under SDL's `offscreen` video driver and Vulkan on lavapipe only (implicit layers off, never
 #      the NVIDIA driver, as vk-swapchain-check.sh): the application pushes real SDL structures into the queue (SDL_PushEvent: keys,
 #      text, motion, buttons, wheel, enter, leave, focus), one step per frame, and compares what Gale.run gives its onKeyboard and
-#      onPointer with what AWT gave: the layout character, release with the character of the press, repeat as a release then a
-#      press, Ctrl and a letter, Enter 0x0A, the keypad, text mode (a character once), the pointer in pixels from the bottom, the
+#      onPointer with what AWT gave: the layout character, release with the character of the press, repeat as a downRepeat (never
+#      a release), Ctrl and a letter, Enter 0x0A, the keypad, text mode (a character once), the pointer in pixels from the bottom, the
 #      buttons 1 2 3 6 7, the wheel 5 and 4, the grab (relative mouse, when the driver grants it: the offscreen driver does not),
 #      losing and regaining the focus; the delay of the inputs inside gale (SDL's stamp to the end of onPointer / onKeyboard, printed).
 #   3. SdlPaceRun, the same window and driver (lot S1.3): the loop keeps to the frame budget (at most 60 images a second, vsync off), and

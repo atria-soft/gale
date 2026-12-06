@@ -59,11 +59,12 @@ public interface WindowListener {
 	void pointer(final KeySpecial special, final KeyType type, final KeyStatus status, final int pointerId, final Vector2f position);
 
 	/**
-	 * A keyboard event.
+	 * A keyboard event. A held key is one press, a press with {@code repeat} for each auto-repeat, then one release: an
+	 * auto-repeat is never a release.
 	 * @param special the keys held
 	 * @param key the key, {@link KeyKeyboard#CHARACTER} for a character
 	 * @param status pressed or released
-	 * @param repeat true for the auto-repeat of a held key
+	 * @param repeat true for the auto-repeat of a held key (a press only)
 	 * @param character the character of a {@link KeyKeyboard#CHARACTER} key, 0 otherwise
 	 */
 	void keyboard(final KeySpecial special, final KeyKeyboard key, final KeyStatus status, final boolean repeat, final char character);

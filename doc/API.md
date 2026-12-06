@@ -133,8 +133,9 @@ Common values: `CHARACTER`, `LEFT`, `RIGHT`, `UP`, `DOWN`, `PAGE_UP`, `PAGE_DOWN
 | Status | Description |
 |--------|-------------|
 | `down` | Key/button pressed |
-| `downRepeat` | Key held (repeat) |
+| `downRepeat` | Auto-repeat of a held key (never a release) |
 | `up` | Key/button released |
+| `upRepeat` | Deprecated, never sent |
 | `pressSingle` | Single click/press |
 | `pressDouble` | Double click/press |
 | `pressTriple` | Triple click/press |
@@ -143,6 +144,12 @@ Common values: `CHARACTER`, `LEFT`, `RIGHT`, `UP`, `DOWN`, `PAGE_UP`, `PAGE_DOWN
 | `leave` | Pointer left widget |
 | `abort` | Event transferred away from widget |
 | `transfer` | Event received by transfer |
+
+A held key gives one `down`, a `downRepeat` for each auto-repeat of the system, then exactly one `up` at its real release, in
+every window (since 2026-12-06). On X11 the AWT window holds back the release of the auto-repeat pair (a release and a press of
+the same time) until the press that follows it, the next key event, the start of the next frame (unless the press of the pair
+waits in the queue) or the loss of the focus (`window.awt.KeyRepeats`, pure); elsewhere a press of a key already held is a
+`downRepeat`. The SDL window sends SDL's `repeat` presses as `downRepeat`.
 
 ### KeyType (input device)
 

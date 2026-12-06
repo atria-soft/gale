@@ -52,3 +52,9 @@ screen (works under Xvfb, never under Wayland: SessionKind). Not built: the "own
 window; the GL surface cannot be read without a frame capture). Headless: simulatePickSupport/simulatePick/simulatePickCancel/
 simulatePickFailure, unsupported by default. Properties: gale.pick.timeoutSeconds (300), gale.pick.portal (true). SDL window: no pick
 yet.
+2026-12-06 Held key contract: one down, then downRepeat (repeat=true) for each auto-repeat, then exactly one up at the real release;
+a repeat never gives an up nor upRepeat (upRepeat deprecated, never sent). GaleContext sends downRepeat for a repeated press. AWT:
+outside X11 a press of a held key is a repeat; on X11 the paired release is held back (pure KeyRepeats, <= ~10 ms) and dropped when
+its same-`when` press comes, sent on any other key event, at frame start (sendDueReleases) or on focus loss (all held keys released).
+SDL: a repeat is down + repeat=true only. Checked on Xvfb (scratch check.sh, AWT and SDL gl): hold 1 s = 1 down, 34 downRepeat, 1 up;
+a quick tap and two taps 30 ms apart give down/up each.
