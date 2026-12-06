@@ -359,11 +359,16 @@ if (fogged) {
   `gale:view_scene.glsl` + `ege:shadow/csm_view.glsl` ; `in_shadowMap[12]` est indexé dynamiquement (`shaderSampledImageArrayDynamicIndexing`,
   exigé par le backend Vulkan ; le commentaire `lampPalette.frag:20` parle de la règle de GLSL 4.00).
 - **Les varyings en tableaux** (`io_toLightVector[8]`, `io_fragPosLightSpace[12]`), que `ShaderBuild` refuse entre étages, sont
-  aplatis en varyings nommés comme pour les shaders natifs de `scene-check` (8.4, écart 7) : l'arithmétique ne change pas. Il y en a
-  alors environ 25 emplacements, au-dessus des 16 que Vulkan garantit (`maxVertexOutputComponents` = 64) ; lavapipe, les GPU de bureau
-  et le Steam Deck en ont 128. Le programme vérifie la capacité à sa création (une erreur claire, pas une image fausse). Les calculer
-  dans l'étage de fragment depuis `io_worldPosition`, comme `terrain` et `surface`, changerait l'arithmétique : seulement si un GPU
-  visé n'a pas ces composantes.
+  aplatis en varyings nommés comme pour les shaders natifs de `scene-check` (8.4, écart 7) : l'arithmétique ne change pas. Il y en
+  avait alors 26 emplacements (104 composantes à 4 par emplacement, comme Vulkan les compte), au-dessus des 16 emplacements que Vulkan
+  garantit (`maxVertexOutputComponents` = 64) ; lavapipe, les GPU de bureau et le Steam Deck en ont 128. **Gale ne vérifie rien** (ni à
+  la création du pipeline ni ailleurs : seul `GpuInfo` lit la limite) : un GPU qui n'en aurait que 64 refuserait le programme à sa
+  façon, sans message de gale. Revue de R4.5c : les 12 positions en espace lumière sont calculées dans l'étage de fragment depuis
+  `io_worldPosition`, comme `terrain` et `surface`, et les deux sorties que le fragment ne lisait pas (`io_toCameraVector`,
+  `io_fowVisibility`) sont supprimées : **12 emplacements, 48 composantes**, sous les 64 garanties ; les six scènes restent à 0 px (compte exact,
+  `REF_FUZZ=0` : le produit par pixel de `in_lightSpaceMatrix[i] * vec4(io_worldPosition, 1)` ne déplace aucun pixel de ces scènes, il n'est
+  pas prouvé identique au bit près à l'interpolation du produit par sommet). Le garde
+  est `ShaderResourcesTest` (emplacements × 4 contre 64, `gl_Position` hors du compte), pas gale.
 - `DrawBinder` cherche aussi `in_material`, absent de `lampPalette` : ignoré.
 
 ### 3.5 Translucides et ce qui passe sur l'image
@@ -715,12 +720,12 @@ que le suivant doit savoir, comme `RENDER_R4.md` §8.
 
 ### R4.5c : toute la scène opaque de dementia par l'API (2026-12-06)
 
-**Commits** (dementia, branche `r45c` au-dessus de `66df0be8`, deux, **locaux au moment de l'écriture, poussés par la session principale** ; compilation et tests verts à chacun) : `0de81152` `[FEAT]` le code, `0836579d` `[TEST]` le réenregistrement des références. Rien n'est changé dans gale (hors ce texte), ege, eMapRender, loader3d, les éditeurs.
+**Commits** (dementia, branche `r45c` au-dessus de `66df0be8`, deux, **locaux au moment de l'écriture, poussés par la session principale** ; compilation et tests verts à chacun) : `0de81152` `[FEAT]` le code, `0836579d` `[TEST]` le réenregistrement des références ; la revue ajoute six commits au-dessus, **poussés** (`e94a6c96`, `3cfe0cd4`, `2eafe0d9`, `22e5c4bf`, `fb37172c`, `fe1d735e`, voir « Revue »). Rien n'est changé dans gale (hors ce texte), ege, eMapRender, loader3d, les éditeurs.
 
 **Ce qui est fait** :
 - Programmes natifs `#version 450` : `surface`, `terrain`, `lampPalette`, `impostor` ; la lumière « Surface light » est un seul jeu d'includes (`surfaceLightTypes.glsl`, `surfaceLightMembers.glsl`, `surfaceLight.glsl`, `lampDraw.glsl`) et un seul écrivain Java (`SurfaceLightWriter`).
 - `SurfaceView` (passe, vue, ombres ou non) : `LitMeshRenderer`, `ObstacleRenderer`, `TreeRenderer` (maillages et impostors : `ImpostorDrawer`) y dessinent, un dessin par appel, état de la façade (pas de cull, profondeur LESS avec écriture, pas de mélange). Décalques : `DepthBias(-2, -1, 0)`. Arme : `clearDepth` de sa passe. Le set 0 est celui d'ege, réécrit et relié par chaque dessinateur ; l'arme est le dernier utilisateur d'une passe.
-- Terrain et modèles de lampes : la lumière est un `DrawExtras` (`ShadingExtras`, 13 noms de la lumière de surface + `in_surfaceSet`), donné à `MapScene.setTerrainExtras` / `TerrainLights.setExtras` et à `ComponentRenderMeshPalette.setDrawExtras` (4 Uri) : pas de programme pris par son nom. Les tableaux entre étages de `lampPalette` sont aplatis (26 sorties, 85 composantes ; gale refuse un programme au-delà de `maxVertexOutputComponents` à la création du pipeline ; `ShaderResourcesTest` compte les composantes).
+- Terrain et modèles de lampes : la lumière est un `DrawExtras` (`ShadingExtras`, 12 noms de la lumière de surface + `in_surfaceSet`, soit 13), donné à `MapScene.setTerrainExtras` / `TerrainLights.setExtras` et à `ComponentRenderMeshPalette.setDrawExtras` (4 Uri) : pas de programme pris par son nom. Les tableaux entre étages de `lampPalette` sont aplatis ; après la revue ci-dessous, 12 emplacements de sortie (48 composantes à 4 par emplacement, `gl_Position` non compté) sous les 16 (64) que Vulkan garantit. **gale ne vérifie pas ce plafond** (ni à la création du pipeline ni au chargement du programme) : seul `ShaderResourcesTest` le garde, côté dementia.
 - Supprimés, **sans repli de la façade** : `ShaderAssembler` (formes), `GlPrograms`, `ShadowGate`, `ShadowReceiver`, `ShadingUniforms` et leurs tests.
 - Cliquets : `OpenGL.` **145 → 101** (estimation 113), troisième compteur **180 → 37**.
 
@@ -740,5 +745,17 @@ que le suivant doit savoir, comme `RENDER_R4.md` §8.
 **Restitutions par frame** (sonde hors dépôt : `GlStateCache.handBackCount()` autour de `onDraw`) : `village_day` **5** (4 avant), `night_fog` **6** (5), `range` **13** (9). Chaque écart est un passage API vers façade qui n'existait pas : l'arme (API) suivie des lueurs et éclairs (façade), et pour `range` les deux vignettes (scène par l'API, puis le recouvrement de la façade).
 
 **Vérifications** : suite complète (`lourd mvn test`, une fois) **3 490 tests, 0 échec** ; `SurfaceDrawingTest` (périphérique nul : un dessin par appel, état dont le biais des décalques, bloc aux décalages de la réflexion, autre périphérique, objets rendus) ; `ShaderResourcesTest` réécrit pour les includes ; labo (`smoke.sh --lab`, 4 exécutions) **273 à 396 px** contre l'ancien code, pour un bruit de 234 à 235 px d'une exécution à l'autre ; `-Dgale.debug=true` avec `MESA_DEBUG=1` sur `village_day`, `night_fog` et `range` : aucune erreur GL. Les éditeurs et `eArchi` ne dépendent pas de dementia (compilation hors ligne impossible ici : le `ewol` de `~/.m2` n'a pas `Sizer`, sans lien avec ce lot).
+
+
+**Revue (2026-12-06)** : six corrections dans dementia, rien dans gale ni ege (hors ce texte). Chacune laisse compilation et tests verts ; les huit scènes de référence (les six et `scope`, `underwater`) restent à **0 px** (`REF_FUZZ=0 REF_MAX_PIXELS=0`), comparées deux fois sur l'arbre final.
+- `e94a6c96` **`lampPalette` sous 16 emplacements** : le vertex shader sortait 26 emplacements (104 composantes), au-dessus des 16 (64) garantis ; gale ne le vérifie pas (le §3.4 et `RENDER_VULKAN.md` le disaient à tort). Les sorties mortes sont retirées, `fragPosLightSpace` est calculé dans le fragment shader (`in_lightSpaceMatrix[i] * vec4(io_worldPosition, 1)`) : **12 emplacements, 48 composantes**. `ShaderResourcesTest` compte emplacements x 4 contre 64 (`gl_Position` laissé de côté). 0 px sur les six scènes (le produit par pixel ne déplace aucun pixel ; il n'est pas prouvé identique au bit à l'interpolation du produit par sommet).
+- `3cfe0cd4` **arbres lointains** : quand le programme des impostors est inutilisable, repli sur le maillage de LOD moyen ; test `FarTreesTest` (un périphérique qui refuse le programme).
+- `2eafe0d9` **set 0 partagé** : `withView` du fusil réécrivait le bloc `ViewSet0` d'ege et `SceneDraw.bindSet0` ne réécrit plus une fois `set0Written` ; `SurfaceView.restore()` redonne le bloc de la vue principale après l'arme (dans un `finally`) ; test `SurfaceDrawingTest` sur `NullDevice` : un dessin après l'arme voit les matrices de la vue principale (avec contrôle négatif). ege n'est pas touché.
+- `22e5c4bf` **paquets du combat** : ils étaient refaits à chaque frame en `GpuBuffer` STATIC neufs. `LitMeshRenderer.framePacked()` les copie une fois dans l'anneau de la frame (valide dans sa seule frame, vérifié par `Frame.index()`), tous les points de vue les dessinent ; tests de l'anneau dans `SurfaceDrawingTest` (une copie par frame, partagée par les vues).
+- `fb37172c` **gaspillage par dessin** : la « Surface light » n'est écrite qu'une fois par version de `FrameShading` (`SurfaceBlock`, `needsLampsOf` pour les lampes), tables de noms statiques dans `SurfaceLightWriter`, plus de réallocation de `projectionZeroToOne`, tableaux de travail réutilisés. **Écart** : `SceneDraw.shadows()` ne peut pas être réutilisé, `end()` le remet à `none()` hors du rendu d'ege ; `SurfaceView` garde un `Shadows` partagé par frame. Test : la lumière n'est écrite qu'une fois pour plusieurs dessins.
+- `fe1d735e` **nit** : `LabView.treesPacked` est envoyé au périphérique dans `prepare`, plus dans la passe.
+- Ce paragraphe corrige aussi « 13 noms + `in_surfaceSet` » : `ShadingExtras` a 12 noms, 13 avec `in_surfaceSet`.
+
+**Temps après revue** (sonde `nanoTime` autour de `GameSceneWidget.onDraw`, médiane des frames 10 à 39 de chaque exécution, 8 exécutions entrelacées avant / après, llvmpipe ; une première série de 4 donne la même conclusion) : `village_day` avant **58,4**, après **58,6 ms** ; `range` avant **83,4**, après **80,5 ms**. Le bruit d'une exécution à l'autre (57 à 75 ms, 79 à 115 ms) est plus grand que l'écart : le gain des paquets et des écritures par dessin ne se voit pas sous llvmpipe, il n'y a pas de régression. Suite complète de dementia (`lourd mvn test`, une fois) : **3 480 tests, 0 échec** ; `FacadeRatchetTest` vert aux plafonds inchangés (101, 0, 37) ; `-Dgale.debug=true` avec `MESA_DEBUG=1` sur `village_day`, `night_fog` et `range` : aucune erreur GL.
 
 **Ce que R4.5d doit savoir** : le set 0 est partagé avec `env.render` (chaque dessinateur le réécrit) ; `SurfaceView.of(env, pass, view, shadowed)` ne dessine que si `renderAhead` a fait la carte d'ombre factice (sinon `canDraw()` est faux) ; reste à la façade : le recouvrement (lueurs, éclairs), le HUD, le peintre et le voile.

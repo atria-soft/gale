@@ -221,7 +221,7 @@ fautif à son retour.
 | `depthBiasClamp` | `depthBiasClamp` |
 | `samplerAnisotropy` | `maxAnisotropy` (16 au plus) |
 | `VK_EXT_memory_budget` | budget journalisé |
-| `maxVertexOutputComponents` | `lampPalette` en demande 104 : vérifié à la création du pipeline (`RenderException` qui nomme le programme), pas au choix du GPU |
+| `maxVertexOutputComponents` | `lampPalette` en demandait 104 ; depuis la revue de R4.5c, 48 (12 emplacements), sous les 64 garantis. **Gale ne le vérifie pas** (ni à la création du pipeline ni au choix du GPU) : `ShaderResourcesTest` de dementia est le garde |
 
 ### 3.3 Choix du GPU
 
@@ -1435,4 +1435,4 @@ autre chose que `23`, et le script attend `libclang.so.23` là où Arch installe
 
 Juste après l'installation, R6.1 affiche pour lavapipe (`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`) ce que la
 conception suppose sans l'avoir vu : version ≥ 1.3, `VK_EXT_headless_surface`, les fonctionnalités optionnelles de §3.2,
-`X8_D24_UNORM_PACK32`, `maxVertexOutputComponents` ≥ 104. Un « non » change la conception à cet endroit.
+`X8_D24_UNORM_PACK32`, `maxVertexOutputComponents` ≥ 64 (`lampPalette` n'en demande plus que 48). Un « non » change la conception à cet endroit.

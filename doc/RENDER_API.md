@@ -581,7 +581,7 @@ commence. `Resource.release()` reste valable **depuis n'importe quel thread** : 
 | effacement d'un rectangle | `glScissor` + `glClear`, masques forcés puis remis | `vkCmdClearAttachments` | même règle : un rectangle hors de la zone de la passe est refusé ; GL ignore l'effacement de profondeur si `depthMask` est faux |
 | relecture | `glReadPixels` synchrone, retourné | copie vers un buffer hôte, attente de la fence | réservée aux tests et à la capture |
 | destruction | différée aussi (GL pourrait détruire tout de suite) | après la fence | — |
-| varyings | — | `maxVertexOutputComponents` ≥ 64 seulement | `lampPalette` utilise 26 emplacements (12 positions en espace lumière) : OK sur les GPU de bureau (128), à vérifier sur lavapipe |
+| varyings | — | `maxVertexOutputComponents` ≥ 64 seulement | `lampPalette` utilisait 26 emplacements ; depuis la revue de R4.5c, 12 (les positions en espace lumière sont calculées par le fragment), sous les 16 garantis. Gale ne vérifie pas la limite |
 
 ## 4. Coexistence pendant la migration (R2 → R4)
 
