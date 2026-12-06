@@ -55,10 +55,8 @@ mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && export XDG_RUNTIME_DIR="$(cd "$OU
 export LIBGL_ALWAYS_SOFTWARE=1
 export __GLX_VENDOR_LIBRARY_NAME=mesa
 
-# The virtual X server: it writes the number of its display on the descriptor 3.
-DISPLAY_FILE=$OUT/display
-Xvfb -displayfd 3 -screen 0 1280x800x24 -ac -noreset -nolisten tcp 3> "$DISPLAY_FILE" 2> "$OUT/xvfb.log" &
-XVFB_PID=$!
+# The cleanup comes first: whatever is started below is stopped, whatever happens next.
+XVFB_PID=
 cleanup() {
 	trap - EXIT INT TERM HUP
 	[ -n "$XEV_PID" ] && kill "$XEV_PID" 2> /dev/null
@@ -67,10 +65,15 @@ cleanup() {
 		sleep 1
 		kill -9 -- "-$GAME_PID" 2> /dev/null
 	fi
-	kill "$XVFB_PID" 2> /dev/null
+	[ -n "$XVFB_PID" ] && kill "$XVFB_PID" 2> /dev/null
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
+
+# The virtual X server: it writes the number of its display on the descriptor 3.
+DISPLAY_FILE=$OUT/display
+Xvfb -displayfd 3 -screen 0 1280x800x24 -ac -noreset -nolisten tcp 3> "$DISPLAY_FILE" 2> "$OUT/xvfb.log" &
+XVFB_PID=$!
 for _ in $(seq 100); do
 	[ -s "$DISPLAY_FILE" ] && break
 	sleep 0.1
@@ -105,8 +108,9 @@ xkb() {
 
 # The French keyboard of the user, before SDL reads the layout. (setxkbmap -query still says `us` under Xvfb: the keys are right.)
 xkb fr
-# A second window to take the focus away: xev, far from the window of the game.
-timeout 60 xev -display "$MY_DISPLAY" -geometry 150x100+900+500 > "$OUT/xev.log" 2>&1 &
+# A second window to take the focus away: xev, far from the window of the game (no timeout: the cleanup kills it, and the late
+# focus steps need it as long as the game runs).
+xev -display "$MY_DISPLAY" -geometry 150x100+900+500 > "$OUT/xev.log" 2>&1 &
 XEV_PID=$!
 
 # The application: lavapipe, the x11 video driver of SDL, 320x240.
