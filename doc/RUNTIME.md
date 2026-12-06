@@ -198,10 +198,13 @@ A grabbed pointer in the AWT window (`grabPointer(true)`: a `Robot` recentres th
 `(-dx, +dy)`) follows the rule of the SDL window (`SdlInput`): **the first motion that follows the grab, and the first one that follows the
 return of the focus while grabbed, is dropped** (`window.awt.GrabbedMotion`, pure; the pointer is still recentred, and the DEBUG line says
 `Motion dropped, the recentring of the pointer`). It is the jump from where the pointer was to the centre of the window, not a move of the
-aim; a grab already taken does not arm the drop again, and a release disarms it. **While grabbed, the pointer entering or leaving the
-window sends nothing** (`GrabbedMotion.crossing`, `SdlInput.enter/leave`): that position is absolute, ewol turns it into a move, and the
-aim reads a move as a delta (a flick that leaves the canvas before the `Robot` recentres turned the yaw by about 6 rad), and ewol's leave
-releases its grab of the events. Nothing is sent rather than a delta from the centre: the aim never moves by more than the real motion.
+aim; a grab already taken does not arm the drop again, and a release disarms it. The same class holds two other rules, the ones of
+`SdlInput`, all on the event dispatch thread (the window's events, its focus and the grab the context posts to the GUI thread):
+the centre is **one integer point** (`bounds.x + bounds.width / 2`) for the delta, the echo test and the `Robot`, so that the moves to
+the four sides count the same on an odd size; and **while grabbed, the pointer entering or leaving the window sends nothing** (`SdlInput.enter/leave` too):
+that position is absolute, ewol turns it into a move, and the aim reads a move as a delta (a flick that leaves the canvas before the
+`Robot` recentres turned the yaw by about 6 rad), and ewol's leave releases its grab of the events. Nothing is sent rather than a
+delta from the centre: the aim never moves by more than the real motion.
 
 The AWT window asks the backend for its canvas (`render.gl.GlAwtSurface`, the `AWTGLCanvas`). The render device is made each time
 the surface gets a context (`FrameDriver.surfaceCreated`, before the first `updateContext` of the resources); below OpenGL 4.5 (or

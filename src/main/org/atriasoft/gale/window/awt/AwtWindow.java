@@ -89,7 +89,7 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	private WindowListener listener;
 	/** What draws the frames, given by {@link #run}: the surface calls it back from its first frame on. */
 	private volatile FrameDriver driver;
-	/** Not null while the pointer is grabbed; read by the input thread and written by the one of the application. */
+	/** Not null while the pointer is grabbed. Written on the event dispatch thread, like all the input; read from any thread by {@link #isPointerGrabbed}. */
 	private volatile Robot robot = null;
 	/** The rule of the first motion of a grabbed pointer (dropped, as under SDL): the jump from the pointer to the centre. */
 	private final GrabbedMotion grabbedMotion = new GrabbedMotion();
@@ -633,18 +633,17 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		final Robot grabbing = this.robot;
 		if (grabbing != null) {
 			final Rectangle bounds = this.frame.getBounds();
-			//LOGGER.error("         " + bounds + " windows=" + windowsSize + " deco= " + decoratedWindowsSize);
-			final float refPosX = bounds.x + bounds.width / 2.0f;
-			final float refPosY = bounds.y + bounds.height / 2.0f;
-			if (e.getXOnScreen() == (int) refPosX && e.getYOnScreen() == (int) refPosY) {
-				this.cursorPos = Vector2f.ZERO;
-				return;
+			// one integer centre for the delta, the echo test and the Robot: no half pixel on an odd size
+			final int centreX = GrabbedMotion.centre(bounds.x, bounds.width);
+			final int centreY = GrabbedMotion.centre(bounds.y, bounds.height);
+			final GrabbedMotion.Result result = this.grabbedMotion.motion(e.getXOnScreen(), e.getYOnScreen(), centreX, centreY);
+			if (result.recentre()) {
+				grabbing.mouseMove(centreX, centreY);
 			}
-			final Vector2f delta = new Vector2f(-(e.getXOnScreen() - refPosX), (e.getYOnScreen() - refPosY));
-			grabbing.mouseMove((int) refPosX, (int) refPosY);
-			if (this.grabbedMotion.dropsMotion()) {
-				// the pointer was elsewhere when the grab was taken (or the focus came back): its jump to the centre is not an aim
-				LOGGER.debug("Motion dropped, the recentring of the pointer: {}", delta);
+			final Vector2f delta = result.delta();
+			if (delta == null) {
+				// the echo of the recentring, or the jump from where the pointer was to the centre
+				LOGGER.trace("Motion not sent: {}", result);
 				return;
 			}
 			this.cursorPos = delta;

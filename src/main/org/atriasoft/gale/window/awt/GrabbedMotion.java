@@ -1,57 +1,92 @@
 package org.atriasoft.gale.window.awt;
 
-import java.util.concurrent.atomic.AtomicBoolean;
-
 import org.atriasoft.etk.math.Vector2f;
 
 /**
- * The rule of the first motion of a grabbed pointer, the one of {@code SdlInput}: under a grab the window sends the move
- * from the centre of the window, and the first motion that follows the grab (or the return of the focus during it) is
- * the jump from where the pointer was to the centre, not a move of the aim. It is dropped, once per grab and once per
- * return of the focus while grabbed. Pure: no window needed.
- * <p>
- * The grab is turned on by the thread of the application and the motions come from the input thread: the state is atomic.
+ * The rules of the pointer while it is grabbed, the ones of {@code SdlInput}, pure (no window, no Robot needed):
+ * <ul>
+ * <li>the window sends the move from the centre of the window, as {@code (-dx, +dy)}; the centre is one integer point,
+ * the one the Robot goes to and the one the delta is counted from (a centre of {@code width / 2.0f} would count the
+ * moves to the left and up half a pixel more than the ones to the right and down on an odd size);</li>
+ * <li>the first motion that follows the grab (or the return of the focus during it) is the jump from where the pointer
+ * was to the centre, not a move of the aim: it is dropped, once per grab and once per return of the focus while
+ * grabbed (the pointer is recentred all the same);</li>
+ * <li>while grabbed, the pointer entering or leaving the window is not sent: its position is absolute, and the
+ * listener turns it into a move that the aim would read as a delta (a fast flick leaves the canvas before the Robot
+ * recentres, at x = 1300 that is 6 rad of yaw), and ewol releases its grab of the events at a leave. The aim never
+ * moves by more than the real motion.</li>
+ * </ul>
+ * Everything runs on the event dispatch thread (the events of the window, the focus, and the grab, which the context
+ * posts to the GUI thread): no state is shared with another thread.
  */
 final class GrabbedMotion {
-	private final AtomicBoolean grabbed = new AtomicBoolean(false);
+	/** What to do with a motion of the grabbed pointer. */
+	record Result(boolean recentre, Vector2f delta) {
+		/** The Robot's own recentring coming back: nothing to send, nothing to do. */
+		static final Result ECHO = new Result(false, null);
+	}
+
+	private boolean grabbed = false;
 	/** The next motion is the jump to the centre that follows the grab. */
-	private final AtomicBoolean dropNext = new AtomicBoolean(false);
+	private boolean dropNext = false;
+
+	/**
+	 * The centre of the window on an axis, the integer point the Robot goes to.
+	 * @param origin the position of the window on the screen
+	 * @param extent the size of the window
+	 * @return the integer centre
+	 */
+	static int centre(final int origin, final int extent) {
+		return origin + extent / 2;
+	}
 
 	/**
 	 * The pointer was grabbed or released. A grab already taken does not arm the drop again: the pointer is at the centre.
 	 * @param status true while the pointer is grabbed
 	 */
 	void grab(final boolean status) {
-		if (this.grabbed.getAndSet(status) == status) {
+		if (this.grabbed == status) {
 			return;
 		}
-		this.dropNext.set(status);
+		this.grabbed = status;
+		this.dropNext = status;
 	}
 
 	/** The window gained the keyboard focus: while the pointer is grabbed, the jump to the centre follows. */
 	void focusGained() {
-		if (this.grabbed.get()) {
-			this.dropNext.set(true);
+		if (this.grabbed) {
+			this.dropNext = true;
 		}
 	}
 
 	/**
-	 * A motion of the grabbed pointer, away from the centre, arrives: is it the jump that follows the grab?
-	 * @return true when the motion is to be dropped (the drop is spent), false when it is a move of the aim
+	 * A motion of the grabbed pointer arrives.
+	 * @param screenX the pointer on the screen
+	 * @param screenY the pointer on the screen
+	 * @param centreX the integer centre of the window (see {@link #centre})
+	 * @param centreY the integer centre of the window
+	 * @return what to do: wait for the Robot's echo, or recentre the pointer and send the delta (null when
+	 *         the motion is the dropped jump to the centre)
 	 */
-	boolean dropsMotion() {
-		return this.grabbed.get() && this.dropNext.getAndSet(false);
+	Result motion(final int screenX, final int screenY, final int centreX, final int centreY) {
+		if (screenX == centreX && screenY == centreY) {
+			return Result.ECHO;
+		}
+		if (this.dropNext) {
+			this.dropNext = false;
+			return new Result(true, null);
+		}
+		// integers: a null move is +0.0, never -0.0
+		return new Result(true, new Vector2f(centreX - screenX, screenY - centreY));
 	}
 
 	/**
 	 * The pointer enters or leaves the window.
 	 * @param position its absolute position in the window
-	 * @return the position to send, or null when nothing is sent: while grabbed, the aim reads positions as deltas (a fast
-	 *         flick leaves the canvas before the Robot recentres: at x = 1300 that is about 6 rad of yaw), and ewol's leave
-	 *         releases its grab of the events. The aim never moves by more than the real motion.
+	 * @return the position to send, or null when nothing is sent: while grabbed, the aim reads positions as deltas
 	 */
 	Vector2f crossing(final Vector2f position) {
-		return this.grabbed.get() ? null : position;
+		return this.grabbed ? null : position;
 	}
 
 	/**
@@ -59,6 +94,6 @@ final class GrabbedMotion {
 	 * @return true while grabbed
 	 */
 	boolean isGrabbed() {
-		return this.grabbed.get();
+		return this.grabbed;
 	}
 }
