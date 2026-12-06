@@ -2,6 +2,7 @@ package org.atriasoft.gale.window.sdl;
 
 import java.util.function.BooleanSupplier;
 import java.util.function.IntPredicate;
+import java.util.function.IntSupplier;
 
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
@@ -24,20 +25,35 @@ final class GlPresenter implements FrameDriver {
 	private final FrameDriver driver;
 	private final BooleanSupplier vsync;
 	private final IntPredicate setInterval;
+	private final IntSupplier currentInterval;
 	private final Runnable swap;
 	private int interval = GlPresenter.UNSET;
+	/** The swap waits for the vertical blank: the driver took the interval of 1 and says so when asked. */
+	private volatile boolean blocking;
 
 	/**
 	 * @param driver the real driver
 	 * @param vsync whether the window waits for the vertical blank now
 	 * @param setInterval sets the swap interval (0 or 1) of the current context, false when it cannot
+	 * @param currentInterval the swap interval the current context really has ({@code SDL_GL_GetSwapInterval}), read after a successful set
 	 * @param swap swaps the buffers of the window
 	 */
-	GlPresenter(final FrameDriver driver, final BooleanSupplier vsync, final IntPredicate setInterval, final Runnable swap) {
+	GlPresenter(final FrameDriver driver, final BooleanSupplier vsync, final IntPredicate setInterval, final IntSupplier currentInterval,
+			final Runnable swap) {
 		this.driver = driver;
 		this.vsync = vsync;
 		this.setInterval = setInterval;
+		this.currentInterval = currentInterval;
 		this.swap = swap;
+	}
+
+	/**
+	 * Whether the swap paces the loop: only when the driver took an interval of 1 and the context confirms it. Under Xvfb the interval
+	 * is unsupported, this stays false and the loop paces itself. Any thread.
+	 * @return true when the swap waits for the vertical blank
+	 */
+	boolean blocking() {
+		return this.blocking;
 	}
 
 	/** Set the interval the window asks when it is not the one set on the context: tried once per value. */
@@ -48,7 +64,9 @@ final class GlPresenter implements FrameDriver {
 		}
 		this.interval = wanted;
 		if (this.setInterval.test(wanted)) {
-			GlPresenter.LOGGER.debug("OpenGL swap interval {}", wanted);
+			final int real = this.currentInterval.getAsInt();
+			this.blocking = real == 1;
+			GlPresenter.LOGGER.debug("OpenGL swap interval {} (the context says {})", wanted, real);
 		} else {
 			GlPresenter.LOGGER.debug("The OpenGL swap interval cannot be set to {}: the driver's default stays", wanted);
 		}
@@ -58,6 +76,7 @@ final class GlPresenter implements FrameDriver {
 	public void surfaceCreated() {
 		// a new context starts with the default of its driver
 		this.interval = GlPresenter.UNSET;
+		this.blocking = false;
 		this.driver.surfaceCreated();
 	}
 

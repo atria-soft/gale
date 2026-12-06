@@ -90,7 +90,7 @@ class GlPresenterTest {
 	void theBuffersAreSwappedAfterAFrameThatDrewOnly() {
 		final List<String> journal = new ArrayList<>();
 		final FakeDriver driver = new FakeDriver(journal);
-		final GlPresenter presenter = new GlPresenter(driver, () -> false, interval -> true, () -> journal.add("swap"));
+		final GlPresenter presenter = new GlPresenter(driver, () -> false, interval -> true, () -> 0, () -> journal.add("swap"));
 		assertTrue(presenter.drawFrame());
 		driver.draws = false;
 		assertFalse(presenter.drawFrame());
@@ -105,7 +105,7 @@ class GlPresenterTest {
 		final FakeDriver driver = new FakeDriver(journal);
 		final AtomicBoolean vsync = new AtomicBoolean();
 		final IntPredicate set = interval -> journal.add("interval " + interval);
-		final GlPresenter presenter = new GlPresenter(driver, vsync::get, set, () -> journal.add("swap"));
+		final GlPresenter presenter = new GlPresenter(driver, vsync::get, set, () -> 0, () -> journal.add("swap"));
 		presenter.drawFrame();
 		presenter.drawFrame();
 		vsync.set(true);
@@ -124,7 +124,7 @@ class GlPresenterTest {
 		final GlPresenter presenter = new GlPresenter(new FakeDriver(journal), () -> true, interval -> {
 			attempts[0]++;
 			return false;
-		}, () -> journal.add("swap"));
+		}, () -> 0, () -> journal.add("swap"));
 		for (int i = 0; i < 5; i++) {
 			assertTrue(presenter.drawFrame());
 		}
@@ -139,7 +139,7 @@ class GlPresenterTest {
 		final GlPresenter presenter = new GlPresenter(new FakeDriver(journal), () -> true, interval -> {
 			attempts[0]++;
 			return true;
-		}, () -> { });
+		}, () -> 1, () -> { });
 		presenter.drawFrame();
 		presenter.surfaceCreated();
 		presenter.drawFrame();
@@ -155,7 +155,7 @@ class GlPresenterTest {
 		final GlPresenter presenter = new GlPresenter(driver, () -> true, interval -> {
 			journal.add("interval");
 			return true;
-		}, () -> journal.add("swap"));
+		}, () -> 0, () -> journal.add("swap"));
 		assertFalse(presenter.canDraw());
 		assertFalse(presenter.drawFrame());
 		assertEquals(List.of("draw"), journal);
@@ -164,7 +164,7 @@ class GlPresenterTest {
 	@Test
 	void everythingElseGoesToTheApplication() {
 		final List<String> journal = new ArrayList<>();
-		final GlPresenter presenter = new GlPresenter(new FakeDriver(journal), () -> false, interval -> true, () -> { });
+		final GlPresenter presenter = new GlPresenter(new FakeDriver(journal), () -> false, interval -> true, () -> 0, () -> { });
 		presenter.processEvents();
 		presenter.waitForEvents(5);
 		presenter.frameFailed(new IllegalStateException());
@@ -174,5 +174,43 @@ class GlPresenterTest {
 		assertEquals(16_666_667L, presenter.frameTimeNanos());
 		assertFalse(presenter.isStopRequested());
 		assertEquals(7, presenter.finish());
+	}
+
+	@Test
+	void theSwapPacesTheLoopOnlyWhenTheContextConfirmsAnIntervalOfOne() {
+		final AtomicBoolean vsync = new AtomicBoolean(true);
+		final AtomicBoolean accepted = new AtomicBoolean(true);
+		final int[] real = { 1 };
+		final GlPresenter presenter = new GlPresenter(new FakeDriver(new ArrayList<>()), vsync::get, interval -> accepted.get(), () -> real[0], () -> { });
+		assertFalse(presenter.blocking(), "nothing is known before the first frame");
+		// the driver takes the interval and says so
+		presenter.drawFrame();
+		assertTrue(presenter.blocking());
+		// the vertical sync goes off: an interval of 0 does not block
+		vsync.set(false);
+		real[0] = 0;
+		presenter.drawFrame();
+		assertFalse(presenter.blocking());
+		// on again, the driver accepts the call but the context still says 0: the loop paces itself
+		vsync.set(true);
+		presenter.drawFrame();
+		assertFalse(presenter.blocking());
+		// a new context starts unknown
+		real[0] = 1;
+		presenter.surfaceCreated();
+		presenter.drawFrame();
+		assertTrue(presenter.blocking());
+		presenter.surfaceCreated();
+		assertFalse(presenter.blocking());
+	}
+
+	@Test
+	void whereTheIntervalIsUnsupportedTheLoopPacesItself() {
+		// Xvfb: SDL_GL_SetSwapInterval fails, the context stays at its default (which may even read 1)
+		final GlPresenter presenter = new GlPresenter(new FakeDriver(new ArrayList<>()), () -> true, interval -> false, () -> 1, () -> { });
+		for (int i = 0; i < 3; i++) {
+			presenter.drawFrame();
+			assertFalse(presenter.blocking());
+		}
 	}
 }

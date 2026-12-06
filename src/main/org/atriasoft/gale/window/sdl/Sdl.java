@@ -187,6 +187,7 @@ final class Sdl {
 	private final MethodHandle glGetCurrentContext;
 	private final MethodHandle glSwapWindow;
 	private final MethodHandle glSetSwapInterval;
+	private final MethodHandle glGetSwapInterval;
 	private final MethodHandle glGetProcAddress;
 
 	private Sdl(final SymbolLookup library) {
@@ -233,6 +234,7 @@ final class Sdl {
 		this.glGetCurrentContext = Sdl.link(library, "SDL_GL_GetCurrentContext", FunctionDescriptor.of(pointer));
 		this.glSwapWindow = Sdl.link(library, "SDL_GL_SwapWindow", FunctionDescriptor.of(bool, pointer));
 		this.glSetSwapInterval = Sdl.link(library, "SDL_GL_SetSwapInterval", FunctionDescriptor.of(bool, int32));
+		this.glGetSwapInterval = Sdl.link(library, "SDL_GL_GetSwapInterval", FunctionDescriptor.of(bool, pointer));
 		this.glGetProcAddress = Sdl.link(library, "SDL_GL_GetProcAddress", FunctionDescriptor.of(pointer, pointer));
 	}
 
@@ -877,6 +879,22 @@ final class Sdl {
 	boolean glSetSwapInterval(final int interval) {
 		try {
 			return (boolean) this.glSetSwapInterval.invokeExact(interval);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GL_GetSwapInterval}: the interval of the current context.
+	 * @return 0, 1 or -1 (adaptive), 0 when SDL cannot say
+	 */
+	int glSwapInterval() {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment value = call.allocate(ValueLayout.JAVA_INT);
+			if (!(boolean) this.glGetSwapInterval.invokeExact(value)) {
+				return 0;
+			}
+			return value.get(ValueLayout.JAVA_INT, 0);
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

@@ -129,8 +129,8 @@ public final class SdlWindow implements WindowBackend {
 	private RenderApi api = RenderApi.VULKAN;
 	private MemorySegment glContext;
 	private boolean swapFailureLogged;
-	/** The driver took a swap interval of 1: the swap waits for the vertical blank. */
-	private volatile boolean swapBlocks;
+	/** What wraps the frames under OpenGL (null under Vulkan, and before {@link #run}): it knows whether the swap really waits for the blank. */
+	private volatile GlPresenter presenter;
 	private MemorySegment window;
 	private int windowId;
 	private WindowListener listener;
@@ -330,11 +330,7 @@ public final class SdlWindow implements WindowBackend {
 
 	/** The swap interval of the context, silently when the driver cannot (Xvfb has no swap control): the loop holds the frame rate. */
 	private boolean setSwapInterval(final int interval) {
-		final boolean set = this.sdl().glSetSwapInterval(interval);
-		if (set) {
-			this.swapBlocks = interval == 1;
-		}
-		return set;
+		return this.sdl().glSetSwapInterval(interval);
 	}
 
 	/** The pixels of the surface for one coordinate of the window (1 when SDL does not say). */
@@ -373,9 +369,11 @@ public final class SdlWindow implements WindowBackend {
 			throw new IllegalStateException("the SDL window is not open");
 		}
 		// OpenGL: the swap interval and the swap around each frame, the context current from the opening
-		final FrameDriver frames = this.api == RenderApi.OPENGL
-				? new GlPresenter(driver, () -> this.vsync, this::setSwapInterval, this::swapBuffers)
-				: driver;
+		final GlPresenter presenter = this.api == RenderApi.OPENGL
+				? new GlPresenter(driver, () -> this.vsync, this::setSwapInterval, () -> this.sdl().glSwapInterval(), this::swapBuffers)
+				: null;
+		this.presenter = presenter;
+		final FrameDriver frames = presenter != null ? presenter : driver;
 		try {
 			if (this.api == RenderApi.OPENGL) {
 				this.makeContextCurrent();
@@ -437,7 +435,8 @@ public final class SdlWindow implements WindowBackend {
 	 * @return nanoseconds, 0 when the presentation does not pace the loop
 	 */
 	private long vsyncPeriodNanos() {
-		if (!this.vsync || this.minimized || (this.api == RenderApi.OPENGL && !this.swapBlocks)) {
+		final GlPresenter gl = this.presenter;
+		if (!this.vsync || this.minimized || (this.api == RenderApi.OPENGL && (gl == null || !gl.blocking()))) {
 			return 0L;
 		}
 		return this.displayPeriodNanos();
