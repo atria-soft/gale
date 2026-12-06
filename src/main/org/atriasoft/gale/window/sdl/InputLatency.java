@@ -24,13 +24,14 @@ final class InputLatency {
 	 * @param meanMs their mean
 	 * @param p50Ms the median of the last samples
 	 * @param p99Ms the 99th percentile of the last samples
-	 * @param maxMs the worst
+	 * @param maxMs the worst of the whole run
+	 * @param recentMaxMs the worst since the last report (one second in the DEBUG log), so that one old outlier does not stick
 	 */
-	record Summary(long count, double meanMs, double p50Ms, double p99Ms, double maxMs) {
+	record Summary(long count, double meanMs, double p50Ms, double p99Ms, double maxMs, double recentMaxMs) {
 		@Override
 		public String toString() {
-			return String.format(Locale.ROOT, "%d inputs, mean %.2f ms, median %.2f ms, p99 %.2f ms, max %.2f ms", this.count, this.meanMs,
-					this.p50Ms, this.p99Ms, this.maxMs);
+			return String.format(Locale.ROOT, "%d inputs, mean %.2f ms, median %.2f ms, p99 %.2f ms, max %.2f ms since the last report (%.2f ms over the run)",
+					this.count, this.meanMs, this.p50Ms, this.p99Ms, this.recentMaxMs, this.maxMs);
 		}
 	}
 
@@ -42,6 +43,7 @@ final class InputLatency {
 	private long count;
 	private long sumNs;
 	private long maxNs;
+	private long recentMaxNs;
 	private long countAtLastReport;
 	private long lastReportNs;
 
@@ -77,6 +79,7 @@ final class InputLatency {
 			this.count++;
 			this.sumNs += delay;
 			this.maxNs = Math.max(this.maxNs, delay);
+			this.recentMaxNs = Math.max(this.recentMaxNs, delay);
 		}
 		this.sampleCount = (int) Math.min(this.count, InputLatency.WINDOW);
 		this.pendingCount = 0;
@@ -88,12 +91,12 @@ final class InputLatency {
 	 */
 	synchronized Summary summary() {
 		if (this.count == 0) {
-			return new Summary(0, 0, 0, 0, 0);
+			return new Summary(0, 0, 0, 0, 0, 0);
 		}
 		final long[] sorted = Arrays.copyOf(this.samples, this.sampleCount);
 		Arrays.sort(sorted);
 		return new Summary(this.count, InputLatency.ms(this.sumNs) / this.count, InputLatency.ms(sorted[(sorted.length - 1) / 2]),
-				InputLatency.ms(sorted[(int) ((sorted.length * 99L + 99) / 100) - 1]), InputLatency.ms(this.maxNs));
+				InputLatency.ms(sorted[(int) ((sorted.length * 99L + 99) / 100) - 1]), InputLatency.ms(this.maxNs), InputLatency.ms(this.recentMaxNs));
 	}
 
 	/**
@@ -105,7 +108,8 @@ final class InputLatency {
 	}
 
 	/**
-	 * A line for the DEBUG log, at most once a second, none when no input came since the last one.
+	 * A line for the DEBUG log, at most once a second, none when no input came since the last one. It gives the worst delay of the second
+	 * that ended (SDL's timestamps of the raw motions under x11 may be seconds old: that outlier shows once, not until the end).
 	 * @param nowNs the clock of SDL
 	 * @return the line, null when it is not due
 	 */
@@ -115,7 +119,9 @@ final class InputLatency {
 		}
 		this.countAtLastReport = this.count;
 		this.lastReportNs = nowNs;
-		return "Input latency, SDL's timestamp to the end of the actions it posted: " + summary();
+		final String line = "Input latency, SDL's timestamp to the end of the actions it posted: " + summary();
+		this.recentMaxNs = 0;
+		return line;
 	}
 
 	private static double ms(final long nanos) {

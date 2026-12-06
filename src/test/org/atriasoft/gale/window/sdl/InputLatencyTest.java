@@ -98,4 +98,19 @@ class InputLatencyTest {
 		assertNull(latency.reportIfDue(5_500_000_000L), "less than a second after the last report");
 		assertTrue(latency.reportIfDue(6_100_000_000L).contains("2 inputs"));
 	}
+
+	@Test
+	void theMaxOfTheReportIsThatOfTheLastSecondNotOfTheWholeRun() {
+		final InputLatency latency = new InputLatency();
+		latency.stamped(1_000_000_000L);
+		latency.delivered(14_000_000_000L);
+		final String first = latency.reportIfDue(14_000_000_000L);
+		assertTrue(first != null && first.contains("max 13000.00 ms since the last report"), first);
+		latency.stamped(15_000_000_000L);
+		latency.delivered(15_002_000_000L);
+		final String second = latency.reportIfDue(15_100_000_000L);
+		assertTrue(second != null && second.contains("max 2.00 ms since the last report (13000.00 ms over the run)"), "the outlier of 13 s does not stick: " + second);
+		assertEquals(13000.0, latency.summary().maxMs(), 1e-9, "the whole-run max stays available");
+		assertEquals(0.0, latency.summary().recentMaxMs(), 1e-9, "and the window starts again after a report");
+	}
 }
