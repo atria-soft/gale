@@ -712,3 +712,33 @@ que le suivant doit savoir, comme `RENDER_R4.md` §8.
 - Les ombres de dementia ne passent plus par la façade : mesurer les classes de pixels de R4.5c contre **cet arbre** ; les cartes d'ombre ne bougeront plus avec R4.5c, seule leur lecture par les récepteurs ([0, 1]) change.
 - **Les cartes de l'API ne sont pas identiques au bit à celles de la façade pour les triangles découpés** par le volume de la lumière (ci-dessus) : si R4.5c voit des ombres changer au bord d'une cascade, elles viennent de là et non du récepteur ; l'ablation par l'échelle de la matrice (probe hors dépôt) le sépare.
 - Le menu est à 112 574 px contre sa référence depuis `0ce07898` : un filet de six scènes à 0 px n'existe qu'après le réenregistrement de `menu` (ou en comparant à l'image de la base, comme ici).
+
+### R4.5c : toute la scène opaque de dementia par l'API (2026-12-06)
+
+**Commits** (dementia, branche `r45c` au-dessus de `66df0be8`, deux, **locaux au moment de l'écriture, poussés par la session principale** ; compilation et tests verts à chacun) : `0de81152` `[FEAT]` le code, `0836579d` `[TEST]` le réenregistrement des références. Rien n'est changé dans gale (hors ce texte), ege, eMapRender, loader3d, les éditeurs.
+
+**Ce qui est fait** :
+- Programmes natifs `#version 450` : `surface`, `terrain`, `lampPalette`, `impostor` ; la lumière « Surface light » est un seul jeu d'includes (`surfaceLightTypes.glsl`, `surfaceLightMembers.glsl`, `surfaceLight.glsl`, `lampDraw.glsl`) et un seul écrivain Java (`SurfaceLightWriter`).
+- `SurfaceView` (passe, vue, ombres ou non) : `LitMeshRenderer`, `ObstacleRenderer`, `TreeRenderer` (maillages et impostors : `ImpostorDrawer`) y dessinent, un dessin par appel, état de la façade (pas de cull, profondeur LESS avec écriture, pas de mélange). Décalques : `DepthBias(-2, -1, 0)`. Arme : `clearDepth` de sa passe. Le set 0 est celui d'ege, réécrit et relié par chaque dessinateur ; l'arme est le dernier utilisateur d'une passe.
+- Terrain et modèles de lampes : la lumière est un `DrawExtras` (`ShadingExtras`, 13 noms de la lumière de surface + `in_surfaceSet`), donné à `MapScene.setTerrainExtras` / `TerrainLights.setExtras` et à `ComponentRenderMeshPalette.setDrawExtras` (4 Uri) : pas de programme pris par son nom. Les tableaux entre étages de `lampPalette` sont aplatis (26 sorties, 85 composantes ; gale refuse un programme au-delà de `maxVertexOutputComponents` à la création du pipeline ; `ShaderResourcesTest` compte les composantes).
+- Supprimés, **sans repli de la façade** : `ShaderAssembler` (formes), `GlPrograms`, `ShadowGate`, `ShadowReceiver`, `ShadingUniforms` et leurs tests.
+- Cliquets : `OpenGL.` **145 → 101** (estimation 113), troisième compteur **180 → 37**.
+
+**Pixels** (`REF_FUZZ=0 REF_MAX_PIXELS=0`, contre les références précédentes ; chaque pixel classé par ablation, un dessinateur retiré à la fois dans l'ancien et le nouveau code, et par recadrage) : **acceptés par la session principale (délégation de l'utilisatrice, 2026-12-06)**.
+| scène | pixels | classes |
+|---|---|---|
+| `village_day` | 82 (108 niveaux au plus) | 72 obstacles, 10 arbres ; décalages d'un pixel aux silhouettes et aux contacts mur / sol, un bord toit / arbre ; 0 sans dessinateur |
+| `night_fog` | 122 (44) | 13 obstacles, 17 arbres ; 92 de 1 niveau dans le terrain lointain sous le brouillard (0,14 à 0,27 % des pixels des lignes 290 à 350, 0,02 à 0,04 % plus près) ; 1 bord de terrain contre le ciel (28) |
+| `menu` | 0 | |
+| `range` | 3 (48) | 2 arbres, 1 obstacle, aux silhouettes ; 0 sans dessinateur |
+| `range_impacts` | 4 (21) | 2 arbres, 1 paquet, 1 bord de boule de feu translucide sur le terrain (12) |
+| `night_fog_msaa` | 165 (12) | 47 obstacles, 34 arbres, 84 de 1 niveau sous le brouillard |
+- Aucun changement de couleur, d'objet, d'éclairage ou d'ombre. Les ombres ne bougent pas (lanceurs de R4.5b). Les scènes sans brouillard, **tous dessinateurs retirés, 0 pixel** : le terrain natif calcule comme l'ancien ; les 1 niveau du brouillard sont l'arrondi [0, 1] de la profondeur du terrain que le brouillard relit (§3.7, classe 4), croissant avec la distance. Pas d'ablation « brouillard nourri de l'ancienne profondeur » : le classement repose sur ces deux faits.
+
+**Temps** (sonde `nanoTime` autour de `GameSceneWidget.onDraw`, 40 frames, médiane des frames 10 à 39, 5 exécutions entrelacées, llvmpipe) : `village_day` avant 55,7, après **59,1 ms (+3,4, +6 %)** ; `range` avant 79,0, après **80,7 ms (+1,7)**. Accepté par la session principale : c'est le coût par dessin de l'API sous llvmpipe, **une piste d'optimisation pour la fin de R4**.
+
+**Restitutions par frame** (sonde hors dépôt : `GlStateCache.handBackCount()` autour de `onDraw`) : `village_day` **5** (4 avant), `night_fog` **6** (5), `range` **13** (9). Chaque écart est un passage API vers façade qui n'existait pas : l'arme (API) suivie des lueurs et éclairs (façade), et pour `range` les deux vignettes (scène par l'API, puis le recouvrement de la façade).
+
+**Vérifications** : suite complète (`lourd mvn test`, une fois) **3 490 tests, 0 échec** ; `SurfaceDrawingTest` (périphérique nul : un dessin par appel, état dont le biais des décalques, bloc aux décalages de la réflexion, autre périphérique, objets rendus) ; `ShaderResourcesTest` réécrit pour les includes ; labo (`smoke.sh --lab`, 4 exécutions) **273 à 396 px** contre l'ancien code, pour un bruit de 234 à 235 px d'une exécution à l'autre ; `-Dgale.debug=true` avec `MESA_DEBUG=1` sur `village_day`, `night_fog` et `range` : aucune erreur GL. Les éditeurs et `eArchi` ne dépendent pas de dementia (compilation hors ligne impossible ici : le `ewol` de `~/.m2` n'a pas `Sizer`, sans lien avec ce lot).
+
+**Ce que R4.5d doit savoir** : le set 0 est partagé avec `env.render` (chaque dessinateur le réécrit) ; `SurfaceView.of(env, pass, view, shadowed)` ne dessine que si `renderAhead` a fait la carte d'ombre factice (sinon `canDraw()` est faux) ; reste à la façade : le recouvrement (lueurs, éclairs), le HUD, le peintre et le voile.
