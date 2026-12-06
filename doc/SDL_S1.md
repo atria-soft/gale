@@ -416,3 +416,75 @@ perdu et sa porte, la capture commentée, le presse-papiers nul) ; plus tard et 
 
 Chaque sous-lot écrit ici ses commits, ses écarts avec ce texte, ce que ses vérifications ont montré et ce que le suivant doit savoir,
 comme `RENDER_R4_GAME.md` §9.
+
+### S1.0 : faits
+
+Sonde du 2026-12-06, sans commit de code : SDL 3.4.20 (système, `libSDL3.so.0`), Xvfb 1280x800 à soi (`-displayfd`, GLX présent),
+`SDL_VIDEO_DRIVER=x11`, Mesa 26.3.1 llvmpipe (`LIBGL_ALWAYS_SOFTWARE=1`, `__GLX_VENDOR_LIBRARY_NAME=mesa`), `xdotool`, sans gestionnaire
+de fenêtres. Deux sondes de scratch : un programme C (`SDL_PollEvent` imprimant chaque événement) et une sonde Java FFM + LWJGL 3.3.3
+(JDK 27). Les chiffres ci-dessous sont des sorties réelles.
+
+1. **`xdotool` atteint SDL par le pilote `x11`** : `key <keycode>` → `KEY_DOWN` / `KEY_UP` (`scancode` SDL, `raw` = le keycode X) ; `click 1/2/3`
+   → boutons 1/2/3 ; `click 8/9` → boutons SDL **4 / 5** (X1 / X2, d'où le 6 / 7 du §2.3) ; `click 4` → `WHEEL y=+1` (`integer_y=1`,
+   `direction=NORMAL`), `click 5` → `WHEEL y=-1` : **`y > 0` = vers l'avant**, comme le §2.3. Les molettes ne produisent pas de bouton SDL.
+   `mousemove` → `MOTION` (x, y entiers, `xrel` / `yrel` relatifs), `MOUSE_ENTER`, `FOCUS_GAINED` à `windowfocus` (sans gestionnaire,
+   il faut `xdotool windowfocus`). Le `smoke.sh` qui clique pour donner le focus doit donc marcher tel quel ou presque.
+2. **Mode relatif** : `SDL_SetWindowRelativeMouseMode(w, true)` rend vrai sous Xvfb. `mousemove_relative 10 5` → `xrel=+10 yrel=+5`,
+   `-7 -3` → `-7 -3`, `0 20` → `0 +20` : **signes du pointeur X (droite et bas positifs)**, donc la position envoyée à gale
+   `(-xrel, +yrel)` du §2.3 est la bonne. `mousemove` absolu donne aussi un delta (cible moins position réelle du pointeur) ; le premier
+   `MOTION` après l'entrée en mode relatif est un delta de recentrage (ici `540, 350`) : **ignorer le premier mouvement après
+   `grabPointer(true)`**, ou le tester par un delta aberrant. `xdotool` peut donc piloter le mode relatif : la relecture du §3.6 reste inutile.
+3. **AZERTY** (`setxkbmap fr` ; attention, `setxkbmap -query` y affiche encore `us` sous Xvfb, c'est la table des touches qui compte ;
+   `KEYMAP_CHANGED` arrive après). **`SDL_GetKeyFromScancode(sc, mod, false)`**, avec le `mod` de l'événement :
+   - rangée des armes, `mod = 0` : `& é " ' ( - è _ ç à` (touches 10 à 19), exactement l'attendu ; lettres : keycode 24 → `a`, 38 → `q`, 52 → `w`.
+   - Maj + `&` : `1` ; Maj + `é` : `2` (les chiffres sous Maj, comme AWT).
+   - AltGr : l'événement porte **`mod = SDL_KMOD_MODE` (0x4000)**, et non `RALT` ; la touche elle-même est `scancode 230`, keycode `0x40000101`
+     (`SDLK_MODE`). `AltGr + à` → `@` (0x40), `AltGr + "` → `#`, `AltGr + e` → `€` (0x20ac), `AltGr + =` → `}`. **L'AltGr de gale se lit
+     donc `mod & MODE`** (le §2.2.6 « `RALT` ou `MODE` » suffit, `MODE` est celui qui arrive ici). Le `mod` de l'événement de la touche
+     Maj elle-même contient déjà Maj (0x1) au `KEY_DOWN` et plus au `KEY_UP`.
+   - **`french_numbers`** : appliquée à `event.key` (le keycode de l'événement) et par `SDL_GetKeyFromScancode(sc, mod, true)`, pas par
+     `(sc, mod, false)`. Le défaut du hint `SDL_HINT_KEYCODE_OPTIONS` est `french_numbers,latin_letters` : `event.key` vaut `1 2 3 … 0`
+     pour la rangée du haut (jamais `&`), même sans Maj. **Pour obtenir `&é"'(-è_çà`, appeler `SDL_GetKeyFromScancode(scancode, mod, false)`**
+     (le design du §2.2 est donc correct) ; ou `SDL_SetHint("SDL_KEYCODE_OPTIONS", "none")` avant `SDL_Init`, qui rend `event.key` = `&` etc.
+     (`latin_letters` ne joue pas sur AZERTY). À ne pas faire : lire `event.key`.
+   - **Touche morte** : hors mode texte, `^` (keycode 34) donne un `KEY_DOWN` de scancode 47 avec `key = 0x4000002f` (le masque de
+     scancode : pas de caractère), puis `e` donne `e` : **aucun caractère composé hors champ**. En mode texte (`SDL_StartTextInput`, rend
+     vrai) : `^` puis `e` → `TEXT_INPUT "ê"` ; `^` `^` → `"^"` ; la touche morte et la lettre suivante **ne produisent pas de `KEY_DOWN`**
+     (seulement le texte) ; `AltGr + e` → `"€"`, `AltGr + à` → `"@"`, `&` → `"&"`, Maj + `&` → `"1"` ; Entrée et Retour arrière
+     arrivent en `KEY_DOWN` (0x0d, 0x08) sans `TEXT_INPUT`. Le `ê` d'un champ de texte passe donc par `TEXT_INPUT`, pas par les touches.
+4. **Perte de focus** (une seconde fenêtre prend le focus par `windowfocus`) : SDL envoie les `KEY_UP` des touches tenues (`raw = 0`)
+   **puis** `FOCUS_LOST`, puis le `BUTTON up` du bouton tenu **après** `FOCUS_LOST`. C'est bien ce que dit le §2.3 (la fenêtre n'a pas à
+   relâcher les boutons, mais peut le faire sans danger). **Réserve** : une touche qui reste physiquement tenue (`keydown` sans `keyup`)
+   a continué d'arriver à la fenêtre qui avait perdu le focus, en `KEY_DOWN` avec `repeat = 1` (la répétition X, 45 événements en 3 s) ;
+   sous un gestionnaire de fenêtres, la fenêtre n'a plus le focus clavier et ne devrait rien recevoir, mais la fenêtre doit **ignorer
+   les touches reçues sans le focus** (état `focused` tenu par `FOCUS_GAINED` / `FOCUS_LOST`) : à faire en S1.2, trois lignes.
+5. **GL dans la fenêtre SDL** : `SDL_CreateWindow(..., SDL_WINDOW_OPENGL = 0x2)` + `SDL_GL_CreateContext` réussissent (GLX, llvmpipe :
+   `4.6 (Core Profile)` et `4.6 (Compatibility Profile)` selon `SDL_GL_CONTEXT_PROFILE_MASK` ; valeurs des attributs de ce SDL :
+   `DOUBLEBUFFER = 5`, `DEPTH_SIZE = 6`, `MULTISAMPLEBUFFERS = 13`, `MULTISAMPLESAMPLES = 14`, `CONTEXT_MAJOR = 17`, `MINOR = 18`,
+   `PROFILE_MASK = 20`, profils `CORE = 1`, `COMPATIBILITY = 2` : à lire des en-têtes par `sdl-input-check.sh`, pas à recopier).
+   **`GL.create(FunctionProvider)` échoue d'abord** : `IllegalStateException: OpenGL library has already been loaded`, parce que
+   l'initialiseur statique de `org.lwjgl.opengl.GL` charge déjà la bibliothèque. **Il faut `-Dorg.lwjgl.opengl.explicitInit=true`**
+   (ou `Configuration.OPENGL_EXPLICIT_INIT.set(true)` avant toute première référence à `GL`) : à mettre dans `GlBackendProvider` et dans
+   les scripts / `play.sh` (aujourd'hui lwjgl3-awt charge GL de lui-même). Avec cela : `GL.create(FunctionProvider)` nourri par
+   `SDL_GL_GetProcAddress` (le fournisseur implémente les surcharges `CharSequence`, `ByteBuffer` et `MemorySegment`), puis
+   `GL.createCapabilities()` : `OpenGL33 = OpenGL45 = true`, `GL_RENDERER = llvmpipe (LLVM 23.1.5, 256 bits)`, `glClear` bleu (0,25 ;
+   0,5 ; 0,75) puis `glReadPixels` → `64,128,191,255` (exact), `SDL_GL_SwapWindow` vrai, `glGetError = 0`. Avec 4 échantillons :
+   `GL_SAMPLES = 4`, même relecture. **`SDL_GL_SetSwapInterval(0)` et `(1)` échouent sous Xvfb** (`That operation is not supported`, pas
+   d'`GLX_EXT_swap_control`) : l'intervalle est un **repli silencieux** (`DEBUG`, pas `WARN`), et la boucle ne doit pas en dépendre.
+6. **Multi-échantillon** : contrairement au §5, **Xvfb et llvmpipe acceptent 4 échantillons sous SDL** (`MULTISAMPLEBUFFERS = 1`,
+   `SAMPLES = 4`, en profils Core et Compatibilité) ; 2 est arrondi à 4 par le visuel (relu : 4), 8 passe, **16 et 32 échouent à
+   `SDL_CreateWindow`** (`Couldn't find matching GLX visual`) : c'est la fenêtre qui est refusée, pas le contexte, donc le repli à
+   1 échantillon (§2.9) est à faire en **recréant la fenêtre** (et non seulement le contexte) avec `MULTISAMPLEBUFFERS = 0`. Un Xvfb
+   sans l'extension GLX (`-extension GLX`) refuse **toute** fenêtre `OPENGL` (`GLX is not supported`, avec ou sans échantillons) :
+   `smoke.sh` doit le garder actif (c'est le cas par défaut).
+7. **Verrouillage du pointeur sous Wayland (labwc)** : **à vérifier à l'essai de l'utilisatrice (S1.6)**, rien n'a été essayé sur sa
+   session. La documentation de SDL (`SDL_SetWindowRelativeMouseMode`) dit seulement que le curseur est caché, confiné à la fenêtre, et
+   que le mouvement relatif continue au bord ; elle ne nomme ni le protocole ni la cause d'un refus (la fonction rend faux et
+   `SDL_GetError` donne la raison). L'issue du §2.3 (`WARN`, jeu au clavier, `SDL_VIDEO_DRIVER=x11` en secours) reste le plan.
+
+**Ce que cela change au design, avant S1.1** : (a) §2.2 : lire l'AltGr par `mod & SDL_KMOD_MODE`, et **ne jamais lire `event.key`**
+(`french_numbers` le rend en chiffres), ce que le design faisait déjà ; (b) §2.3 : ignorer le premier `MOTION` après l'entrée en mode
+relatif (delta de recentrage) ; (c) §2.9 : `-Dorg.lwjgl.opengl.explicitInit=true` obligatoire, repli à 1 échantillon en recréant la fenêtre,
+intervalle d'échange non garanti sous Xvfb ; (d) §2.3 : ignorer les touches reçues hors focus. Rien ne remet en cause S1.1 à S1.4.
+**Pour le suivant** : un Xvfb partagé entre sessions peut changer de numéro, vérifier le propriétaire du socket avant d'y envoyer des
+touches (`ss -xlp | grep X<n>`) ; `setxkbmap fr` sur Xvfb ne change pas ce que dit `setxkbmap -query`.
