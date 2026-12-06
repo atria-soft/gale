@@ -74,6 +74,8 @@ final class Sdl {
 	static final long EVENT_SIZE = 128;
 	/** Offset of {@code type} in {@code SDL_Event}. */
 	static final long EVENT_TYPE = 0;
+	/** Offset of {@code refresh_rate} (a float, hertz, 0 when unspecified) in {@code SDL_DisplayMode}. */
+	static final long DISPLAY_MODE_REFRESH_RATE = 20;
 	/** Offset of {@code timestamp} (nanoseconds of {@code SDL_GetTicksNS}) in every {@code SDL_Event}. */
 	static final long EVENT_TIMESTAMP = 8;
 	/** Offset of {@code windowID}, the same in the window, keyboard, text, mouse motion, button and wheel events. */
@@ -149,6 +151,8 @@ final class Sdl {
 	private final MethodHandle setWindowRelativeMouseMode;
 	private final MethodHandle getWindowRelativeMouseMode;
 	private final MethodHandle getWindowPixelDensity;
+	private final MethodHandle getDisplayForWindow;
+	private final MethodHandle getCurrentDisplayMode;
 	private final MethodHandle vulkanGetInstanceExtensions;
 	private final MethodHandle vulkanCreateSurface;
 
@@ -184,6 +188,8 @@ final class Sdl {
 		this.setWindowRelativeMouseMode = Sdl.link(library, "SDL_SetWindowRelativeMouseMode", FunctionDescriptor.of(bool, pointer, bool));
 		this.getWindowRelativeMouseMode = Sdl.link(library, "SDL_GetWindowRelativeMouseMode", FunctionDescriptor.of(bool, pointer));
 		this.getWindowPixelDensity = Sdl.link(library, "SDL_GetWindowPixelDensity", FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, pointer));
+		this.getDisplayForWindow = Sdl.link(library, "SDL_GetDisplayForWindow", FunctionDescriptor.of(ValueLayout.JAVA_INT, pointer));
+		this.getCurrentDisplayMode = Sdl.link(library, "SDL_GetCurrentDisplayMode", FunctionDescriptor.of(pointer, ValueLayout.JAVA_INT));
 		this.vulkanGetInstanceExtensions = Sdl.link(library, "SDL_Vulkan_GetInstanceExtensions", FunctionDescriptor.of(pointer, pointer));
 		this.vulkanCreateSurface = Sdl.link(library, "SDL_Vulkan_CreateSurface", FunctionDescriptor.of(bool, pointer, pointer, pointer, pointer));
 	}
@@ -658,6 +664,27 @@ final class Sdl {
 	float windowPixelDensity(final MemorySegment window) {
 		try {
 			return (float) this.getWindowPixelDensity.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * The refresh rate of the display the window is on ({@code SDL_GetDisplayForWindow}, {@code SDL_GetCurrentDisplayMode}).
+	 * @param window the window
+	 * @return hertz, 0 when SDL does not say (no display, a driver without modes such as {@code offscreen} may give 0)
+	 */
+	float windowRefreshRate(final MemorySegment window) {
+		try {
+			final int display = (int) this.getDisplayForWindow.invokeExact(window);
+			if (display == 0) {
+				return 0.0f;
+			}
+			final MemorySegment mode = (MemorySegment) this.getCurrentDisplayMode.invokeExact(display);
+			if (mode.address() == 0) {
+				return 0.0f;
+			}
+			return mode.reinterpret(Sdl.DISPLAY_MODE_REFRESH_RATE + 4).get(ValueLayout.JAVA_FLOAT, Sdl.DISPLAY_MODE_REFRESH_RATE);
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

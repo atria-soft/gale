@@ -265,6 +265,11 @@ public final class SdlWindow implements WindowBackend {
 				public void sleep(final long nanos) {
 					SdlLoop.parkFor(nanos);
 				}
+
+				@Override
+				public long vsyncPeriodNanos() {
+					return SdlWindow.this.vsyncPeriodNanos();
+				}
 			}, driver, this::inputsDelivered).run();
 		} catch (final Throwable ex) {
 			driver.frameFailed(ex);
@@ -277,6 +282,28 @@ public final class SdlWindow implements WindowBackend {
 			close();
 		}
 		return driver.finish();
+	}
+
+	/**
+	 * The period of the display when the presentation blocks on the vertical sync: the application asked for it (a FIFO swapchain,
+	 * the only mode of {@code SwapchainRules.presentMode} then), the window is not minimised (nothing is presented then) and SDL
+	 * knows the refresh rate of the display.
+	 * @return nanoseconds, 0 when the presentation does not pace the loop
+	 */
+	private long vsyncPeriodNanos() {
+		return !this.vsync || this.minimized ? 0L : displayPeriodNanos();
+	}
+
+	/**
+	 * The refresh period of the display the window is on.
+	 * @return nanoseconds, 0 when SDL does not say (or the window is closed)
+	 */
+	long displayPeriodNanos() {
+		if (this.window == null) {
+			return 0L;
+		}
+		final float hertz = this.sdl().windowRefreshRate(this.window);
+		return hertz > 1.0f ? Math.round(1e9 / hertz) : 0L;
 	}
 
 	/** The actions of the application ran: the inputs read since the last time have reached it. */

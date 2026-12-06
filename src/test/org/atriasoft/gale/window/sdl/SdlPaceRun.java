@@ -13,6 +13,7 @@ import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.GuiPoster;
+import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.ColorAttachment;
 import org.atriasoft.gale.render.DepthAttachment;
 import org.atriasoft.gale.render.Frame;
@@ -35,10 +36,10 @@ import org.atriasoft.gale.render.WindowTarget;
  * Prints {@code ok} / {@code FAIL} lines and the figures, exit status 0 when both phases passed.
  */
 public final class SdlPaceRun {
-	private static final int PACE_MS = 2000;
+	private static final int PACE_MS = 4000;
 	private static final int POSTS = 300;
 	private static final double MAX_FPS = 60.5;
-	private static final double MIN_FPS = 30.0;
+	private static final double MIN_FPS = 45.0;
 	private static final double MAX_MEDIAN_MS = 2.0;
 	private static final double MAX_P95_MS = 8.0;
 	/** The p95 is a bound only when asked ({@code strict}): under the x11 driver, on a shared and CPU-capped machine, a stall of 30 to 50 ms hits a few posts in bursts. */
@@ -99,7 +100,12 @@ public final class SdlPaceRun {
 				this.problems.add(String.format(Locale.ROOT, "the loop ran at %.1f images a second, over the 60 of its budget", this.fps));
 			}
 			if (this.fps < SdlPaceRun.MIN_FPS) {
-				this.problems.add(String.format(Locale.ROOT, "the loop ran at %.1f images a second, far under its 60", this.fps));
+				this.problems.add(String.format(Locale.ROOT, "the loop ran at %.1f images a second, under its 60", this.fps));
+			}
+			if (drawing instanceof final WindowContext windowContext && windowContext.getWindow() instanceof final SdlWindow sdlWindow) {
+				final long period = sdlWindow.displayPeriodNanos();
+				System.out.println(period > 0 ? String.format(Locale.ROOT, "     SDL says the display refreshes at %.2f Hz (the loop does not wait for its budget when it presents with the vsync at this rate or less)", 1e9 / period)
+						: "     SDL does not say the refresh rate of the display (the loop then keeps to its own budget with the vsync on)");
 			}
 			System.out.println((this.fps <= SdlPaceRun.MAX_FPS && this.fps >= SdlPaceRun.MIN_FPS ? "ok   " : "FAIL ") + "the frames keep to the budget of 60 images a second, vsync off");
 			startPosting(drawing);

@@ -11,8 +11,10 @@ import org.atriasoft.gale.window.FrameDriver;
  * <ul>
  * <li>a turn that <b>drew</b> waits for the rest of the frame budget ({@link FrameDriver#frameTimeNanos()}, 60 images a second by
  * default: 16.67 ms) in slices of the event wait, and serves each event, and the actions it posted, the moment it arrives, as AWT
- * does when its wait wakes on the GUI queue; the next frame comes at the end of the budget. With the vertical sync on, the
- * presentation of the frame has used the budget already and nothing is left to wait for.</li>
+ * does when its wait wakes on the GUI queue; the next frame comes at the end of the budget. When the presentation blocks on the
+ * vertical sync ({@link Source#vsyncPeriodNanos()}) and the budget is not longer than the refresh period, the loop does not wait
+ * at all: the presentation paces it, and a wait of its own, beating against the display's clock, would show a frame twice every
+ * few seconds. A target rate under the refresh rate (30 images a second on a 60 Hz display) still waits.</li>
  * <li>a turn that drew nothing waits for an event at most {@value #IDLE_SLICE_MS} ms (less when the frame time is shorter); an event of
  * SDL, or the wake-up another thread pushes when it posts an action ({@code WindowBackend.wakeUp}), ends the wait at once.</li>
  * </ul>
@@ -53,6 +55,15 @@ final class SdlLoop {
 		 * @param nanos the time to sleep
 		 */
 		void sleep(long nanos);
+
+		/**
+		 * The period of the display when presenting a frame blocks until the vertical sync (a FIFO swapchain, a swap interval of 1
+		 * that took), 0 when it does not or when the display's rate is unknown.
+		 * @return nanoseconds, 0 when the presentation does not pace the loop
+		 */
+		default long vsyncPeriodNanos() {
+			return 0L;
+		}
 	}
 
 	private final Source source;
@@ -93,12 +104,22 @@ final class SdlLoop {
 				if (this.source.nanoTime() - schedule > budget) {
 					schedule = this.source.nanoTime();
 				}
-				paceUntil(schedule);
+				if (presentationPaces(budget)) {
+					schedule = SdlLoop.NOT_SCHEDULED;
+				} else {
+					paceUntil(schedule);
+				}
 			} else {
 				schedule = SdlLoop.NOT_SCHEDULED;
 				this.source.waitEvent(idleWaitMs());
 			}
 		}
+	}
+
+	/** Whether the vertical sync, not the loop, paces the frames: the budget is not longer than a refresh period (1 % of slack for a rate given as 59.94 or 60.00). */
+	private boolean presentationPaces(final long budget) {
+		final long period = this.source.vsyncPeriodNanos();
+		return period > 0 && budget <= period + period / 100;
 	}
 
 	private void processEvents() {

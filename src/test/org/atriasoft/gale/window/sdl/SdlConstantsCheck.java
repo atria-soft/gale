@@ -36,6 +36,7 @@ public final class SdlConstantsCheck {
 		}
 		map.put("EVENT_SIZE", "sizeof(SDL_Event)");
 		map.put("EVENT_TYPE", "offsetof(SDL_CommonEvent, type)");
+		map.put("DISPLAY_MODE_REFRESH_RATE", "offsetof(SDL_DisplayMode, refresh_rate)");
 		map.put("EVENT_TIMESTAMP", "offsetof(SDL_CommonEvent, timestamp)");
 		map.put("EVENT_WINDOW_ID", "offsetof(SDL_WindowEvent, windowID)");
 		map.put("EVENT_DATA1", "offsetof(SDL_WindowEvent, data1)");

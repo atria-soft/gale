@@ -34,6 +34,13 @@ class SdlLoopTest {
 		/** How late a wait ends, nanoseconds (the real waits and sleeps end a little after their time); 0 by default. */
 		long overshootBound;
 		private final Random jitter = new Random(11);
+		/** The refresh period of the display when the presentation blocks on the vertical sync, 0 when it does not. */
+		long vsyncPeriod;
+
+		@Override
+		public long vsyncPeriodNanos() {
+			return this.vsyncPeriod;
+		}
 
 		private long overshoot() {
 			return this.overshootBound == 0 ? 0 : (long) (this.jitter.nextDouble() * this.overshootBound);
@@ -228,6 +235,50 @@ class SdlLoopTest {
 		for (int i = 4; i < 11; i++) {
 			assertEquals(SdlLoopTest.FRAME_NS, SdlLoopTest.gapOf(stalled.frameStarts, i), "frame " + i + ": the schedule starts again from the end of the stall, no burst of catch-up frames");
 		}
+	}
+
+	@Test
+	void whenThePresentationBlocksOnTheVsyncAtTheTargetRateTheLoopDoesNotWait() {
+		// 60.00 Hz, 59.94 Hz, and a display slower than the budget
+		for (final long period : new long[] { SdlLoopTest.FRAME_NS, 16_683_350L, 20_000_000L }) {
+			final FakeSource source = new FakeSource();
+			source.vsyncPeriod = period;
+			final FakeDriver driver = new FakeDriver(source, 2 * SdlLoopTest.MS, 8, index -> true);
+			new SdlLoop(source, driver, () -> {
+			}).run();
+			assertTrue(source.waits.isEmpty() && source.sleeps.isEmpty(), "the display at " + period + " ns is not faster than the budget: the presentation paces, the loop does not wait");
+			assertEquals(2 * SdlLoopTest.MS, SdlLoopTest.gapOf(driver.frameStarts, 0), "the next frame follows the frame at once");
+		}
+	}
+
+	@Test
+	void aDisplayFasterThanTheBudgetStillMakesTheLoopWait() {
+		final FakeSource source = new FakeSource();
+		source.vsyncPeriod = 8_333_333L;
+		final FakeDriver driver = new FakeDriver(source, 2 * SdlLoopTest.MS, 6, index -> true);
+		new SdlLoop(source, driver, () -> {
+		}).run();
+		assertEquals(SdlLoopTest.FRAME_NS, SdlLoopTest.gapOf(driver.frameStarts, 0), "120 Hz for 60 images a second: one frame in two, the loop waits");
+	}
+
+	@Test
+	void aTargetUnderTheRefreshRateAndAnUnsyncedPresentationStillWait() {
+		final FakeSource source = new FakeSource();
+		source.vsyncPeriod = SdlLoopTest.FRAME_NS;
+		final FakeDriver driver = new FakeDriver(source, 2 * SdlLoopTest.MS, 6, index -> true) {
+			@Override
+			public long frameTimeNanos() {
+				return 2 * SdlLoopTest.FRAME_NS;
+			}
+		};
+		new SdlLoop(source, driver, () -> {
+		}).run();
+		assertEquals(2 * SdlLoopTest.FRAME_NS, SdlLoopTest.gapOf(driver.frameStarts, 0), "30 images a second on a 60 Hz display: the loop waits for its budget");
+		final FakeSource off = new FakeSource();
+		final FakeDriver plain = new FakeDriver(off, 2 * SdlLoopTest.MS, 6, index -> true);
+		new SdlLoop(off, plain, () -> {
+		}).run();
+		assertEquals(SdlLoopTest.FRAME_NS, SdlLoopTest.gapOf(plain.frameStarts, 0), "vsync off (no period): the loop waits for its budget");
 	}
 
 	@Test
