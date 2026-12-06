@@ -157,8 +157,10 @@ daemon, one thread so the changes arrive in order) and handed to the window on t
 **The SDL3 window** (`-Dgale.window=sdl`, lot R6.7; `window.sdl`): SDL3 3.2 or later from the system (`libSDL3.so.0`,
 `SDL3.dll`, `libSDL3.0.dylib`), bound by hand through FFM, loaded only when Vulkan asks for its default window or `sdl` is named
 (never for OpenGL). It shows Vulkan only: a window `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE` of the size asked, placed where asked
-(else where the window system puts it), its loop on the thread of `Gale.run` like the headless one (it waits 10 ms at most for an
-event of SDL when nothing was drawn). It follows the closing (`onKillDemand`), the size in pixels (`resized`), the moves, the
+(else where the window system puts it), its loop on the thread of `Gale.run` (`SdlLoop`, lot S1.3): a turn that drew waits for the rest
+of its frame budget (`setTargetFps`, 60 by default, 16.67 ms: AWT's pacing, so a loop that asks a redraw each turn does not run at 100 % of a
+core, with the vsync off or on) and serves each event as it arrives; a turn that drew nothing waits for an event 10 ms at most. An action
+posted to the GUI queue from another thread (`WindowBackend.wakeUp`, one event of SDL's own type for all the posts) ends either wait at once. It follows the closing (`onKillDemand`), the size in pixels (`resized`), the moves, the
 minimisation (nothing is presented while minimised, the frames are still drawn and submitted) and what asks to draw again (exposed,
 restored). Title, size and position change at run time. Its inputs (lot S1.2, doc/SDL_S1.md) reach the application as AWT's did: keys,
 text, pointer, wheel, enter, leave and focus go through `SdlInput`; the character of a key is `SDL_GetKeyFromScancode` (never the

@@ -570,7 +570,7 @@ Fait le 2026-12-06 (gale `c74db15`, `4bdffa3`, `5665592`, `6e09b62`) : les entr�
    `enter` et le remet au mouvement) ; (b) `NUM_LOCK` : à l'allumage appui et relâchement portent `N`, à l'extinction l'appui porte `N` et le relâchement `-` (le `mod` de SDL
    pour la touche elle-même) ; (c) la touche morte hors d'un champ ne donne rien (S1.0), puis la lettre est elle-même ; (d) `-xrel` d'un delta nul
    donnait `-0.0` (`5665592`) ; (e) `Meta` et `AltGr` du `KeySpecial` sont ceux du `mod` de chaque événement.
-6. **Pour S1.3 et la suite** : la boucle de `SdlWindow.run` n'a pas changé (`SDL_WaitEventTimeout` ≤ 10 ms) ; S1.5 peut reprendre `sdl-x11-input-check.sh` pour la recherche de la
+6. **Pour S1.3 et la suite** (fait, voir S1.3) : la boucle de `SdlWindow.run` n'avait pas changé (`SDL_WaitEventTimeout` ≤ 10 ms) ; S1.5 peut reprendre `sdl-x11-input-check.sh` pour la recherche de la
    fenêtre (`xdotool search --pid` marche avec `SDL_Vulkan` sur x11 ; `windowfocus` obligatoire sans gestionnaire de fenêtres) ; `-Dorg.lwjgl.opengl.explicitInit=true` reste pour S1.4.
 
 **Revue de S1.2 (2026-12-06, avant S1.3)** (gale `9bcd0da`, `b185774`, `17b8095`, `1e31532`) : (1) `grabPointer(false)` dont `SDL_SetWindowRelativeMouseMode(false)` échoue ne dit plus rien au
@@ -585,3 +585,35 @@ n'en jette aucun ; dans le script x11, un mouvement relatif épuise d'abord le j
 d'accord tenue ; elle suppose que le texte arrive après la touche et dans le même ordre que sous X11 (xdotool, sans méthode de saisie). Avec une méthode de saisie asynchrone (le texte validé
 plus tard, ou sans la touche) ou sous Wayland (l'ordre touche / texte du compositeur), un caractère pourrait arriver deux fois ou pas du tout : à essayer avec un champ de texte, Méta +
 lettre et une méthode de saisie sur la session de l'utilisatrice.
+
+### S1.3 : faits
+
+Fait le 2026-12-06 (gale `aa5ca32` réveil, `ee1cf55` cadence, `6175791` latence, `bed36a7` et `a92ce3e` vérifications) : la boucle de la fenêtre SDL a la cadence d'AWT, se réveille sur les actions
+postées d'un autre fil, et mesure le délai des entrées. Tests : `SdlLoopTest` (7, horloge factice), `InputLatencyTest` (7), `WindowWakeUpTest` (2), `BackendSeamRatchetTest` vert ; suite complète de gale : 721 tests, 0 échec.
+
+1. **Ce que S1.3 fait.** (a) `SdlLoop` (pur, `SdlLoop.java:70`) : un tour = tous les événements en attente, les actions, `drawFrame`, les actions ; un tour qui **a dessiné** attend le reste du budget
+   (`FrameDriver.frameTimeNanos`, `WindowContext` : `1e9 / targetFps`) par tranches de `SDL_WaitEventTimeout` en servant chaque événement, et ses actions, dès qu'il arrive (`runFrame` d'AWT), puis la
+   queue sous la milliseconde par un sommeil ; un tour qui n'a rien dessiné attend un événement 10 ms au plus (`IDLE_SLICE_MS`), comme avant. `SdlWindow.run` (`:233`) n'est plus que la source
+   d'événements de cette boucle. (b) `WindowBackend.wakeUp()` (défaut vide) : `GaleContext.guiActionQueued` est appelé à chaque entrée dans la file GUI (les trois `postAction*` qui y vont, et
+   `stop`) ; `WindowContext` (`:184`) n'appelle la fenêtre que **hors du fil de la boucle** ; `SdlWindow.wakeUp` (`:311`) pousse **un** événement utilisateur (`SDL_RegisterEvents(1)` à l'ouverture, `SDL_PushEvent`), un seul
+   pour un nombre quelconque de posts tant que la boucle ne l'a pas lu (`wakePending`), sous un verrou qui le sépare de `close` ; la boucle le lit dans `handle` (`:334`). (c) `InputLatency` : chaque événement
+   d'entrée lu est horodaté par SDL (`SDL_GetTicksNS`, décalage 8 vérifié contre les en-têtes : 115 constantes), et à la fin de chaque passage des actions (`SdlWindow.inputsDelivered`, `:283`) le délai est
+   enregistré : moyenne, médiane, p99, max sur les 4096 derniers, une ligne `DEBUG` par seconde tant que des entrées arrivent.
+2. **Écarts avec le design.** (a) Le budget est en **nanosecondes** : 60 images/s = 16,67 ms, et non les 16 ms entiers d'AWT (62,5 images/s) ; AWT n'est pas touché (`frameTimeNanos` a un défaut en ms). (b) Le délai mesuré va de
+   l'horodatage de SDL à la **fin des actions** du tour qui portaient l'entrée, pas à l'intérieur de `onPointer` : au plus la durée des actions de ce tour de plus. (c) `stop()` d'un autre fil réveille aussi la boucle (le
+   design ne parlait que des actions). (d) Sous SDL, un tour sans dessin garde l'attente de 10 ms du design ; AWT attendait le budget entier même sans dessin : SDL est plus réactif, pas plus lent.
+3. **Chiffres** (llvmpipe/lavapipe, 320x240, `lourd -c`, machine partagée donc dispersés) : **cadence** : 116 à 120 images en 2 s, **57,5 à 59,7 images/s**, vsync coupé (au lieu d'une boucle à 100 % d'un cœur) ; les deux pilotes,
+   `offscreen` et `x11`. **Réveil** (300 actions postées d'un autre fil à une boucle au repos, à des phases aléatoires de l'attente) : `offscreen` **médiane 0,58-0,63 ms, p95 1,1 ms** ; `x11` (le message client sur la
+   connexion X) **médiane 0,21-0,25 ms, p95 0,5 ms** ; **sans le réveil** (même mesure, `wakeUp` neutralisé) : médiane **7,4 ms, p95 14,7 ms, max 15,6 ms**. Des blocages de 30 à 50 ms touchent en rafales quelques
+   posts de temps à autre (CPU plafonné et partagé : un run `x11` a eu p95 33 ms, max 52 ms ; le p95 n'y est donc que montré, les bornes strictes sont la médiane de 2 ms partout et le p95 de 8 ms sous `offscreen`).
+   **Latence d'entrée** (événements poussés, horodatage = instant du push) : 55 entrées, moyenne 1,6-1,9 ms, **médiane 1,3-1,6 ms**, p99 3,3-4,6 ms : c'est le reste du tour (dessin de lavapipe) avant
+   le passage des actions, rien de plus.
+4. **L'horodatage de SDL sous `x11` n'est pas fiable en absolu.** Médiane 0,25 ms, mais SDL convertit l'heure du serveur X en son horloge avec un décalage calé sur les premiers événements, et les mouvements bruts de la capture
+   (XInput2) arrivent avec des horodatages vieux de 7 à 13 s (moyenne 330 ms, max 13 s) alors que les étapes sont servies dans la frame (la barrière F12 le prouve). Ces chiffres-là sont **un artefact de SDL**, pas
+   un délai de gale : ils sont imprimés par `sdl-x11-input-check.sh` mais jamais comparés ; la latence se juge sur les événements poussés et, à l'essai de S1.6, sur la ligne `DEBUG` avec la vraie souris.
+5. **Intervalle d'échange** : la fenêtre SDL n'a pas encore de contexte GL, il n'y a rien à régler en S1.3, et la cadence **ne dépend pas** de lui : elle tient avec le vsync coupé (mesuré) et avec le vsync de Vulkan
+   (`vk-swapchain-check.sh` inchangé : la présentation occupe le budget). Pour S1.4 : `SDL_GL_SetSwapInterval` échoue sous Xvfb (S1.0, fait 5) : un **repli silencieux** (`DEBUG`), et l'attente du budget de `SdlLoop`
+   tient la cadence quand il échoue.
+6. **Pour la suite.** Sous le pilote `offscreen` SDL n'a pas d'attente native et sonde par pas de 1 ms : la médiane de 0,6 ms vient de là ; sous `x11` l'attente est celle du descripteur de X. `SdlPaceRun` est une classe de test
+   (`org.atriasoft.gale.window.sdl`) qui se sert de `GuiPoster` (même paquet que `GaleContext`, pour atteindre `postActionToGui`) : S1.4 peut la rejouer sous GL en changeant l'API de fenêtre. Le délai d'entrée
+   avec la **vraie** souris et le vrai compositeur reste à lire à l'essai de S1.6 (journal `DEBUG` de `SdlWindow`, ligne « Input latency »).
