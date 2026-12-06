@@ -426,3 +426,7 @@ compatibles avec la glibc du runtime.
 **Lot proposé** (après R6bis) : **S1** fenêtre SDL3 + rendu continu à la demande ; **S2** module de services de
 plateforme + implémentation nulle ; **S3** implémentation Steamworks (overlay, succès, nuage) ; **S4** paquet :
 JRE `jlink`, natifs par plateforme, script de lancement, essai sur Steam Deck.
+
+> **Conception de S1 : `doc/SDL_S1.md`** (2026-12-06, à valider ; S1 passe avant R6bis, en parallèle de R4) : les entrées de SDL3
+> traduites dans l'API d'entrée de gale sans changer ewol ni dementia, la saisie de texte par `keyboardShow`, la capture relative,
+> un contexte GL dans la fenêtre SDL pour jouer dans SDL avant la fin de R4, la bascule du jeu, sous-lots S1.0-S1.7, Q-S1-1..4.

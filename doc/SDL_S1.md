@@ -1,0 +1,418 @@
+# Lot S1 : le jeu dans la fenêtre SDL3, avec les entrées de SDL3
+
+Date : 2026-12-06. Document de conception, à relire **avant tout code**. Il donne au jeu la fenêtre SDL3 que R6.7 a laissée
+minimale (surface, boucle, taille, fermeture) : les entrées, la capture du pointeur, la saisie de texte, le plein écran, les écrans,
+et un contexte OpenGL dans la même fenêtre. Ce que les autres textes décident n'est pas rediscuté : SDL3 plutôt que GLFW (D7,
+`RENDER_BACKENDS.md` §4), SDL3 par FFM et sans LWJGL dans `window.sdl` (D6, `BackendSeamRatchetTest`), les éditeurs en AWT + GL
+(`RENDER_VULKAN.md` §7), S1 avant R6bis et en parallèle de R4 (`RENDER_VULKAN.md` §7, V5), ce que R4 attend de S1
+(`RENDER_R4_GAME.md` §4.3). Les chemins `Fichier.java:ligne` renvoient à `develop` au 2026-12-06 : gale `840886a`, ewol `c7e4df0`,
+ege `57b882f`, dementia `0ce07898` ; les éditeurs, à la copie partagée (gale `053a93d` sous eux). SDL3 lu : 3.4.20 (paquet du poste).
+
+## 0. En bref
+
+- **Oui, sans changer ewol ni dementia.** Les événements de SDL3 se traduisent dans l'API d'entrée de gale telle qu'elle est
+  (`WindowListener.pointer` / `keyboard`, `KeySpecial`, identifiants de boutons, signes du mouvement relatif), à condition de
+  reproduire **à l'identique** ce que fait `AwtWindow` : caractère de la disposition (pas le *keycode* de l'événement), relâchement
+  avec le caractère de l'appui, paires haut + bas à la répétition, molette en 4 / 5, `(-dx, +dy)` sous capture. Ce contrat devient
+  une classe pure, testée sans SDL.
+- **La saisie de texte est déjà demandée par ewol** : `TextField` et `TextArea` appellent `keyboardShow()` / `keyboardHide()` à la
+  prise et à la perte du focus (`TextField.java:748`, `:756`, `TextArea.java:680`, `:688`), que gale journalise sans rien faire
+  (`GaleContext.java:406`, `:419`). La fenêtre SDL en fait `SDL_StartTextInput` / `SDL_StopTextInput` : touches mortes et méthodes
+  de saisie dans les champs, sans toucher ewol. Hors d'un champ, rien ne change (le jeu reçoit ses touches comme sous AWT).
+- **GL dans la fenêtre SDL : recommandé, dans S1** (Q-S1-1). C'est ce qui permet de **jouer dans la fenêtre SDL dès maintenant** :
+  sous Vulkan le jeu ne tourne pas avant la fin de R4 (la façade lève). Avec un contexte `SDL_GL_*`, `smoke.sh` éprouve les entrées
+  de S1 sur le vrai jeu sous Xvfb + llvmpipe, en parallèle de R4.5, et le jeu quitte Swing, l'EDT, lwjgl3-awt et lwjgl-jawt.
+  LWJGL reste dans `render.gl` (les fonctions GL, nourries par `SDL_GL_GetProcAddress`) : « aucun `org.lwjgl` hors du backend GL de
+  gale » est tenu pour la fenêtre ; « aucun LWJGL du tout » demande des liaisons GL en FFM, un autre lot (§2.9).
+- **GLFW n'existe plus nulle part** : gale n'en dépend pas (`CLAUDE.md` de gale : « no glfw »), la fenêtre GL du jeu est AWT
+  (`AWTGLCanvas`). « Quitter GLFW » veut dire ici quitter AWT.
+- **Tests** : la traduction en tests purs (`mvn test`) ; la lecture des structures de SDL par des événements poussés dans le pilote
+  `offscreen` (sans X) ; le vrai chemin (disposition AZERTY, touches mortes, souris relative) sous **Xvfb avec le pilote x11 de SDL et
+  `xdotool`**, que `smoke.sh` utilise déjà : à prouver par une sonde (S1.0) ; jamais un vrai GPU (lavapipe, llvmpipe).
+- **Sous-lots** S1.0 à S1.7 (§4) ; S1.0 à S1.4 ne touchent que gale et avancent en parallèle de R4.5. **Questions** Q-S1-1 à Q-S1-4
+  (§6).
+
+## 1. Inventaire
+
+### 1.1 Le chemin d'une entrée aujourd'hui
+
+Fenêtre (`AwtWindow`, fil de l'EDT) → `WindowListener.pointer` / `keyboard` → `WindowContext.Events` (`WindowContext.java:237`,
+`:243`) → `GaleContext.operatingSystemSetInput` / `operatingSystemsetKeyboard` (`GaleContext.java:825`, `:851`) → copie du
+`KeySpecial` et `postActionAsync`, qui va dans la file du fil GUI (`requestSynchronousProcessing = true`, `:89`, `:1029`) →
+`FrameDriver.processEvents()` de la boucle → `GaleApplication.onPointer` / `onKeyboard` → `EwolContext.onPointer:544` /
+`onKeyboard:404`. Les entrées sont donc traitées **sur le fil de la boucle**, avant le dessin du même tour : sous AWT l'EDT, sous SDL
+le fil de `Gale.run`. Le fil `GaleAsync` (`PeriodicThread`, 100 ms) ne porte que `onPeriod`.
+
+### 1.2 Le contrat que la fenêtre AWT tient (et que SDL doit tenir)
+
+| Sujet | Ce que fait `AwtWindow` | Qui s'en sert |
+|---|---|---|
+| Position | pixels de la surface, origine **en bas à gauche** : `(x, hauteur - y)` (`AwtWindow.java:546`, `:599`) | ewol (y vers le haut), ege, éditeurs |
+| Boutons | 1 gauche, 2 milieu, 3 droit (numéros d'AWT) ; 0 = survol, jamais d'appui (`InputManager.java:378` d'ewol) | dementia : 1 tir, 3 visée (`KeyBindings.java:135-136`) ; ege, éditeurs : 2 et 3 en glisser |
+| Molette | un **appui + relâchement par cran** : rotation < 0 (vers l'avant) → **5**, rotation > 0 → **4** (`:622-632`) | ewol défile au relâchement (`ScrollableWidget`, 5 = vers le haut) ; dementia : 4 arme suivante, 5 précédente (`KeyBindings.java:148-149`) |
+| Mouvement | un `move` par bouton tenu, avec son numéro, sinon un `move` 0 (`:582-592`) | ewol : survol, entrée et sortie des widgets calculées par lui (`InputManager.java:205-275`) |
+| Entrée, sortie | `enter` / `leave` sur 0 avec la position | ewol efface le survol (`EwolContext.java:566-575`) |
+| Capture | `Robot` qui recentre, curseur transparent ; position envoyée = **`(-dx, +dy)`** en pixels d'écran (`:572`), le retour au centre n'envoie rien | dementia : `yaw -= dx·s`, `pitch += dy·s` (`HumanController.java:392-395`) : à droite il faut dx < 0, vers le bas dy > 0 |
+| Touches sans caractère | `KeyKeyboard` (43 valeurs, `KeyKeyboard.java`) : flèches, pages, `START` (Origine), `END`, F1-F12, modificateurs gauche / droite, verrous, `INSERT`, `CONTEXT_MENU`… | raccourcis de fenêtre d'ewol (`EwolContext.java:339-352`) |
+| Touches à caractère | `CHARACTER` + le caractère **tapé dans la disposition** (Maj, AltGr et verrou compris) ; avec Ctrl seul, celui de la touche sans Ctrl (`TypedCharacters`) ; Entrée **`'\n'`**, Tab `0x09`, Échap `0x1B`, Retour arrière `0x08`, Suppr `0x7F` | dementia lie par caractère en minuscule (`KeyChord.java:44-57`, `:82`), préréglage AZERTY `zqsd` + rangée `&é"'(-è_ç` (`KeyBindings.java:50-52`) ; ewol : Ctrl + `c` minuscule (`EventShortCut.java:171-196`) |
+| Relâchement | avec **le caractère de l'appui** (Maj relâchée avant la touche : `'2'` appuyé reste `'2'` au relâchement) (`TypedCharacters`) | filtres de dementia (`AutoRepeatFilter`, `KeyPressFilter`) ; sinon une touche resterait tenue |
+| Répétition | X11 : relâchement, puis **haut + bas** marqués « répétition » ; ailleurs haut + bas (`:501-513`, `:477-484`) ; gale **perd** le drapeau (`GaleContext.java:857-865` calcule `downRepeat` puis passe `state`) | `AutoRepeatFilter.java:67-76` (garde les répétitions des actions tenues, jette celles des actions à un coup) ; ewol agit à l'appui (`TextField.java:563`) |
+| Modificateurs | `KeySpecial` tenu par la fenêtre à partir des touches : verrou Maj = **tenu**, pas l'état du verrou ; Maj droite envoie `SHIFT_LEFT` (`:392-401`) ; Alt → `ALT_LEFT`, AltGr → `ALT_RIGHT` ; `insert` basculé au relâchement d'Inser | ewol (raccourcis), dementia (accroupi sur Ctrl : le caractère reste la lettre) |
+| Saisie de texte | aucune : `keyTyped` ignoré, donc **ni touche morte ni méthode de saisie** (`:524-527`) | — |
+
+### 1.3 Qui en dépend
+
+- **ewol** (domaine d'une autre session, lu seulement) : comptage des clics à lui (300 ms, 20 px, `InputManager.java:78-81`, dpi
+  codé à 200 `:56`) ; bulles d'aide après 0,6 s de repos (`TooltipManager.java:50`) ; Tab pour le focus si personne ne l'a pris
+  (`WidgetManager.java:524-532`) ; `TextEditing.isText` refuse les caractères de contrôle et les touches tenues avec Ctrl
+  (`TextEditing.java:31`) ; Entrée accepte `'\r'` et `'\n'` (`EventEntry.java:27-34`) ; copier-coller **interne au processus**
+  (le `ClipBoard` de gale est un bouchon) ; aucune forme de curseur demandée ; aucun `java.awt` de fenêtrage (images seulement) ; mise
+  en page en pixels de la surface multipliés par une échelle d'interface de l'application (`Widget.java:495-503`), aucun DPI d'écran.
+- **ege** : `Environement.java:382`, `:393` vers les contrôles de caméra ; boutons 1, 2, 3 et molette 4 / 5
+  (`ControlCameraSimple.java:59-71`, `ControlCameraTerrainFPS.java:26`) ; Échap `0x1B` et Tab dans le labo (`LabWindow.java:139`,
+  `:147`) ; répétition détectée par lui (`LabKeyRepeat.java:36-50`) ; capture par `LabView.java:628`.
+- **dementia** : capture à l'ouverture de la partie, libérée en pause, en fin de partie et à l'arrêt (`GameScene.java:153`,
+  `:472-485`, `:596`, `:655`) ; chaque delta appliqué tout de suite à la visée, sans lissage, la frame de simulation (1/60 s) ne lit que
+  la visée absolue (`HumanController.java:258`, `GameWorld.java:1540-1545`) ; sensibilité 0,1-5,0 et inversion Y dans les options
+  (`GameSettings.java:38-45`, `:100`) ; disposition par `--keys`, `keys.json` ou détectée au premier lancement par
+  `setxkbmap` / `localectl` (`KeyboardLayoutDetector.java:17-50`) ; aucun traitement de la perte de focus (une touche relâchée hors
+  de la fenêtre reste tenue) ; pas de plein écran ; vsync en marche par défaut ; taille de fenêtre par préréglages.
+- **Éditeurs** (eMapFactory, eMapFactoryZeroK) : `Gale.init()` sans choix, donc AWT + GL par défaut ; interface tout ewol (pas de
+  Swing, pas de `JFileChooser`), `java.awt` pour des images seulement ; caractères, molette avec modificateurs, glisser au milieu et à
+  droite, Ctrl+Z / Y (`ApplScene.java:544-558`) ; ni capture, ni curseur, ni presse-papiers. **Rien ne les attache à AWT** : ils
+  pourraient passer à SDL + GL plus tard, sans que S1 le décide.
+
+### 1.4 Ce que la fenêtre SDL n'a pas encore
+
+| | Fenêtre AWT (GL) | Fenêtre SDL (Vulkan) aujourd'hui |
+|---|---|---|
+| Clavier, souris, molette | oui (§1.2) | **non** : types `0x300` à `0x12FF` → une ligne `INFO` « lot S1 » (`SdlWindow.java:248`) |
+| Capture du pointeur | `Robot` + curseur transparent | **non** (`:336`), `isPointerGrabbed()` faux |
+| Saisie de texte, méthode de saisie | non | non |
+| Formes du curseur | non (`setCursorThreadGUI` journalise, `GaleContext.java:1224` ; `GaleApplication.setCursor:301` ignore son argument) | non |
+| Presse-papiers système | non (`ClipBoard` est un bouchon) | non |
+| DPI | taille du composant AWT | taille en pixels (`PIXEL_SIZE_CHANGED`), sans `SDL_WINDOW_HIGH_PIXEL_DENSITY` ; `setSize` en coordonnées de fenêtre |
+| Plein écran | maximisé puis `setUndecorated(true)` (`AwtWindow.java:715`), que la javadoc de `Frame` interdit sur une fenêtre affichée : à vérifier, personne ne l'appelle | **non** (`:331`) |
+| Écrans | liste AWT, centrer, changement d'écran | **liste vide** (`:346`), `setMonitor` journalise (`:320`) |
+| Focus | non transmis | ignoré |
+| Synchronisation verticale | intervalle d'échange (`GlSwapInterval`) | mode de présentation (R6.7) |
+| Contexte GL | `AWTGLCanvas` de lwjgl3-awt, 4 échantillons (1 sous Xvfb) | **non** : `VULKAN` seul (`SdlWindowProvider.supports`) |
+| Cadence | budget de frame (`targetFps`, `runFrame`, `AwtWindow.java:662`) qui se réveille sur les actions postées | aucune cadence quand l'application dessine ; sinon attente SDL ≤ 10 ms (`:37`, `:215`), les actions d'un autre fil attendent autant |
+| Icône, `openURL` | non | non |
+
+### 1.5 Constats en passant (hors S1, signalés)
+
+1. `GaleContext.java:857-865` perd le drapeau de répétition : `downRepeat` n'arrive jamais. **Le corriger change ewol** : sa porte
+   `setKeyboardRepeat(true)` (`EwolContext.java:472`) se fermerait, et un widget qui ne l'ouvre pas (`TextField`) ne répéterait plus
+   Retour arrière. À décider avec la session ewol ; S1 reproduit le comportement d'aujourd'hui.
+2. `GaleApplication.setCursor:301` passe `this.cursor` au lieu de son argument.
+3. ewol : `InputManager.java:102` appelle `grabPointerEvents` dans un commentaire (la capture d'ewol n'atteint pas gale) ;
+   `TextField.java:321-323` déréférence `ClipBoard.get()`, toujours nul.
+4. ege : `Ege3DSceneWidget.java:191` retranche l'origine du widget au delta de la capture (vrai seulement si le widget est à
+   l'origine) ; à vérifier par la session ege.
+5. dementia : deux touches liées à la même action tenue (avancer = `w` et Haut) : relâcher l'une arrête l'action
+   (`HumanController.java:327`), aucun test ne le couvre.
+
+## 2. Conception cible
+
+### 2.1 Où le code va
+
+- **`window.sdl.Sdl`** (FFM, à la main comme aujourd'hui) gagne : `SDL_GetKeyFromScancode`, `SDL_GetModState`,
+  `SDL_StartTextInput`, `SDL_StopTextInput`, `SDL_SetWindowRelativeMouseMode`, `SDL_GetWindowRelativeMouseMode`,
+  `SDL_GetWindowPixelDensity`, `SDL_SetWindowFullscreen`, `SDL_GetDisplays`, `SDL_GetDisplayBounds`, `SDL_GetDisplayName`,
+  `SDL_GetPrimaryDisplay`, `SDL_GetDisplayForWindow`, `SDL_PushEvent`, `SDL_RegisterEvents`, `SDL_free`, et pour GL (S1.4)
+  `SDL_GL_SetAttribute`, `SDL_GL_CreateContext`, `SDL_GL_MakeCurrent`, `SDL_GL_SwapWindow`, `SDL_GL_SetSwapInterval`,
+  `SDL_GL_GetProcAddress`, `SDL_GL_DestroyContext` (tous présents dans les en-têtes 3.4.20 ; ≈ 40 fonctions au total).
+- **Décalages des structures** (vérifiés par `offsetof` sur les en-têtes 3.4.20, x86_64) : clavier `windowID` 16, `scancode` 24,
+  `key` 28, `mod` 32 (u16), `down` 36, `repeat` 37 ; texte `text` 24 (pointeur) ; mouvement `state` 24, `x` 28, `y` 32, `xrel` 36,
+  `yrel` 40 ; bouton `button` 24 (u8), `down` 25, `clicks` 26, `x` 28, `y` 32 ; molette `x` 24, `y` 28, `direction` 32, `mouse_x` 36,
+  `mouse_y` 40, `integer_x` 44, `integer_y` 48 ; événement 128 o. `integer_y` n'existe que depuis 3.2.12 : la fenêtre cumule `y`
+  elle-même et le minimum reste SDL 3.2 (`RUNTIME.md`). Les constantes sont écrites dans `Sdl` et vérifiées par le script de S1.2
+  contre `cc` sur les en-têtes, comme `vk-bindings.sh` (rien dans `mvn test`, qui ne charge jamais SDL3, V9).
+- **`window.sdl.SdlInput`** (pur, sans FFM) : la traduction. Elle reçoit des événements déjà lus (`key(scancode, mod, down, repeat)`,
+  `text(String)`, `motion(x, y, xrel, yrel)`, `button(n, down, x, y)`, `wheel(y)`, `enter`, `leave`, `focusLost`) et appelle le
+  `WindowListener` ; son état : touches tenues (par scancode, avec ce qu'elles ont envoyé à l'appui), boutons tenus, cumul de la
+  molette, mode texte, `KeySpecial`. Le caractère d'une touche lui vient d'une interface `KeyLayout` (`codePoint(scancode, mod)`),
+  que la fenêtre implémente par `SDL_GetKeyFromScancode` et que les tests remplacent par une table AZERTY.
+- **`window.sdl.SdlKeys`** (pur) : la table scancode → `KeyKeyboard` ou caractère de contrôle (§2.2).
+- **`window.WindowBackend`** gagne `textInput(boolean)` (défaut vide : AWT et headless ne changent pas) ; `WindowContext` redéfinit
+  `keyboardShowThreadGUI` / `keyboardHideThreadGUI` vers lui. Rien d'autre ne change dans `window`, `context` ni l'API publique,
+  sauf la préférence de fenêtre de S1.7 (§2.10) et la surface GL de S1.4 (§2.9).
+
+### 2.2 Clavier : scancodes, keycodes, caractères, AZERTY
+
+SDL3 donne trois choses par touche : le **scancode** (position physique, celle d'un clavier US), le **keycode** (le caractère *non
+modifié* de la touche dans la disposition) et l'état des modificateurs. L'API de gale, elle, ne connaît que `KeyKeyboard` ou un
+caractère **modifié** (§1.2), et dementia lie ses actions à ces caractères. D'où les règles :
+
+1. **Touches sans caractère, par scancode** (`SdlKeys`) : flèches ; `PAGEUP` / `PAGEDOWN` ; `HOME` → `START` ; `END` ;
+   `PRINTSCREEN` → `STOP_DEFIL` et `PAUSE` → `WAIT` (les choix d'AWT) ; `INSERT` (bascule `insert` au relâchement) ; F1-F12 ;
+   `CAPSLOCK` ; `NUMLOCKCLEAR` ; `LSHIFT` / `RSHIFT` → `SHIFT_LEFT` / `SHIFT_RIGHT` (AWT envoie `SHIFT_LEFT` pour les deux, personne ne
+   les distingue) ; `LCTRL` / `RCTRL` ; `LGUI` / `RGUI` → `META_*` ; `LALT` → `ALT_LEFT` ; `RALT` → `ALT_RIGHT` (AltGr sur un clavier
+   français) ; `APPLICATION` → `CONTEXT_MENU` ; `MENU`, `VOLUMEUP` / `VOLUMEDOWN`, `AC_HOME` → `HOME`, `AC_BACK` → `BACK`, `POWER`.
+   Le pavé numérique sans verrou donne les flèches et pages (comme l'option `hide_numpad` de SDL ; AWT n'en faisait rien d'utile).
+2. **Caractères de contrôle, par scancode** : `RETURN` et `KP_ENTER` → `CHARACTER '\n'` (`0x0A`, ce qu'AWT donne et ce que dementia
+   attend : `KeyChord.java:82`, `MenuKey.java:22` ; le keycode de SDL serait `'\r'`) ; `TAB` → `0x09` ; `ESCAPE` → `0x1B` ;
+   `BACKSPACE` → `0x08` ; `DELETE` → `0x7F`.
+3. **Toute autre touche : `CHARACTER` + `SDL_GetKeyFromScancode(scancode, mod', false)`**, où `mod'` garde Maj, verrou Maj, AltGr
+   (`SDL_KMOD_MODE`) et verrou numérique et **retire Ctrl, Alt et Méta** : c'est la règle de `TypedCharacters` (Ctrl + `z` reste `z`,
+   Maj + Ctrl + `z` donne `Z`). **Jamais le champ `key` de l'événement** : l'option par défaut de SDL `french_numbers`
+   (`SDL_HINT_KEYCODE_OPTIONS`, « french_numbers,latin_letters ») y met `'1'` pour la touche `&` d'un clavier AZERTY, ce qui casserait
+   la rangée `&é"'(-è_ç` des emplacements d'arme de dementia ; avec `key_event = false`, les options ne s'appliquent pas. Une touche
+   qui ne donne aucun caractère (code nul, ou masqué par `SDLK_SCANCODE_MASK` / `SDLK_EXTENDED_MASK`) n'envoie rien (une ligne `DEBUG`).
+   Un point de code au-delà de `0xFFFF` n'entre pas dans un `char` : rien non plus.
+4. **Relâchement avec ce que l'appui a envoyé** : la table des touches tenues est indexée par scancode, donc indépendante de Maj,
+   d'AltGr et d'un changement de disposition entre l'appui et le relâchement (mieux qu'AWT, dont les touches sans code d'AWT
+   changeaient de numéro avec AltGr). Un relâchement sans appui vu n'envoie rien.
+5. **Répétition** : `repeat = true` d'une touche qui a envoyé un appui → **haut puis bas**, tous deux marqués répétition, avec le même
+   caractère : la suite d'AWT hors X11 (SDL filtre déjà les faux relâchements de X11). `GaleContext` perd le drapeau comme aujourd'hui
+   (§1.5) : ewol, ege et dementia voient exactement la même suite.
+6. **`KeySpecial` lu dans `mod`** à chaque événement de clavier (et `SDL_GetModState` pour le pointeur), plutôt que tenu à la main :
+   Maj, Ctrl, Alt, Méta gauche et droite, AltGr = `RALT` ou `MODE` → `altRight`. Écart voulu : le verrou Maj et le verrou numérique
+   deviennent **l'état du verrou** (AWT : la touche tenue) ; aucun appelant ne lit `getCapsLock` pour taper (les caractères arrivent
+   déjà en capitales), à vérifier par une recherche en S1.1. `insert` reste basculé par la fenêtre.
+7. **Disposition** : rien à faire au changement (`SDL_EVENT_KEYMAP_CHANGED`) : le caractère est demandé à chaque appui. La détection
+   de dementia (`setxkbmap`, `localectl`) ne dépend pas de la fenêtre ; elle reste juste.
+8. **Pas de touche physique dans l'API en S1** (Q-S1-4) : lier par position (ZQSD = WASD quelle que soit la disposition) demande un
+   champ de plus dans l'événement de clavier, donc ewol et `GaleApplication.onKeyboard` ; les préréglages AZERTY / QWERTY de dementia
+   couvrent le besoin d'aujourd'hui.
+
+AltGr sous X11 et Wayland (`RALT` avec `SDL_KMOD_MODE` ?) et le troisième symbole qu'en tire `SDL_GetKeyFromScancode` (`€`, `@`)
+sont **à prouver par la sonde** S1.0 (`setxkbmap fr` sur Xvfb).
+
+### 2.3 Souris, molette, capture relative
+
+- **Boutons** : 1, 2, 3 tels quels (mêmes numéros qu'AWT) ; X1 / X2 de SDL (4, 5) → **6 / 7**, pour ne pas heurter la molette ;
+  personne ne s'en sert.
+- **Position** : `(x·d, hauteurPixels - y·d)`, `d = SDL_GetWindowPixelDensity` (1 tant que la fenêtre n'est pas `HIGH_PIXEL_DENSITY`,
+  §2.8) : pixels de la surface, origine en bas à gauche, comme AWT.
+- **Mouvement** : un `move` par bouton tenu, sinon 0, comme AWT ; pas de regroupement des mouvements d'un même tour (dementia applique
+  chaque delta et borne le tangage à chacun : regrouper changerait le résultat près de la borne).
+- **Molette** : `y` cumulé ; chaque cran entier → un appui + relâchement, **5 si `y > 0`** (vers l'avant, « away from the user »),
+  **4 si `y < 0`**, à la position du pointeur ; `direction` (`FLIPPED`, défilement naturel) laissé tel que le système le donne,
+  comme AWT ; `x` ignoré (personne ne défile à l'horizontale par la molette, ewol le fait par Maj).
+- **Entrée et sortie** : `SDL_EVENT_WINDOW_MOUSE_ENTER` / `LEAVE` → `enter` / `leave` sur 0, à la dernière position connue.
+- **Capture** : `grabPointer(true)` → `SDL_SetWindowRelativeMouseMode(fenêtre, true)` : curseur caché, confiné, mouvement relatif
+  (X11 : XInput2 brut ; Wayland : `pointer-constraints` + `relative-pointer` ; Windows : entrée brute). Chaque `MOUSE_MOTION` envoie
+  la position **`(-xrel, +yrel)`** (le signe d'AWT, ce que dementia attend), sans facteur de densité (un delta n'est pas une position),
+  en virgule flottante. Un refus de SDL (compositeur sans ces protocoles) → `WARN` avec `SDL_GetError`, `isPointerGrabbed()` faux :
+  la partie reste jouable au clavier, et la ligne dit d'essayer `SDL_VIDEO_DRIVER=x11`. `isPointerGrabbed()` rend l'état demandé.
+- **Accélération** (Q-S1-2) : par défaut SDL donne des deltas **bruts** (sans l'accélération du système) ; AWT donnait des deltas de
+  pointeur accélérés. Recommandé : brut, la sensibilité du jeu (0,1-5,0) étant le seul réglage ; `SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE`
+  redonnerait la sensation d'AWT.
+- **Perte de focus** : SDL suspend la capture et la rend au retour du focus ; il relâche aussi les touches tenues (événements
+  `KEY_UP`, `SDL_ResetKeyboard`) ; la fenêtre relâche en plus les **boutons** tenus. Écart voulu avec AWT, où une touche ou le tir
+  relâchés hors de la fenêtre restaient tenus (dementia n'a pas de traitement du focus, §1.3) : à prouver en S1.0 pour les touches.
+
+### 2.4 Saisie de texte
+
+- `keyboardShow()` → `WindowBackend.textInput(true)` → `SDL_StartTextInput(fenêtre)` ; `keyboardHide()` → `SDL_StopTextInput`. ewol
+  les appelle déjà au focus de `TextField` et `TextArea` (§0) : **aucun changement d'ewol**. AWT et headless : rien (défaut vide).
+- **En mode texte**, les caractères viennent de `SDL_EVENT_TEXT_INPUT` (UTF-8, copié aussitôt : SDL libère sa mémoire au tirage
+  suivant) : chaque `char` UTF-16 imprimable → `CHARACTER` appui puis relâchement. Le chemin des touches n'envoie plus que : les
+  `KeyKeyboard`, les caractères de contrôle (§2.2.2), et les accords avec Ctrl, Alt ou Méta **sans** AltGr (Ctrl + `c` minuscule pour
+  les raccourcis d'ewol : SDL n'envoie pas de texte pour un caractère de contrôle). Une touche à caractère sans accord n'envoie rien
+  par ce chemin, sinon le caractère arriverait deux fois.
+- **Gains** : touches mortes (`^` puis `e` → `ê`), composition, méthodes de saisie (le texte validé ; pas d'aperçu de composition :
+  ewol n'a pas d'interface pour cela, le système dessine la sienne ; `SDL_SetTextInputArea` demanderait le rectangle du curseur à ewol,
+  plus tard, sur demande). Sur le Steam Deck, `SDL_StartTextInput` devrait ouvrir le clavier à l'écran de Steam, ce que
+  `keyboardShow` veut dire dans gale (« virtual keyboard ») : à vérifier en S4.
+- **Hors mode texte** (le jeu, les menus sans champ), les caractères viennent des touches (§2.2.3), comme AWT : pas de touche morte,
+  comme aujourd'hui. Une touche appuyée avant `textInput(true)` est relâchée par la table du §2.2.4.
+
+### 2.5 Fil d'exécution
+
+- SDL vidéo, événements, saisie, capture, plein écran, curseur, presse-papiers : **tous sur le fil de la boucle**, celui de
+  `Gale.run` (sur macOS le fil principal, `-XstartOnFirstThread`, déjà vérifié par `Sdl.mainThreadProblem`). Les réglages de
+  `WindowBackend` y arrivent déjà par `postActionToGui` (contrat de `WindowBackend`). `SDL_GetKeyFromScancode` n'est pas sûr entre
+  fils : appelé dans `handle`, jamais ailleurs. Jamais d'appel SDL depuis `GaleAsync`, le son ou le serveur de débogage de dementia.
+- **Réveil** : une action postée d'un autre fil attend aujourd'hui jusqu'à 10 ms. `WindowBackend.wakeUp()` (défaut vide), appelé par
+  `WindowContext` quand une action entre dans la file GUI hors du fil de la boucle, pousse un événement utilisateur
+  (`SDL_RegisterEvents(1)` à l'ouverture, `SDL_PushEvent`, sûr entre fils) qui réveille `SDL_WaitEventTimeout` (R6.7, « Pour S1 »).
+
+### 2.6 Boucle : rendu continu ou à la demande
+
+- Un tour : `SDL_PollEvent` jusqu'au bout → `processEvents` (les entrées arrivent à l'application) → `drawFrame` → `processEvents`. Les
+  entrées d'un tour sont donc vues avant le dessin du même tour : la latence ajoutée par gale est au plus le reste du tour.
+- **Cadence d'AWT** : quand l'application a dessiné, attendre le reste du budget (`frameTimeMs`, `targetFps` 60 par défaut) par
+  tranches de `SDL_WaitEventTimeout`, en traitant chaque événement dès qu'il arrive (comme `runFrame` d'AWT, qui se réveille sur la
+  file GUI) ; avec la synchronisation verticale, la présentation consomme d'habitude ce budget. Sans dessin : l'attente de 10 ms d'au
+  plus aujourd'hui, réveillée par SDL ou par `wakeUp`. Aujourd'hui la fenêtre SDL ne cadence pas quand l'application dessine (vsync
+  coupé : une boucle à 100 % d'un cœur) : écart avec AWT que S1.3 referme, pour que le jeu se comporte pareil dans les deux.
+- **Continu ou à la demande** reste le choix de l'application (`markDrawingIsNeeded`) : le jeu en partie redessine à chaque tour, les
+  menus à la demande. Le rendu forcé quand l'overlay de Steam est ouvert (`RENDER_BACKENDS.md` §7) est pour S3 : rien à préparer
+  dans la fenêtre.
+
+### 2.7 Ce qu'on ne fait pas dans S1
+
+Formes du curseur (personne ne les demande, et `GaleApplication.setCursor` est faux, §1.5), presse-papiers système (ewol copie dans
+son processus ; il faudrait `ClipBoard` réel et ewol qui s'en serve : une demande à la session ewol), icône, `openURL`, manettes et
+Steam Input (S3 ; SDL3 les sert, le lot les branchera sur une API d'entrée de jeu à concevoir alors), mode exclusif plein écran,
+haute densité (§2.8), clavier et souris multiples.
+
+### 2.8 Plein écran, écrans, DPI, focus
+
+- **Plein écran** : `SDL_SetWindowFullscreen(fenêtre, true)` sans mode, c'est-à-dire **sans bordure à la taille du bureau** (pas de
+  changement de mode, Alt+Tab sans heurt, ce que le Steam Deck et gamescope attendent) ; la taille arrive par `PIXEL_SIZE_CHANGED`.
+- **Écrans** : `SDL_GetDisplays` → `MonitorInfo` (indice = rang dans la liste, nom, position et taille par `SDL_GetDisplayBounds`,
+  principal par `SDL_GetPrimaryDisplay`) ; `setMonitor(i)` → centrée sur l'écran (`SDL_WINDOWPOS_CENTERED_DISPLAY(id)`) ;
+  `SDL_EVENT_WINDOW_DISPLAY_CHANGED` → `monitorChanged` ; `placed` donne l'écran de `SDL_GetDisplayForWindow`. L'ordre des écrans de
+  SDL peut différer de celui d'AWT : un indice enregistré par une application peut changer d'écran à la bascule (dementia n'en
+  enregistre pas).
+- **DPI** : pas de `SDL_WINDOW_HIGH_PIXEL_DENSITY` en S1 : X11 et le Steam Deck sont à une densité de 1 ; sous Wayland mis à l'échelle
+  ou macOS, le compositeur agrandit l'image (floue) plutôt que d'imposer à ewol des pixels deux fois plus petits. La fenêtre convertit
+  pourtant ses positions par la densité et `setSize` par son inverse (gale parle en pixels, `SDL_SetWindowSize` en coordonnées de
+  fenêtre) : le jour où ewol suit le DPI (son domaine), il suffira d'allumer le drapeau. `WINDOW_DISPLAY_SCALE_CHANGED` : une ligne
+  `DEBUG`.
+- **Focus** : `FOCUS_LOST` relâche ce qui est tenu (§2.3) ; `FOCUS_GAINED` rien. La pause du jeu à la perte du focus n'est pas dans
+  S1 (dementia ne la fait pas aujourd'hui ; l'overlay de Steam la demandera en S3).
+
+### 2.9 GL dans la fenêtre SDL, et LWJGL
+
+**Pourquoi dans S1.** Le jeu ne tourne sous Vulkan qu'à la fin de R4 (R4.2 et R4.5 ; la façade lève). Sans GL dans SDL, les entrées
+de S1 ne s'éprouvent que sur une application de test, et la bascule du jeu attend R6bis. Avec GL, le jeu joue dans la fenêtre SDL
+tout de suite, `smoke.sh` le prouve sous Xvfb + llvmpipe, les 6 images de référence le comparent à AWT au pixel, et R6bis n'aura plus
+qu'à changer de backend, pas de fenêtre.
+
+**Comment, sans briser la couture** (`window.sdl` ne nomme ni `render.gl` ni `org.lwjgl`, `BackendSeamRatchetTest`) :
+
+- `window.GlContextSurface extends RenderSurface` (nouveau, sans LWJGL) : `long procAddress(String)` (`SDL_GL_GetProcAddress`).
+  `SdlWindowProvider.supports(OPENGL)` devient vrai, `defaultFor(OPENGL)` **reste faux** (le choix par défaut de GL reste `awt`,
+  les éditeurs n'y voient rien ; la bascule est §2.10).
+- `SdlWindow.open` pour `OPENGL` : attributs avant la fenêtre, les mêmes que `GlAwtSurface` : 4 échantillons, **profil de
+  compatibilité** (les shaders hérités sans `#version` en ont besoin ; l'exigence 4.5 est vérifiée après coup par `GlDevice`, comme
+  aujourd'hui), profondeur et pochoir à relire dans le `GLData` d'aujourd'hui ; fenêtre `SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE` ;
+  si SDL refuse les 4 échantillons (Xvfb n'a pas de visuel multi-échantillon : lwjgl3-awt y retombe à 1), une seconde fenêtre sans,
+  et une ligne `INFO` ; `SDL_GL_CreateContext` (courant sur le fil de la boucle, qui est celui de l'ouverture), `runWithContext` le
+  rend courant, `SDL_GL_SwapWindow` quand `drawFrame` a dessiné, `SDL_GL_SetSwapInterval(0|1)` au tour qui suit `setVsync` (à la
+  place de `GlSwapInterval`, R6.7 « Pour S1 »), `SDL_GL_DestroyContext` avant la fenêtre.
+- `render.gl.GlBackendProvider.create` : quand la surface est une `GlContextSurface`, `GL.create(FunctionProvider)` (une fois par
+  processus) avec un fournisseur qui demande à la surface, puis `GL.createCapabilities()`, puis `GlDevice` comme aujourd'hui. Sous
+  Wayland SDL fait un contexte EGL : le fournisseur explicite évite que LWJGL charge GLX de lui-même.
+- La capture (`FrameCapture`, `captureWindow`) lit le tampon par défaut comme sous AWT : rien à changer.
+
+**Ce que le jeu quitte et ce qui reste.** Sous `sdl` + `gl`, le jeu ne charge plus Swing, l'EDT, lwjgl3-awt ni lwjgl-jawt ; le
+rendu tourne sur le fil de `Gale.run`. Il garde LWJGL `core` et `opengl` pour `render.gl` et pour ce que la façade et les ressources
+héritées appellent jusqu'à la fin de R4 (`backend3d/OpenGL.java`, `ColorBuffer.java`, `resource/ResourceTexture.java`).
+`java.awt` reste pour les images (`BufferedImage`, `ImageIO`) : la boucle tourne sous `-Djava.awt.headless=true` pour prouver
+qu'aucune fenêtre AWT n'est ouverte (S1.5). **Aucun LWJGL du tout** demande des liaisons GL en FFM (≈ 180 fonctions GL distinctes
+dans `render.gl`, `backend3d` et `resource`, un générateur depuis `gl.xml` comme `VkBindgen`) : un lot à part, à décider après R6bis
+selon que GL reste le repli livré (Q-S1-1, option c).
+
+### 2.10 La bascule du jeu
+
+- **Préférence de l'application** (Q-S1-3) : `GaleApplication.setPreferredWindow(String)` avant `Gale.run`. `Backends.select` :
+  `-Dgale.window` d'abord (rien ne change pour qui le donne) ; sinon la fenêtre préférée si elle montre l'API du backend et que sa
+  sonde (`WindowBackendProvider.unavailable(api)`, déjà là : SDL3 absent, pas d'affichage, mauvais fil sur macOS) ne dit rien ;
+  sinon la fenêtre par défaut de l'API, avec **une** ligne `WARN` qui donne la raison, comme le repli des backends (`RUNTIME.md`,
+  « Choice and fallback »).
+- **dementia** : `setPreferredWindow("sdl")` dans son `main` et une option `--window=awt|sdl` pour revenir à AWT à la main ;
+  `smoke.sh`, `reference-images.sh` et `play.sh` suivent sans rien changer (`SMOKE_WINDOW` force l'une ou l'autre).
+- **Chaîne de repli** aujourd'hui : `gl` + `sdl` → `gl` + `awt`. Après R6bis : `vulkan` + `sdl` → `gl` + `sdl` → `gl` + `awt`.
+- **Éditeurs** : ne demandent rien, restent en AWT + GL ; rien n'est touché chez eux.
+- **Quand** : après l'essai à la main de l'utilisatrice (S1.6), dans S1.7.
+
+## 3. Vérifications
+
+Règles : jamais le pilote NVIDIA dans une vérification automatique. Vulkan : lavapipe seul (`VK_DRIVER_FILES` vers
+`lvp_icd.json`, couches implicites coupées, comme les `tools/vk-*`) ; GL : llvmpipe (le GLX de Xvfb est celui de Mesa ;
+`LIBGL_ALWAYS_SOFTWARE=1`, `__GLX_VENDOR_LIBRARY_NAME=mesa`, et `__EGL_VENDOR_LIBRARY_FILENAMES` vers `50_mesa.json` au cas où SDL
+choisirait EGL, puisque `10_nvidia.json` est installé sur ce poste). Scripts sous `lourd -c`, sorties dans des fichiers. Jamais le jeu
+hors de `smoke.sh` (`dementia/CLAUDE.md:47-64`) ; aucune fenêtre sur l'écran de l'utilisatrice ; l'essai sur l'écran est le sien.
+
+1. **Tests purs** (`mvn test`, sans SDL) : `SdlInputTest` et `SdlKeysTest` sur des suites d'événements, avec une disposition AZERTY
+   factice : chaque ligne du §1.2 (positions, boutons, molette 5 / 4 et cumul, mouvement par bouton tenu, `(-xrel, +yrel)`,
+   relâchement avec le caractère de l'appui sous Maj et AltGr, haut + bas à la répétition, Ctrl + lettre, Entrée `'\n'`, Tab, Échap,
+   Suppr, rangée `&é"'(-è_ç`, mode texte sans double caractère, accords en mode texte, perte de focus) ; les cas de
+   `TypedCharactersTest` repris un par un. Puis une application sur le périphérique **nul** (`HeadlessWindow` + `-Dgale.backend=null`)
+   à qui l'on donne ces appels de `WindowListener` : ce qu'`onPointer` / `onKeyboard` reçoivent, au bout de `GaleContext`.
+   `BackendsTest` (fournisseurs factices) pour la préférence de fenêtre et son repli.
+2. **`tools/sdl-input-check.sh`** (sans X : pilote `offscreen`, lavapipe, comme `vk-swapchain-check.sh`) : les constantes de `Sdl`
+   contre `cc` sur les en-têtes, puis une application de test qui pousse de **vraies structures** SDL (`SDL_PushEvent` : touches,
+   texte, mouvement, boutons, molette, focus) et écrit ce que reçoit l'application ; comparé à l'attendu. Prouve la lecture FFM, pas
+   la disposition (le pilote `offscreen` n'en a pas) ni la souris relative.
+3. **`tools/sdl-x11-input-check.sh`** (Xvfb, pilote `x11` de SDL, `setxkbmap -display … fr`, `xdotool`) : la même application, sous
+   Vulkan lavapipe (surface Xlib) puis, après S1.4, sous GL llvmpipe ; des codes de touche (`xdotool key 10` = la touche `&` /
+   `1`) plutôt que des noms ; attendus : `&`, `é`, `2` sous Maj et relâché `2`, `€` sous AltGr, `ê` par la touche morte en mode texte
+   et rien de composé hors mode texte, Ctrl + `c`, Entrée `'\n'`, molette, `mousemove_relative` sous capture → `(-dx, +dy)`,
+   perte de focus (une autre fenêtre X prend le focus). C'est la preuve de la sonde S1.0 rendue durable.
+4. **`smoke.sh` sous SDL** (S1.5) : `SMOKE_WINDOW=sdl` ajoute `-Dgale.window=sdl -Dgale.backend=gl -Djava.awt.headless=true` et
+   `SDL_VIDEO_DRIVER=x11` ; la recherche de la fenêtre (`xdotool search --pid`, `_NET_WM_PID` que SDL pose aussi) et le clic de focus
+   ne changent pas, à vérifier ; mêmes scénarios. En plus de « vivant, pas d'exception », un scénario d'entrées vérifié par l'API de
+   débogage de dementia (`--debug-api`) : avancer avec `z` sous `--keys=azerty` et `setxkbmap fr`, tourner par `move`, changer d'arme
+   par la molette et par `&`, pause par Échap ; **le même état sous `SMOKE_WINDOW=awt` et `sdl`**.
+5. **Images de référence sous SDL** (S1.4) : `reference-images.sh compare` avec la fenêtre `sdl` sous GL : **6 scènes à 0 px**
+   contre les références d'AWT (même llvmpipe, 1 échantillon des deux côtés ; la taille de la surface doit être la même : AWT met la
+   taille demandée sur le cadre, SDL sur la surface, égales sous Xvfb sans gestionnaire de fenêtres, ce que la capture prouve). Les
+   images ne prennent aucune entrée.
+6. **Une relecture d'entrées de gale** (un fichier d'événements rejoué par la fenêtre, indexé par frame) n'est **pas** prévue : elle
+   ne prouverait que la traduction, que les points 1 à 3 couvrent, et dementia a déjà son entrée scriptée qui respecte l'équité
+   (l'`intent` de l'API de débogage, `DebugCommands.java:184-200`). Elle redevient le repli si la sonde S1.0 montre que `xdotool` ne
+   peut pas piloter le mode relatif sous Xvfb.
+
+## 4. Sous-lots
+
+Chaque sous-lot fait un ou deux commits par dépôt, garde tous les builds verts, laisse les 6 scènes de dementia à 0 px sous AWT, et
+écrit ses faits au §7 (un commit de doc). Ordre : S1.0 → S1.1 → S1.2 → S1.3 ; S1.4 dès S1.0 ; S1.5 après S1.2 et S1.4 ; S1.6 après
+S1.5 ; S1.7 après S1.6.
+
+| Lot | Dépôts, commits | Contenu | Prouvé par | En parallèle de R4.5 |
+|---|---|---|---|---|
+| **S1.0** sonde | aucun (scratch) ; faits au §7 | sur Xvfb + pilote `x11` : `xdotool` atteint SDL (touches, boutons, molette) ; `mousemove_relative` sous mode relatif (XInput2 brut) ; `setxkbmap fr` : `&`, `é`, AltGr, touche morte en mode texte ; `KEY_UP` à la perte de focus ; un contexte `SDL_GL_*` sur llvmpipe avec `GL.create(FunctionProvider)` et le repli à 1 échantillon | les sorties de la sonde, écrites au §7 ; un échec change le §3 avant S1.1 | oui (gale seul, rien de commis) |
+| **S1.1** traduction pure | gale 1–2 | `SdlInput`, `SdlKeys`, `KeyLayout` ; `WindowBackend.textInput` (défaut vide) et `keyboardShow` / `Hide` dans `WindowContext` | `SdlInputTest`, `SdlKeysTest`, application sur le périphérique nul (§3.1) ; AWT inchangé (6 × 0 px) | oui |
+| **S1.2** entrées de la fenêtre SDL | gale 1–2 | liaisons et décalages (§2.1) ; `handle` → `SdlInput` ; capture relative, mode texte, focus, plein écran, écrans, densité ; `tools/sdl-input-check.sh`, `tools/sdl-x11-input-check.sh` | les deux scripts (Vulkan lavapipe), `vk-swapchain-check.sh` et `vk-fallback-check.sh` inchangés, `BackendSeamRatchetTest` à 0 | oui |
+| **S1.3** boucle | gale 1 | cadence d'AWT (§2.6), `WindowBackend.wakeUp` et l'événement utilisateur ; latence mesurée (horodatage SDL → `onPointer`, en `DEBUG`) | `sdl-input-check.sh` : une action postée d'un autre fil servie en moins de 2 ms (au lieu de 10), la boucle sous 60 images/s vsync coupé ; `vk-swapchain-check.sh` | oui |
+| **S1.4** GL dans SDL | gale 1–2 | `GlContextSurface`, `SdlWindow` sous `OPENGL`, `GlBackendProvider` par `FunctionProvider`, intervalle par SDL | `gl-device-check.sh` et `render-api-check.sh` avec la fenêtre `sdl` (0 px contre AWT) ; `reference-images.sh compare` sous `sdl` : 6 × 0 px ; `sdl-x11-input-check.sh` sous GL | oui (le jeu n'est que lu ; `render.gl` touché à peine : prévenir si R4 y commet) |
+| **S1.5** `smoke.sh` sous SDL | dementia 1 (outils) | `SMOKE_WINDOW`, `SMOKE_XKB`, variables de Mesa, scénario d'entrées vérifié par l'API de débogage (§3.4) | `smoke.sh` AWT et SDL : même état ; `HumanControllerTest`, `AutoRepeatFilterTest`, `KeyPressFilterTest`, `ObserverDeterminismTest` inchangés | oui, autre fichier du même dépôt : se rebaser |
+| **S1.6** essai à la main | aucun ; faits au §7 | l'utilisatrice, sur son écran (NVIDIA, Wayland labwc) : une partie sous `gl` + `sdl` (visée, AZERTY, Échap, un champ de texte avec `ê`, molette, perte de focus), puis la démo d'entrées sous Vulkan ; sensibilité jugée (Q-S1-2) ; le pilote vidéo que SDL a pris (`SDL window … on the video driver`) | son verdict | — |
+| **S1.7** bascule | gale 1, dementia 1 | `setPreferredWindow`, repli et `WARN`, `RUNTIME.md` ; dementia : préférence `sdl`, `--window`, `RUN.md`, `CLAUDE.md` | `BackendsTest` ; `smoke.sh` par défaut sous SDL, `--window=awt` sous AWT ; éditeurs inchangés (compilés, AWT au journal) | oui |
+
+Après S1 : R6.10 lance `smoke.sh` sous `vulkan` + `sdl` dès que R4 est fini (`RENDER_R4_GAME.md` §4.1), puis R6bis.
+
+**Coordination avec la session ewol.** S1 ne demande **rien** à ewol (`keyboardShow` / `keyboardHide` existent et sont appelés).
+À lui transmettre, par l'utilisatrice ou par message, sans bloquer S1 : les constats 1 et 3 du §1.5 (le drapeau de répétition
+perdu et sa porte, la capture commentée, le presse-papiers nul) ; plus tard et seulement s'il le veut, le rectangle du curseur pour
+`SDL_SetTextInputArea`, un presse-papiers système et la haute densité. Tout changement d'ewol est sa décision.
+
+## 5. Risques
+
+- **Latence d'entrée.** gale ajoute au plus le reste d'un tour (§2.6) ; la vraie latence est celle de la présentation (deux frames en
+  vol sous Vulkan, l'échange de GL). Le `Robot` d'AWT recentrait le pointeur par le serveur X, avec un aller-retour de plus : SDL ne
+  devrait pas être plus lent. Mesurée en S1.3 (horodatage de SDL contre l'arrivée dans `onPointer`), jugée en S1.6.
+- **Dispositions de clavier.** Le caractère vient de `SDL_GetKeyFromScancode` sans les options de keycode : à prouver sur AZERTY
+  (S1.0), AltGr surtout. Les touches mortes restent sans effet hors des champs, comme sous AWT. La détection de disposition de dementia
+  (`setxkbmap`, `localectl`) peut se tromper sous Wayland ou sur le Steam Deck : hors S1, le préréglage reste modifiable.
+- **Capture du pointeur.** X11 : XInput2 brut, à prouver sous Xvfb avec `xdotool` (S1.0), sinon la relecture du §3.6. Wayland (la
+  session de l'utilisatrice, labwc) : SDL3 choisit sans doute Wayland natif, qui exige `pointer-constraints` et `relative-pointer` du
+  compositeur ; sans eux la capture échoue avec un `WARN` (§2.3) et `SDL_VIDEO_DRIVER=x11` (XWayland) reste le secours. Sous Wayland
+  la position de la fenêtre n'est ni lue ni posée (`placed` à 0, `setPosition` sans effet). Steam Deck : gamescope sert X11, le mode
+  relatif y est l'usage courant des jeux ; essai en S4.
+- **Overlay de Steam.** La fenêtre native est ce qu'il demande ; ses raccourcis (Maj + Tab) prennent le clavier quand il s'ouvre et
+  SDL reçoit une perte de focus : touches et boutons relâchés (§2.3), mieux qu'AWT. Rendu continu et pause pendant l'overlay : S3. Le
+  script de lancement doit garder `LD_PRELOAD` et la couche Vulkan de Steam (S4).
+- **Déterminisme et équité.** Les contrôleurs n'écrivent que `ControlIntent`, la simulation avance par pas fixes de 1/60 s et ne lit
+  que la visée absolue (`dementia/CLAUDE.md:146-155`, `GameWorld.java:1500-1516`) : S1 ne change que la source des événements, pas le
+  moment où la frame les échantillonne. La suite d'appels est celle d'AWT (paires de répétition, caractère de l'appui, signes), donc
+  `AutoRepeatFilter` et `KeyPressFilter` gardent leur sens. Trois écarts, voulus et sans effet sur l'équité entre joueurs et robots :
+  deltas bruts en virgule flottante (Q-S1-2), touches et boutons relâchés à la perte du focus, verrou Maj lu comme état. Les robots et
+  l'`intent` de l'API de débogage ne passent pas par la fenêtre.
+- **Surface de taille différente** sous SDL et AWT (cadre contre surface) : les images de référence la verraient (S1.4).
+- **Xvfb sans visuel multi-échantillon** : SDL refuse la fenêtre GL à 4 échantillons au lieu de retomber comme lwjgl3-awt ; d'où la
+  seconde tentative (§2.9), prouvée par la sonde.
+- **Version de SDL** : 3.2 minimum (`integer_y` lu nulle part) ; SDL3 du système sous Linux jusqu'à S4, qui livre la sienne.
+- **Deux sessions dans dementia** : S1.5 et S1.7 touchent `tools/` et le `main` pendant que R4.5 touche les dessinateurs : petits
+  commits, `git pull --rebase`, jamais de poussée forcée.
+
+## 6. Questions
+
+| # | Question | Options (recommandation d'abord) |
+|---|---|---|
+| Q-S1-1 | La fenêtre SDL offre-t-elle aussi un contexte OpenGL ? | **(a) oui, dans S1 (S1.4)**, par `SDL_GL_*` et les liaisons GL de LWJGL nourries par `SDL_GL_GetProcAddress` : le jeu joue dans SDL tout de suite, `smoke.sh` et les images de référence prouvent S1 sur le vrai jeu avant la fin de R4, le jeu quitte Swing, lwjgl3-awt et lwjgl-jawt ; LWJGL reste dans `render.gl`. (b) non, SDL reste réservée à Vulkan : S1 n'est prouvé que sur une application de test, le jeu bascule avec R6bis, quand R4 sera fini. (c) (a) et en plus les liaisons GL en FFM dans S1 (≈ 180 fonctions, un générateur depuis `gl.xml`) : plus aucun LWJGL, mais un lot de la taille de R6.1 qui retarde S1, pour un backend qui passe en maintenance à R6bis. |
+| Q-S1-2 | La souris relative de la visée : brute ou avec l'accélération du système ? | **(a) brute** (le défaut de SDL, l'usage des jeux de tir) : le même geste donne le même angle quelle que soit la vitesse ; la sensation change, la sensibilité du jeu (0,1-5,0) se règle une fois en S1.6. (b) à l'échelle du système (`SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE`) : la sensation d'aujourd'hui sous AWT, accélération comprise. (c) les deux, au choix dans les options du jeu : une option de plus dans dementia et un réglage de plus dans gale. |
+| Q-S1-3 | Comment le jeu choisit-il la fenêtre SDL ? | **(a) une préférence de l'application** (`setPreferredWindow("sdl")`) avec repli automatique sur AWT annoncé par un `WARN`, `-Dgale.window` toujours prioritaire, `--window=awt|sdl` dans dementia, après l'essai de S1.6 : les éditeurs ne changent pas. (b) `sdl` devient la fenêtre par défaut de GL pour toutes les applications : les éditeurs basculent aussi (rien ne les attache à AWT, §1.3), contre la décision qui les garde en AWT. (c) seulement par les scripts (`-Dgale.window=sdl` dans `play.sh`, `smoke.sh`, puis le lanceur de S4) : rien dans le code, mais un lancement nu reste en AWT. |
+| Q-S1-4 | Les touches physiques (scancodes) entrent-elles dans l'API d'entrée ? | **(a) pas dans S1** : le caractère de la disposition reste le contrat, les préréglages AZERTY / QWERTY de dementia suffisent ; un lot plus tard, avec ewol, si dementia veut des liaisons indépendantes de la disposition (Steam Deck, Wayland où la détection se trompe). (b) dans S1 : un champ de plus dans `WindowListener.keyboard` et `GaleApplication.onKeyboard`, donc un changement d'ewol (sa session) et des liaisons de dementia par position. |
+
+## 7. Faits
+
+Chaque sous-lot écrit ici ses commits, ses écarts avec ce texte, ce que ses vérifications ont montré et ce que le suivant doit savoir,
+comme `RENDER_R4_GAME.md` §9.
