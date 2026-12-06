@@ -395,9 +395,8 @@ public final class SdlWindow implements WindowBackend {
 		if (!this.sdl().setWindowRelativeMouseMode(this.window, status)) {
 			LOGGER.warn("SDL_SetWindowRelativeMouseMode({}) failed: {} (the pointer stays {}; try SDL_VIDEO_DRIVER=x11 on a compositor without the relative pointer)",
 					status, this.sdl().error(), status ? "free" : "grabbed");
-			if (status) {
-				return;
-			}
+			// the mode did not change: neither does what the translator believes
+			return;
 		}
 		this.input.grab(status);
 	}

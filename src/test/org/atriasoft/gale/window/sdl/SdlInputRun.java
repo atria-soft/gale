@@ -493,6 +493,16 @@ public final class SdlInputRun {
 				this.pusher.motion(100, 100, 320, 200);
 				this.pusher.motion(100, 100, 4, 1);
 			}, "P move 0 -4.0,1.0 -");
+			add("a grab SDL refused changes nothing: the pointer is free and its positions absolute", () -> {
+				if (this.skip) {
+					if (this.context.isGrabPointerEvents()) {
+						this.problems.add("the grab was refused by SDL, yet the window says it is grabbed");
+					}
+				} else {
+					this.context.grabPointerEvents(false, Vector2f.ZERO);
+				}
+				this.pusher.motion(10, 20, 3, 3);
+			}, "P move 0 " + at(10, 20) + " -");
 			add("the grab is released", () -> this.context.grabPointerEvents(false, Vector2f.ZERO));
 			add("absolute positions again", () -> this.pusher.motion(10, 20, 3, 3), "P move 0 " + at(10, 20) + " -");
 		}
