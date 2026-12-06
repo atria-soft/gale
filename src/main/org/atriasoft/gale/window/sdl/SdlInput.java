@@ -95,6 +95,8 @@ public final class SdlInput {
 		}
 		this.focused = status;
 		if (status) {
+			// SDL gives the grab back with the focus and recentres the pointer: that jump is not a move of the aim
+			this.dropNextMotion = this.grabbed;
 			return;
 		}
 		for (final Map.Entry<Integer, Held> entry : Map.copyOf(this.held).entrySet()) {
@@ -126,6 +128,10 @@ public final class SdlInput {
 	 * @param status true while the pointer is grabbed
 	 */
 	public void grab(final boolean status) {
+		if (this.grabbed == status) {
+			// already so: SDL does not recentre the pointer again, nothing to drop
+			return;
+		}
 		this.grabbed = status;
 		this.dropNextMotion = status;
 	}
@@ -254,6 +260,10 @@ public final class SdlInput {
 	public void motion(final float x, final float y, final float xrel, final float yrel) {
 		final Vector2f position;
 		if (this.grabbed) {
+			if (!this.focused) {
+				// SDL suspends the grab without the focus: what arrives is the pointer of the desktop, not an aim
+				return;
+			}
 			if (this.dropNextMotion) {
 				this.dropNextMotion = false;
 				return;

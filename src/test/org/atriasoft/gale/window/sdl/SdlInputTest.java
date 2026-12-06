@@ -561,4 +561,57 @@ class SdlInputTest {
 		this.input.motion(100, 100, 2, 3);
 		assertEquals(List.of("move 1 -2.0,3.0"), this.recorder.pointers);
 	}
+
+	@Test
+	void grabbingAgainWhenGrabbedDoesNotDropAMove() {
+		this.input.grab(true);
+		this.input.motion(0, 0, 540, 350);
+		this.input.grab(true);
+		this.input.motion(0, 0, 3, 2);
+		assertEquals(List.of("move 0 -3.0,2.0"), this.recorder.pointers, "SDL did not recentre again: this one is a real move");
+	}
+
+	@Test
+	void releasingAgainWhenNotGrabbedChangesNothing() {
+		this.input.grab(false);
+		this.input.motion(10, 10, 4, 4);
+		assertEquals(List.of("move 0 10.0,590.0"), this.recorder.pointers);
+	}
+
+	@Test
+	void theMotionsOfAGrabbedWindowWithoutFocusAreIgnored() {
+		this.input.grab(true);
+		this.input.motion(0, 0, 540, 350);
+		this.input.focus(false);
+		this.recorder.clear();
+		this.input.motion(300, 300, 12, 8);
+		assertEquals(List.of(), this.recorder.pointers, "SDL suspended the grab: the desktop pointer is not an aim");
+	}
+
+	@Test
+	void theRecentringThatFollowsTheFocusBackIsDroppedOnAGrab() {
+		this.input.grab(true);
+		this.input.motion(0, 0, 540, 350);
+		this.input.focus(false);
+		this.input.focus(true);
+		this.input.motion(640, 400, 320, 200);
+		assertEquals(List.of(), this.recorder.pointers, "the jump back to the centre is not a move of the aim");
+		this.input.motion(0, 0, 5, 1);
+		assertEquals(List.of("move 0 -5.0,1.0"), this.recorder.pointers);
+	}
+
+	@Test
+	void theFocusBackWithoutGrabDropsNothing() {
+		this.input.focus(false);
+		this.input.focus(true);
+		this.input.motion(10, 10, 4, 4);
+		assertEquals(List.of("move 0 10.0,590.0"), this.recorder.pointers);
+	}
+
+	@Test
+	void theMotionsWithoutFocusAndWithoutGrabStillFollowThePointer() {
+		this.input.focus(false);
+		this.input.motion(10, 10, 4, 4);
+		assertEquals(List.of("move 0 10.0,590.0"), this.recorder.pointers, "the hover goes on");
+	}
 }
