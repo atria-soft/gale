@@ -2,6 +2,7 @@ package org.atriasoft.gale.context;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.time.Clock;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -178,5 +179,44 @@ class WindowWakeUpTest {
 		application.setSize(new Vector2f(16, 16));
 		assertEquals(0, new WindowContext(application, new String[0], new NullBackendProvider(), window).run());
 		assertEquals(1, window.wakeUps.get());
+	}
+
+	/**
+	 * The GUI thread only tries the lock of the events: an action posted while the periodic thread holds it (from {@code onPeriod}) woke
+	 * the loop, which found the lock busy and slept again with the action queued. The periodic call wakes it once more when it let go.
+	 */
+	@Test
+	void anActionLeftQueuedWhileThePeriodicCallHeldTheLockWakesTheLoopAgainWhenItLetsGo() throws InterruptedException {
+		final WakeWindow window = new WakeWindow();
+		final AtomicInteger posts = new AtomicInteger();
+		final WindowContext[] holder = new WindowContext[1];
+		final GaleApplication application = new GaleApplication() {
+			@Override
+			public void onDraw(final GaleContext context) {
+				context.stop(0);
+			}
+
+			@Override
+			public void onPeriod(final Clock clock, final long time) {
+				if (posts.get() > 0) {
+					holder[0].setTitle("posted by onPeriod " + posts.getAndDecrement());
+				}
+			}
+		};
+		application.setSize(new Vector2f(16, 16));
+		final WindowContext context = new WindowContext(application, new String[0], new NullBackendProvider(), window);
+		holder[0] = context;
+		final Thread loop = new Thread(context::run, "test-loop");
+		loop.start();
+		loop.join();
+		context.processEventsGui();
+		final int base = window.wakeUps.get();
+
+		context.processPeriodicAsync(Clock.systemUTC(), 0L);
+		assertEquals(base, window.wakeUps.get(), "a periodic call that posts nothing wakes nothing");
+
+		posts.set(1);
+		context.processPeriodicAsync(Clock.systemUTC(), 0L);
+		assertEquals(base + 2, window.wakeUps.get(), "one wake-up for the post, which the loop may find the lock busy for, one when the lock is free");
 	}
 }

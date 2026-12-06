@@ -1135,6 +1135,12 @@ public abstract class GaleContext {
 		} finally {
 			this.msgSystemAsyncLock.unlock();
 		}
+		// The GUI thread only tries the lock (processEventsGui): an action posted by onPeriod (or while this call held the
+		// lock) woke the loop, which found the lock busy and went back to sleep with the action still queued. Wake it again now that
+		// the lock is free (nothing for a window whose loop does not sleep outside of the queue).
+		if (this.msgSystemGui.getSize() > 0) {
+			guiActionQueued();
+		}
 	}
 
 	/**
