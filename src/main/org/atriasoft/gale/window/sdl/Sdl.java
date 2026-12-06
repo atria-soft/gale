@@ -74,6 +74,8 @@ final class Sdl {
 	static final long EVENT_SIZE = 128;
 	/** Offset of {@code type} in {@code SDL_Event}. */
 	static final long EVENT_TYPE = 0;
+	/** Offset of {@code timestamp} (nanoseconds of {@code SDL_GetTicksNS}) in every {@code SDL_Event}. */
+	static final long EVENT_TIMESTAMP = 8;
 	/** Offset of {@code windowID}, the same in the window, keyboard, text, mouse motion, button and wheel events. */
 	static final long EVENT_WINDOW_ID = 16;
 	/** Offset of {@code data1} in {@code SDL_WindowEvent}. */
@@ -139,6 +141,7 @@ final class Sdl {
 	private final MethodHandle waitEventTimeout;
 	private final MethodHandle pushEvent;
 	private final MethodHandle registerEvents;
+	private final MethodHandle getTicksNs;
 	private final MethodHandle getKeyFromScancode;
 	private final MethodHandle getModState;
 	private final MethodHandle startTextInput;
@@ -173,6 +176,7 @@ final class Sdl {
 		this.waitEventTimeout = Sdl.link(library, "SDL_WaitEventTimeout", FunctionDescriptor.of(bool, pointer, int32));
 		this.pushEvent = Sdl.link(library, "SDL_PushEvent", FunctionDescriptor.of(bool, pointer));
 		this.registerEvents = Sdl.link(library, "SDL_RegisterEvents", FunctionDescriptor.of(int32, int32));
+		this.getTicksNs = Sdl.link(library, "SDL_GetTicksNS", FunctionDescriptor.of(int64));
 		this.getKeyFromScancode = Sdl.link(library, "SDL_GetKeyFromScancode", FunctionDescriptor.of(int32, int32, ValueLayout.JAVA_SHORT, bool));
 		this.getModState = Sdl.link(library, "SDL_GetModState", FunctionDescriptor.of(ValueLayout.JAVA_SHORT));
 		this.startTextInput = Sdl.link(library, "SDL_StartTextInput", FunctionDescriptor.of(bool, pointer));
@@ -570,6 +574,18 @@ final class Sdl {
 	int registerEvents(final int count) {
 		try {
 			return (int) this.registerEvents.invokeExact(count);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetTicksNS}: the clock of the timestamps of SDL's events.
+	 * @return nanoseconds since SDL's initialisation
+	 */
+	long ticksNs() {
+		try {
+			return (long) this.getTicksNs.invokeExact();
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

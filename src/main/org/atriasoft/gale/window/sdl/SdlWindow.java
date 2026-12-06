@@ -32,7 +32,7 @@ import org.slf4j.LoggerFactory;
  * input and {@link #grabPointer} its relative mouse mode (raw deltas). Full screen and the monitors are still S1 work: asked, they
  * are logged once and nothing happens. Its loop ({@link SdlLoop}) is the main thread of SDL: it paces its frames as AWT's does, and
  * an action posted to the GUI queue from another thread wakes its event wait ({@link #wakeUp}, an event of our own type pushed with
- * {@code SDL_PushEvent}).
+ * {@code SDL_PushEvent}); the delay of the inputs inside gale is measured ({@link InputLatency}, lot S1.3).
  */
 public final class SdlWindow implements WindowBackend {
 	/** Its name for {@code -Dgale.window}. */
@@ -94,6 +94,7 @@ public final class SdlWindow implements WindowBackend {
 	private Arena arena;
 	private MemorySegment event;
 	private SdlInput input;
+	private final InputLatency latency = new InputLatency();
 	/** The type of event {@link #wakeUp} pushes (registered at the opening), 0 when SDL had none left: the wait then ends by its own timeout. */
 	private volatile int wakeType;
 	/** True from the opening to the closing: only then may {@link #wakeUp} push, under {@link #wakeLock}. */
@@ -264,9 +265,7 @@ public final class SdlWindow implements WindowBackend {
 				public void sleep(final long nanos) {
 					SdlLoop.parkFor(nanos);
 				}
-			}, driver, () -> {
-				// the delay of the inputs is measured from S1.3 on (InputLatency)
-			}).run();
+			}, driver, this::inputsDelivered).run();
 		} catch (final Throwable ex) {
 			driver.frameFailed(ex);
 		}
@@ -278,6 +277,29 @@ public final class SdlWindow implements WindowBackend {
 			close();
 		}
 		return driver.finish();
+	}
+
+	/** The actions of the application ran: the inputs read since the last time have reached it. */
+	private void inputsDelivered() {
+		if (!this.latency.hasPending()) {
+			return;
+		}
+		final long now = this.sdl().ticksNs();
+		this.latency.delivered(now);
+		if (LOGGER.isDebugEnabled()) {
+			final String line = this.latency.reportIfDue(now);
+			if (line != null) {
+				LOGGER.debug(line);
+			}
+		}
+	}
+
+	/**
+	 * The delay of the inputs inside gale so far (the stamp of SDL to the end of the actions that gave them to the application).
+	 * @return the figures
+	 */
+	InputLatency.Summary inputLatency() {
+		return this.latency.summary();
 	}
 
 	/**
@@ -369,6 +391,7 @@ public final class SdlWindow implements WindowBackend {
 		if (current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID) != this.windowId) {
 			return;
 		}
+		this.latency.stamped(current.get(ValueLayout.JAVA_LONG, Sdl.EVENT_TIMESTAMP));
 		switch (type) {
 			case Sdl.EVENT_KEY_DOWN, Sdl.EVENT_KEY_UP -> this.input.key(current.get(ValueLayout.JAVA_INT, Sdl.KEY_SCANCODE),
 					current.get(ValueLayout.JAVA_SHORT, Sdl.KEY_MOD) & 0xFFFF, type == Sdl.EVENT_KEY_DOWN,
