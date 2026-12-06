@@ -110,7 +110,7 @@ class WindowWakeUpTest {
 		private int frame = 0;
 		int afterOwn = -1;
 		int afterOther = -1;
-		int afterStop = -1;
+		int afterRedraw = -1;
 		int afterOwnAgain = -1;
 		private final WakeWindow window;
 
@@ -133,14 +133,14 @@ class WindowWakeUpTest {
 					Thread.currentThread().interrupt();
 				}
 				this.afterOther = this.window.wakeUps.get();
-				final Thread stopper = new Thread(() -> context.requestUpdateSize());
-				stopper.start();
+				final Thread redrawer = new Thread(() -> context.requestUpdateSize());
+				redrawer.start();
 				try {
-					stopper.join();
+					redrawer.join();
 				} catch (final InterruptedException e) {
 					Thread.currentThread().interrupt();
 				}
-				this.afterStop = this.window.wakeUps.get();
+				this.afterRedraw = this.window.wakeUps.get();
 				context.setTitle("own thread again");
 				this.afterOwnAgain = this.window.wakeUps.get();
 				markDrawingIsNeeded();
@@ -157,7 +157,7 @@ class WindowWakeUpTest {
 		assertEquals(0, new WindowContext(application, new String[0], new NullBackendProvider(), window).run());
 		assertEquals(0, application.afterOwn, "the loop's own post is served at its next turn");
 		assertEquals(1, application.afterOther, "another thread: one wake-up");
-		assertEquals(2, application.afterStop, "a unique action (a redraw) posted from another thread: one more");
+		assertEquals(2, application.afterRedraw, "a unique action (a redraw) posted from another thread: one more");
 		assertEquals(2, application.afterOwnAgain, "the loop's own post again: none");
 	}
 
