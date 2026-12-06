@@ -45,6 +45,15 @@ GAME_PID=
 XEV_PID=
 unset WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
 unset DISPLAY
+# Nothing of the session of the user: SDL under x11 may talk to the session bus (SDL_DBus_ScreensaverInhibit) and, with an input
+# method configured, the text steps would go through the daemon of the user. No bus, no input method, the screensaver allowed (so SDL
+# does not try to inhibit it), Mesa's software GL (for the GL window of lot S1.4).
+unset DBUS_SESSION_BUS_ADDRESS XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODULE
+export SDL_VIDEO_ALLOW_SCREENSAVER=1
+# the session bus is also found at $XDG_RUNTIME_DIR/bus: a runtime directory of its own, empty
+mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && export XDG_RUNTIME_DIR="$(cd "$OUT/xdg" && pwd)"
+export LIBGL_ALWAYS_SOFTWARE=1
+export __GLX_VENDOR_LIBRARY_NAME=mesa
 
 # The virtual X server: it writes the number of its display on the descriptor 3.
 DISPLAY_FILE=$OUT/display

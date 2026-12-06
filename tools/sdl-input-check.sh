@@ -57,6 +57,13 @@ fi
 
 echo "=== the pushed events, through the sdl window of Gale.run (offscreen video driver, Vulkan on lavapipe)"
 unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
+# Nothing of the session of the user (no session bus, no input method), the screensaver allowed, Mesa's software GL
+unset DBUS_SESSION_BUS_ADDRESS XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODULE
+export SDL_VIDEO_ALLOW_SCREENSAVER=1
+# the session bus is also found at $XDG_RUNTIME_DIR/bus: a runtime directory of its own, empty
+mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && export XDG_RUNTIME_DIR="$(cd "$OUT/xdg" && pwd)"
+export LIBGL_ALWAYS_SOFTWARE=1
+export __GLX_VENDOR_LIBRARY_NAME=mesa
 export SDL_VIDEO_DRIVER=offscreen
 export VK_DRIVER_FILES="$LAVAPIPE"
 export VK_LOADER_LAYERS_DISABLE='~implicit~'
