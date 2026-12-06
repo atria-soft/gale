@@ -380,10 +380,16 @@ step "the pointer over the window without its focus still moves (the hover goes 
 	"P move 0 70.0,170.0 -
 P move 0 80.0,160.0 -" "xd windowfocus $XEV_WID" "xd mousemove --window $WID 70 70 mousemove --window $WID 80 80" "xd windowfocus $WID" "sleep 0.3"
 # Grabbed and unfocused: SDL gives the window no motion at all (none reaches SdlInput, which would ignore it); the refocus brings no
-# recentring either, its first motion (4, 2) is dropped; what is seen is the pointer put back where it was when the grab ends.
+# recentring either: its first motion is dropped by the rule of the return of the focus while grabbed, and for that rule to be the one
+# that acts, the grab's own drop is used up before the focus goes (the first move (1, 1) is the grab's, the second (2, 1) is seen).
+# What is seen last is the pointer put back where it was when the grab ends: 80 + 1 + 2 + 30 + 5 + 4 + 3 = 125 across, 80 + 1 + 1 + 30
+# + 5 + 2 + 1 = 120 down (240 - 120 from the bottom).
 step "grabbed, the window loses the focus: no aim moves, the first one after the focus back is dropped" \
-	"P move 0 119.0,123.0 -" "xd key F5" "sleep 0.5" "xd windowfocus $XEV_WID" "sleep 0.3" "xd mousemove_relative -- 30 30 mousemove_relative -- 5 5" \
-	"xd windowfocus $WID" "sleep 0.5" "xd mousemove_relative -- 4 2" "xd key F6" "sleep 0.5"
+	"P move 0 -2.0,1.0 -
+P move 0 -3.0,1.0 -
+P move 0 125.0,120.0 -" "xd key F5" "sleep 0.5" "xd mousemove_relative -- 1 1 mousemove_relative -- 2 1" "xd windowfocus $XEV_WID" "sleep 0.3" \
+	"xd mousemove_relative -- 30 30 mousemove_relative -- 5 5" "xd windowfocus $WID" "sleep 0.5" "xd mousemove_relative -- 4 2 mousemove_relative -- 3 1" \
+	"xd key F6" "sleep 0.5"
 
 # The right Alt: what SDL calls it under other layouts (its modifiers when the key goes down), and the character it gives. SdlInput reads
 # RALT and MODE (AltGr) as the right Alt of gale, and only MODE applies the third level of the key.

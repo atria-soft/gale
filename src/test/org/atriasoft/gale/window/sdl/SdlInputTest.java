@@ -637,6 +637,28 @@ class SdlInputTest {
 	}
 
 	@Test
+	void unfocusingGrabbingAndRefocusingDropsOneMotion() {
+		this.input.focus(false);
+		this.input.grab(true);
+		this.input.focus(true);
+		this.input.motion(0, 0, 540, 350);
+		assertEquals(List.of(), this.recorder.pointers, "the one drop");
+		this.input.motion(0, 0, 5, 1);
+		assertEquals(List.of("move 0 -5.0,1.0"), this.recorder.pointers, "the second motion is a real one");
+	}
+
+	@Test
+	void ungrabbingWhileUnfocusedAndRefocusingDropsNothing() {
+		this.input.grab(true);
+		this.input.motion(0, 0, 540, 350);
+		this.input.focus(false);
+		this.input.grab(false);
+		this.input.focus(true);
+		this.input.motion(10, 10, 4, 4);
+		assertEquals(List.of("move 0 10.0,590.0"), this.recorder.pointers, "released: an absolute position, nothing dropped");
+	}
+
+	@Test
 	void theFocusBackWithoutGrabDropsNothing() {
 		this.input.focus(false);
 		this.input.focus(true);
