@@ -2,8 +2,6 @@ package org.atriasoft.gale.render.gl;
 
 import java.nio.ByteBuffer;
 
-import org.atriasoft.etk.Color;
-import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.window.GlContextSurface;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.Configuration;
@@ -70,7 +68,6 @@ final class GlContextLoader {
 		}
 		GL.createCapabilities();
 		// the same defaults as the first render of the AWT canvas
-		OpenGL.clearColor(new Color(0.3f, 0.4f, 0.5f, 1.0f));
-		OpenGL.blendFuncAuto();
+		GlFacadeDefaults.apply();
 	}
 }

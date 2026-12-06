@@ -2,8 +2,6 @@ package org.atriasoft.gale.render.gl;
 
 import java.awt.Component;
 
-import org.atriasoft.etk.Color;
-import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.window.SurfaceListener;
 import org.atriasoft.gale.window.awt.AwtSurface;
@@ -51,8 +49,7 @@ final class GlAwtSurface implements AwtSurface {
 				GL.createCapabilities();
 				GlAwtSurface.this.setInterval = GlAwtSurface.UNSET;
 				GlAwtSurface.this.applyInterval();
-				OpenGL.clearColor(new Color(0.3f, 0.4f, 0.5f, 1.0f));
-				OpenGL.blendFuncAuto();
+				GlFacadeDefaults.apply();
 				listener.surfaceCreated();
 			}
 
