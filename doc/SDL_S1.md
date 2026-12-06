@@ -639,14 +639,14 @@ qu'à l'arrivée de l'événement de l'attente (le test de `paceUntil` est réel
 ### S1.4 : faits
 
 Fait le 2026-12-06 (gale `f9c7844` la fenêtre, `bccac75` LWJGL, `78dec10` les scripts, `ab83294` l'intervalle confirmé, `20430f4` les défauts de la façade ; dementia `c51f6263`, un commit d'outil : `REF_WINDOW` de `reference-images.sh`). Suite complète de gale : 736 tests, 0 échec ; les images de référence ont été rejouées sur l'arbre final (dementia `fe1d735e`) : le jeu joue dans la fenêtre SDL sous OpenGL, sur llvmpipe, AWT reste la
-fenêtre par défaut de GL (la bascule est S1.7). Tests : `GlPresenterTest` (6, pur), `SdlWindowProviderTest` et `BackendSeamRatchetTest` verts (aucun `org.lwjgl` ni `render.gl` dans `window.sdl`, commentaires compris : le
+fenêtre par défaut de GL (la bascule est S1.7). Tests : `GlPresenterTest` (8, pur), `SdlWindowProviderTest` et `BackendSeamRatchetTest` verts (aucun `org.lwjgl` ni `render.gl` dans `window.sdl`, commentaires compris : le
 ratchet lit des lignes).
 
-1. **Le chemin GL.** `window.GlContextSurface extends RenderSurface` (`procAddress(String)`). `SdlWindow.createGlWindow` (`SdlWindow.java:258`) pose les attributs (`:296`) puis fait la fenêtre `SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE`
-   et `SDL_GL_CreateContext` (courant sur le fil qui ouvre, celui de `Gale.run`) ; `runWithContext` (`:114`, `makeContextCurrent` `:311`) rend le contexte courant s'il ne l'est pas ; la boucle passe par `GlPresenter`
-   (`:371`), qui règle l'intervalle d'échange avant le dessin quand le réglage de vsync a changé, puis `SDL_GL_SwapWindow` après un dessin ; `close` détruit le contexte avant la fenêtre. Côté `render.gl`,
-   `GlBackendProvider.create` (`GlBackendProvider.java:44`) donne à `GlContextLoader.load` (`GlContextLoader.java:57`) la surface quand c'est une `GlContextSurface` : `Configuration.OPENGL_EXPLICIT_INIT`, `GL.create(FunctionProvider)`
-   une fois par processus (le fournisseur lit la **dernière** surface chargée, `SDL_GL_GetProcAddress`), `GL.createCapabilities()` à chaque appareil, puis les défauts que le canevas AWT donne à la façade (couleur d'effacement,
+1. **Le chemin GL.** `window.GlContextSurface extends RenderSurface` (`procAddress(String)`). `SdlWindow.createGlWindow` (`SdlWindow.java:268`) pose les attributs (`:322`) puis fait la fenêtre `SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE`
+   et `SDL_GL_CreateContext` (courant sur le fil qui ouvre, celui de `Gale.run`) ; `runWithContext` (`:114`, `makeContextCurrent` `:337`) rend le contexte courant s'il ne l'est pas ; la boucle passe par `GlPresenter`
+   (`new GlPresenter`, `:397`), qui règle l'intervalle d'échange avant le dessin quand le réglage de vsync a changé, puis `SDL_GL_SwapWindow` après un dessin ; `close` détruit le contexte avant la fenêtre. Côté `render.gl`,
+   `GlBackendProvider.create` (`GlBackendProvider.java:42`) donne à `GlContextLoader.load` (`GlContextLoader.java:150`) la surface quand c'est une `GlContextSurface` : `Configuration.OPENGL_EXPLICIT_INIT`, `GL.create(FunctionProvider)`
+   une fois par fenêtre (le fournisseur lit la **dernière** surface chargée, `SDL_GL_GetProcAddress` ; **rendu à LWJGL à la fermeture de la fenêtre**, `GlContextSurface.onClose`, voir la revue), `GL.createCapabilities()` à chaque appareil, puis les défauts que le canevas AWT donne à la façade (couleur d'effacement,
    mélange alpha). `SdlWindowProvider.supports(OPENGL)` est vrai, `defaultFor(OPENGL)` faux, `unavailable(OPENGL)` fait la même sonde que Vulkan (pour S1.7 ; une application GL qui ne nomme pas `sdl` ne la lance jamais).
 2. **Attributs.** 8 bits par canal, **alpha 0**, profondeur 24, pochoir 0, double tampon, **profil de compatibilité**, 4 échantillons (`-Dgale.gl.samples=N`, 1 ou moins : aucun). **Écart avec le design (§2.9) : pas d'alpha.** Avec
    `ALPHA_SIZE = 8` (le `GLData` d'AWT le demande) SDL trouve sous Xvfb un visuel à 8 bits d'alpha, alors que la fenêtre AWT n'en a pas (le canevas prend le visuel de l'écran, en profondeur 24) : un mélange y écrit un alpha de
@@ -672,3 +672,23 @@ ratchet lit des lignes).
    - `tools/sdl-x11-input-check.sh --backend gl` : les 47 étapes (disposition AZERTY, touches mortes, souris relative, focus) et `SdlPaceRun` sous x11 passent **sous OpenGL** comme sous Vulkan, 4 échantillons.
 7. **Ce qui reste.** Le jeu ne lance pas encore la fenêtre SDL de lui-même (S1.5 : `SMOKE_WINDOW`, `-Djava.awt.headless=true`, sans `explicitInit` dans les scripts ; S1.7 : la préférence). Les images de référence sous SDL se jouent avec
    `REF_WINDOW=sdl` (un script d'outil de dementia, sans toucher au jeu). `GlSwapInterval` reste pour AWT. Rien de ce lot ne change les pixels d'AWT.
+
+**Revue de S1.4 (2026-12-06)** (gale `4d448eb`, `b391ead`, `e946fd8`, `087bd04` et ce commit de doc ; dementia `d04839e1`, `8db36419`) : (1) **Bac à sable D-Bus** : `render-api-check.sh --window sdl` et `reference-images.sh`
+(`REF_WINDOW=sdl`) ne faisaient que `unset DBUS_SESSION_BUS_ADDRESS` : avec `DISPLAY` posé libdbus peut lancer un `dbus-daemon` sur l'écran Xvfb. Ils exportent maintenant `unix:path=$XDG_RUNTIME_DIR/nobus` dans un
+`XDG_RUNTIME_DIR` vide, comme `sdl-input-check.sh` et `sdl-x11-input-check.sh` ; `vk-swapchain-check.sh` et `vk-fallback-check.sh` (SDL `offscreen`, sans `DISPLAY`) reçoivent le même bloc ; tous les scripts de gale et de
+dementia qui lancent SDL ont été balayés. `pgrep -u $USER -a dbus-daemon` : aucun avant, aucun après chaque script. (2) **Vsync confirmé par le contexte, pas prouvé** : sur GLX `SDL_GL_GetSwapInterval` rend la valeur demandée
+même quand le pilote la passe outre (Mesa `vblank_mode=0`, NVIDIA `__GL_SYNC_TO_VBLANK=0`, un compositeur) : la boucle sautait son attente et tournait à 100 % d'un cœur. **Décision D9** : quand la présentation est dite
+bloquer (OpenGL comme Vulkan), `SdlLoop` attend quand même jusqu'à **1,5 ms avant l'échéance** (`VSYNC_FLOOR_NANOS`) ; un échange qui bloque vraiment a déjà dépassé ce plancher (aucune attente par-dessus : chaque image est
+montrée au tout prochain blanc, essayé à 60,00, 59,94 et 50 Hz, trois phases du premier blanc, dessin de 2 et de 12 ms, 600 images), un échange qui rend la main tout de suite est cadencé à la cible (échéance absolue : 59,9 images/s
+mesurées vsync coupé, `SdlPaceRun`). Tests à horloge factice dans `SdlLoopTest` (13). Limite : un écran un peu plus rapide que la cible (60,01 Hz pour 60 images/s) laisse la boucle prendre 1,5 ms d'avance en des
+milliers d'images, après quoi elle attend et bat contre le blanc (une image doublée toutes les quelques minutes) ; à regarder à l'essai de S1.6. (3) **État global du chargeur** : après la fermeture d'une fenêtre SDL
+GL, une fenêtre AWT GL du même JVM recevait le fournisseur de la fenêtre fermée (`createCapabilities` échouait) et un appel GL perdu sautait dans une `libGL` déchargée. `GlContextSurface.onClose` (nouveau) fait
+appeler le chargeur à la fermeture, avant la destruction du contexte : `GL.setCapabilities(null)` (du fil de la boucle), `GL.destroy()`, état remis à zéro (`created`, la référence à la surface), propriété
+`org.lwjgl.opengl.explicitInit` remise comme elle était et la bibliothèque de la plate-forme rechargée (`GL.create()`, un échec est ignoré), comme l'initialisation de LWJGL l'aurait laissée sans fenêtre SDL ; une autre
+fenêtre qui a repris les liaisons les garde. `GlContextLoader` porte l'état dans une couture (`GlContextLoader.Lwjgl`) : `GlContextLoaderTest` (9, sans écran ni `libGL`). Le chargeur pose seul la propriété, et seulement sur le chemin
+d'une `GlContextSurface` : **plus aucun script ni document ne prescrit `-Dorg.lwjgl.opengl.explicitInit=true`** (`render-api-check.sh`, `sdl-x11-input-check.sh`, `reference-images.sh`, `CLAUDE.md`, `RUNTIME.md`, ce document) ;
+les 8 scènes de dementia comparent à 0 px sans elle. Pas de test avec une vraie fenêtre AWT après une fenêtre SDL dans un même JVM (Swing sans affichage) : à regarder avec S1.7, qui peut les mêler. (4) Petites choses :
+les lignes du fait 1 de S1.4 sont les vraies (`createGlWindow` `:268`, `glAttributes` `:322`, `runWithContext` `:114`, `makeContextCurrent` `:337`, `new GlPresenter` `:397`, relues après les modifications de la revue) ;
+`GlPresenterTest` a 8 tests, pas 6 ; `SdlWindow.glSamples(String)` est testable (`SdlWindowGlSamplesTest` : « 1 » donne 0, « abc » 4, « 16 » 16). Preuves de la revue : `sdl-input-check.sh`,
+`sdl-x11-input-check.sh` (59,9 images/s), `sdl-x11-input-check.sh --backend gl` (59,1 images/s), `vk-swapchain-check.sh`, `vk-fallback-check.sh`, `render-api-check.sh --window sdl` : tous verts ; `reference-images.sh compare` sous
+`REF_WINDOW=sdl` : **8 scènes à 0 px, 0 niveau** ; sous AWT, `night_fog` à 0 px et la JVM sort d'elle-même (statut 0, correctif `e2e3e9d`).
