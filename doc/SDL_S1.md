@@ -710,7 +710,7 @@ Vérifié sur gale `819c9ba`, dementia `8db36419` puis `4382c3dd`, Xvfb à soi (
 3. **`tools/smoke-inputs.sh OUTDIR [awt|sdl|both]`** : le scénario du §3.4 dans le champ d'entraînement (`--mode=training --keys=azerty --debug-api`, `SMOKE_XKB=fr`) : `z` tenu (marche), la souris (`-40,0` quatre fois, `0,20` deux fois), la molette
    (bas, bas, haut), `é` puis `&` (armes 2 et 1 : le jeu les lit par le caractère de la disposition), Échap deux fois (pause, reprise), un instantané de `/api/state` après chaque pas, jq pour la lecture. Un contrôle par ligne
    (relations, jamais un nom d'arme : l'arme change, revient, la pause est vraie puis fausse), puis, avec `both`, **la comparaison des deux fenêtres** : à chaque instantané l'arme et la pause **égales**, le lacet et le tangage à **0,21 rad**
-   (un mouvement de souris) près, la marche (un nombre de ticks) à 25 % près. Dix instantanés, `both` a passé 2 fois sur 3 depuis les pas d'attente ; l'échec restant venait d'AWT (point 4).
+   (un mouvement de souris) près, la marche (un nombre de ticks) à 25 % près. Dix instantanés ; sur les trois passages faits avec les pas d'attente, un a échoué sur le tangage d'AWT (point 4), d'où la tolérance.
    Dernier passage : **les dix instantanés identiques** (armes, pause, lacet -0,6, tangage 0,2) ; marche 16,4 m sous AWT, 17,1 m sous SDL ; aucune exception dans les deux `game.log`.
 4. **Écarts AWT / SDL trouvés** (le jeu est le même, les entrées pas) : (a) **le robot d'AWT perd parfois un mouvement relatif** de `xdotool` (il ramène le pointeur au centre et peut devancer la commande suivante, le « premier `move=` » de `RUN.md`) :
    un passage a donné un tangage de 0,1 sous AWT contre 0,2 sous SDL, d'où la tolérance d'un mouvement ; sous SDL le mode relatif donne chaque mouvement. (b) **5 mouvements de 40 px font 3 tours de 0,2 rad sous les deux fenêtres** :
@@ -722,4 +722,4 @@ Vérifié sur gale `819c9ba`, dementia `8db36419` puis `4382c3dd`, Xvfb à soi (
    (6 puis 8 scènes à 0 px, S1.4) restent la preuve des pixels ; ici seulement « même écran ». Le laboratoire (`--lab`) joue sous SDL comme sous AWT.
 6. **Hors de la fenêtre** : `pgrep -u $USER dbus-daemon` : aucun avant, aucun après chaque passage. Un `SMOKE_WINDOW=foo` sort en 2 avant de lancer quoi que ce soit.
 7. **Pour S1.6 et S1.7** : `SMOKE_WINDOW` reste `awt` par défaut (la bascule est S1.7 : alors `smoke.sh` donnera `sdl` par défaut et `--window=awt` ici `SMOKE_WINDOW=awt`) ; `reference-images.sh` garde son `REF_WINDOW`. Pour R6.10 (`vulkan` + `sdl`) : `SMOKE_WINDOW`
-   ne sait que GL (`-Dgale.backend=gl`) ; un `SMOKE_BACKEND` serait l'étape suivante. Dans le dépôt de dementia le dossier privé de Maven (`etk`, `ewol` d'origin) n'est pas nécessaire : il manquait seulement parce que ceux du poste étaient en retard.
+   ne sait que GL (`-Dgale.backend=gl`) ; un `SMOKE_BACKEND` serait l'étape suivante.
