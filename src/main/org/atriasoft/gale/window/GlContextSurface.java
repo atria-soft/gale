@@ -14,4 +14,12 @@ public interface GlContextSurface extends RenderSurface {
 	 * @return the address, 0 when the context has no such function
 	 */
 	long procAddress(final String name);
+
+	/**
+	 * Run something once, when the window closes: on the thread that closes it, after the device is gone and before the context is
+	 * destroyed (the functions of the context are not valid after). Several can be added; they run in the order they were added, the
+	 * failure of one does not stop the others.
+	 * @param action what to run
+	 */
+	void onClose(final Runnable action);
 }

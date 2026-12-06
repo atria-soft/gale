@@ -468,9 +468,8 @@ de fenêtres. Deux sondes de scratch : un programme C (`SDL_PollEvent` imprimant
    `DOUBLEBUFFER = 5`, `DEPTH_SIZE = 6`, `MULTISAMPLEBUFFERS = 13`, `MULTISAMPLESAMPLES = 14`, `CONTEXT_MAJOR = 17`, `MINOR = 18`,
    `PROFILE_MASK = 20`, profils `CORE = 1`, `COMPATIBILITY = 2` : à lire des en-têtes par `sdl-input-check.sh`, pas à recopier).
    **`GL.create(FunctionProvider)` échoue d'abord** : `IllegalStateException: OpenGL library has already been loaded`, parce que
-   l'initialiseur statique de `org.lwjgl.opengl.GL` charge déjà la bibliothèque. **Il faut `-Dorg.lwjgl.opengl.explicitInit=true`**
-   (ou `Configuration.OPENGL_EXPLICIT_INIT.set(true)` avant toute première référence à `GL`) : à mettre dans `GlBackendProvider` et dans
-   les scripts / `play.sh` (aujourd'hui lwjgl3-awt charge GL de lui-même). Avec cela : `GL.create(FunctionProvider)` nourri par
+   l'initialiseur statique de `org.lwjgl.opengl.GL` charge déjà la bibliothèque. **Il faut l'initialisation explicite** (`Configuration.OPENGL_EXPLICIT_INIT.set(true)` avant toute première référence à `GL`) : posée par
+   `GlContextLoader` seul (la propriété `-D` ne doit **jamais** être passée, ni par les scripts ni par `play.sh` : avec AWT elle casse le chargement de LWJGL ; revue de S1.4). Avec cela : `GL.create(FunctionProvider)` nourri par
    `SDL_GL_GetProcAddress` (le fournisseur implémente les surcharges `CharSequence`, `ByteBuffer` et `MemorySegment`), puis
    `GL.createCapabilities()` : `OpenGL33 = OpenGL45 = true`, `GL_RENDERER = llvmpipe (LLVM 23.1.5, 256 bits)`, `glClear` bleu (0,25 ;
    0,5 ; 0,75) puis `glReadPixels` → `64,128,191,255` (exact), `SDL_GL_SwapWindow` vrai, `glGetError = 0`. Avec 4 échantillons :
@@ -489,7 +488,7 @@ de fenêtres. Deux sondes de scratch : un programme C (`SDL_PollEvent` imprimant
 
 **Ce que cela change au design, avant S1.1** : (a) §2.2 : lire l'AltGr par `mod & SDL_KMOD_MODE`, et **ne jamais lire `event.key`**
 (`french_numbers` le rend en chiffres), ce que le design faisait déjà ; (b) §2.3 : ignorer le premier `MOTION` après l'entrée en mode
-relatif (delta de recentrage) ; (c) §2.9 : `-Dorg.lwjgl.opengl.explicitInit=true` obligatoire, repli à 1 échantillon en recréant la fenêtre,
+relatif (delta de recentrage) ; (c) §2.9 : l'initialisation explicite de LWJGL obligatoire (posée par `GlContextLoader`, pas par un `-D`), repli à 1 échantillon en recréant la fenêtre,
 intervalle d'échange non garanti sous Xvfb ; (d) §2.3 : ignorer les touches reçues hors focus. Rien ne remet en cause S1.1 à S1.4.
 **Pour le suivant** : un Xvfb partagé entre sessions peut changer de numéro, vérifier le propriétaire du socket avant d'y envoyer des
 touches (`ss -xlp | grep X<n>`) ; `setxkbmap fr` sur Xvfb ne change pas ce que dit `setxkbmap -query`.
@@ -571,7 +570,7 @@ Fait le 2026-12-06 (gale `c74db15`, `4bdffa3`, `5665592`, `6e09b62`) : les entr�
    pour la touche elle-même) ; (c) la touche morte hors d'un champ ne donne rien (S1.0), puis la lettre est elle-même ; (d) `-xrel` d'un delta nul
    donnait `-0.0` (`5665592`) ; (e) `Meta` et `AltGr` du `KeySpecial` sont ceux du `mod` de chaque événement.
 6. **Pour S1.3 et la suite** (fait, voir S1.3) : la boucle de `SdlWindow.run` n'avait pas changé (`SDL_WaitEventTimeout` ≤ 10 ms) ; S1.5 peut reprendre `sdl-x11-input-check.sh` pour la recherche de la
-   fenêtre (`xdotool search --pid` marche avec `SDL_Vulkan` sur x11 ; `windowfocus` obligatoire sans gestionnaire de fenêtres) ; `-Dorg.lwjgl.opengl.explicitInit=true` reste pour S1.4.
+   fenêtre (`xdotool search --pid` marche avec `SDL_Vulkan` sur x11 ; `windowfocus` obligatoire sans gestionnaire de fenêtres) ; l'initialisation explicite de LWJGL reste pour S1.4 (faite par `GlContextLoader`).
 
 **Revue de S1.2 (2026-12-06, avant S1.3)** (gale `9bcd0da`, `b185774`, `17b8095`, `1e31532`) : (1) `grabPointer(false)` dont `SDL_SetWindowRelativeMouseMode(false)` échoue ne dit plus rien au
 traducteur (avant : le `WARN` puis `input.grab(false)`, la fenêtre se croyait libre alors que SDL gardait la capture) ; un refus dans un sens comme dans l'autre ne change rien ; l'étape
@@ -661,8 +660,8 @@ ratchet lit des lignes).
 4. **Intervalle d'échange.** Depuis la revue de S1.3 la boucle ne s'attend plus (au plancher de 1,5 ms près, voir la revue de S1.4) quand la présentation bloque sur le vsync (`SdlWindow.vsyncPeriodNanos`) : sous GL ce n'est vrai que si `SDL_GL_SetSwapInterval(1)` a réussi **et** que `SDL_GL_GetSwapInterval` relit 1 (`GlPresenter.blocking`, `GlPresenterTest`) ; sinon 0 et la boucle se cadence elle-même. Silencieux : `SDL_GL_SetSwapInterval` échoue sous Xvfb (`That operation is not supported`), une ligne `DEBUG` par valeur essayée, jamais de `WARN` ; l'attente du budget de `SdlLoop` tient la cadence
    (120 images en 2 s sous GL, 59,9 images/s sous x11, comme sous Vulkan, S1.3). Essayé une fois par valeur (comme `GlAwtSurface`), remis à zéro quand le contexte change. `GlSwapInterval` (GLX de LWJGL) n'est pas utilisé ici.
 5. **`explicitInit`.** `GlContextLoader` met `Configuration.OPENGL_EXPLICIT_INIT` avant toute référence à `GL` et, si la classe a déjà chargé la bibliothèque de la plate-forme, la détruit avant `GL.create(FunctionProvider)`. La propriété
-   `-Dorg.lwjgl.opengl.explicitInit=true` est donnée aussi par les scripts, **pour la fenêtre SDL seulement** : avec AWT le canevas de lwjgl3-awt appelle `GL.createCapabilities()` sans `GL.create` et échouerait ; `play.sh`, `smoke.sh`
-   et `headless.sh` de dementia ne la reçoivent donc pas avant S1.5 / S1.7, qui lancent la fenêtre SDL. Le fournisseur de LWJGL 3.3.3 n'a que `getFunctionAddress(ByteBuffer)` et la surcharge `CharSequence`
+   `-Dorg.lwjgl.opengl.explicitInit=true` n'est **donnée par aucun script** (la première version de S1.4 la passait ; retirée à la revue de S1.4) : le chargeur la pose lui-même, sur le seul chemin d'une fenêtre qui fait son contexte (`GlContextSurface`) ; avec AWT, passée en ligne de commande, le canevas de lwjgl3-awt appelle `GL.createCapabilities()` sans `GL.create` et échoue. `play.sh`, `smoke.sh`
+   et `headless.sh` de dementia ne la reçoivent pas non plus. Le fournisseur de LWJGL 3.3.3 n'a que `getFunctionAddress(ByteBuffer)` et la surcharge `CharSequence`
    (pas celle de `MemorySegment` que S1.0 citait).
 6. **Preuves.**
    - **Images de référence de dementia sous la fenêtre SDL** (`REF_WINDOW=sdl REF_FUZZ=0 REF_MAX_PIXELS=0 tools/reference-images.sh compare`, Xvfb à soi, llvmpipe, x11, 1 échantillon, dementia `fe1d735e`, gale `ab83294`) : `village_day`, `night_fog`, `menu`,
@@ -671,5 +670,5 @@ ratchet lit des lignes).
      la JVM ne sort pas après `Gale exits (code 0)`, tuée par `timeout` : statut 137 ; corrigé depuis par `e2e3e9d`) ; sous SDL les huit se terminent seules.
    - `tools/render-api-check.sh --window sdl` : les deux passages de l'API en fenêtre SDL égaux au pixel à la grille de la façade d'AWT hors case 7, deux fois ; `GALE_GL_SAMPLES=16` idem (repli) ; `4` : 113 px (case 3), voir le fait 3.
    - `tools/sdl-x11-input-check.sh --backend gl` : les 47 étapes (disposition AZERTY, touches mortes, souris relative, focus) et `SdlPaceRun` sous x11 passent **sous OpenGL** comme sous Vulkan, 4 échantillons.
-7. **Ce qui reste.** Le jeu ne lance pas encore la fenêtre SDL de lui-même (S1.5 : `SMOKE_WINDOW`, `-Djava.awt.headless=true`, `explicitInit` dans les scripts ; S1.7 : la préférence). Les images de référence sous SDL se jouent avec
+7. **Ce qui reste.** Le jeu ne lance pas encore la fenêtre SDL de lui-même (S1.5 : `SMOKE_WINDOW`, `-Djava.awt.headless=true`, sans `explicitInit` dans les scripts ; S1.7 : la préférence). Les images de référence sous SDL se jouent avec
    `REF_WINDOW=sdl` (un script d'outil de dementia, sans toucher au jeu). `GlSwapInterval` reste pour AWT. Rien de ce lot ne change les pixels d'AWT.

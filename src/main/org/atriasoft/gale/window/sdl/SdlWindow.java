@@ -5,6 +5,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.atriasoft.etk.math.Vector2f;
@@ -119,7 +120,14 @@ public final class SdlWindow implements WindowBackend {
 		public long procAddress(final String name) {
 			return SdlWindow.this.sdl().glProcAddress(name);
 		}
+
+		@Override
+		public void onClose(final Runnable action) {
+			SdlWindow.this.closeActions.add(action);
+		}
 	};
+	/** What runs when the window closes, before its context is destroyed ({@link GlContextSurface#onClose}). */
+	private final List<Runnable> closeActions = new CopyOnWriteArrayList<>();
 
 	/** The samples of the window GL asks by default (AWT's canvas asks the same): the window target of the device has them. */
 	static final int GL_SAMPLES = 4;
@@ -704,6 +712,15 @@ public final class SdlWindow implements WindowBackend {
 		synchronized (this.wakeLock) {
 			this.wakeOpen = false;
 		}
+		// what the OpenGL backend gives back while the context is still there
+		for (final Runnable action : this.closeActions) {
+			try {
+				action.run();
+			} catch (final RuntimeException | Error ex) {
+				LOGGER.warn("An action at the closing of the OpenGL window failed", ex);
+			}
+		}
+		this.closeActions.clear();
 		if (this.glContext != null) {
 			// before the window: the context is made on it
 			this.library.glDestroyContext(this.glContext);

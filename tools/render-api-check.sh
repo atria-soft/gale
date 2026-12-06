@@ -16,8 +16,8 @@
 # ones to the 1-sample one with the tolerance of cell 3 (VULKAN_4_SAMPLES); debug and not must be equal at each count. Only
 # lavapipe is loaded (VK_DRIVER_FILES, implicit layers off), as in vk-device-check.sh: never a real GPU.
 # With --window sdl (lot S1.4, doc/SDL_S1.md section 3), the API mode (and only it: RenderApiCheck makes its own AWT canvas) runs in the
-# SDL3 window with its OpenGL context (-Dgale.window=sdl, SDL's x11 video driver on the same Xvfb, -Dorg.lwjgl.opengl.explicitInit=true
-# which the SDL window needs), nothing of the session of the user (no session bus, no input method). Its picture must equal the one
+# SDL3 window with its OpenGL context (-Dgale.window=sdl, SDL's x11 video driver on the same Xvfb; the OpenGL backend sets LWJGL's
+# explicit initialisation itself, never pass it), nothing of the session of the user (no session bus, no input method). Its picture must equal the one
 # of the facade run (made by the AWT canvas) outside cell 7, to the pixel, as the AWT window's does; GALE_GL_SAMPLES (default 1, the
 # samples of the AWT canvas under Xvfb, which has no multisample visual for it) sets those of the SDL window.
 # Exit status 0 when all passed, 1 when a check failed or the two runs differ, 2 for a missing tool.
@@ -99,7 +99,7 @@ if [ "$WINDOW" = sdl ]; then
 	export SDL_VIDEO_DRIVER=x11 SDL_VIDEO_ALLOW_SCREENSAVER=1 __GLX_VENDOR_LIBRARY_NAME=mesa
 	# SDL may choose EGL: Mesa's vendor file only (the NVIDIA one is installed on this machine)
 	[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
-	MODE_FLAGS=(-Dgale.window=sdl -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Dorg.lwjgl.opengl.explicitInit=true -Djava.awt.headless=true)
+	MODE_FLAGS=(-Dgale.window=sdl -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true)
 fi
 for RUN in run1 run2; do
 	echo "== $RUN"

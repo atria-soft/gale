@@ -14,7 +14,7 @@
 # Besides the steps it prints what SDL says about the modifiers of the right Alt under several layouts (`raw modifiers`).
 # --backend gl (lot S1.4, doc/SDL_S1.md section 3.3) runs the same application, the same steps and the same expectations under the
 # OpenGL backend in the SDL window: the window's own context on Mesa's llvmpipe (LIBGL_ALWAYS_SOFTWARE, __GLX_VENDOR_LIBRARY_NAME=mesa:
-# never a real GPU), -Dorg.lwjgl.opengl.explicitInit=true, 4 samples when the Xvfb gives them; no Vulkan needed then.
+# never a real GPU), 4 samples when the Xvfb gives them; no Vulkan needed then.
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package, tool or build.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
 done
 case "$BACKEND" in
 	vulkan) APP_FLAGS=(-Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan) ;;
-	gl) APP_FLAGS=(-Dgale.backend=gl -Dgale.window=sdl -Dorg.lwjgl.opengl.explicitInit=true -Djava.awt.headless=true) ;;
+	gl) APP_FLAGS=(-Dgale.backend=gl -Dgale.window=sdl -Djava.awt.headless=true) ;;
 	*) echo "sdl-x11-input-check: unknown backend '$BACKEND' (vulkan or gl)" >&2; exit 2 ;;
 esac
 for TOOL in Xvfb xdotool setxkbmap xev ss; do
