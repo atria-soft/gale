@@ -412,6 +412,11 @@ perdu et sa porte, la capture commentée, le presse-papiers nul) ; plus tard et 
 | Q-S1-3 | Comment le jeu choisit-il la fenêtre SDL ? | **(a) une préférence de l'application** (`setPreferredWindow("sdl")`) avec repli automatique sur AWT annoncé par un `WARN`, `-Dgale.window` toujours prioritaire, `--window=awt|sdl` dans dementia, après l'essai de S1.6 : les éditeurs ne changent pas. (b) `sdl` devient la fenêtre par défaut de GL pour toutes les applications : les éditeurs basculent aussi (rien ne les attache à AWT, §1.3), contre la décision qui les garde en AWT. (c) seulement par les scripts (`-Dgale.window=sdl` dans `play.sh`, `smoke.sh`, puis le lanceur de S4) : rien dans le code, mais un lancement nu reste en AWT. |
 | Q-S1-4 | Les touches physiques (scancodes) entrent-elles dans l'API d'entrée ? | **(a) pas dans S1** : le caractère de la disposition reste le contrat, les préréglages AZERTY / QWERTY de dementia suffisent ; un lot plus tard, avec ewol, si dementia veut des liaisons indépendantes de la disposition (Steam Deck, Wayland où la détection se trompe). (b) dans S1 : un champ de plus dans `WindowListener.keyboard` et `GaleApplication.onKeyboard`, donc un changement d'ewol (sa session) et des liaisons de dementia par position. |
 
+**Décisions (2026-12-06).** L'utilisatrice a délégué les décisions sur Q-S1-1 à Q-S1-4 à la session principale (« continue et prends les
+décisions ») : les recommandations sont prises. Q-S1-1 (a) : un contexte GL dans la fenêtre SDL, dans S1, par LWJGL nourri par SDL.
+Q-S1-2 (a) : souris relative brute. Q-S1-3 (a) : une préférence de l'application avec repli sur AWT, appliquée après l'essai de
+l'utilisatrice (S1.6). Q-S1-4 (a) : pas de scancodes dans l'API de gale en S1.
+
 ## 7. Faits
 
 Chaque sous-lot écrit ici ses commits, ses écarts avec ce texte, ce que ses vérifications ont montré et ce que le suivant doit savoir,
