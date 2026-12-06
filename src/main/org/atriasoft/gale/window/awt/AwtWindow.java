@@ -25,6 +25,7 @@ import java.awt.event.MouseWheelEvent;
 import java.awt.event.MouseWheelListener;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.image.BufferedImage;
 import java.awt.image.MemoryImageSource;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -106,7 +107,10 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		this.listener = Objects.requireNonNull(windowListener, "listener");
 		// The size, position and monitor asked by the application are read BEFORE the window is created: no "create at
 		// 800x600 then resize" flash.
+		// the class of the window is read when its peer is made: set it before the first frame exists
+		AwtIdentity.applyClassName(config.applicationName());
 		this.frame = new JFrame(config.title());
+		AwtIdentity.applyIcons(this.frame, config.icons());
 		// Closing the window asks the application (onKillDemand); it ends through stop(), see run().
 		this.frame.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
 		this.frame.addWindowListener(new WindowAdapter() {
@@ -722,6 +726,16 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	@Override
 	public void setTitle(final String title) {
 		this.frame.setTitle(title);
+	}
+
+	@Override
+	public boolean usesIcons() {
+		return true;
+	}
+
+	@Override
+	public void setIcons(final List<BufferedImage> icons) {
+		AwtIdentity.applyIcons(this.frame, icons);
 	}
 
 	/** The swap interval of the surface, set at its next render. */

@@ -130,6 +130,30 @@ Set before `Gale.run`, the window opens with it; set after, it changes at once (
 application.setVsync(true);   // before Gale.run: the window opens with it; after: changed at the next frame
 ```
 
+**Icon and class of the window** (lot U5; `Gale.setIcon(Uri)`, `Gale.setApplicationName(String)`, `GaleApplication.setIcon(Uri)`;
+`window.WindowIdentity`, `window.WindowIcons`, `window.awt.AwtIdentity`): what the window manager shows of the application.
+Both are static and called before `Gale.run`, because the window opens before the application's `onCreate` (`WindowConfig` now carries
+`applicationName` and `icons`, the old constructors stay). `GaleApplication.setIcon` before the run is the same as `Gale.setIcon`; after
+it, it replaces the icon of the open window (`WindowBackend.setIcons`, a no-op by default; an empty list, from `setIcon(null)` or a
+file that fails, gives back the default icon). The two values belong to one run: `WindowIdentity.clear()` forgets them when a run
+that ended on the calling thread (headless) returns, so a later run in the same JVM does not inherit them.
+A window that shows no icon (`WindowBackend.usesIcons()` false: headless, SDL for now) never has the file read, so it does not pay for
+batik. For the AWT window the first icon is rendered before it opens; a change while it runs is rendered by a worker thread (`galeIcons`,
+daemon, one thread so the changes arrive in order) and handed to the window on the GUI thread.
+
+- Icon: an SVG (drawn by the imageio-batik reader at each size, not scaled from one bitmap) or a raster (PNG...; halved then
+  bilinear, centred in a transparent square, never enlarged: a 64 px file gives 16, 32, 48 and 64). The sizes are 16, 32, 48, 64, 128 and
+  256 (`WindowIcons.SIZES`). The AWT window gives them to `Frame.setIconImages` (X11 writes `_NET_WM_ICON`) and the largest to
+  `Taskbar.setIconImage` where the platform supports it (macOS Dock, Windows). A file that cannot be read, or that batik fails on (a `LinkageError`, a stack overflow), gives no icon and one `WARN`: an icon never stops `Gale.run`.
+  The SDL3 and headless windows ignore the icon for now.
+- Class (X11 `WM_CLASS`, what a taskbar and a launcher group the windows by; the `.desktop` file names it as `StartupWMClass`):
+  AWT builds it from the main class name (`sample.atriasoft.ewol.Showcase` gives `sample-atriasoft-ewol-Showcase`). The name is put
+  by reflection into the private field `sun.awt.X11.XToolkit.awtAppClassName` before the first frame is created, which needs
+  `--add-opens java.desktop/sun.awt.X11=ALL-UNNAMED` on the `java` command line (or `Add-Opens: java.desktop/sun.awt.X11` in the
+  manifest of an executable jar; `JAVA_TOOL_OPTIONS` also works). Without it, or on a JDK that renamed the field, the class stays the
+  JDK's, the application runs, and one `WARN` line names the option to add. Nothing is done, silently, when the toolkit is not
+  `XToolkit` (headless, Windows, macOS, a Wayland toolkit).
+
 **The SDL3 window** (`-Dgale.window=sdl`, lot R6.7; `window.sdl`): SDL3 3.2 or later from the system (`libSDL3.so.0`,
 `SDL3.dll`, `libSDL3.0.dylib`), bound by hand through FFM, loaded only when Vulkan asks for its default window or `sdl` is named
 (never for OpenGL). It shows Vulkan only: a window `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE` of the size asked, placed where asked

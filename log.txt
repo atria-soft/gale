@@ -9,3 +9,14 @@
   in gale outside ContextLWJGLAWT.shutdownAndExit (the single exit point of context.exit) was sample2 Log.critical.
 
 2026-11-18 ShaderText + ResourceShader.createFromSource + ResourceProgram.create(ShaderText, ShaderText) + OpenGL.shaderLoadSource: shaders from text (additive), keyed by name+hash of the first text, supplier re-run at reload.
+
+2026-12-06 U5 window icon and class (AWT): Gale.setIcon(Uri) / Gale.setApplicationName(String) (static, before Gale.run: the window opens
+before onCreate), GaleApplication.setIcon stores the Uri before the run. Icon = SVG drawn per size (imageio-batik) or raster scaled, 16..256,
+Frame.setIconImages + Taskbar.setIconImage. WM_CLASS by reflection on XToolkit.awtAppClassName, needs --add-opens
+java.desktop/sun.awt.X11=ALL-UNNAMED, else one WARN and the JDK's class. WindowConfig has 2 more components (old constructors kept),
+WindowBackend.setIcons default no-op (SDL window ignores the icon). Files: window/WindowIdentity, WindowIcons, awt/AwtIdentity, tests.
+
+2026-12-06 U5 review fixes: icon reset (empty list = default icon), batik errors (LinkageError, ServiceConfigurationError, StackOverflowError)
+give no icon instead of stopping Gale.run, icon file read only if WindowBackend.usesIcons() (AWT only) and rendered by a worker thread when
+changed at run time, WindowIdentity.clear() at the end of a run, GaleApplication.setCursor/setOrientation/exit no longer throw before Gale.run
+(cursor stored; a window applies it in lot U6). FacadeRatchetTest ceiling 188 -> 180 (separate commit).

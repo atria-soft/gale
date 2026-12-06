@@ -1,7 +1,10 @@
 package org.atriasoft.gale.context;
 
+import java.awt.image.BufferedImage;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
@@ -19,6 +22,8 @@ import org.atriasoft.gale.window.RenderSurface;
 import org.atriasoft.gale.window.VsyncSetting;
 import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowConfig;
+import org.atriasoft.gale.window.WindowIcons;
+import org.atriasoft.gale.window.WindowIdentity;
 import org.atriasoft.gale.window.WindowListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +60,8 @@ public final class WindowContext extends GaleContext {
 	private volatile Thread finishedOn = null;
 	/** What the facade followed before this context: given back when the loop ends on the caller. */
 	private final RenderApi facadeBefore;
+	/** Renders the icon files off the GUI thread, made at the first change of the icon of a window that has one, GUI thread. */
+	private ExecutorService iconWorker = null;
 
 	/**
 	 * The context of the backend and the window the system properties choose ({@link Backends#select()}).
@@ -83,7 +90,7 @@ public final class WindowContext extends GaleContext {
 		LOGGER.info("Render backend '{}' ({}) in the window '{}'", backend.name(), backend.api(), window.name());
 		this.facadeBefore = FacadeMode.set(backend.api());
 		try {
-			this.window.open(WindowContext.configOf(getApplication()), backend.api(), new Events());
+			this.window.open(WindowContext.configOf(getApplication(), this.window), backend.api(), new Events());
 			start2ndThreadProcessing();
 		} catch (final RuntimeException | Error ex) {
 			FacadeMode.set(this.facadeBefore);
@@ -91,15 +98,17 @@ public final class WindowContext extends GaleContext {
 		}
 	}
 
-	/** Size, position and monitor asked by the application before the window opens. */
-	private static WindowConfig configOf(final GaleApplication application) {
+	/** Size, position, monitor, name and icon asked by the application before the window opens. */
+	private static WindowConfig configOf(final GaleApplication application, final WindowBackend window) {
 		Vector2f size = WindowContext.DEFAULT_SIZE;
 		final Vector2f asked = application.getSize();
 		if (asked != null && asked.x() > 0 && asked.y() > 0) {
 			size = asked;
 		}
+		// the icon file is read only for a window that shows it: an SVG costs the loading of batik
+		final List<BufferedImage> icons = window.usesIcons() ? WindowIcons.load(WindowIdentity.icon()) : List.of();
 		return new WindowConfig(WindowContext.DEFAULT_TITLE, size, application.getPosition(), application.getMonitorIndex(),
-				WindowContext.vsync(application.isVsync()));
+				WindowContext.vsync(application.isVsync()), WindowIdentity.applicationName(), icons);
 	}
 
 	/** The vertical sync a window applies: the property {@code gale.vsync} forces what the application asks. */
@@ -139,6 +148,7 @@ public final class WindowContext extends GaleContext {
 		} catch (final RuntimeException | Error ex) {
 			// the loop failed on the caller: the facade follows what it followed before, whatever the way out
 			FacadeMode.set(this.facadeBefore);
+			endOfRun();
 			throw ex;
 		}
 		if (this.finishedOn == Thread.currentThread()) {
@@ -146,8 +156,17 @@ public final class WindowContext extends GaleContext {
 			// runs on its own thread (AWT) finishes there, and ends the process. The facade follows what it followed before.
 			detachFromCaller();
 			FacadeMode.set(this.facadeBefore);
+			endOfRun();
 		}
 		return code;
+	}
+
+	/** The name and the icon asked for this run are forgotten, so that a later run in the JVM does not inherit them. */
+	private void endOfRun() {
+		WindowIdentity.clear();
+		if (this.iconWorker != null) {
+			this.iconWorker.shutdown();
+		}
 	}
 
 	@Override
@@ -165,9 +184,32 @@ public final class WindowContext extends GaleContext {
 		this.window.setFullScreen(status);
 	}
 
-	/** No window sets an icon yet. */
+	/**
+	 * The window changes its icon when it has one (AWT); one that has none (headless, SDL) is not asked and no file is read.
+	 * An SVG costs the loading of batik and a drawing at six sizes: that is done by a worker, never on the GUI thread, and the
+	 * images are given to the window on the GUI thread (an empty list gives back the default icon). The worker is a single
+	 * thread, so two changes in a row reach the window in the order they were asked.
+	 */
 	@Override
 	public void setIconThreadGUI(final Uri inputFile) {
+		if (!this.window.usesIcons()) {
+			return;
+		}
+		if (this.iconWorker == null) {
+			this.iconWorker = Executors.newSingleThreadExecutor(task -> {
+				final Thread thread = new Thread(task, "galeIcons");
+				thread.setDaemon(true);
+				return thread;
+			});
+		}
+		this.iconWorker.execute(() -> {
+			try {
+				final List<BufferedImage> icons = WindowIcons.load(inputFile);
+				postActionToGui(context -> this.window.setIcons(icons));
+			} catch (final RuntimeException ex) {
+				LOGGER.warn("Window icon {} not given to the window: {}", inputFile, ex.toString());
+			}
+		});
 	}
 
 	@Override

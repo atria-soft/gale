@@ -1,5 +1,6 @@
 package org.atriasoft.gale.window;
 
+import java.awt.image.BufferedImage;
 import java.util.List;
 
 import org.atriasoft.etk.math.Vector2f;
@@ -49,6 +50,23 @@ public interface WindowBackend extends AutoCloseable {
 	 * @param title the new title
 	 */
 	void setTitle(final String title);
+
+	/**
+	 * Whether the window shows an icon. Only then does gale render the icon file (an SVG costs the loading of batik): a window
+	 * that answers false (headless, SDL for now) never gets images in its {@link WindowConfig} nor in {@link #setIcons}.
+	 * @return true for a window that takes {@link #setIcons}, false by default
+	 */
+	default boolean usesIcons() {
+		return false;
+	}
+
+	/**
+	 * Change the icon of the window. The icon asked before the window opened is in {@link WindowConfig#icons()}. A window
+	 * without an icon (headless, SDL for now) keeps the default, which does nothing.
+	 * @param icons the images of the icon, smallest first ({@link WindowIcons}); empty gives back the default icon
+	 */
+	default void setIcons(final List<BufferedImage> icons) {
+	}
 
 	/**
 	 * Resize the window.

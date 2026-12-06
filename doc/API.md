@@ -54,6 +54,7 @@ the exit code (the headless window returns it from `Gale.run`). Override
 | `setSize(Vector2f)` | Set window size |
 | `getSize()` | Get current window size |
 | `setTitle(String)` | Set window title |
+| `setIcon(Uri)` | Set the window icon (SVG or PNG, drawn at 16-256 px); before `Gale.run` also `Gale.setIcon(Uri)` and `Gale.setApplicationName(String)` (X11 `WM_CLASS`, needs `--add-opens java.desktop/sun.awt.X11=ALL-UNNAMED`): doc/RUNTIME.md, "Icon and class of the window" |
 | `setVsync(boolean)`, `isVsync()` | Wait for the vertical blank at each frame or not: off by default, changed at run time (swap interval under OpenGL, present mode under Vulkan); `-Dgale.vsync=true\|false` forces it |
 | `getAspectRatio()` | Get width/height ratio |
 | `setCursor(CursorDisplay)` | Change cursor appearance |

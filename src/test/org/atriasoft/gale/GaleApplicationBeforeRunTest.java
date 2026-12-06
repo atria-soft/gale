@@ -1,0 +1,51 @@
+package org.atriasoft.gale;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.context.Cursor;
+import org.atriasoft.gale.context.GaleContext;
+import org.atriasoft.gale.window.WindowIdentity;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+
+/** What an application may ask of {@link GaleApplication} before {@link Gale#run}: it is remembered or ignored, never a failure. */
+class GaleApplicationBeforeRunTest {
+	@AfterEach
+	void forget() {
+		WindowIdentity.clear();
+	}
+
+	@Test
+	void theCursorTheOrientationAndTheIconAreRememberedBeforeTheRun() {
+		Assumptions.assumeTrue(Gale.getContext() == null, "another test left a context");
+		final GaleApplication application = new GaleApplication();
+		final Uri icon = new Uri("DATA", "icon.svg", "gale");
+		assertDoesNotThrow(() -> application.setCursor(Cursor.text));
+		assertDoesNotThrow(() -> application.setOrientation(Orientation.screenLandscape));
+		assertDoesNotThrow(() -> application.setIcon(icon));
+		assertEquals(Cursor.text, application.getCursor());
+		assertEquals(Orientation.screenLandscape, application.getOrientation());
+		assertEquals(icon, application.getIcon());
+		assertEquals(icon, WindowIdentity.icon(), "the window opens with it");
+	}
+
+	@Test
+	void exitWithoutARunningContextIsIgnored() {
+		Assumptions.assumeTrue(Gale.getContext() == null, "another test left a context");
+		assertDoesNotThrow(() -> new GaleApplication().exit(3));
+		assertNull(GaleContext.getContext());
+	}
+
+	@Test
+	void aNullCursorIsRefusedAndKeepsTheLastOne() {
+		Assumptions.assumeTrue(Gale.getContext() == null, "another test left a context");
+		final GaleApplication application = new GaleApplication();
+		application.setCursor(Cursor.text);
+		application.setCursor(null);
+		assertEquals(Cursor.text, application.getCursor());
+	}
+}

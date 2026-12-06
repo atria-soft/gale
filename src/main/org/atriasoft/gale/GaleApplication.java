@@ -19,7 +19,7 @@ public class GaleApplication {
 	private boolean needRedraw = true;
 	private String title = "gale";
 	private Uri iconName = null;
-	private final Cursor cursor = Cursor.arrow;
+	private Cursor cursor = Cursor.arrow;
 	private Orientation orientation = Orientation.screenAuto;
 	private Vector2f windowsSize = new Vector2f(800, 600);
 	private Vector2f windowsPosition = null; //!< null means "let the system center the window"
@@ -37,7 +37,12 @@ public class GaleApplication {
 	 */
 	public void exit(final int value) {
 		LOGGER.trace("Exit Requested {}", value);
-		Gale.getContext().stop(value);
+		final GaleContext context = Gale.getContext();
+		if (context == null) {
+			LOGGER.warn("Exit {} requested with no running context: ignored", value);
+			return;
+		}
+		context.stop(value);
 	}
 
 	public float getAspectRatio() {
@@ -298,7 +303,17 @@ public class GaleApplication {
 	 * @param newCursor Selected cursor.
 	 */
 	public void setCursor(final Cursor newCursor) {
-		Gale.getContext().setCursor(this.cursor);
+		if (newCursor == null) {
+			LOGGER.error("Try to set a null cursor ...");
+			return;
+		}
+		this.cursor = newCursor;
+		final GaleContext context = Gale.getContext();
+		if (context == null) {
+			// Pre-init: just remember the value (getCursor); a window applies it when it can.
+			return;
+		}
+		context.setCursor(newCursor);
 	}
 
 	void setForceRedraw() {
@@ -306,12 +321,18 @@ public class GaleApplication {
 	}
 
 	/**
-	 * set the Icon of the application.
-	 * @param iconFile File name icon (.bmp/.png).
+	 * Set the icon of the application: an SVG or a raster ({@link Gale#setIcon}). Called BEFORE {@link Gale#run} it is the
+	 * icon the window opens with; called AFTER, the window changes its icon live.
+	 * @param iconFile File name icon (.svg/.png).
 	 */
 	public void setIcon(final Uri iconFile) {
 		this.iconName = iconFile;
-		Gale.getContext().setIcon(this.iconName);
+		final GaleContext context = Gale.getContext();
+		if (context == null) {
+			Gale.setIcon(iconFile);
+			return;
+		}
+		context.setIcon(this.iconName);
 	}
 
 	/**
@@ -320,7 +341,12 @@ public class GaleApplication {
 	 */
 	public void setOrientation(final Orientation orientation) {
 		this.orientation = orientation;
-		Gale.getContext().forceOrientation(this.orientation);
+		final GaleContext context = Gale.getContext();
+		if (context == null) {
+			// Pre-init: just remember the value (getOrientation).
+			return;
+		}
+		context.forceOrientation(this.orientation);
 	}
 
 	/**

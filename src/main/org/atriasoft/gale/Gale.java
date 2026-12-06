@@ -6,6 +6,7 @@ import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.RenderSettings;
+import org.atriasoft.gale.window.WindowIdentity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,6 +38,32 @@ public class Gale {
 	 */
 	public static void setPipelineCacheDirectory(final Path directory) {
 		RenderSettings.setPipelineCacheDirectory(directory);
+	}
+
+	/**
+	 * The name of the application for the window manager: the X11 {@code WM_CLASS} of its windows, which groups them in the
+	 * taskbar and matches the {@code StartupWMClass} of a {@code .desktop} file. Call it before {@link #run}: the class is read
+	 * when the first window is made, and a later call changes nothing of the window already open. It is not the title.
+	 * <p>
+	 * AWT under X11 has no API for it: gale sets the private field {@code awtAppClassName} of {@code sun.awt.X11.XToolkit}
+	 * by reflection, which needs the JVM started with {@code --add-opens java.desktop/sun.awt.X11=ALL-UNNAMED} (or
+	 * {@code Add-Opens: java.desktop/sun.awt.X11} in the manifest of an executable jar). Without it one {@code WARN} line is
+	 * logged and the window keeps the class AWT derives from the main class. Other systems (Windows, macOS, SDL) ignore it.
+	 * @param name the name (for example {@code Showcase}); null or blank for the toolkit's own
+	 */
+	public static void setApplicationName(final String name) {
+		WindowIdentity.applicationName(name);
+	}
+
+	/**
+	 * The icon of the application, in the title bar and the taskbar: an SVG (drawn at 16, 32, 48, 64, 128 and 256 pixels) or
+	 * a raster (PNG, scaled down to these sizes, never up). Call it before {@link #run} so the window opens with it;
+	 * {@link GaleApplication#setIcon} changes it afterwards. A square picture is expected. Without a window that has an icon
+	 * (headless) it does nothing.
+	 * @param source the file, for example {@code Uri.valueOf("DATA:icon.svg")}; null for none
+	 */
+	public static void setIcon(final Uri source) {
+		WindowIdentity.icon(source);
 	}
 
 	/**
