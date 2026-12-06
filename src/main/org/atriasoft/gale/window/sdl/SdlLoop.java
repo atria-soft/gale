@@ -17,12 +17,16 @@ import org.atriasoft.gale.window.FrameDriver;
  * SDL, or the wake-up another thread pushes when it posts an action ({@code WindowBackend.wakeUp}), ends the wait at once.</li>
  * </ul>
  * The budget is waited whole milliseconds by the event wait, then the sub-millisecond tail by a sleep: the loop never beats its
- * target, and the tail is under 1 ms.
+ * target, and the tail is under 1 ms. The frames are scheduled <b>absolutely</b>: the deadline of a frame is the deadline of the
+ * previous one plus the budget, never the instant the previous wait really ended, so the overshoot of each wait (the event wait
+ * and the sleep end a little late) does not add up and the average period is the budget. A loop that is more than one budget late
+ * (a long frame, a stall) starts its schedule again from now: it catches up with one frame at most, never a burst.
  */
 final class SdlLoop {
 	/** The longest wait for an event when nothing was drawn. */
 	static final int IDLE_SLICE_MS = 10;
 	private static final long NANOS_PER_MS = 1_000_000L;
+	private static final long NOT_SCHEDULED = Long.MIN_VALUE;
 
 	/** What the loop needs of SDL, and of the clock. */
 	interface Source {
@@ -68,8 +72,12 @@ final class SdlLoop {
 
 	/** Run until the application asks its end. */
 	void run() {
+		// the deadline of the frame in progress; unset (NOT_SCHEDULED) while the loop idles, a frame then starts a schedule at its turn
+		long schedule = SdlLoop.NOT_SCHEDULED;
 		while (!this.driver.isStopRequested()) {
-			final long deadline = this.source.nanoTime() + this.driver.frameTimeNanos();
+			if (schedule == SdlLoop.NOT_SCHEDULED) {
+				schedule = this.source.nanoTime();
+			}
 			while (this.source.poll()) {
 				// every event pending
 			}
@@ -80,8 +88,14 @@ final class SdlLoop {
 				return;
 			}
 			if (drawn) {
-				paceUntil(deadline);
+				final long budget = this.driver.frameTimeNanos();
+				schedule += budget;
+				if (this.source.nanoTime() - schedule > budget) {
+					schedule = this.source.nanoTime();
+				}
+				paceUntil(schedule);
 			} else {
+				schedule = SdlLoop.NOT_SCHEDULED;
 				this.source.waitEvent(idleWaitMs());
 			}
 		}

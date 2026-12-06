@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.function.IntPredicate;
 
 import org.atriasoft.gale.window.FrameDriver;
@@ -30,6 +31,13 @@ class SdlLoopTest {
 		final List<Integer> waits = new ArrayList<>();
 		final List<Long> sleeps = new ArrayList<>();
 		final List<Long> handledAt = new ArrayList<>();
+		/** How late a wait ends, nanoseconds (the real waits and sleeps end a little after their time); 0 by default. */
+		long overshootBound;
+		private final Random jitter = new Random(11);
+
+		private long overshoot() {
+			return this.overshootBound == 0 ? 0 : (long) (this.jitter.nextDouble() * this.overshootBound);
+		}
 
 		@Override
 		public boolean poll() {
@@ -50,7 +58,7 @@ class SdlLoopTest {
 				this.handledAt.add(this.now);
 				return true;
 			}
-			this.now = end;
+			this.now = end + this.overshoot();
 			return false;
 		}
 
@@ -62,7 +70,7 @@ class SdlLoopTest {
 		@Override
 		public void sleep(final long nanos) {
 			this.sleeps.add(nanos);
-			this.now += nanos;
+			this.now += nanos + this.overshoot();
 		}
 	}
 
@@ -103,11 +111,16 @@ class SdlLoopTest {
 				return false;
 			}
 			this.frameStarts.add(this.source.now);
-			this.source.now += this.drawNs;
+			this.source.now += this.drawNsAt(index);
 			if (this.frameStarts.size() >= this.frames) {
 				this.stop = true;
 			}
 			return true;
+		}
+
+		/** How long the frame of this index takes to draw. */
+		long drawNsAt(final int index) {
+			return this.drawNs;
 		}
 
 		@Override
@@ -172,6 +185,49 @@ class SdlLoopTest {
 		}).run();
 		assertEquals(25 * SdlLoopTest.MS, SdlLoopTest.gapOf(driver.frameStarts, 0), "no wait: the budget is spent");
 		assertTrue(source.waits.isEmpty() && source.sleeps.isEmpty());
+	}
+
+	@Test
+	void theOvershootOfTheWaitsDoesNotAddUpTheAveragePeriodIsTheBudget() {
+		final FakeSource source = new FakeSource();
+		source.overshootBound = 900_000L;
+		final int frames = 600;
+		final FakeDriver driver = new FakeDriver(source, 2 * SdlLoopTest.MS, frames, index -> true);
+		new SdlLoop(source, driver, () -> {
+		}).run();
+		final double average = (double) (driver.frameStarts.get(frames - 1) - driver.frameStarts.get(0)) / (frames - 1);
+		assertEquals(SdlLoopTest.FRAME_NS, average, 3_000.0, "each wait ends up to 0.9 ms late, the schedule is absolute: 16.667 ms on average (relative to the end of the previous wait it would be 17.1 ms)");
+		for (int i = 0; i < frames - 1; i++) {
+			assertTrue(SdlLoopTest.gapOf(driver.frameStarts, i) > SdlLoopTest.FRAME_NS - 1_000_000L, "frame " + i + " is never much early");
+		}
+	}
+
+	@Test
+	void aLateFrameCatchesUpWithoutShiftingTheScheduleAndALongOneStartsItAgainWithoutABurst() {
+		final FakeSource source = new FakeSource();
+		final FakeDriver late = new FakeDriver(source, 2 * SdlLoopTest.MS, 4, index -> true) {
+			@Override
+			long drawNsAt(final int index) {
+				return index == 1 ? 25 * SdlLoopTest.MS : super.drawNsAt(index);
+			}
+		};
+		new SdlLoop(source, late, () -> {
+		}).run();
+		assertEquals(3 * SdlLoopTest.FRAME_NS, late.frameStarts.get(3) - late.frameStarts.get(0), "a frame 8 ms late is caught up by the next, the schedule keeps its beat");
+
+		final FakeSource source2 = new FakeSource();
+		final FakeDriver stalled = new FakeDriver(source2, 2 * SdlLoopTest.MS, 12, index -> true) {
+			@Override
+			long drawNsAt(final int index) {
+				return index == 3 ? 200 * SdlLoopTest.MS : super.drawNsAt(index);
+			}
+		};
+		new SdlLoop(source2, stalled, () -> {
+		}).run();
+		assertEquals(200 * SdlLoopTest.MS, SdlLoopTest.gapOf(stalled.frameStarts, 3), "the long frame is followed at once");
+		for (int i = 4; i < 11; i++) {
+			assertEquals(SdlLoopTest.FRAME_NS, SdlLoopTest.gapOf(stalled.frameStarts, i), "frame " + i + ": the schedule starts again from the end of the stall, no burst of catch-up frames");
+		}
 	}
 
 	@Test
