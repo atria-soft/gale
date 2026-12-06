@@ -11,6 +11,8 @@ import org.atriasoft.etk.math.Vector2f;
  * <li>the first motion that follows the grab (or the return of the focus during it) is the jump from where the pointer
  * was to the centre, not a move of the aim: it is dropped, once per grab and once per return of the focus while
  * grabbed (the pointer is recentred all the same);</li>
+ * <li>while the window has not the focus, a grabbed pointer is the one of the desktop, not an aim: its motions are
+ * ignored and it is not recentred;</li>
  * <li>while grabbed, the pointer entering or leaving the window is not sent: its position is absolute, and the
  * listener turns it into a move that the aim would read as a delta (a fast flick leaves the canvas before the Robot
  * recentres, at x = 1300 that is 6 rad of yaw), and ewol releases its grab of the events at a leave. The aim never
@@ -22,11 +24,15 @@ import org.atriasoft.etk.math.Vector2f;
 final class GrabbedMotion {
 	/** What to do with a motion of the grabbed pointer. */
 	record Result(boolean recentre, Vector2f delta) {
+		/** Nothing to do: not an aim, and the pointer stays where it is. */
+		static final Result IGNORED = new Result(false, null);
 		/** The Robot's own recentring coming back: nothing to send, nothing to do. */
 		static final Result ECHO = new Result(false, null);
 	}
 
 	private boolean grabbed = false;
+	/** The window has the keyboard focus (it has, until told it has not). */
+	private boolean focused = true;
 	/** The next motion is the jump to the centre that follows the grab. */
 	private boolean dropNext = false;
 
@@ -54,9 +60,15 @@ final class GrabbedMotion {
 
 	/** The window gained the keyboard focus: while the pointer is grabbed, the jump to the centre follows. */
 	void focusGained() {
+		this.focused = true;
 		if (this.grabbed) {
 			this.dropNext = true;
 		}
+	}
+
+	/** The window lost the keyboard focus: a grabbed pointer is the one of the desktop until it comes back. */
+	void focusLost() {
+		this.focused = false;
 	}
 
 	/**
@@ -65,10 +77,13 @@ final class GrabbedMotion {
 	 * @param screenY the pointer on the screen
 	 * @param centreX the integer centre of the window (see {@link #centre})
 	 * @param centreY the integer centre of the window
-	 * @return what to do: wait for the Robot's echo, or recentre the pointer and send the delta (null when
+	 * @return what to do: ignore it, wait for the Robot's echo, or recentre the pointer and send the delta (null when
 	 *         the motion is the dropped jump to the centre)
 	 */
 	Result motion(final int screenX, final int screenY, final int centreX, final int centreY) {
+		if (!this.focused) {
+			return Result.IGNORED;
+		}
 		if (screenX == centreX && screenY == centreY) {
 			return Result.ECHO;
 		}

@@ -79,6 +79,7 @@ class GrabbedMotionTest {
 	@Test
 	void theFocusReturningWhileGrabbedDropsOneMotion() {
 		final GrabbedMotion motion = primed();
+		motion.focusLost();
 		motion.focusGained();
 		assertNull(aim(motion, 5, 5));
 		assertNotNull(aim(motion, CENTRE_X + 1, CENTRE_Y));
@@ -96,6 +97,26 @@ class GrabbedMotionTest {
 		assertFalse(echo.recentre());
 		assertNull(echo.delta());
 		assertNull(aim(motion, 5, 5), "the drop is still to come");
+	}
+
+	@Test
+	void anUnfocusedGrabbedWindowIgnoresTheMotionsAndLeavesThePointerAlone() {
+		final GrabbedMotion motion = primed();
+		motion.focusLost();
+		final GrabbedMotion.Result result = motion.motion(CENTRE_X + 50, CENTRE_Y, CENTRE_X, CENTRE_Y);
+		assertSame(GrabbedMotion.Result.IGNORED, result);
+		assertFalse(result.recentre(), "the pointer of the desktop is not taken back to the centre");
+		assertNull(result.delta());
+	}
+
+	@Test
+	void anUnfocusedWindowWithoutGrabIsNotAffectedAndHasNothingToDrop() {
+		final GrabbedMotion motion = new GrabbedMotion();
+		motion.focusLost();
+		motion.focusGained();
+		motion.grab(true);
+		assertNull(aim(motion, 5, 5), "dropped once by the grab, not twice");
+		assertNotNull(aim(motion, CENTRE_X + 1, CENTRE_Y));
 	}
 
 	@Test

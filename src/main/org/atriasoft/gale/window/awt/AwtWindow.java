@@ -195,6 +195,12 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 				// the focus coming back while grabbed: the pointer is recentred, the jump is not a move of the aim
 				AwtWindow.this.grabbedMotion.focusGained();
 			}
+
+			@Override
+			public void focusLost(final FocusEvent e) {
+				// grabbed without the focus, the pointer is the one of the desktop: its motions are not an aim
+				AwtWindow.this.grabbedMotion.focusLost();
+			}
 		});
 		this.dropTarget = new AwtDropTarget(component, this.listener);
 		deliverFocusTraversalKeys(component);
@@ -642,7 +648,7 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 			}
 			final Vector2f delta = result.delta();
 			if (delta == null) {
-				// the echo of the recentring, or the jump from where the pointer was to the centre
+				// the echo of the recentring, a window without the focus, or the jump from where the pointer was to the centre
 				LOGGER.trace("Motion not sent: {}", result);
 				return;
 			}
