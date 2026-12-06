@@ -692,3 +692,34 @@ les lignes du fait 1 de S1.4 sont les vraies (`createGlWindow` `:268`, `glAttrib
 `GlPresenterTest` a 8 tests, pas 6 ; `SdlWindow.glSamples(String)` est testable (`SdlWindowGlSamplesTest` : « 1 » donne 0, « abc » 4, « 16 » 16). Preuves de la revue : `sdl-input-check.sh`,
 `sdl-x11-input-check.sh` (59,9 images/s), `sdl-x11-input-check.sh --backend gl` (59,1 images/s), `vk-swapchain-check.sh`, `vk-fallback-check.sh`, `render-api-check.sh --window sdl` : tous verts ; `reference-images.sh compare` sous
 `REF_WINDOW=sdl` : **8 scènes à 0 px, 0 niveau** ; sous AWT, `night_fog` à 0 px et la JVM sort d'elle-même (statut 0, correctif `e2e3e9d`).
+
+### S1.5 : faits
+
+Fait le 2026-12-06 (dementia `4382c3dd`, un commit d'outils ; gale : ce commit de doc). Aucun code Java touché : `HumanControllerTest` (26), `AutoRepeatFilterTest` (8), `KeyPressFilterTest` (6) et `ObserverDeterminismTest` (2) verts, inchangés.
+Vérifié sur gale `819c9ba`, dementia `8db36419` puis `4382c3dd`, Xvfb à soi (`-displayfd`), llvmpipe, `lourd -c`.
+
+1. **Ce que S1.5 ajoute à `tools/smoke.sh`** (variables d'environnement) : `SMOKE_WINDOW=awt|sdl` (défaut `awt`) ; `sdl` donne `-Dgale.window=sdl -Dgale.backend=gl -Djava.awt.headless=true -Dgale.gl.samples=1`
+   (`SMOKE_GL_SAMPLES`), `SDL_VIDEO_DRIVER=x11`, `SDL_VIDEO_ALLOW_SCREENSAVER=1`, le bac à sable de la revue de S1.3 (`XMODIFIERS`, `GTK_IM_MODULE`, `QT_IM_MODULE`, `SDL_IM_MODULE` retirés ; `XDG_RUNTIME_DIR` vers un
+   dossier vide de la sortie ; `DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/nobus` ; `__EGL_VENDOR_LIBRARY_FILENAMES` vers `50_mesa.json`), jamais `explicitInit`. `SMOKE_XKB=fr` : `setxkbmap -display` sur son Xvfb avant le lancement du jeu.
+   Pour les deux fenêtres : `LIBGL_ALWAYS_SOFTWARE=1`, `__GLX_VENDOR_LIBRARY_NAME=mesa`, `GALLIUM_DRIVER=llvmpipe` ; `xdotool` et `setxkbmap` ne parlent qu'après `ss -xlp` (le socket du display est celui de **son** Xvfb, jamais :99 ni :101),
+   le contrôle est refait avant chaque appel. La recherche de la fenêtre (`xdotool search --onlyvisible --pid`), le déplacement et le clic de focus **n'ont pas changé** : `_NET_WM_PID` de SDL suffit.
+2. **Nouveaux pas** de `smoke.sh` : `state=NAME` (écrit `/api/state` dans `OUTDIR/NAME.json`, réessaie 15 s), `ready` (attend que le match tourne : 30 ticks, 90 s au plus, puis compte le temps des pas suivants à partir de là),
+   `ticks=N` (attend N ticks de plus, 120 s au plus), `sleep=S`, et `SMOKE_WATCHDOG=SECONDES`. Raison : sous llvmpipe le jeu dessine **4 à 5 images par seconde** (mesuré : `FPS : 4.9 drawn`) et la simulation, qui avance
+   par pas de 1/60 s, retarde sur l'horloge ; une clé ou un mouvement n'agit qu'au tick suivant. Avec des temps fixes, une marche de 3 s donnait de 0 à 18 m, l'API n'était pas prête à 14 s et un changement d'arme arrivait un pas trop tard
+   (observé sous AWT comme sous SDL). Les temps de `reference-images.sh` ne sont pas touchés.
+3. **`tools/smoke-inputs.sh OUTDIR [awt|sdl|both]`** : le scénario du §3.4 dans le champ d'entraînement (`--mode=training --keys=azerty --debug-api`, `SMOKE_XKB=fr`) : `z` tenu (marche), la souris (`-40,0` quatre fois, `0,20` deux fois), la molette
+   (bas, bas, haut), `é` puis `&` (armes 2 et 1 : le jeu les lit par le caractère de la disposition), Échap deux fois (pause, reprise), un instantané de `/api/state` après chaque pas, jq pour la lecture. Un contrôle par ligne
+   (relations, jamais un nom d'arme : l'arme change, revient, la pause est vraie puis fausse), puis, avec `both`, **la comparaison des deux fenêtres** : à chaque instantané l'arme et la pause **égales**, le lacet et le tangage à **0,21 rad**
+   (un mouvement de souris) près, la marche (un nombre de ticks) à 25 % près. Dix instantanés, `both` a passé 2 fois sur 3 depuis les pas d'attente ; l'échec restant venait d'AWT (point 4).
+   Dernier passage : **les dix instantanés identiques** (armes, pause, lacet -0,6, tangage 0,2) ; marche 16,4 m sous AWT, 17,1 m sous SDL ; aucune exception dans les deux `game.log`.
+4. **Écarts AWT / SDL trouvés** (le jeu est le même, les entrées pas) : (a) **le robot d'AWT perd parfois un mouvement relatif** de `xdotool` (il ramène le pointeur au centre et peut devancer la commande suivante, le « premier `move=` » de `RUN.md`) :
+   un passage a donné un tangage de 0,1 sous AWT contre 0,2 sous SDL, d'où la tolérance d'un mouvement ; sous SDL le mode relatif donne chaque mouvement. (b) **5 mouvements de 40 px font 3 tours de 0,2 rad sous les deux fenêtres** :
+   le premier est jeté (la règle « premier mouvement après la capture » de S1.1, **mesurée ici sous SDL**, le journal DEBUG dit `Motion dropped, the recentring of the pointer`) et l'un des autres l'est par le jeu ; à revoir à S1.6 avec la vraie souris
+   (la règle de S1.1 est à retirer si labwc ne recentre pas). (c) **Un mouvement vers la droite ne tourne pas, sous AWT comme sous SDL** : la capture envoie `(-xrel, +yrel)`, donc une position négative, qu'ewol laisse hors du widget
+   (test de position) ; le lacet ne bouge que vers la gauche (`xrel < 0`), le tangage vers le bas (`yrel > 0`). Constat **antérieur à S1** (le `Robot` d'AWT envoie la même chose), non traité ici : à regarder à S1.6 (tourner à droite, à la vraie souris,
+   sous AWT puis SDL) et à transmettre à la session ewol si cela ne tourne pas à droite chez l'utilisatrice.
+5. **Captures d'écran, AWT contre SDL** (menu, « New Game » dans le menu, laboratoire avec `t` : `smoke.sh` complet 1280x720, `compare -fuzz 2 %`) : menu et partie **0 px**, laboratoire 86 px de 921 600 (une animation, pas la fenêtre). Les captures de `reference-images.sh`
+   (6 puis 8 scènes à 0 px, S1.4) restent la preuve des pixels ; ici seulement « même écran ». Le laboratoire (`--lab`) joue sous SDL comme sous AWT.
+6. **Hors de la fenêtre** : `pgrep -u $USER dbus-daemon` : aucun avant, aucun après chaque passage. Un `SMOKE_WINDOW=foo` sort en 2 avant de lancer quoi que ce soit.
+7. **Pour S1.6 et S1.7** : `SMOKE_WINDOW` reste `awt` par défaut (la bascule est S1.7 : alors `smoke.sh` donnera `sdl` par défaut et `--window=awt` ici `SMOKE_WINDOW=awt`) ; `reference-images.sh` garde son `REF_WINDOW`. Pour R6.10 (`vulkan` + `sdl`) : `SMOKE_WINDOW`
+   ne sait que GL (`-Dgale.backend=gl`) ; un `SMOKE_BACKEND` serait l'étape suivante. Dans le dépôt de dementia le dossier privé de Maven (`etk`, `ewol` d'origin) n'est pas nécessaire : il manquait seulement parce que ceux du poste étaient en retard.
