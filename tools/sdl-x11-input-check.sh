@@ -52,6 +52,9 @@ unset DBUS_SESSION_BUS_ADDRESS XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODU
 export SDL_VIDEO_ALLOW_SCREENSAVER=1
 # the session bus is also found at $XDG_RUNTIME_DIR/bus: a runtime directory of its own, empty
 mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && export XDG_RUNTIME_DIR="$(cd "$OUT/xdg" && pwd)"
+# An unset address with DISPLAY set lets libdbus autolaunch a dbus-daemon (on this display), which may outlive the run: an address of
+# its own, to a socket that does not exist, so that nothing connects and nothing is launched.
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/nobus"
 export LIBGL_ALWAYS_SOFTWARE=1
 export __GLX_VENDOR_LIBRARY_NAME=mesa
 
