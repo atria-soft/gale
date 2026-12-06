@@ -602,7 +602,7 @@ postées d'un autre fil, et mesure le délai des entrées. Tests : `SdlLoopTest`
 2. **Écarts avec le design.** (a) Le budget est en **nanosecondes** : 60 images/s = 16,67 ms, et non les 16 ms entiers d'AWT (62,5 images/s) ; AWT n'est pas touché (`frameTimeNanos` a un défaut en ms). (b) Le délai mesuré va de
    l'horodatage de SDL à la **fin des actions** du tour qui portaient l'entrée, pas à l'intérieur de `onPointer` : au plus la durée des actions de ce tour de plus. (c) `stop()` d'un autre fil réveille aussi la boucle (le
    design ne parlait que des actions). (d) Sous SDL, un tour sans dessin garde l'attente de 10 ms du design ; AWT attendait le budget entier même sans dessin : SDL est plus réactif, pas plus lent.
-3. **Chiffres** (llvmpipe/lavapipe, 320x240, `lourd -c`, machine partagée donc dispersés) : **cadence** : 116 à 120 images en 2 s, **57,5 à 59,7 images/s**, vsync coupé (au lieu d'une boucle à 100 % d'un cœur) ; les deux pilotes,
+3. **Chiffres** (llvmpipe/lavapipe, 320x240, `lourd -c`, machine partagée donc dispersés) : **cadence** (avant la revue ci-dessous) : 116 à 120 images en 2 s, **57,5 à 59,7 images/s**, vsync coupé (au lieu d'une boucle à 100 % d'un cœur) ; les deux pilotes,
    `offscreen` et `x11`. **Réveil** (300 actions postées d'un autre fil à une boucle au repos, à des phases aléatoires de l'attente) : `offscreen` **médiane 0,58-0,63 ms, p95 1,1 ms** ; `x11` (le message client sur la
    connexion X) **médiane 0,21-0,25 ms, p95 0,5 ms** ; **sans le réveil** (même mesure, `wakeUp` neutralisé) : médiane **7,4 ms, p95 14,7 ms, max 15,6 ms**. Des blocages de 30 à 50 ms touchent en rafales quelques
    posts de temps à autre (CPU plafonné et partagé : un run `x11` a eu p95 33 ms, max 52 ms ; le p95 n'y est donc que montré, les bornes strictes sont la médiane de 2 ms partout et le p95 de 8 ms sous `offscreen`).
@@ -611,9 +611,29 @@ postées d'un autre fil, et mesure le délai des entrées. Tests : `SdlLoopTest`
 4. **L'horodatage de SDL sous `x11` n'est pas fiable en absolu.** Médiane 0,25 ms, mais SDL convertit l'heure du serveur X en son horloge avec un décalage calé sur les premiers événements, et les mouvements bruts de la capture
    (XInput2) arrivent avec des horodatages vieux de 7 à 13 s (moyenne 330 ms, max 13 s) alors que les étapes sont servies dans la frame (la barrière F12 le prouve). Ces chiffres-là sont **un artefact de SDL**, pas
    un délai de gale : ils sont imprimés par `sdl-x11-input-check.sh` mais jamais comparés ; la latence se juge sur les événements poussés et, à l'essai de S1.6, sur la ligne `DEBUG` avec la vraie souris.
-5. **Intervalle d'échange** : la fenêtre SDL n'a pas encore de contexte GL, il n'y a rien à régler en S1.3, et la cadence **ne dépend pas** de lui : elle tient avec le vsync coupé (mesuré) et avec le vsync de Vulkan
-   (`vk-swapchain-check.sh` inchangé : la présentation occupe le budget). Pour S1.4 : `SDL_GL_SetSwapInterval` échoue sous Xvfb (S1.0, fait 5) : un **repli silencieux** (`DEBUG`), et l'attente du budget de `SdlLoop`
-   tient la cadence quand il échoue.
+5. **Intervalle d'échange** : la fenêtre SDL n'a pas encore de contexte GL, il n'y a rien à régler en S1.3. La cadence tient avec le vsync coupé (mesuré). **Avec le vsync de Vulkan (FIFO), la version
+   d'origine ne tenait pas** : l'attente du budget s'ajoutait à la présentation bloquante et battait contre l'horloge de l'écran (voir la revue) ; la boucle ne dérive plus et laisse la présentation la
+   cadencer quand le budget n'est pas plus long que la période de l'écran. Pour S1.4 : `SDL_GL_SetSwapInterval` échoue sous Xvfb (S1.0, fait 5) : un **repli silencieux** (`DEBUG`), et l'attente du
+   budget de `SdlLoop` tient la cadence quand il échoue ; `SdlWindow.vsyncPeriodNanos` ne dit « la présentation cadence » que pour Vulkan avec le vsync : sous GL, il faudra y mettre le **vrai** état de
+   l'intervalle d'échange (réussi ou non), pas la demande.
 6. **Pour la suite.** Sous le pilote `offscreen` SDL n'a pas d'attente native et sonde par pas de 1 ms : la médiane de 0,6 ms vient de là ; sous `x11` l'attente est celle du descripteur de X. `SdlPaceRun` est une classe de test
    (`org.atriasoft.gale.window.sdl`) qui se sert de `GuiPoster` (même paquet que `GaleContext`, pour atteindre `postActionToGui`) : S1.4 peut la rejouer sous GL en changeant l'API de fenêtre. Le délai d'entrée
    avec la **vraie** souris et le vrai compositeur reste à lire à l'essai de S1.6 (journal `DEBUG` de `SdlWindow`, ligne « Input latency »).
+
+**Revue de S1.3 (2026-12-06)** (gale `1e16cf3`, `b9bb959`, `e0a38fd`, `dff4e10`, `79e2a62`, `5bf1a7a`, `442072e`) : (1) **Dérive de la cadence** : le budget courait depuis le début de chaque tour, donc le retard de
+chaque attente (`SDL_WaitEventTimeout`, `parkNanos`) s'ajoutait à la période (57,5 à 59,7 images/s) ; avec le FIFO de Vulkan sur un écran de 60,00 Hz la boucle allait **plus lentement que l'écran** et une
+image était montrée deux fois toutes les 0,3 à 3 s (avant S1.3 la boucle était verrouillée sur le vsync). `SdlLoop` planifie maintenant **en absolu** : l'échéance d'une image est la précédente plus le budget ;
+une boucle en retard de plus d'un budget repart de l'instant présent (au plus une image de rattrapage, pas de rafale) ; un tour sans dessin défait l'échéance. Mesuré avec `SdlPaceRun` (4 s, `offscreen`
+et `x11`, lavapipe) : **59,9 à 60,0 images/s** (240 images en 4003 à 4006 ms) ; sous charge de la machine un run `x11` a eu 46 images/s (un blocage, l'échéance repart de l'instant présent), la borne basse de
+la vérification est donc 45. Tests à horloge factice : `SdlLoopTest` (sans dérive sur 600 images avec un retard aléatoire de 0 à 0,9 ms par attente : période moyenne = budget ; image en retard rattrapée
+sans décaler la cadence ; arrêt de 200 ms suivi de la cadence sans rafale). (2) **Le vsync cadence la boucle** : quand la présentation bloque sur le vsync (l'application l'a demandé, donc un FIFO ; la fenêtre
+n'est pas réduite) et que le budget n'est pas plus long que la période de l'écran (`SDL_GetDisplayForWindow` + `SDL_GetCurrentDisplayMode`, `refresh_rate` à l'offset 20 vérifié contre les en-têtes ; 1 % de
+marge pour 59,94 / 60,00), la boucle n'attend plus rien. Un écran plus rapide que le budget (120 Hz pour 60 images/s), une cadence visée plus basse, le vsync coupé, une fenêtre réduite, ou un écran dont SDL ne dit pas la
+fréquence (`offscreen` et Xvfb : 0) gardent l'attente du budget. Le **point 5 de S1.3 était faux** pour le vsync, corrigé ci-dessus ; `RUNTIME.md` aussi. Limite : `SdlPaceRun` tourne vsync coupé et
+n'a pas d'écran qui dise sa fréquence, la branche « le vsync cadence » n'est donc prouvée que par les tests purs ; elle est à regarder à l'essai de S1.6 avec un vrai écran (cadence mesurée, image doublée). (3) **Réveil
+perdu** : `processEventsGui` n'essaie que le verrou ; une action postée par `onPeriod` (qui tient le verrou, sur le fil périodique) consommait le réveil, la boucle trouvait le verrou pris et l'action attendait jusqu'à
+10 ms ou la fin du budget. `processPeriodicAsync` réveille de nouveau la boucle après le déverrou quand la file GUI n'est pas vide (`WindowWakeUpTest` : réveil de plus, aucun sans action ; AWT inchangé, son
+`wakeUp` est vide). (4) **Bac à sable** : `DBUS_SESSION_BUS_ADDRESS` vide avec `DISPLAY` posé laisse libdbus lancer un `dbus-daemon` sur l'écran Xvfb, qui peut survivre au run ; les deux scripts exportent maintenant
+`unix:path=$XDG_RUNTIME_DIR/nobus` (un chemin qui n'existe pas) ; aucun `dbus-daemon` laissé par les runs (`pgrep -u $USER -a dbus-daemon` avant et après). (5) Petites choses : `InputLatency` donne le pire délai de la
+**seconde** écoulée (l'artefact de 13 s de SDL sous `x11` ne reste plus dans la ligne `DEBUG`, le pire de tout le run reste dans `Summary.maxMs`) ; `theApplicationEndingDuringTheWaitEndsTheLoop` n'arrête l'application
+qu'à l'arrivée de l'événement de l'attente (le test de `paceUntil` est réel) ; `WindowWakeUpTest` : le fil `stopper` et le champ `afterStop` s'appellent `redrawer` et `afterRedraw`.
