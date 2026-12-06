@@ -208,16 +208,18 @@ public final class SdlInput {
 			return new Held(named, (char) 0);
 		}
 		final boolean numLock = (mod & SdlKeys.KMOD_NUM) != 0;
+		final boolean chord = (mod & (SdlKeys.KMOD_CTRL | SdlKeys.KMOD_ALT | SdlKeys.KMOD_GUI)) != 0
+				&& (mod & SdlKeys.KMOD_MODE) == 0;
 		final char fixed = SdlKeys.fixedCharacter(scancode, numLock);
 		if (fixed != 0) {
-			return new Held(KeyKeyboard.CHARACTER, fixed);
-		}
-		if (this.textMode) {
-			final boolean chord = (mod & (SdlKeys.KMOD_CTRL | SdlKeys.KMOD_ALT | SdlKeys.KMOD_GUI)) != 0
-					&& (mod & SdlKeys.KMOD_MODE) == 0;
-			if (!chord) {
+			if (this.textMode && !chord && fixed >= 0x20 && fixed != 0x7F) {
+				// a printable character of the keypad: SDL sends it as text too, it would arrive twice
 				return null;
 			}
+			return new Held(KeyKeyboard.CHARACTER, fixed);
+		}
+		if (this.textMode && !chord) {
+			return null;
 		}
 		final char typed = SdlKeys.characterOf(this.layout.keyCode(scancode, mod & SdlKeys.KMOD_TYPING));
 		return typed == 0 ? null : new Held(KeyKeyboard.CHARACTER, typed);

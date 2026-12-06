@@ -381,6 +381,34 @@ class SdlInputTest {
 	}
 
 	@Test
+	void inTextModeAKeypadCharacterArrivesOnceThroughTheTextEvent() {
+		this.input.textMode(true);
+		// SDL sends the key and the text for it: the key says nothing, or "1" would arrive as "11"
+		tap(SdlKeys.SC_KP_1, SdlKeys.KMOD_NUM);
+		this.input.text("1");
+		tap(SdlKeys.SC_KP_DIVIDE, NONE);
+		this.input.text("/");
+		assertEquals(List.of("down '1'", "up '1'", "down '/'", "up '/'"), this.recorder.keys);
+	}
+
+	@Test
+	void inTextModeTheKeypadKeepsItsControlCharactersAndItsChords() {
+		this.input.textMode(true);
+		tap(SdlKeys.SC_KP_ENTER, NONE);
+		tap(SdlKeys.SC_KP_PERIOD, NONE);
+		assertEquals(List.of("down '\\n'", "up '\\n'", "down '\u007f'", "up '\u007f'"), this.recorder.keys, "Enter and Delete are not text");
+		this.recorder.clear();
+		tap(SdlKeys.SC_KP_1, SdlKeys.KMOD_NUM | CTRL);
+		assertEquals(List.of("down '1'", "up '1'"), this.recorder.keys, "a chord has no text: the key says it");
+	}
+
+	@Test
+	void outsideTextModeAKeypadCharacterComesFromItsKey() {
+		tap(SdlKeys.SC_KP_1, SdlKeys.KMOD_NUM);
+		assertEquals(List.of("down '1'", "up '1'"), this.recorder.keys);
+	}
+
+	@Test
 	void aTextEventWithSeveralCharactersIsOnePairEach() {
 		this.input.textMode(true);
 		this.input.text("aé\n\t");
