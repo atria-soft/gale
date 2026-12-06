@@ -4,6 +4,7 @@ import java.awt.image.BufferedImage;
 import java.util.List;
 
 import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
 
@@ -115,6 +116,15 @@ public interface WindowBackend extends AutoCloseable {
 	 * @param status true to grab it
 	 */
 	void grabPointer(final boolean status);
+
+	/**
+	 * Show a shape of the mouse cursor over the window (on the GUI thread). A window with no cursor of its own (SDL for now)
+	 * keeps the default, which does nothing. A grabbed pointer stays hidden whatever the shape, which shows again at the
+	 * release.
+	 * @param cursor the shape
+	 */
+	default void setCursor(final Cursor cursor) {
+	}
 
 	/**
 	 * Whether the pointer is grabbed.

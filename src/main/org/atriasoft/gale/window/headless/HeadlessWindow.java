@@ -6,6 +6,7 @@ import java.util.Objects;
 
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.window.FrameDriver;
@@ -87,6 +88,8 @@ public final class HeadlessWindow implements WindowBackend {
 	private String title = "";
 	private Vector2f size = Vector2f.ZERO;
 	private boolean pointerGrabbed = false;
+	/** The cursor shape asked last: nothing is shown, a test reads it with {@link #cursor()}. */
+	private volatile Cursor cursor = Cursor.arrow;
 	private boolean fullScreen = false;
 	/** The vertical sync asked: kept, nothing is presented. */
 	private volatile boolean vsync = false;
@@ -229,6 +232,20 @@ public final class HeadlessWindow implements WindowBackend {
 	@Override
 	public void grabPointer(final boolean status) {
 		this.pointerGrabbed = status;
+	}
+
+	/** Kept, nothing is shown: a test asks which shape the application wants ({@link #cursor()}). */
+	@Override
+	public void setCursor(final Cursor newCursor) {
+		this.cursor = Objects.requireNonNull(newCursor, "cursor");
+	}
+
+	/**
+	 * The cursor shape the application asked for last.
+	 * @return the shape ({@link Cursor#arrow} until one is asked)
+	 */
+	public Cursor cursor() {
+		return this.cursor;
 	}
 
 	@Override

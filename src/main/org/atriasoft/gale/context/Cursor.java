@@ -1,5 +1,10 @@
 package org.atriasoft.gale.context;
 
+/**
+ * The shape of the mouse cursor over the window ({@code GaleApplication.setCursor}). The window shows the closest shape its
+ * system has: the AWT window maps each value to one of its predefined cursors or draws it (see {@code AwtCursors}); the
+ * headless and SDL windows show nothing. The values are only ever added at the end.
+ */
 public enum Cursor {
 	arrow, //  this is the normal arrow ...
 	leftArrow,
@@ -21,5 +26,23 @@ public enum Cursor {
 	cornerTopRight,
 	cornerButtomLeft,
 	cornerButtomRight,
-	none
+	none,
+	/** The pointing hand over a link or a button. */
+	pointer,
+	/** The four-way arrow of something that moves. */
+	move,
+	/** The open hand: something that can be taken and dragged. */
+	grab,
+	/** The closed hand: something taken, being dragged. */
+	grabbing,
+	/** The circle with a bar: what is under the pointer cannot be used. */
+	notAllowed,
+	/** The double arrow of a vertical edge: its width changes (a column, a side panel). */
+	resizeColumn,
+	/** The double arrow of a horizontal edge: its height changes (a row, a top or bottom panel). */
+	resizeRow,
+	/** The diagonal double arrow from the top left to the bottom right (a top left or a bottom right corner). */
+	resizeNwSe,
+	/** The diagonal double arrow from the top right to the bottom left (a top right or a bottom left corner). */
+	resizeNeSw
 }

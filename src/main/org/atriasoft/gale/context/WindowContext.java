@@ -91,6 +91,10 @@ public final class WindowContext extends GaleContext {
 		this.facadeBefore = FacadeMode.set(backend.api());
 		try {
 			this.window.open(WindowContext.configOf(getApplication(), this.window), backend.api(), new Events());
+			// a shape asked before the window existed (GaleApplication.setCursor) shows from the start
+			if (getApplication().getCursor() != Cursor.arrow) {
+				this.window.setCursor(getApplication().getCursor());
+			}
 			start2ndThreadProcessing();
 		} catch (final RuntimeException | Error ex) {
 			FacadeMode.set(this.facadeBefore);
@@ -172,6 +176,11 @@ public final class WindowContext extends GaleContext {
 	@Override
 	protected void grabPointerEventsThreadGUI(final boolean status, final Vector2f forcedPosition) {
 		this.window.grabPointer(status);
+	}
+
+	@Override
+	public void setCursorThreadGUI(final Cursor newCursor) {
+		this.window.setCursor(newCursor);
 	}
 
 	@Override

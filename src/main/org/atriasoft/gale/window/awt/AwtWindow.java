@@ -3,17 +3,14 @@ package org.atriasoft.gale.window.awt;
 import java.awt.AWTException;
 import java.awt.BorderLayout;
 import java.awt.Component;
-import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Frame;
 import java.awt.GraphicsConfiguration;
 import java.awt.GraphicsDevice;
 import java.awt.GraphicsEnvironment;
-import java.awt.Image;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Robot;
-import java.awt.Toolkit;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
@@ -26,7 +23,6 @@ import java.awt.event.MouseWheelListener;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
-import java.awt.image.MemoryImageSource;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -38,6 +34,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
 
 import org.atriasoft.etk.math.Vector2f;
+import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
@@ -83,7 +80,12 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	private WindowListener listener;
 	/** What draws the frames, given by {@link #run}: the surface calls it back from its first frame on. */
 	private volatile FrameDriver driver;
-	private Robot robot = null;
+	/** Not null while the pointer is grabbed; read by the input thread and written by the one of the application. */
+	private volatile Robot robot = null;
+	/** The shapes of the cursor, made once. */
+	private final AwtCursors cursors = new AwtCursors();
+	/** The shape asked last, shown unless the pointer is grabbed. */
+	private volatile Cursor cursor = Cursor.arrow;
 
 	@Override
 	public String name() {
@@ -218,7 +220,10 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 			}
 		} else {
 			this.robot = null;
-			showCursor();
+			// the shape asked while the pointer was grabbed shows again
+			if (this.frame != null) {
+				showCursor();
+			}
 		}
 	}
 
@@ -227,16 +232,25 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		return this.robot != null;
 	}
 
+	/**
+	 * Show a shape of the cursor over the window: the surface shows it (a cursor of the surface hides the one of its frame),
+	 * the frame too for its borders. A grabbed pointer stays hidden: the shape shows again at the release.
+	 * @param newCursor the shape
+	 */
+	@Override
+	public void setCursor(final Cursor newCursor) {
+		this.cursor = Objects.requireNonNull(newCursor, "cursor");
+		if (this.frame != null && this.robot == null) {
+			showCursor();
+		}
+	}
+
 	private void hideCursor() {
-		final int[] pixels = new int[16 * 16];
-		final Image image = Toolkit.getDefaultToolkit().createImage(new MemoryImageSource(16, 16, pixels, 0, 16));
-		final Cursor transparentCursor = Toolkit.getDefaultToolkit().createCustomCursor(image, new Point(0, 0),
-				"invisiblecursor");
-		this.frame.setCursor(transparentCursor);
+		this.cursors.apply(Cursor.none, this.frame, this.surface.component());
 	}
 
 	private void showCursor() {
-		this.frame.setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+		this.cursors.apply(this.cursor, this.frame, this.surface.component());
 	}
 
 	/** The number of the key of an event, its own for each key ({@link TypedCharacters#keyOf}). */
@@ -563,7 +577,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	@Override
 	public void mouseMoved(final MouseEvent e) {
 		LOGGER.trace("Mouse moved: {} {} {}", e.getX(), e.getY(), e);
-		if (this.robot != null) {
+		final Robot grabbing = this.robot;
+		if (grabbing != null) {
 			final Rectangle bounds = this.frame.getBounds();
 			//LOGGER.error("         " + bounds + " windows=" + windowsSize + " deco= " + decoratedWindowsSize);
 			final float refPosX = bounds.x + bounds.width / 2.0f;
@@ -575,7 +590,7 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 			//LOGGER.error("         " + bounds + "  windows=" + windowsSize + " deco= " + decoratedWindowsSize);
 			this.cursorPos = new Vector2f(-(e.getXOnScreen() - refPosX), (e.getYOnScreen() - refPosY));
 			//this.cursorPos = new Vector2f(-(e.getXOnScreen() - refPosX), refPosY);
-			this.robot.mouseMove((int) refPosX, (int) refPosY);
+			grabbing.mouseMove((int) refPosX, (int) refPosY);
 			LOGGER.debug("delta moved: {}", this.cursorPos);
 		} else {
 			// TODO use real size ... !!!!

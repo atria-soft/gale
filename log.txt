@@ -20,3 +20,10 @@ WindowBackend.setIcons default no-op (SDL window ignores the icon). Files: windo
 give no icon instead of stopping Gale.run, icon file read only if WindowBackend.usesIcons() (AWT only) and rendered by a worker thread when
 changed at run time, WindowIdentity.clear() at the end of a run, GaleApplication.setCursor/setOrientation/exit no longer throw before Gale.run
 (cursor stored; a window applies it in lot U6). FacadeRatchetTest ceiling 188 -> 180 (separate commit).
+
+2026-12-06 U6 cursors: Cursor gets pointer, move, grab, grabbing, notAllowed, resizeColumn, resizeRow, resizeNwSe, resizeNeSw (additive).
+The AWT window applies GaleApplication.setCursor on the GUI thread (WindowBackend.setCursor default no-op; AwtCursors maps every value:
+predefined AWT cursors, Java2D glyphs for the shapes AWT lacks, a transparent cursor for none). hideCursor/showCursor use it too. Headless
+records the cursor (HeadlessWindow.cursor()). No custom image cursor with a hotspot (not done). Tests HeadlessCursorTest, AwtCursorsTest.
+2026-12-06 U6 review fixes: a cursor asked before the window exists is applied when WindowContext opens it; AwtWindow robot/cursor volatile and the
+stored shape shows again when the grab ends; java.awt.Cursor lives in AwtNativeCursors (the name clashes with gale's Cursor, no inline FQN elsewhere).

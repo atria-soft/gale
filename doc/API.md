@@ -57,7 +57,7 @@ the exit code (the headless window returns it from `Gale.run`). Override
 | `setIcon(Uri)` | Set the window icon (SVG or PNG, drawn at 16-256 px); before `Gale.run` also `Gale.setIcon(Uri)` and `Gale.setApplicationName(String)` (X11 `WM_CLASS`, needs `--add-opens java.desktop/sun.awt.X11=ALL-UNNAMED`): doc/RUNTIME.md, "Icon and class of the window" |
 | `setVsync(boolean)`, `isVsync()` | Wait for the vertical blank at each frame or not: off by default, changed at run time (swap interval under OpenGL, present mode under Vulkan); `-Dgale.vsync=true\|false` forces it |
 | `getAspectRatio()` | Get width/height ratio |
-| `setCursor(CursorDisplay)` | Change cursor appearance |
+| `setCursor(Cursor)`, `getCursor()` | Change the cursor of the window (recorded at once, applied on the GUI thread). The AWT backend maps every `Cursor` value to an AWT cursor: the predefined ones where AWT has one, glyphs drawn with Java2D for `grab`, `grabbing`, `notAllowed`, `resizeColumn`, `resizeRow`, `resizeNwSe`, `resizeNeSw` and `none` (a transparent cursor). No custom image cursor with a hotspot. SDL and headless have no cursor (headless records it: `HeadlessWindow.cursor()`) |
 | `markDrawingIsNeeded()` | Request next frame redraw |
 | `exit()` | Exit the application |
 

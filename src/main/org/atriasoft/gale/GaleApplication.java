@@ -310,7 +310,7 @@ public class GaleApplication {
 		this.cursor = newCursor;
 		final GaleContext context = Gale.getContext();
 		if (context == null) {
-			// Pre-init: just remember the value (getCursor); a window applies it when it can.
+			// Pre-init: just remember the value (getCursor); the window applies it when it opens.
 			return;
 		}
 		context.setCursor(newCursor);
