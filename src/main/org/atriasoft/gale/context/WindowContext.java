@@ -184,6 +184,18 @@ public final class WindowContext extends GaleContext {
 		this.window.setFullScreen(status);
 	}
 
+	/** The virtual keyboard is the text input of the window (a text field took the focus). */
+	@Override
+	protected void keyboardShowThreadGUI() {
+		this.window.textInput(true);
+	}
+
+	/** The text input of the window ends (the text field lost the focus). */
+	@Override
+	protected void keyboardHideThreadGUI() {
+		this.window.textInput(false);
+	}
+
 	/**
 	 * The window changes its icon when it has one (AWT); one that has none (headless, SDL) is not asked and no file is read.
 	 * An SVG costs the loading of batik and a drawing at six sizes: that is done by a worker, never on the GUI thread, and the

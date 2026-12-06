@@ -102,6 +102,15 @@ public interface WindowBackend extends AutoCloseable {
 	void setFullScreen(final boolean status);
 
 	/**
+	 * Start or stop the text input of the window system (lot S1): dead keys, composition and input methods, the virtual
+	 * keyboard of a touch system. ewol asks for it when a text field takes the focus ({@code keyboardShow}) and gives it up
+	 * when the field loses it ({@code keyboardHide}). A window that has nothing of the kind keeps its keys as they are.
+	 * @param status true to start the text input
+	 */
+	default void textInput(final boolean status) {
+	}
+
+	/**
 	 * Grab the pointer (hidden, its moves given relative to the center) or release it.
 	 * @param status true to grab it
 	 */
