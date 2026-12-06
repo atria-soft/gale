@@ -160,8 +160,11 @@ daemon, one thread so the changes arrive in order) and handed to the window on t
 (else where the window system puts it), its loop on the thread of `Gale.run` like the headless one (it waits 10 ms at most for an
 event of SDL when nothing was drawn). It follows the closing (`onKillDemand`), the size in pixels (`resized`), the moves, the
 minimisation (nothing is presented while minimised, the frames are still drawn and submitted) and what asks to draw again (exposed,
-restored). Title, size and position change at run time; the inputs (keyboard, pointer), full screen, the monitors and the pointer
-grab are lot S1: asked, they log one `INFO` line and do nothing. SDL's signal handlers are off (`SDL_HINT_NO_SIGNAL_HANDLERS`):
+restored). Title, size and position change at run time. Its inputs (lot S1.2, doc/SDL_S1.md) reach the application as AWT's did: keys,
+text, pointer, wheel, enter, leave and focus go through `SdlInput`; the character of a key is `SDL_GetKeyFromScancode` (never the
+key code of the event); `keyboardShow()` / `keyboardHide()` are `SDL_StartTextInput` / `SDL_StopTextInput` (dead keys, input
+methods); `grabPointerEvents` is SDL's relative mouse mode (raw deltas, a refusal is one `WARN` and the pointer stays free).
+Full screen and the monitors are still lot S1 work: asked, they log one `INFO` line and do nothing. SDL's signal handlers are off (`SDL_HINT_NO_SIGNAL_HANDLERS`):
 Ctrl+C ends the JVM as usual. When the last window closes, `SDL_Quit` is called. The device presents through a swapchain made at
 the first frame close and made again when the window is resized, the vertical sync changes or the presentation engine says it is out
 of date (`B8G8R8A8_UNORM`, `minImageCount + 1` images, opaque). **macOS (untested): SDL's video must run on the main thread of the

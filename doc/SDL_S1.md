@@ -529,3 +529,46 @@ Suppr) restent sur le chemin des touches ; avec Ctrl, Alt ou Méta le caractère
 sous capture sont jetés tant que la fenêtre n'a pas le focus (SDL suspend la capture : c'est le pointeur du bureau), et `focus(true)` jette le prochain mouvement
 quand la capture est active (le saut de recentrage au retour du focus). (3) `grab(true)` sur une capture déjà prise ne réarme plus le jet du premier mouvement.
 Lacunes de tests comblées : fraction négative de la molette (`1c648ac`), capture combinée au focus, relâchement sans capture.
+
+### S1.2 : faits
+
+Fait le 2026-12-06 (gale `3c29148`, `dd41387`, `c9f7547`, `83dc9a2`) : les entrées de SDL3 branchées dans la fenêtre `sdl`, et les deux scripts. Plein écran,
+écrans et densité (autre que la lecture de `SDL_GetWindowPixelDensity` pour les positions) restent à faire : `setFullScreen` et `setMonitor` journalisent encore.
+
+1. **Ce que S1.2 branche** : `SdlWindow.java:179-181` crée `SdlInput` avec `KeyLayout = SDL_GetKeyFromScancode(scancode, mod, false)` (jamais `event.key`), lui
+   donne la surface (`:180`, `:275` à chaque `PIXEL_SIZE_CHANGED`) et appelle `focus(flags & SDL_WINDOW_INPUT_FOCUS)` à l'ouverture (`:181`) ;
+   `handleInput` (`:307`) lit aux décalages du §2.1 les clavier, texte (UTF-8 copié aussitôt, `Sdl.utf8`), mouvement, boutons, molette, et appelle
+   `SDL_GetModState` avant les événements du pointeur ; `enter`, `leave`, `FOCUS_GAINED`, `FOCUS_LOST` (`:279-282`) ; `textInput` (`:416`) :
+   `SDL_StartTextInput` / `SDL_StopTextInput` (un échec du démarrage laisse les caractères aux touches, un `WARN`) ; `grabPointer` (`:391`) :
+   `SDL_SetWindowRelativeMouseMode`, un refus est un `WARN` avec `SDL_GetError` et `isPointerGrabbed()` reste faux. Les liaisons sont dans `Sdl.java` (`:555-612`),
+   les décalages et types d'événements en constantes de `Sdl`, **vérifiés contre les en-têtes par `cc`** (114 constantes, `sdl-input-check.sh` : les décalages du §2.1
+   sont exacts ; `windowID` est à 16 dans les six structures lues).
+2. **Les deux scripts** (sous `lourd -c`, après `mvn -o test-compile`) : `tools/sdl-input-check.sh` (sans X) : les constantes contre `cc`, puis `SdlInputRun push`
+   (21 étapes, Vulkan lavapipe, pilote `offscreen`, de vraies structures par `SDL_PushEvent`) ; `tools/sdl-x11-input-check.sh` : son Xvfb à lui (`-displayfd`,
+   `ss -xlp` avant chaque `xdotool` / `setxkbmap`, jamais un autre écran), `setxkbmap fr`, `SdlInputRun x11` sous Vulkan lavapipe (surface Xlib : elle marche),
+   un événement témoin F12 après chaque étape (X garde l'ordre : tout ce qui précède est journalisé), 45 vérifications. Les deux passent.
+3. **Sondes laissées ouvertes par S1.0, tranchées** :
+   - **Pavé numérique en mode texte** : SDL (x11) envoie la touche **et** `TEXT_INPUT` (`KP_1` + verrou numérique → `"1"`, `/` aussi). Sans le correctif de la revue
+     (`7fea23e`) le caractère arrivait deux fois ; avec lui une fois (étape « in text mode the keypad arrives once »). Entrée du pavé (`'\n'`) et Suppr restent des touches.
+   - **Méta + lettre en mode texte** : SDL (x11) envoie **aussi** `TEXT_INPUT "a"` (comme pour Maj et AltGr) ; **Ctrl + lettre** et **Alt + lettre** n'envoient **aucun**
+     texte. La lettre du raccourci arrivait donc deux fois avec Méta : corrigé (`3c29148`) : le texte d'un caractère déjà envoyé par une touche d'accord tenue est jeté.
+   - **AltGr, `RALT` ou `MODE`** : cela dépend de la variante. `fr` et `us -variant intl` : `mod = SDL_KMOD_MODE` (0x4000), la touche 108 est `SDL_SCANCODE_MODE`, et la
+     troisième couche s'applique (`AltGr + e` → `€` sous `fr`, `é` sous `intl`) ; `us` : la touche 108 est **`RALT`** (0x200), pas de troisième couche (`e`). Dans les trois cas
+     la touche arrive à gale comme `ALT_RIGHT` et le `KeySpecial` a `altRight` : `SdlInput.modifiers` lit déjà `RALT | MODE`.
+   - **Mouvement sans le focus** : sans capture, le survol continue (`P move` reçus, comme sous AWT). Sous capture, SDL (x11, XInput2) ne donne **aucun** mouvement à la fenêtre
+     qui a perdu le focus (rien n'atteint `SdlInput` : la garde `!focused` de la revue ne se déclenche donc pas sur X11, elle couvre les pilotes qui en donnent ; testée en pur).
+   - **Recentrage relatif** : **non reproduit**. Sous SDL 3.4.20 x11 (XI2), `SDL_SetWindowRelativeMouseMode(true)` et le retour du focus **n'envoient aucun mouvement de
+     recentrage** (pointeur loin du centre, dans un coin, ou hors de la fenêtre) ; le « (540, 350) » de S1.0 (fait 2) venait d'un `xdotool mousemove` **absolu**, dont le delta est
+     la téléportation du pointeur. Conséquence : la règle « jeter le premier mouvement après `grab(true)` et après le retour du focus » (S1.1, revue) **jette un vrai mouvement**
+     (le journal DEBUG le dit : `Motion dropped ... xrel 10.0 yrel 5.0`) : un seul mouvement par prise de capture, sans effet de jeu, mais inutile sur X11. Gardée telle quelle (décision de
+     S1.1) ; à retirer, ou à restreindre à un delta aberrant, si l'essai de S1.6 (Wayland, labwc) n'en montre pas non plus. Elle est dans `SdlInput.grab` / `focus` / `motion`.
+   - À la fin de la capture SDL **remet le pointeur où il était** et l'envoie comme un `MOUSE_MOTION` absolu (`P move` à la position d'avant la prise), à attendre dans une suite.
+4. **Pilote `offscreen`** : `SDL_SetWindowRelativeMouseMode` y échoue (« That operation is not supported ») : `sdl-input-check.sh` saute les deux étapes de capture (loguées
+   `skip`) ; le fenêtrage a le focus à l'ouverture (`SDL_WINDOW_INPUT_FOCUS` vrai) ; `SDL_PushEvent` d'un `TEXT_INPUT` garde le pointeur de texte jusqu'au tirage suivant
+   (la mémoire doit être celle de SDL, `SDL_strdup`, pas une arène Java : un test qui libère le texte lit des octets au hasard).
+5. **Écarts et réserves** : (a) `enter` est envoyé à la **dernière position connue** (SDL n'en donne pas) : sous x11 un `MOUSE_MOTION` le suit aussitôt (ewol efface le survol à
+   `enter` et le remet au mouvement) ; (b) `NUM_LOCK` : à l'allumage appui et relâchement portent `N`, à l'extinction l'appui porte `N` et le relâchement `-` (le `mod` de SDL
+   pour la touche elle-même) ; (c) la touche morte hors d'un champ ne donne rien (S1.0), puis la lettre est elle-même ; (d) `-xrel` d'un delta nul
+   donnait `-0.0` (`c9f7547`) ; (e) `Meta` et `AltGr` du `KeySpecial` sont ceux du `mod` de chaque événement.
+6. **Pour S1.3 et la suite** : la boucle de `SdlWindow.run` n'a pas changé (`SDL_WaitEventTimeout` ≤ 10 ms) ; S1.5 peut reprendre `sdl-x11-input-check.sh` pour la recherche de la
+   fenêtre (`xdotool search --pid` marche avec `SDL_Vulkan` sur x11 ; `windowfocus` obligatoire sans gestionnaire de fenêtres) ; `-Dorg.lwjgl.opengl.explicitInit=true` reste pour S1.4.
