@@ -13,6 +13,8 @@ import java.awt.Rectangle;
 import java.awt.Robot;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
 import java.awt.event.MouseEvent;
@@ -82,6 +84,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	private volatile FrameDriver driver;
 	/** Not null while the pointer is grabbed; read by the input thread and written by the one of the application. */
 	private volatile Robot robot = null;
+	/** The rule of the first motion of a grabbed pointer (dropped, as under SDL): the jump from the pointer to the centre. */
+	private final GrabbedMotion grabbedMotion = new GrabbedMotion();
 	/** The shapes of the cursor, made once. */
 	private final AwtCursors cursors = new AwtCursors();
 	/** The drops of other programs on the surface (files, texts): made when the window opens. */
@@ -175,6 +179,13 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		component.addMouseMotionListener(this);
 		component.addKeyListener(this);
 		component.addMouseWheelListener(this);
+		component.addFocusListener(new FocusAdapter() {
+			@Override
+			public void focusGained(final FocusEvent e) {
+				// the focus coming back while grabbed: the pointer is recentred, the jump is not a move of the aim
+				AwtWindow.this.grabbedMotion.focusGained();
+			}
+		});
 		this.dropTarget = new AwtDropTarget(component, this.listener);
 		deliverFocusTraversalKeys(component);
 		this.frame.transferFocus();
@@ -217,12 +228,14 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		if (status) {
 			try {
 				this.robot = new Robot();
+				this.grabbedMotion.grab(true);
 				hideCursor();
 			} catch (final AWTException e) {
 				LOGGER.error("Cannot grab the pointer", e);
 			}
 		} else {
 			this.robot = null;
+			this.grabbedMotion.grab(false);
 			// the shape asked while the pointer was grabbed shows again
 			if (this.frame != null) {
 				showCursor();
@@ -598,10 +611,14 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 				this.cursorPos = Vector2f.ZERO;
 				return;
 			}
-			//LOGGER.error("         " + bounds + "  windows=" + windowsSize + " deco= " + decoratedWindowsSize);
-			this.cursorPos = new Vector2f(-(e.getXOnScreen() - refPosX), (e.getYOnScreen() - refPosY));
-			//this.cursorPos = new Vector2f(-(e.getXOnScreen() - refPosX), refPosY);
+			final Vector2f delta = new Vector2f(-(e.getXOnScreen() - refPosX), (e.getYOnScreen() - refPosY));
 			grabbing.mouseMove((int) refPosX, (int) refPosY);
+			if (this.grabbedMotion.dropsMotion()) {
+				// the pointer was elsewhere when the grab was taken (or the focus came back): its jump to the centre is not an aim
+				LOGGER.debug("Motion dropped, the recentring of the pointer: {}", delta);
+				return;
+			}
+			this.cursorPos = delta;
 			LOGGER.debug("delta moved: {}", this.cursorPos);
 		} else {
 			// TODO use real size ... !!!!

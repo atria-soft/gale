@@ -192,6 +192,12 @@ is by hand, `render.vk.VkWindowDemo` of the test sources (the command is in the 
 
 #### The OpenGL window and device
 
+A grabbed pointer in the AWT window (`grabPointer(true)`: a `Robot` recentres the pointer after each motion, which is sent as the position
+`(-dx, +dy)`) follows the rule of the SDL window (`SdlInput`): **the first motion that follows the grab, and the first one that follows the
+return of the focus while grabbed, is dropped** (`window.awt.GrabbedMotion`, pure; the pointer is still recentred, and the DEBUG line says
+`Motion dropped, the recentring of the pointer`). It is the jump from where the pointer was to the centre of the window, not a move of the
+aim; a grab already taken does not arm the drop again, and a release disarms it.
+
 The AWT window asks the backend for its canvas (`render.gl.GlAwtSurface`, the `AWTGLCanvas`). The render device is made each time
 the surface gets a context (`FrameDriver.surfaceCreated`, before the first `updateContext` of the resources); below OpenGL 4.5 (or
 with fewer than 32 combined texture units) the application logs the reason, with the OpenGL version and engine found, stops with

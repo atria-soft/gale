@@ -197,6 +197,7 @@ sont **à prouver par la sonde** S1.0 (`setxkbmap fr` sur Xvfb).
   la position **`(-xrel, +yrel)`** (le signe d'AWT, ce que dementia attend), sans facteur de densité (un delta n'est pas une position),
   en virgule flottante. Un refus de SDL (compositeur sans ces protocoles) → `WARN` avec `SDL_GetError`, `isPointerGrabbed()` faux :
   la partie reste jouable au clavier, et la ligne dit d'essayer `SDL_VIDEO_DRIVER=x11`. `isPointerGrabbed()` rend l'état demandé.
+  **AWT suit la même règle** (depuis le correctif du premier mouvement, §7 « AWT jette le premier mouvement de la capture ») : un mouvement jeté après la prise de la capture et après chaque retour du focus pendant elle.
 - **Accélération** (Q-S1-2) : par défaut SDL donne des deltas **bruts** (sans l'accélération du système) ; AWT donnait des deltas de
   pointeur accélérés. Recommandé : brut, la sensibilité du jeu (0,1-5,0) étant le seul réglage ; `SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE`
   redonnerait la sensation d'AWT.
@@ -723,3 +724,15 @@ Vérifié sur gale `819c9ba`, dementia `8db36419` puis `4382c3dd`, Xvfb à soi (
 6. **Hors de la fenêtre** : `pgrep -u $USER dbus-daemon` : aucun avant, aucun après chaque passage. Un `SMOKE_WINDOW=foo` sort en 2 avant de lancer quoi que ce soit.
 7. **Pour S1.6 et S1.7** : `SMOKE_WINDOW` reste `awt` par défaut (la bascule est S1.7 : alors `smoke.sh` donnera `sdl` par défaut et `--window=awt` ici `SMOKE_WINDOW=awt`) ; `reference-images.sh` garde son `REF_WINDOW`. Pour R6.10 (`vulkan` + `sdl`) : `SMOKE_WINDOW`
    ne sait que GL (`-Dgale.backend=gl`) ; un `SMOKE_BACKEND` serait l'étape suivante.
+
+### AWT jette le premier mouvement de la capture : faits
+
+Fait le 2026-12-06 (gale : le commit `[FIX]` de ce correctif ; dementia : `AimGrab`, qui envoie chaque mouvement de la visée à la vue d'ewol). Sous AWT, le premier mouvement qui suit `grabPointer(true)` était le saut du pointeur jusqu'au centre de la fenêtre
+(le `Robot` recentre après chaque mouvement) : le jeu tournait d'un coup de la distance du pointeur au centre (`dementia/doc/RUN.md`). Ce saut était **caché** par un défaut d'ewol, depuis `05040c8` : une position négative ne touche aucun widget, donc
+**ni le saut, ni un mouvement vers la droite ou vers le haut n'arrivait** à la visée ; dementia contourne ce défaut (la vue prend la capture, `AimGrab`) et les mouvements arrivent tous, le saut aussi : il fallait donc le jeter.
+1. **La règle, la même qu'`SdlInput`** : un mouvement jeté **par prise de capture** et **par retour du focus pendant la capture** (`window.awt.GrabbedMotion`, pur : `grab(status)`, `focusGained()`, `dropsMotion()`). `grab(true)` sur une capture déjà prise ne réarme rien ;
+   `grab(false)` désarme un jet pas encore dépensé. Le robot recentre quand même le pointeur, le mouvement jeté ne met pas à jour `cursorPos` ; le mouvement qui tombe pile au centre (l'écho du robot) reste ignoré et **ne dépense pas** le jet. `AwtWindow` écoute `focusGained` de la surface.
+2. **Tests** : `GrabbedMotionTest` (6, purs : un jet par prise, rien sans capture, capture déjà prise, deux prises, relâchement, retour du focus). La partie AWT (`Robot`, `MouseEvent`) ne se teste pas sans écran : elle est prouvée par `dementia/tools/smoke-inputs.sh` (gauche, droite, bas, haut, sous AWT et sous SDL).
+3. **Mesuré** (`dementia/tools/smoke-inputs.sh OUT both`, Xvfb à soi, llvmpipe, `lourd -c`) : le mouvement d'amorçage de 1 px qui suit le clic de capture est jeté sous AWT comme sous SDL (lacet et tangage inchangés ; sans le jet, AWT donnait un lacet de 3,08 et un tangage de -1,41
+   d'un coup, le saut du pointeur au centre) ; puis quatre mouvements de 40 px à gauche donnent un lacet de -0,8, quatre à droite +0,8, deux de 20 px en bas un tangage de +0,2, en haut -0,2 : **les quatre directions se valent, et les deux fenêtres donnent les mêmes valeurs**
+   (lacet et tangage égaux à chaque instantané). Dans ce passage, une fois le premier mouvement jeté, aucun mouvement ne se perd (le point 4 (b) de S1.5 comptait ce premier jet) ; le point 4 (c) est traité côté dementia (`AimGrab`).
