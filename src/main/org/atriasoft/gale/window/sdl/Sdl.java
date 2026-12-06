@@ -137,6 +137,8 @@ final class Sdl {
 	private final MethodHandle setWindowPosition;
 	private final MethodHandle pollEvent;
 	private final MethodHandle waitEventTimeout;
+	private final MethodHandle pushEvent;
+	private final MethodHandle registerEvents;
 	private final MethodHandle getKeyFromScancode;
 	private final MethodHandle getModState;
 	private final MethodHandle startTextInput;
@@ -169,6 +171,8 @@ final class Sdl {
 		this.setWindowPosition = Sdl.link(library, "SDL_SetWindowPosition", FunctionDescriptor.of(bool, pointer, int32, int32));
 		this.pollEvent = Sdl.link(library, "SDL_PollEvent", FunctionDescriptor.of(bool, pointer));
 		this.waitEventTimeout = Sdl.link(library, "SDL_WaitEventTimeout", FunctionDescriptor.of(bool, pointer, int32));
+		this.pushEvent = Sdl.link(library, "SDL_PushEvent", FunctionDescriptor.of(bool, pointer));
+		this.registerEvents = Sdl.link(library, "SDL_RegisterEvents", FunctionDescriptor.of(int32, int32));
 		this.getKeyFromScancode = Sdl.link(library, "SDL_GetKeyFromScancode", FunctionDescriptor.of(int32, int32, ValueLayout.JAVA_SHORT, bool));
 		this.getModState = Sdl.link(library, "SDL_GetModState", FunctionDescriptor.of(ValueLayout.JAVA_SHORT));
 		this.startTextInput = Sdl.link(library, "SDL_StartTextInput", FunctionDescriptor.of(bool, pointer));
@@ -540,6 +544,32 @@ final class Sdl {
 	boolean waitEventTimeout(final MemorySegment event, final int timeoutMs) {
 		try {
 			return (boolean) this.waitEventTimeout.invokeExact(event, timeoutMs);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_PushEvent}: put an event in the queue, from any thread (it wakes the wait of the loop).
+	 * @param event the event, copied by SDL
+	 * @return false when SDL refused it (its queue is not open, the event was filtered)
+	 */
+	boolean pushEvent(final MemorySegment event) {
+		try {
+			return (boolean) this.pushEvent.invokeExact(event);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_RegisterEvents}: a type of event of our own.
+	 * @param count how many types
+	 * @return the first type, 0 when SDL has none left
+	 */
+	int registerEvents(final int count) {
+		try {
+			return (int) this.registerEvents.invokeExact(count);
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

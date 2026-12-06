@@ -56,6 +56,8 @@ public final class WindowContext extends GaleContext {
 	private volatile boolean noRenderDevice = false;
 	/** First error that ended the loop, handed to the default uncaught exception handler at the end. */
 	private Throwable fatalError = null;
+	/** The thread that runs the loop of the window ({@link #run}), null before: an action posted from it needs no wake-up. */
+	private volatile Thread loopThread = null;
 	/** The thread that ran {@link FrameDriver#finish()}, null before. */
 	private volatile Thread finishedOn = null;
 	/** What the facade followed before this context: given back when the loop ends on the caller. */
@@ -147,6 +149,7 @@ public final class WindowContext extends GaleContext {
 	@Override
 	public int run() {
 		final int code;
+		this.loopThread = Thread.currentThread();
 		try {
 			code = this.window.run(this.driver);
 		} catch (final RuntimeException | Error ex) {
@@ -170,6 +173,18 @@ public final class WindowContext extends GaleContext {
 		WindowIdentity.clear();
 		if (this.iconWorker != null) {
 			this.iconWorker.shutdown();
+		}
+	}
+
+	/**
+	 * An action posted to the GUI queue from another thread wakes the loop of a window that sleeps in its own event wait (SDL): the
+	 * loop's own posts (the inputs it reads, the actions it runs) are served at its next turn, nothing to wake.
+	 */
+	@Override
+	protected void guiActionQueued() {
+		final Thread loop = this.loopThread;
+		if (loop != null && loop != Thread.currentThread()) {
+			this.window.wakeUp();
 		}
 	}
 

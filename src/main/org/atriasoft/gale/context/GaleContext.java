@@ -1058,9 +1058,16 @@ public abstract class GaleContext {
 		}
 	}
 
+	/**
+	 * An action entered the GUI queue (any thread): a context whose loop sleeps outside of the queue wakes it up. Nothing by default.
+	 */
+	protected void guiActionQueued() {
+	}
+
 	protected void postActionAsync(final ActionToDoInAsyncLoop data) {
 		if (this.requestSynchronousProcessing) {
 			this.msgSystemGui.addElement(data);
+			guiActionQueued();
 		} else {
 			this.msgSystemAsync.addElement(data);
 		}
@@ -1070,6 +1077,7 @@ public abstract class GaleContext {
 	protected void postActionAsync(final String uniqueID, final ActionToDoInAsyncLoop data) {
 		if (this.requestSynchronousProcessing) {
 			this.msgSystemGui.addElement(uniqueID, data);
+			guiActionQueued();
 		} else {
 			this.msgSystemAsync.addElement(uniqueID, data);
 		}
@@ -1078,6 +1086,7 @@ public abstract class GaleContext {
 
 	protected void postActionToGui(final ActionToDoInAsyncLoop data) {
 		this.msgSystemGui.addElement(data);
+		guiActionQueued();
 		//Later, when the necessary event happens, the thread that is running it calls notify() from a block synchronized on the same object.
 	}
 
@@ -1439,6 +1448,8 @@ public abstract class GaleContext {
 		LOGGER.info("Stop requested (exit code {})", code);
 		this.exitCode = code;
 		this.stopRequested = true;
+		// a loop that sleeps outside of the queue (SDL) ends its wait now
+		guiActionQueued();
 	}
 
 	/**

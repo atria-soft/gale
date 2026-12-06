@@ -70,6 +70,14 @@ public interface WindowBackend extends AutoCloseable {
 	}
 
 	/**
+	 * An action was posted to the GUI queue from a thread other than the one of the loop: a loop that sleeps in the event wait of
+	 * its window system (SDL) must wake up and serve it. Called on any thread, the loop's own excluded; it must not block. A loop that
+	 * waits on the queue itself (AWT, headless) has nothing to do: the default does nothing.
+	 */
+	default void wakeUp() {
+	}
+
+	/**
 	 * Resize the window.
 	 * @param size the new size, in pixels
 	 */

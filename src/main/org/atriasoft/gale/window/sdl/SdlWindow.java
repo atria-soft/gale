@@ -5,6 +5,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector2i;
@@ -29,13 +30,14 @@ import org.slf4j.LoggerFactory;
  * the keyboard, the text, the pointer, the wheel, the focus go through {@link SdlInput}, which gives the listener the events AWT gave;
  * the layout character is {@code SDL_GetKeyFromScancode}, never the key code of the event; {@link #textInput} starts SDL's text
  * input and {@link #grabPointer} its relative mouse mode (raw deltas). Full screen and the monitors are still S1 work: asked, they
- * are logged once and nothing happens. Its loop is the main thread of SDL.
+ * are logged once and nothing happens. Its loop is the main thread of SDL; an action posted to the GUI queue from another thread wakes its event wait ({@link #wakeUp}, an event of our own type pushed with
+ * {@code SDL_PushEvent}).
  */
 public final class SdlWindow implements WindowBackend {
 	/** Its name for {@code -Dgale.window}. */
 	public static final String NAME = "sdl";
 	private static final Logger LOGGER = LoggerFactory.getLogger(SdlWindow.class);
-	/** The longest wait for an event of the window system when nothing was drawn (the actions of the application wait as long). */
+	/** The longest wait for an event of the window system when nothing was drawn (an action posted from another thread ends it: {@link #wakeUp}). */
 	private static final int WAIT_SLICE_MS = 10;
 
 	private final VulkanSurface surface = new VulkanSurface() {
@@ -93,6 +95,13 @@ public final class SdlWindow implements WindowBackend {
 	private Arena arena;
 	private MemorySegment event;
 	private SdlInput input;
+	/** The type of event {@link #wakeUp} pushes (registered at the opening), 0 when SDL had none left: the wait then ends by its own timeout. */
+	private volatile int wakeType;
+	/** True from the opening to the closing: only then may {@link #wakeUp} push, under {@link #wakeLock}. */
+	private boolean wakeOpen;
+	private final Object wakeLock = new Object();
+	/** A wake-up event is in SDL's queue: the posts that follow add none (many posts, one event); the loop clears it when it reads it. */
+	private final AtomicBoolean wakePending = new AtomicBoolean();
 	private volatile int pixelWidth;
 	private volatile int pixelHeight;
 	private volatile boolean minimized;
@@ -179,6 +188,14 @@ public final class SdlWindow implements WindowBackend {
 		this.input = new SdlInput(this.listener, (scancode, mod) -> sdl.keyFromScancode(scancode, mod, false));
 		this.input.surface(this.pixelHeight, this.density());
 		this.input.focus((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
+		this.wakeType = sdl.registerEvents(1);
+		if (this.wakeType == 0) {
+			LOGGER.warn("SDL_RegisterEvents gave no type of event: the actions posted from other threads wait for the end of the idle wait ({} ms)",
+					SdlWindow.WAIT_SLICE_MS);
+		}
+		synchronized (this.wakeLock) {
+			this.wakeOpen = true;
+		}
 		LOGGER.info("SDL window {}x{} pixels on the video driver '{}'", this.pixelWidth, this.pixelHeight, sdl.currentVideoDriver());
 		final int[] position = sdl.windowPosition(made);
 		this.listener.placed(position == null ? Vector2f.ZERO : new Vector2f(position[0], position[1]), -1);
@@ -250,9 +267,40 @@ public final class SdlWindow implements WindowBackend {
 		}
 	}
 
+	/**
+	 * An action was posted from another thread: SDL gets an event of our own type, which ends the wait of the loop at once (the idle
+	 * wait of {@value #WAIT_SLICE_MS} ms). One event stands for all the posts until the loop
+	 * reads it. Any thread; nothing after the window is closed.
+	 */
+	@Override
+	public void wakeUp() {
+		final int type = this.wakeType;
+		if (type == 0 || !this.wakePending.compareAndSet(false, true)) {
+			return;
+		}
+		boolean pushed = false;
+		synchronized (this.wakeLock) {
+			if (this.wakeOpen) {
+				try (Arena pushArena = Arena.ofConfined()) {
+					final MemorySegment wake = Sdl.allocateEvent(pushArena);
+					wake.set(ValueLayout.JAVA_INT, Sdl.EVENT_TYPE, type);
+					pushed = this.library.pushEvent(wake);
+				}
+			}
+		}
+		if (!pushed) {
+			this.wakePending.set(false);
+		}
+	}
+
 	/** One event of SDL: the quit, the inputs, the window's own. */
 	private void handle(final MemorySegment current) {
 		final int type = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_TYPE);
+		if (type == this.wakeType && type != 0) {
+			// ours, pushed by wakeUp: the wait is over, the actions are run by the loop right after
+			this.wakePending.set(false);
+			return;
+		}
 		if (type == Sdl.EVENT_QUIT) {
 			this.listener.closeRequested();
 			return;
@@ -442,6 +490,9 @@ public final class SdlWindow implements WindowBackend {
 			return;
 		}
 		this.closed = true;
+		synchronized (this.wakeLock) {
+			this.wakeOpen = false;
+		}
 		if (this.window != null) {
 			this.library.destroyWindow(this.window);
 			this.window = null;
