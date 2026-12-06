@@ -432,5 +432,19 @@ if grep -E " (WARN|ERROR) |Exception" "$APP_LOG" | grep -vF "forced disabled bec
 	grep -E " (WARN|ERROR) |Exception" "$APP_LOG" | head -5
 	STATUS=1
 fi
+# The loop of the window under the x11 driver (lot S1.3): the wake-up reaches SDL's wait on the X connection (a client message), not the
+# polling of the offscreen driver; no key is sent, the application only needs the display of this Xvfb (checked again).
+own_display || exit 2
+setsid timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan --enable-native-access=ALL-UNNAMED \
+	-cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.window.sdl.SdlPaceRun relaxed > "$OUT/pace.log" 2>&1 &
+GAME_PID=$!
+wait "$GAME_PID"
+PACE_STATUS=$?
+GAME_PID=
+grep -E "^(ok|FAIL|     |sdl-pace-run)" "$OUT/pace.log" | sed 's/^     /     x11: /'
+if [ "$PACE_STATUS" -ne 0 ] || ! grep -q "on the video driver 'x11'" "$OUT/pace.log"; then
+	echo "FAIL SdlPaceRun under the x11 driver: exit status $PACE_STATUS (see $OUT/pace.log)"
+	STATUS=1
+fi
 [ "$STATUS" -eq 0 ] && echo "sdl-x11-input-check: all passed"
 exit "$STATUS"
