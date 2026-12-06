@@ -4,12 +4,15 @@ import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.window.GlContextSurface;
 import org.atriasoft.gale.window.WindowBackend;
 import org.lwjgl.opengl.GL11C;
 
 /**
  * The OpenGL backend ({@code -Dgale.backend=gl}), the default one: a {@link GlDevice} on the context of the surface, which
- * must be current on the calling thread with its capabilities loaded.
+ * must be current on the calling thread. The AWT canvas loads the capabilities itself; a window that makes its context without
+ * loading anything of OpenGL (the SDL3 window, a {@link GlContextSurface}) has them loaded here, through the functions it gives
+ * ({@link GlContextLoader}).
  */
 public final class GlBackendProvider implements RenderBackendProvider {
 	/** Its name. */
@@ -37,6 +40,9 @@ public final class GlBackendProvider implements RenderBackendProvider {
 	 */
 	@Override
 	public RenderDevice create(final WindowBackend window) {
+		if (window.surface() instanceof final GlContextSurface context) {
+			GlContextLoader.load(context);
+		}
 		try {
 			return new GlDevice();
 		} catch (final RenderException ex) {
