@@ -495,6 +495,20 @@ class SdlInputTest {
 	}
 
 	@Test
+	void aNegativeWheelFractionWaitsAndTheNotchesCountTowardTheUser() {
+		this.input.wheel(-0.5f, 0, 0);
+		assertEquals(List.of(), this.recorder.pointers);
+		this.input.wheel(-0.5f, 0, 0);
+		assertEquals(List.of("down 4 0.0,600.0", "up 4 0.0,600.0"), this.recorder.pointers);
+		this.recorder.clear();
+		this.input.wheel(-1.5f, 0, 0);
+		assertEquals(List.of("down 4 0.0,600.0", "up 4 0.0,600.0"), this.recorder.pointers, "one notch, half a notch kept");
+		this.recorder.clear();
+		this.input.wheel(0.5f, 0, 0);
+		assertEquals(List.of(), this.recorder.pointers, "the rest of -0.5 cancels the half notch the other way");
+	}
+
+	@Test
 	void aWheelDoesNotLeaveAButtonHeld() {
 		this.input.wheel(1, 0, 0);
 		this.input.motion(1, 1, 1, 1);
