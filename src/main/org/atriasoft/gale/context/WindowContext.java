@@ -386,6 +386,11 @@ public final class WindowContext extends GaleContext {
 		}
 
 		@Override
+		public long frameTimeNanos() {
+			return 1_000_000_000L / Math.max(1, getTargetFps());
+		}
+
+		@Override
 		public boolean isStopRequested() {
 			return WindowContext.this.isStopRequested();
 		}

@@ -30,15 +30,14 @@ import org.slf4j.LoggerFactory;
  * the keyboard, the text, the pointer, the wheel, the focus go through {@link SdlInput}, which gives the listener the events AWT gave;
  * the layout character is {@code SDL_GetKeyFromScancode}, never the key code of the event; {@link #textInput} starts SDL's text
  * input and {@link #grabPointer} its relative mouse mode (raw deltas). Full screen and the monitors are still S1 work: asked, they
- * are logged once and nothing happens. Its loop is the main thread of SDL; an action posted to the GUI queue from another thread wakes its event wait ({@link #wakeUp}, an event of our own type pushed with
+ * are logged once and nothing happens. Its loop ({@link SdlLoop}) is the main thread of SDL: it paces its frames as AWT's does, and
+ * an action posted to the GUI queue from another thread wakes its event wait ({@link #wakeUp}, an event of our own type pushed with
  * {@code SDL_PushEvent}).
  */
 public final class SdlWindow implements WindowBackend {
 	/** Its name for {@code -Dgale.window}. */
 	public static final String NAME = "sdl";
 	private static final Logger LOGGER = LoggerFactory.getLogger(SdlWindow.class);
-	/** The longest wait for an event of the window system when nothing was drawn (an action posted from another thread ends it: {@link #wakeUp}). */
-	private static final int WAIT_SLICE_MS = 10;
 
 	private final VulkanSurface surface = new VulkanSurface() {
 		@Override
@@ -191,7 +190,7 @@ public final class SdlWindow implements WindowBackend {
 		this.wakeType = sdl.registerEvents(1);
 		if (this.wakeType == 0) {
 			LOGGER.warn("SDL_RegisterEvents gave no type of event: the actions posted from other threads wait for the end of the idle wait ({} ms)",
-					SdlWindow.WAIT_SLICE_MS);
+					SdlLoop.IDLE_SLICE_MS);
 		}
 		synchronized (this.wakeLock) {
 			this.wakeOpen = true;
@@ -222,10 +221,11 @@ public final class SdlWindow implements WindowBackend {
 	}
 
 	/**
-	 * Run the application on the calling thread until it stops, as the headless window: the device first, then per loop the
-	 * events of SDL and of the application, a frame (when the application needs a redraw), the events again; a loop that drew
-	 * nothing waits for an event of SDL at most {@value #WAIT_SLICE_MS} ms. A frame or a closing that fails ends the application
-	 * (exit code -1); the window is closed at the end.
+	 * Run the application on the calling thread until it stops: the device first, then {@link SdlLoop} (per turn the events of
+	 * SDL and of the application, a frame when the application needs a redraw, the events again; a turn that drew waits for the
+	 * rest of its frame budget, one that drew nothing for an event, at most {@value SdlLoop#IDLE_SLICE_MS} ms, and an action posted
+	 * from another thread wakes both waits). A frame or a closing that fails ends the application (exit code -1); the window is
+	 * closed at the end.
 	 * @return the exit code of the application
 	 */
 	@Override
@@ -235,18 +235,38 @@ public final class SdlWindow implements WindowBackend {
 		}
 		try {
 			driver.surfaceCreated();
-			while (!driver.isStopRequested()) {
-				this.pollEvents();
-				driver.processEvents();
-				final boolean drawn = driver.drawFrame();
-				driver.processEvents();
-				if (!drawn && !driver.isStopRequested()) {
-					final int wait = (int) Math.max(1, Math.min(SdlWindow.WAIT_SLICE_MS, driver.frameTimeMs()));
-					if (this.sdl().waitEventTimeout(this.event, wait)) {
-						this.handle(this.event);
+			final Sdl sdl = this.sdl();
+			new SdlLoop(new SdlLoop.Source() {
+				@Override
+				public boolean poll() {
+					if (sdl.pollEvent(SdlWindow.this.event)) {
+						SdlWindow.this.handle(SdlWindow.this.event);
+						return true;
 					}
+					return false;
 				}
-			}
+
+				@Override
+				public boolean waitEvent(final int timeoutMs) {
+					if (sdl.waitEventTimeout(SdlWindow.this.event, timeoutMs)) {
+						SdlWindow.this.handle(SdlWindow.this.event);
+						return true;
+					}
+					return false;
+				}
+
+				@Override
+				public long nanoTime() {
+					return System.nanoTime();
+				}
+
+				@Override
+				public void sleep(final long nanos) {
+					SdlLoop.parkFor(nanos);
+				}
+			}, driver, () -> {
+				// the delay of the inputs is measured from S1.3 on (InputLatency)
+			}).run();
 		} catch (final Throwable ex) {
 			driver.frameFailed(ex);
 		}
@@ -260,16 +280,9 @@ public final class SdlWindow implements WindowBackend {
 		return driver.finish();
 	}
 
-	/** Every event SDL holds. */
-	private void pollEvents() {
-		while (this.sdl().pollEvent(this.event)) {
-			this.handle(this.event);
-		}
-	}
-
 	/**
 	 * An action was posted from another thread: SDL gets an event of our own type, which ends the wait of the loop at once (the idle
-	 * wait of {@value #WAIT_SLICE_MS} ms). One event stands for all the posts until the loop
+	 * wait of {@value SdlLoop#IDLE_SLICE_MS} ms, or the end of the frame budget). One event stands for all the posts until the loop
 	 * reads it. Any thread; nothing after the window is closed.
 	 */
 	@Override

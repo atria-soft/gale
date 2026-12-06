@@ -1,0 +1,122 @@
+package org.atriasoft.gale.window.sdl;
+
+import java.util.concurrent.locks.LockSupport;
+
+import org.atriasoft.gale.window.FrameDriver;
+
+/**
+ * The loop of the SDL window, apart from SDL so that a fake clock and a fake source of events test it (doc/SDL_S1.md section 2.6).
+ * One turn: every event pending, the actions posted to the GUI queue, a frame when the application needs a redraw, the actions
+ * again. Then the pacing of AWT's {@code runFrame}:
+ * <ul>
+ * <li>a turn that <b>drew</b> waits for the rest of the frame budget ({@link FrameDriver#frameTimeNanos()}, 60 images a second by
+ * default: 16.67 ms) in slices of the event wait, and serves each event, and the actions it posted, the moment it arrives, as AWT
+ * does when its wait wakes on the GUI queue; the next frame comes at the end of the budget. With the vertical sync on, the
+ * presentation of the frame has used the budget already and nothing is left to wait for.</li>
+ * <li>a turn that drew nothing waits for an event at most {@value #IDLE_SLICE_MS} ms (less when the frame time is shorter); an event of
+ * SDL, or the wake-up another thread pushes when it posts an action ({@code WindowBackend.wakeUp}), ends the wait at once.</li>
+ * </ul>
+ * The budget is waited whole milliseconds by the event wait, then the sub-millisecond tail by a sleep: the loop never beats its
+ * target, and the tail is under 1 ms.
+ */
+final class SdlLoop {
+	/** The longest wait for an event when nothing was drawn. */
+	static final int IDLE_SLICE_MS = 10;
+	private static final long NANOS_PER_MS = 1_000_000L;
+
+	/** What the loop needs of SDL, and of the clock. */
+	interface Source {
+		/**
+		 * Take one event of the queue and handle it.
+		 * @return false when none was pending
+		 */
+		boolean poll();
+
+		/**
+		 * Wait for an event at most the time given, and handle it.
+		 * @param timeoutMs the longest wait, at least 1
+		 * @return true when an event was handled
+		 */
+		boolean waitEvent(int timeoutMs);
+
+		/**
+		 * @return the monotonic clock, nanoseconds
+		 */
+		long nanoTime();
+
+		/**
+		 * Sleep, less than a millisecond.
+		 * @param nanos the time to sleep
+		 */
+		void sleep(long nanos);
+	}
+
+	private final Source source;
+	private final FrameDriver driver;
+	private final Runnable afterEvents;
+
+	/**
+	 * @param source the events and the clock
+	 * @param driver the frames and the actions of the application
+	 * @param afterEvents called after each run of the actions the application posted (the inputs it was given have reached it)
+	 */
+	SdlLoop(final Source source, final FrameDriver driver, final Runnable afterEvents) {
+		this.source = source;
+		this.driver = driver;
+		this.afterEvents = afterEvents;
+	}
+
+	/** Run until the application asks its end. */
+	void run() {
+		while (!this.driver.isStopRequested()) {
+			final long deadline = this.source.nanoTime() + this.driver.frameTimeNanos();
+			while (this.source.poll()) {
+				// every event pending
+			}
+			processEvents();
+			final boolean drawn = this.driver.drawFrame();
+			processEvents();
+			if (this.driver.isStopRequested()) {
+				return;
+			}
+			if (drawn) {
+				paceUntil(deadline);
+			} else {
+				this.source.waitEvent(idleWaitMs());
+			}
+		}
+	}
+
+	private void processEvents() {
+		this.driver.processEvents();
+		this.afterEvents.run();
+	}
+
+	private int idleWaitMs() {
+		final long frameMs = this.driver.frameTimeNanos() / SdlLoop.NANOS_PER_MS;
+		return (int) Math.max(1, Math.min(SdlLoop.IDLE_SLICE_MS, frameMs));
+	}
+
+	/** The rest of the budget of a frame that drew, each event served as it arrives. */
+	private void paceUntil(final long deadline) {
+		while (!this.driver.isStopRequested()) {
+			final long remaining = deadline - this.source.nanoTime();
+			if (remaining <= 0) {
+				return;
+			}
+			final int wholeMs = (int) Math.min(Integer.MAX_VALUE, remaining / SdlLoop.NANOS_PER_MS);
+			if (wholeMs >= 1) {
+				if (this.source.waitEvent(wholeMs)) {
+					processEvents();
+				}
+			} else {
+				this.source.sleep(remaining);
+			}
+		}
+	}
+
+	/** The sleep of the real clock. */
+	static void parkFor(final long nanos) {
+		LockSupport.parkNanos(nanos);
+	}
+}

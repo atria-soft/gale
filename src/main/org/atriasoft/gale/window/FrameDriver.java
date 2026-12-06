@@ -41,6 +41,15 @@ public interface FrameDriver {
 	long frameTimeMs();
 
 	/**
+	 * The time a frame should take, to the nanosecond: a loop that paces its frames to a budget (the SDL window) takes this one,
+	 * so that 60 images a second is 16.67 ms and not the 16 ms of the integer division.
+	 * @return nanoseconds, {@link #frameTimeMs()} in nanoseconds by default
+	 */
+	default long frameTimeNanos() {
+		return frameTimeMs() * 1_000_000L;
+	}
+
+	/**
 	 * Whether the application asked its end.
 	 * @return true once asked: the window ends its loop
 	 */
