@@ -639,7 +639,7 @@ perdu** : `processEventsGui` n'essaie que le verrou ; une action postée par `on
 qu'à l'arrivée de l'événement de l'attente (le test de `paceUntil` est réel) ; `WindowWakeUpTest` : le fil `stopper` et le champ `afterStop` s'appellent `redrawer` et `afterRedraw`.
 ### S1.4 : faits
 
-Fait le 2026-12-06 (gale `4db3156` la fenêtre, `4221847` LWJGL, `6a67cbd` les scripts ; dementia, un commit d'outil : `REF_WINDOW` de `reference-images.sh`) : le jeu joue dans la fenêtre SDL sous OpenGL, sur llvmpipe, AWT reste la
+Fait le 2026-12-06 (gale `f9c7844` la fenêtre, `bccac75` LWJGL, `78dec10` les scripts, `ab83294` l'intervalle confirmé, `20430f4` les défauts de la façade ; dementia `c51f6263`, un commit d'outil : `REF_WINDOW` de `reference-images.sh`). Suite complète de gale : 736 tests, 0 échec ; les images de référence ont été rejouées sur l'arbre final (dementia `fe1d735e`) : le jeu joue dans la fenêtre SDL sous OpenGL, sur llvmpipe, AWT reste la
 fenêtre par défaut de GL (la bascule est S1.7). Tests : `GlPresenterTest` (6, pur), `SdlWindowProviderTest` et `BackendSeamRatchetTest` verts (aucun `org.lwjgl` ni `render.gl` dans `window.sdl`, commentaires compris : le
 ratchet lit des lignes).
 
@@ -665,7 +665,7 @@ ratchet lit des lignes).
    et `headless.sh` de dementia ne la reçoivent donc pas avant S1.5 / S1.7, qui lancent la fenêtre SDL. Le fournisseur de LWJGL 3.3.3 n'a que `getFunctionAddress(ByteBuffer)` et la surcharge `CharSequence`
    (pas celle de `MemorySegment` que S1.0 citait).
 6. **Preuves.**
-   - **Images de référence de dementia sous la fenêtre SDL** (`REF_WINDOW=sdl REF_FUZZ=0 REF_MAX_PIXELS=0 tools/reference-images.sh compare`, Xvfb à soi, llvmpipe, x11, 1 échantillon, dementia `acce3ab9`, gale `4221847`) : `village_day`, `night_fog`, `menu`,
+   - **Images de référence de dementia sous la fenêtre SDL** (`REF_WINDOW=sdl REF_FUZZ=0 REF_MAX_PIXELS=0 tools/reference-images.sh compare`, Xvfb à soi, llvmpipe, x11, 1 échantillon, dementia `fe1d735e`, gale `ab83294`) : `village_day`, `night_fog`, `menu`,
      `range`, `range_impacts`, `night_fog_msaa`, **`scope`, `underwater`** : **8 scènes à 0 px, 0 niveau**, contre les références committées (faites sous AWT). La taille de la surface est celle d'AWT (le 0 px le prouve).
      La même commande sous AWT donne aussi 0 px aux 6 images des 6 scènes d'alors (comparées à la main pour `night_fog` et `range`), mais **deux de ces six parties AWT ne se sont pas terminées d'elles-mêmes** (`night_fog` et `range` :
      la JVM ne sort pas après `Gale exits (code 0)`, tuée par `timeout` : statut 137 ; corrigé depuis par `e2e3e9d`) ; sous SDL les huit se terminent seules.
