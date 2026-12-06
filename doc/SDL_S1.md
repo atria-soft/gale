@@ -521,3 +521,11 @@ Fait le 2026-12-06 (gale `f03e18d`, `e14e241`, `e6974d3`) : la traduction pure e
    AWT et headless n'écrivent donc plus la ligne `INFO` « keyboardShow: NOT implemented » (le défaut de `GaleContext` n'est plus appelé).
 5. **Pour S1.2** : lire `SDL_EVENT_KEY_DOWN` aux décalages du §2.1 et ne jamais passer `event.key` ; `SDL_EVENT_MOUSE_WHEEL` : `y` en flottant (le cumul
    est dans `SdlInput`, pas besoin de `integer_y`) ; pas de `SDL_GetKeyFromScancode` dans les tests (`KeyLayout` est une lambda).
+
+**Revue de S1.1 (2026-12-06, avant S1.2)** : trois corrections dans `SdlInput` (`7fea23e`, `7b17c8c`), chacune avec un test qui échoue sans elle.
+(1) **Pavé numérique en mode texte** : `resolve()` rendait `fixedCharacter` avant de regarder le mode texte, et SDL envoie aussi `TEXT_INPUT` : `KP_1` avec
+verrou numérique (et `/ * - + =` sans lui) arrivait deux fois (`"11"`). En mode texte et sans accord, seuls les caractères de contrôle (< 0x20, 0x7F : Entrée,
+Suppr) restent sur le chemin des touches ; avec Ctrl, Alt ou Méta le caractère reste (pas de texte pour un accord). (2) **Capture sans focus** : les mouvements
+sous capture sont jetés tant que la fenêtre n'a pas le focus (SDL suspend la capture : c'est le pointeur du bureau), et `focus(true)` jette le prochain mouvement
+quand la capture est active (le saut de recentrage au retour du focus). (3) `grab(true)` sur une capture déjà prise ne réarme plus le jet du premier mouvement.
+Lacunes de tests comblées : fraction négative de la molette (`1c648ac`), capture combinée au focus, relâchement sans capture.
