@@ -29,6 +29,8 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 | `-Dgale.vk.device` | an index (`0`), a type (`discrete`, `integrated`, `virtual`, `cpu`) or a piece of the name (`llvmpipe`, `nvidia`), case ignored | the best device that has the requirements: discrete, integrated, virtual, CPU, then the largest `DEVICE_LOCAL` heap. A device asked for that misses a requirement is refused, never replaced (`render.vk.GpuChoice`) |
 | `-Dgale.vk.pipelineCache` | `off` (any case), or a folder | the folder of the application (`Gale.setPipelineCacheDirectory`), else the platform's (below) |
 | `-Dgale.vk.windowSamples` | `N` | 4. **A test knob**: the samples of the window of the Vulkan device (the closest count the device has), read by `VkRenderDevice` itself; the checks use 1 (what the GL window of Xvfb has, to compare to the pixel). An application does not set it |
+| `-Dgale.gl.samples` | `N` | 4. The samples the OpenGL context of the `sdl` window asks (1 or less: none). A visual that has none makes SDL refuse the window: it is made again without, one `INFO` line. Xvfb gives 4 to SDL where AWT's canvas has 1: the checks that compare to AWT's pictures set 1 |
+| `-Dorg.lwjgl.opengl.explicitInit` | `true` | set by the OpenGL backend itself for the `sdl` window (LWJGL's `GL` must not load the library of the platform: its functions come from `SDL_GL_GetProcAddress`); the launch scripts of the SDL window pass it too. **Never with the AWT window**: its canvas needs LWJGL to load OpenGL by itself |
 | `-Dgale.glDebug` | `true` | alias of `gale.debug` (same effect on both backends; the first use of the alias alone is logged once, suggesting `gale.debug`). On OpenGL: the checks that cost a synchronisation of the driver, see "OpenGL checks" below. A debug context turns them on too |
 | `-Dgale.glslc`, `-Dgale.spirvcross` | a path | the tools of the shader build, found on the `PATH` (`render.shader.ShaderTools`) |
 
@@ -50,10 +52,10 @@ Environment, none of it read by an application at run time but the loader's and 
 | Window | Class | Shows | Default for | Notes |
 |---|---|---|---|---|
 | `awt` (priority 100) | `window.awt.AwtWindow` | OpenGL | `gl` | the editors' window; the canvas comes from the backend (`window.awt.AwtSurfaceFactory`: `render.gl.GlAwtSurface`, the `AWTGLCanvas`, 4 samples) |
-| `sdl` (priority 200) | `window.sdl.SdlWindow` | Vulkan | `vulkan`, when SDL3 is installed and its video initialises | the game's window; below |
+| `sdl` (priority 200) | `window.sdl.SdlWindow` | Vulkan, OpenGL (lot S1.4) | `vulkan`, when SDL3 is installed and its video initialises; never for `gl` before lot S1.7 | the game's window; below |
 | `headless` (priority 0) | `window.headless.HeadlessWindow` | null, and Vulkan off screen | `null` | no screen; the same loop on the thread of `Gale.run`, which returns the exit code |
 
-The window and the render backend must agree on the API: `headless` or `sdl` with `gl`, `awt` with `null` or `vulkan`, `sdl` named
+The window and the render backend must agree on the API: `headless` with `gl`, `awt` with `null` or `vulkan`, `sdl` named
 without SDL3, are refused before anything starts. An unknown name, or a class path without the `META-INF/services` files, is
 refused too: `Gale.run` throws a `GaleStartException` (unchecked, the reason with the names available), so a `main` that ignores
 the result still dies with a failure. The window opens with the size, position and monitor the application asked
@@ -66,7 +68,8 @@ Before any window exists, `Backends` asks the backend it is about to take whethe
 (`WindowBackendProvider.unavailable(api)`). Vulkan answers with a probe: an instance of its own, then the choice of the device with
 the requirements of `RENDER_VULKAN.md` section 3 (no loader, no Vulkan 1.3 device, a missing feature, `-Dgale.vk.device` that
 matches none), then the instance is destroyed. The `sdl` window answers by loading SDL3 and calling `SDL_Init(SDL_INIT_VIDEO)` then
-`SDL_QuitSubSystem`, once per process: a machine with SDL3 and no display (an SSH session) is told so. OpenGL and null have
+`SDL_QuitSubSystem`, once per process: a machine with SDL3 and no display (an SSH session) is told so (for Vulkan and, asked for by
+name or by the preference of lot S1.7, OpenGL; the default window of OpenGL is AWT, which is never probed). The OpenGL and null backends have
 nothing to probe.
 
 | | Backend can run | Backend cannot run |
@@ -156,7 +159,7 @@ daemon, one thread so the changes arrive in order) and handed to the window on t
 
 **The SDL3 window** (`-Dgale.window=sdl`, lot R6.7; `window.sdl`): SDL3 3.2 or later from the system (`libSDL3.so.0`,
 `SDL3.dll`, `libSDL3.0.dylib`), bound by hand through FFM, loaded only when Vulkan asks for its default window or `sdl` is named
-(never for OpenGL). It shows Vulkan only: a window `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE` of the size asked, placed where asked
+(never for OpenGL unless asked: `-Dgale.window=sdl -Dgale.backend=gl`). It shows Vulkan: a window `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE` of the size asked, placed where asked
 (else where the window system puts it), its loop on the thread of `Gale.run` (`SdlLoop`, lot S1.3): a turn that drew waits for the rest
 of its frame budget (`setTargetFps`, 60 by default, 16.67 ms: AWT's pacing, so a loop that asks a redraw each turn does not run at 100 % of a
 core), scheduled absolutely (no drift: 60.0 images a second on average), and serves each event as it arrives; with the vsync on (a blocking FIFO
@@ -168,6 +171,13 @@ restored). Title, size and position change at run time. Its inputs (lot S1.2, do
 text, pointer, wheel, enter, leave and focus go through `SdlInput`; the character of a key is `SDL_GetKeyFromScancode` (never the
 key code of the event); `keyboardShow()` / `keyboardHide()` are `SDL_StartTextInput` / `SDL_StopTextInput` (dead keys, input
 methods); `grabPointerEvents` is SDL's relative mouse mode (raw deltas, a refusal is one `WARN` and the pointer stays free).
+**OpenGL (lot S1.4, doc/SDL_S1.md section 2.9 and the S1.4 facts)**: `-Dgale.window=sdl -Dgale.backend=gl -Dorg.lwjgl.opengl.explicitInit=true` plays the OpenGL
+backend in the SDL window, without Swing, the EDT nor lwjgl3-awt. The window is `SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE`, the attributes of AWT's canvas (8 bits per colour
+channel and **no alpha**, as the visual of an AWT window, 24 of depth, double buffer, a compatibility profile: the legacy shaders have no `#version`) and `-Dgale.gl.samples`
+samples (4); where no visual has them SDL refuses the window, which is made again with none. The context (`SDL_GL_CreateContext`) is current on the thread of the
+loop, the thread that opened the window; `render.gl` loads LWJGL's functions through `SDL_GL_GetProcAddress` (`GlContextSurface`, `GL.create(FunctionProvider)`); the window
+sets `SDL_GL_SetSwapInterval` before a frame when the vertical sync setting changed (a best effort: Xvfb has no swap control, one `DEBUG` line, the budget of the loop holds the frame
+rate) and swaps after a frame that drew (`GlPresenter`). The context is destroyed before the window. AWT stays the default window of OpenGL.
 Full screen and the monitors are still lot S1 work: asked, they log one `INFO` line and do nothing. SDL's signal handlers are off (`SDL_HINT_NO_SIGNAL_HANDLERS`):
 Ctrl+C ends the JVM as usual. When the last window closes, `SDL_Quit` is called. The device presents through a swapchain made at
 the first frame close and made again when the window is resized, the vertical sync changes or the presentation engine says it is out
@@ -315,7 +325,7 @@ chosen, the pipeline cache hits) is checked by hand (`VkWindowDemo`).
 | What | Where | Needs |
 |---|---|---|
 | `tools/gl-device-check.sh` | one object of each kind on a real `GlDevice`, the facade hand-back, `GlInterop`, the passes, the mip chains, copies and blits of `TransferScenarios` (`GlDeviceSmoke`), under `-Dgale.debug=true`; software OpenGL only | `mvn -o test-compile`, Xvfb + Mesa llvmpipe, `glslc`, `spirv-cross` |
-| `tools/render-api-check.sh [--backend vulkan]` | a grid of draws through the facade and through the API on OpenGL: 0 px of difference, twice; then the API mode (`Gale.run`, native twins of the programs, the window read by `captureWindow`), equal to the pixel to the API grid outside cell 7. `--backend vulkan` runs that API mode on lavapipe, headless, with 1 then 4 samples, with and without debug: compared cell by cell to the GL one, 0 validation message | the same, plus `vulkan-swrast` and `vulkan-validation-layers` for Vulkan |
+| `tools/render-api-check.sh [--backend vulkan] [--window sdl]` | a grid of draws through the facade and through the API on OpenGL: 0 px of difference, twice; then the API mode (`Gale.run`, native twins of the programs, the window read by `captureWindow`), equal to the pixel to the API grid outside cell 7. `--backend vulkan` runs that API mode on lavapipe, headless, with 1 then 4 samples, with and without debug: compared cell by cell to the GL one, 0 validation message. `--window sdl` (lot S1.4) runs the API mode of OpenGL in the SDL window (x11 driver on the same Xvfb, 1 sample unless `GALE_GL_SAMPLES`), required equal to the pixel to the AWT run's picture | the same, plus `vulkan-swrast` and `vulkan-validation-layers` for Vulkan |
 | `HeadlessApiCheckTest`, `HeadlessFacadeTest` | an application on the API, or on the facade, under `null` + `headless`, in `mvn test` | nothing |
 | `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none in `render` (outside `render.gl`), `window` or `context` | nothing |
 | `FacadeRatchetTest` (one per module) | the uses of `OpenGL.` and `GlInterop.` in `src/main` may only go down; a count below the ceiling asks to lower it; a static import of either class fails | nothing |

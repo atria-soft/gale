@@ -637,3 +637,39 @@ perdu** : `processEventsGui` n'essaie que le verrou ; une action postée par `on
 `unix:path=$XDG_RUNTIME_DIR/nobus` (un chemin qui n'existe pas) ; aucun `dbus-daemon` laissé par les runs (`pgrep -u $USER -a dbus-daemon` avant et après). (5) Petites choses : `InputLatency` donne le pire délai de la
 **seconde** écoulée (l'artefact de 13 s de SDL sous `x11` ne reste plus dans la ligne `DEBUG`, le pire de tout le run reste dans `Summary.maxMs`) ; `theApplicationEndingDuringTheWaitEndsTheLoop` n'arrête l'application
 qu'à l'arrivée de l'événement de l'attente (le test de `paceUntil` est réel) ; `WindowWakeUpTest` : le fil `stopper` et le champ `afterStop` s'appellent `redrawer` et `afterRedraw`.
+### S1.4 : faits
+
+Fait le 2026-12-06 (gale `4db3156` la fenêtre, `4221847` LWJGL, `6a67cbd` les scripts ; dementia, un commit d'outil : `REF_WINDOW` de `reference-images.sh`) : le jeu joue dans la fenêtre SDL sous OpenGL, sur llvmpipe, AWT reste la
+fenêtre par défaut de GL (la bascule est S1.7). Tests : `GlPresenterTest` (6, pur), `SdlWindowProviderTest` et `BackendSeamRatchetTest` verts (aucun `org.lwjgl` ni `render.gl` dans `window.sdl`, commentaires compris : le
+ratchet lit des lignes).
+
+1. **Le chemin GL.** `window.GlContextSurface extends RenderSurface` (`procAddress(String)`). `SdlWindow.createGlWindow` (`SdlWindow.java:258`) pose les attributs (`:296`) puis fait la fenêtre `SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE`
+   et `SDL_GL_CreateContext` (courant sur le fil qui ouvre, celui de `Gale.run`) ; `runWithContext` (`:114`, `makeContextCurrent` `:311`) rend le contexte courant s'il ne l'est pas ; la boucle passe par `GlPresenter`
+   (`:371`), qui règle l'intervalle d'échange avant le dessin quand le réglage de vsync a changé, puis `SDL_GL_SwapWindow` après un dessin ; `close` détruit le contexte avant la fenêtre. Côté `render.gl`,
+   `GlBackendProvider.create` (`GlBackendProvider.java:44`) donne à `GlContextLoader.load` (`GlContextLoader.java:57`) la surface quand c'est une `GlContextSurface` : `Configuration.OPENGL_EXPLICIT_INIT`, `GL.create(FunctionProvider)`
+   une fois par processus (le fournisseur lit la **dernière** surface chargée, `SDL_GL_GetProcAddress`), `GL.createCapabilities()` à chaque appareil, puis les défauts que le canevas AWT donne à la façade (couleur d'effacement,
+   mélange alpha). `SdlWindowProvider.supports(OPENGL)` est vrai, `defaultFor(OPENGL)` faux, `unavailable(OPENGL)` fait la même sonde que Vulkan (pour S1.7 ; une application GL qui ne nomme pas `sdl` ne la lance jamais).
+2. **Attributs.** 8 bits par canal, **alpha 0**, profondeur 24, pochoir 0, double tampon, **profil de compatibilité**, 4 échantillons (`-Dgale.gl.samples=N`, 1 ou moins : aucun). **Écart avec le design (§2.9) : pas d'alpha.** Avec
+   `ALPHA_SIZE = 8` (le `GLData` d'AWT le demande) SDL trouve sous Xvfb un visuel à 8 bits d'alpha, alors que la fenêtre AWT n'en a pas (le canevas prend le visuel de l'écran, en profondeur 24) : un mélange y écrit un alpha de
+   191 et la case 4 de la grille de `render-api-check.sh` différait de 2048 px (d'au plus 64 en alpha) ; les références d'images de dementia comparent l'alpha. Avec `ALPHA_SIZE = 0` : 0 px. Le journal dit ce que SDL a donné
+   (`SDL OpenGL context: N samples, A alpha bits, D depth bits`).
+3. **Multi-échantillon.** Confirmé (S1.0, fait 6) : Xvfb + llvmpipe donnent **4 échantillons à SDL** là où le canevas d'AWT n'en a qu'1 ; les images de référence (1 échantillon) ne tiennent donc qu'avec `-Dgale.gl.samples=1`
+   (le défaut de `REF_GL_SAMPLES` et de `GALE_GL_SAMPLES` des scripts). Avec 4 : `menu` 57 px (d'au plus 44 niveaux), `night_fog_msaa` 52 px (118), `village_day` **32 641 px** (218), contre les références, tolérance 0 ; la case 3 de
+   la grille de `render-api-check.sh` 113 px. Sur un vrai écran AWT et SDL demandent tous deux 4. **Le repli recrée la fenêtre** : 16 échantillons (refusés par Xvfb : `Couldn't find matching GLX visual`) → `SDL_CreateWindow` échoue, la
+   seconde tentative sans échantillon fait une nouvelle fenêtre, une ligne `INFO` (`it is made again with 1 sample`), prouvé par `GALE_GL_SAMPLES=16 tools/render-api-check.sh --window sdl` (0 px aussi). Un échec de `SDL_GL_CreateContext` détruit la
+   fenêtre avant l'essai suivant.
+4. **Intervalle d'échange.** Silencieux : `SDL_GL_SetSwapInterval` échoue sous Xvfb (`That operation is not supported`), une ligne `DEBUG` par valeur essayée, jamais de `WARN` ; l'attente du budget de `SdlLoop` tient la cadence
+   (120 images en 2 s sous GL, 59,9 images/s sous x11, comme sous Vulkan, S1.3). Essayé une fois par valeur (comme `GlAwtSurface`), remis à zéro quand le contexte change. `GlSwapInterval` (GLX de LWJGL) n'est pas utilisé ici.
+5. **`explicitInit`.** `GlContextLoader` met `Configuration.OPENGL_EXPLICIT_INIT` avant toute référence à `GL` et, si la classe a déjà chargé la bibliothèque de la plate-forme, la détruit avant `GL.create(FunctionProvider)`. La propriété
+   `-Dorg.lwjgl.opengl.explicitInit=true` est donnée aussi par les scripts, **pour la fenêtre SDL seulement** : avec AWT le canevas de lwjgl3-awt appelle `GL.createCapabilities()` sans `GL.create` et échouerait ; `play.sh`, `smoke.sh`
+   et `headless.sh` de dementia ne la reçoivent donc pas avant S1.5 / S1.7, qui lancent la fenêtre SDL. Le fournisseur de LWJGL 3.3.3 n'a que `getFunctionAddress(ByteBuffer)` et la surcharge `CharSequence`
+   (pas celle de `MemorySegment` que S1.0 citait).
+6. **Preuves.**
+   - **Images de référence de dementia sous la fenêtre SDL** (`REF_WINDOW=sdl REF_FUZZ=0 REF_MAX_PIXELS=0 tools/reference-images.sh compare`, Xvfb à soi, llvmpipe, x11, 1 échantillon, dementia `acce3ab9`, gale `4221847`) : `village_day`, `night_fog`, `menu`,
+     `range`, `range_impacts`, `night_fog_msaa`, **`scope`, `underwater`** : **8 scènes à 0 px, 0 niveau**, contre les références committées (faites sous AWT). La taille de la surface est celle d'AWT (le 0 px le prouve).
+     La même commande sous AWT donne aussi 0 px aux 6 images des 6 scènes d'alors (comparées à la main pour `night_fog` et `range`), mais **deux de ces six parties AWT ne se sont pas terminées d'elles-mêmes** (`night_fog` et `range` :
+     la JVM ne sort pas après `Gale exits (code 0)`, tuée par `timeout` : statut 137, une session s'en occupe) ; sous SDL les huit se terminent seules.
+   - `tools/render-api-check.sh --window sdl` : les deux passages de l'API en fenêtre SDL égaux au pixel à la grille de la façade d'AWT hors case 7, deux fois ; `GALE_GL_SAMPLES=16` idem (repli) ; `4` : 113 px (case 3), voir le fait 3.
+   - `tools/sdl-x11-input-check.sh --backend gl` : les 47 étapes (disposition AZERTY, touches mortes, souris relative, focus) et `SdlPaceRun` sous x11 passent **sous OpenGL** comme sous Vulkan, 4 échantillons.
+7. **Ce qui reste.** Le jeu ne lance pas encore la fenêtre SDL de lui-même (S1.5 : `SMOKE_WINDOW`, `-Djava.awt.headless=true`, `explicitInit` dans les scripts ; S1.7 : la préférence). Les images de référence sous SDL se jouent avec
+   `REF_WINDOW=sdl` (un script d'outil de dementia, sans toucher au jeu). `GlSwapInterval` reste pour AWT. Rien de ce lot ne change les pixels d'AWT.
