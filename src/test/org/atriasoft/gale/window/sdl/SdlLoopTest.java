@@ -237,17 +237,68 @@ class SdlLoopTest {
 		}
 	}
 
+	/**
+	 * An application whose swap really blocks on the vertical sync: a frame ends at the first vertical blank after its drawing, the
+	 * blanks every {@code period} from {@code phase} on. The instants the swaps returned are in {@link #presentedAt}.
+	 */
+	private static final class BlockingDriver extends FakeDriver {
+		final long period;
+		final long phase;
+		final List<Long> presentedAt = new ArrayList<>();
+
+		BlockingDriver(final FakeSource source, final long drawNs, final int frames, final long period, final long phase) {
+			super(source, drawNs, frames, index -> true);
+			this.period = period;
+			this.phase = phase;
+		}
+
+		@Override
+		public boolean drawFrame() {
+			final boolean drawn = super.drawFrame();
+			final long sinceBlank = this.source.now - this.phase;
+			final long blanks = Math.floorDiv(sinceBlank + this.period - 1, this.period);
+			this.source.now = this.phase + blanks * this.period;
+			this.presentedAt.add(this.source.now);
+			return drawn;
+		}
+	}
+
 	@Test
-	void whenThePresentationBlocksOnTheVsyncAtTheTargetRateTheLoopDoesNotWait() {
-		// 60.00 Hz, 59.94 Hz, and a display slower than the budget
+	void aSwapThatReturnsAtOnceWhileReportedBlockingStillPacesTheLoopAtTheTargetRate() {
+		// the context says it has an interval of 1 (GLX answers with the value asked), the driver ignores it: the swap does not wait
+		final FakeSource source = new FakeSource();
+		source.vsyncPeriod = SdlLoopTest.FRAME_NS;
+		final int frames = 120;
+		final FakeDriver driver = new FakeDriver(source, 2 * SdlLoopTest.MS, frames, index -> true);
+		new SdlLoop(source, driver, () -> {
+		}).run();
+		assertEquals(SdlLoopTest.FRAME_NS - SdlLoop.VSYNC_FLOOR_NANOS, SdlLoopTest.gapOf(driver.frameStarts, 0), "the first wait stops 1.5 ms short of the budget: the floor");
+		for (int i = 1; i < frames - 1; i++) {
+			assertEquals(SdlLoopTest.FRAME_NS, SdlLoopTest.gapOf(driver.frameStarts, i), "frame " + i + ": the schedule is absolute, one budget after the previous frame, not an unbounded loop");
+		}
+		assertEquals(frames - 1, source.waits.size(), "one wait for each frame but the last: the loop does wait, though the context says the swap does");
+	}
+
+	@Test
+	void aSwapThatBlocksOnTheVsyncPacesTheLoopAtTheDisplayPeriodWithoutAnExtraWait() {
+		// 60.00 Hz, 59.94 Hz (a display a little slower than the budget: the loop is behind its schedule more and more), 50 Hz;
+		// the first blank at different phases of the schedule, a short and a long drawing
 		for (final long period : new long[] { SdlLoopTest.FRAME_NS, 16_683_350L, 20_000_000L }) {
-			final FakeSource source = new FakeSource();
-			source.vsyncPeriod = period;
-			final FakeDriver driver = new FakeDriver(source, 2 * SdlLoopTest.MS, 8, index -> true);
-			new SdlLoop(source, driver, () -> {
-			}).run();
-			assertTrue(source.waits.isEmpty() && source.sleeps.isEmpty(), "the display at " + period + " ns is not faster than the budget: the presentation paces, the loop does not wait");
-			assertEquals(2 * SdlLoopTest.MS, SdlLoopTest.gapOf(driver.frameStarts, 0), "the next frame follows the frame at once");
+			for (final long phase : new long[] { 0L, 5 * SdlLoopTest.MS, 12 * SdlLoopTest.MS }) {
+				for (final long drawMs : new long[] { 2L, 12L }) {
+					final FakeSource source = new FakeSource();
+					source.vsyncPeriod = period;
+					final int frames = 600;
+					final BlockingDriver driver = new BlockingDriver(source, drawMs * SdlLoopTest.MS, frames, period, source.now + phase);
+					new SdlLoop(source, driver, () -> {
+					}).run();
+					for (int i = 1; i < frames; i++) {
+						assertEquals(period, driver.presentedAt.get(i) - driver.presentedAt.get(i - 1), "the display at " + period + " ns, first blank at +" + phase
+								+ " ns, drawing " + drawMs + " ms: frame " + i + " is shown at the very next blank, none is missed nor shown twice (no wait on top of the swap)");
+					}
+					assertEquals(frames, driver.presentedAt.size());
+				}
+			}
 		}
 	}
 

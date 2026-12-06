@@ -11,10 +11,14 @@ import org.atriasoft.gale.window.FrameDriver;
  * <ul>
  * <li>a turn that <b>drew</b> waits for the rest of the frame budget ({@link FrameDriver#frameTimeNanos()}, 60 images a second by
  * default: 16.67 ms) in slices of the event wait, and serves each event, and the actions it posted, the moment it arrives, as AWT
- * does when its wait wakes on the GUI queue; the next frame comes at the end of the budget. When the presentation blocks on the
- * vertical sync ({@link Source#vsyncPeriodNanos()}) and the budget is not longer than the refresh period, the loop does not wait
- * at all: the presentation paces it, and a wait of its own, beating against the display's clock, would show a frame twice every
- * few seconds. A target rate under the refresh rate (30 images a second on a 60 Hz display) still waits.</li>
+ * does when its wait wakes on the GUI queue; the next frame comes at the end of the budget. When the presentation is reported to
+ * block on the vertical sync ({@link Source#vsyncPeriodNanos()}) and the budget is not longer than the refresh period, the loop
+ * waits only for a <b>floor</b>: until {@value #VSYNC_FLOOR_NANOS} ns (1.5 ms) before the end of the budget. A swap that really
+ * blocks returns after that already, so the loop never waits on top of it (a wait of its own, beating against the display's clock,
+ * would show a frame twice every few seconds); a swap that returns at once, because the driver ignores the interval it reports
+ * (GLX answers {@code SDL_GL_GetSwapInterval} with the value asked whatever Mesa's {@code vblank_mode=0}, the NVIDIA
+ * {@code __GL_SYNC_TO_VBLANK=0} or a compositor do), cannot free-run: the loop keeps to the target rate. A target rate under the
+ * refresh rate (30 images a second on a 60 Hz display) waits the whole budget.</li>
  * <li>a turn that drew nothing waits for an event at most {@value #IDLE_SLICE_MS} ms (less when the frame time is shorter); an event of
  * SDL, or the wake-up another thread pushes when it posts an action ({@code WindowBackend.wakeUp}), ends the wait at once.</li>
  * </ul>
@@ -27,6 +31,11 @@ import org.atriasoft.gale.window.FrameDriver;
 final class SdlLoop {
 	/** The longest wait for an event when nothing was drawn. */
 	static final int IDLE_SLICE_MS = 10;
+	/**
+	 * How long before the end of its budget a frame whose presentation is reported to block on the vertical sync may start the next
+	 * one: 1.5 ms, the floor of the wait of such a frame.
+	 */
+	static final long VSYNC_FLOOR_NANOS = 1_500_000L;
 	private static final long NANOS_PER_MS = 1_000_000L;
 	private static final long NOT_SCHEDULED = Long.MIN_VALUE;
 
@@ -57,8 +66,9 @@ final class SdlLoop {
 		void sleep(long nanos);
 
 		/**
-		 * The period of the display when presenting a frame blocks until the vertical sync (a FIFO swapchain, a swap interval of 1
-		 * that took), 0 when it does not or when the display's rate is unknown.
+		 * The period of the display when presenting a frame is reported to block until the vertical sync (a FIFO swapchain, a swap
+		 * interval of 1 that the context says it has), 0 when it does not or when the display's rate is unknown. A report, not a
+		 * proof: the loop keeps a floor of wait in case the swap returns at once.
 		 * @return nanoseconds, 0 when the presentation does not pace the loop
 		 */
 		default long vsyncPeriodNanos() {
@@ -104,11 +114,8 @@ final class SdlLoop {
 				if (this.source.nanoTime() - schedule > budget) {
 					schedule = this.source.nanoTime();
 				}
-				if (presentationPaces(budget)) {
-					schedule = SdlLoop.NOT_SCHEDULED;
-				} else {
-					paceUntil(schedule);
-				}
+				// the presentation is said to pace the frames: the wait is only the floor, which a truly blocking swap has already spent
+				paceUntil(presentationPaces(budget) ? schedule - SdlLoop.VSYNC_FLOOR_NANOS : schedule);
 			} else {
 				schedule = SdlLoop.NOT_SCHEDULED;
 				this.source.waitEvent(idleWaitMs());
@@ -116,7 +123,7 @@ final class SdlLoop {
 		}
 	}
 
-	/** Whether the vertical sync, not the loop, paces the frames: the budget is not longer than a refresh period (1 % of slack for a rate given as 59.94 or 60.00). */
+	/** Whether the vertical sync is said to pace the frames (the swap blocks, the display's period is known): the budget is not longer than a refresh period (1 % of slack for a rate given as 59.94 or 60.00). */
 	private boolean presentationPaces(final long budget) {
 		final long period = this.source.vsyncPeriodNanos();
 		return period > 0 && budget <= period + period / 100;

@@ -162,9 +162,12 @@ daemon, one thread so the changes arrive in order) and handed to the window on t
 (never for OpenGL unless asked: `-Dgale.window=sdl -Dgale.backend=gl`). It shows Vulkan: a window `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE` of the size asked, placed where asked
 (else where the window system puts it), its loop on the thread of `Gale.run` (`SdlLoop`, lot S1.3): a turn that drew waits for the rest
 of its frame budget (`setTargetFps`, 60 by default, 16.67 ms: AWT's pacing, so a loop that asks a redraw each turn does not run at 100 % of a
-core), scheduled absolutely (no drift: 60.0 images a second on average), and serves each event as it arrives; with the vsync on (a blocking FIFO
-present) and a target at or above the display's refresh rate (SDL says it) the loop does not wait, the presentation paces it; a lower target, a faster
-display, the vsync off or a display of unknown rate keep the wait; a turn that drew nothing waits for an event 10 ms at most. An action
+core), scheduled absolutely (no drift: 60.0 images a second on average), and serves each event as it arrives; with the vsync on (a FIFO
+present, an OpenGL swap interval the context says it has) and a target at or above the display's refresh rate (SDL says it) the loop waits only for a
+**floor**, until 1.5 ms before the end of its budget: a swap that really blocks has spent it already, so nothing is waited on top of it, and a swap that returns
+at once (GLX gives back the interval asked whatever Mesa's `vblank_mode=0`, `__GL_SYNC_TO_VBLANK=0` or a compositor do) cannot make the loop free-run at 100 % of
+a core, it keeps to the target rate; a lower target, a faster
+display, the vsync off or a display of unknown rate keep the whole wait; a turn that drew nothing waits for an event 10 ms at most. An action
 posted to the GUI queue from another thread (`WindowBackend.wakeUp`, one event of SDL's own type for all the posts) ends either wait at once. It follows the closing (`onKillDemand`), the size in pixels (`resized`), the moves, the
 minimisation (nothing is presented while minimised, the frames are still drawn and submitted) and what asks to draw again (exposed,
 restored). Title, size and position change at run time. Its inputs (lot S1.2, doc/SDL_S1.md) reach the application as AWT's did: keys,
