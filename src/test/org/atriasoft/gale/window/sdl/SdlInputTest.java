@@ -562,6 +562,15 @@ class SdlInputTest {
 	}
 
 	@Test
+	void underTheGrabANullHorizontalMoveIsPositiveZeroNotMinusZero() {
+		this.input.grab(true);
+		this.input.motion(0, 0, 999, 999); // the recentring
+		this.recorder.clear();
+		this.input.motion(0, 0, 0, 20);
+		assertEquals(List.of("move 0 0.0,20.0"), this.recorder.pointers, "-xrel of 0 would be -0.0, which AWT's integers never gave");
+	}
+
+	@Test
 	void theFirstMotionAfterTheGrabIsDroppedEachTime() {
 		this.input.grab(true);
 		this.input.motion(640, 400, 540, 350);

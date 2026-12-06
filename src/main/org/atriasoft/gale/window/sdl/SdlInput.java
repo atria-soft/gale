@@ -279,13 +279,16 @@ public final class SdlInput {
 		if (this.grabbed) {
 			if (!this.focused) {
 				// SDL suspends the grab without the focus: what arrives is the pointer of the desktop, not an aim
+				LOGGER.debug("Motion ignored, grabbed without focus: xrel {} yrel {}", xrel, yrel);
 				return;
 			}
 			if (this.dropNextMotion) {
 				this.dropNextMotion = false;
+				LOGGER.debug("Motion dropped, the recentring of the pointer: xrel {} yrel {}", xrel, yrel);
 				return;
 			}
-			position = new Vector2f(-xrel, yrel);
+			// 0 - xrel, not -xrel: a null move stays +0.0
+			position = new Vector2f(0.0f - xrel, yrel);
 		} else {
 			position = at(x, y);
 			this.cursor = position;
