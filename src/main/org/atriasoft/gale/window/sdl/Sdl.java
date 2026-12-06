@@ -26,6 +26,8 @@ final class Sdl {
 	static final long WINDOW_RESIZABLE = 0x0000000000000020L;
 	/** {@code SDL_WINDOW_MINIMIZED}. */
 	static final long WINDOW_MINIMIZED = 0x0000000000000040L;
+	/** {@code SDL_WINDOW_INPUT_FOCUS}: the window has the keyboard focus. */
+	static final long WINDOW_INPUT_FOCUS = 0x0000000000000200L;
 	/** {@code SDL_WINDOW_VULKAN}. */
 	static final long WINDOW_VULKAN = 0x0000000010000000L;
 	/** {@code SDL_EVENT_QUIT}. */
@@ -42,24 +44,74 @@ final class Sdl {
 	static final int EVENT_WINDOW_MAXIMIZED = 0x20a;
 	/** {@code SDL_EVENT_WINDOW_RESTORED}. */
 	static final int EVENT_WINDOW_RESTORED = 0x20b;
+	/** {@code SDL_EVENT_WINDOW_MOUSE_ENTER}. */
+	static final int EVENT_WINDOW_MOUSE_ENTER = 0x20c;
+	/** {@code SDL_EVENT_WINDOW_MOUSE_LEAVE}. */
+	static final int EVENT_WINDOW_MOUSE_LEAVE = 0x20d;
+	/** {@code SDL_EVENT_WINDOW_FOCUS_GAINED}. */
+	static final int EVENT_WINDOW_FOCUS_GAINED = 0x20e;
+	/** {@code SDL_EVENT_WINDOW_FOCUS_LOST}. */
+	static final int EVENT_WINDOW_FOCUS_LOST = 0x20f;
 	/** {@code SDL_EVENT_WINDOW_CLOSE_REQUESTED}. */
 	static final int EVENT_WINDOW_CLOSE_REQUESTED = 0x210;
-	/** {@code SDL_EVENT_KEY_DOWN}: the first input event (keyboard, mouse, ... up to the sensors, lot S1). */
-	static final int EVENT_FIRST_INPUT = 0x300;
-	/** {@code SDL_EVENT_SENSOR_UPDATE + 1}: past the input events. */
-	static final int EVENT_LAST_INPUT = 0x1300;
+	/** {@code SDL_EVENT_KEY_DOWN}. */
+	static final int EVENT_KEY_DOWN = 0x300;
+	/** {@code SDL_EVENT_KEY_UP}. */
+	static final int EVENT_KEY_UP = 0x301;
+	/** {@code SDL_EVENT_TEXT_INPUT}. */
+	static final int EVENT_TEXT_INPUT = 0x303;
+	/** {@code SDL_EVENT_MOUSE_MOTION}. */
+	static final int EVENT_MOUSE_MOTION = 0x400;
+	/** {@code SDL_EVENT_MOUSE_BUTTON_DOWN}. */
+	static final int EVENT_MOUSE_BUTTON_DOWN = 0x401;
+	/** {@code SDL_EVENT_MOUSE_BUTTON_UP}. */
+	static final int EVENT_MOUSE_BUTTON_UP = 0x402;
+	/** {@code SDL_EVENT_MOUSE_WHEEL}. */
+	static final int EVENT_MOUSE_WHEEL = 0x403;
 	/** {@code SDL_HINT_NO_SIGNAL_HANDLERS}: the JVM keeps its own handlers of SIGINT and SIGTERM. */
 	static final String HINT_NO_SIGNAL_HANDLERS = "SDL_NO_SIGNAL_HANDLERS";
 	/** Size of {@code SDL_Event} (a union of 128 bytes). */
 	static final long EVENT_SIZE = 128;
 	/** Offset of {@code type} in {@code SDL_Event}. */
 	static final long EVENT_TYPE = 0;
-	/** Offset of {@code windowID} in {@code SDL_WindowEvent}. */
+	/** Offset of {@code windowID}, the same in the window, keyboard, text, mouse motion, button and wheel events. */
 	static final long EVENT_WINDOW_ID = 16;
 	/** Offset of {@code data1} in {@code SDL_WindowEvent}. */
 	static final long EVENT_DATA1 = 20;
 	/** Offset of {@code data2} in {@code SDL_WindowEvent}. */
 	static final long EVENT_DATA2 = 24;
+	/** Offset of {@code scancode} in {@code SDL_KeyboardEvent}. */
+	static final long KEY_SCANCODE = 24;
+	/** Offset of {@code mod} (a u16) in {@code SDL_KeyboardEvent}. */
+	static final long KEY_MOD = 32;
+	/** Offset of {@code down} in {@code SDL_KeyboardEvent}. */
+	static final long KEY_DOWN = 36;
+	/** Offset of {@code repeat} in {@code SDL_KeyboardEvent}. */
+	static final long KEY_REPEAT = 37;
+	/** Offset of {@code text} (a pointer to UTF-8) in {@code SDL_TextInputEvent}. */
+	static final long TEXT_TEXT = 24;
+	/** Offset of {@code x} in {@code SDL_MouseMotionEvent}. */
+	static final long MOTION_X = 28;
+	/** Offset of {@code y} in {@code SDL_MouseMotionEvent}. */
+	static final long MOTION_Y = 32;
+	/** Offset of {@code xrel} in {@code SDL_MouseMotionEvent}. */
+	static final long MOTION_XREL = 36;
+	/** Offset of {@code yrel} in {@code SDL_MouseMotionEvent}. */
+	static final long MOTION_YREL = 40;
+	/** Offset of {@code button} (a u8) in {@code SDL_MouseButtonEvent}. */
+	static final long BUTTON_BUTTON = 24;
+	/** Offset of {@code down} in {@code SDL_MouseButtonEvent}. */
+	static final long BUTTON_DOWN = 25;
+	/** Offset of {@code x} in {@code SDL_MouseButtonEvent}. */
+	static final long BUTTON_X = 28;
+	/** Offset of {@code y} in {@code SDL_MouseButtonEvent}. */
+	static final long BUTTON_Y = 32;
+	/** Offset of {@code y} in {@code SDL_MouseWheelEvent}. */
+	static final long WHEEL_Y = 28;
+	/** Offset of {@code mouse_x} in {@code SDL_MouseWheelEvent}. */
+	static final long WHEEL_MOUSE_X = 36;
+	/** Offset of {@code mouse_y} in {@code SDL_MouseWheelEvent}. */
+	static final long WHEEL_MOUSE_Y = 40;
 
 	private static final Object LOCK = new Object();
 	private static Sdl loaded;
@@ -85,6 +137,13 @@ final class Sdl {
 	private final MethodHandle setWindowPosition;
 	private final MethodHandle pollEvent;
 	private final MethodHandle waitEventTimeout;
+	private final MethodHandle getKeyFromScancode;
+	private final MethodHandle getModState;
+	private final MethodHandle startTextInput;
+	private final MethodHandle stopTextInput;
+	private final MethodHandle setWindowRelativeMouseMode;
+	private final MethodHandle getWindowRelativeMouseMode;
+	private final MethodHandle getWindowPixelDensity;
 	private final MethodHandle vulkanGetInstanceExtensions;
 	private final MethodHandle vulkanCreateSurface;
 
@@ -110,6 +169,13 @@ final class Sdl {
 		this.setWindowPosition = Sdl.link(library, "SDL_SetWindowPosition", FunctionDescriptor.of(bool, pointer, int32, int32));
 		this.pollEvent = Sdl.link(library, "SDL_PollEvent", FunctionDescriptor.of(bool, pointer));
 		this.waitEventTimeout = Sdl.link(library, "SDL_WaitEventTimeout", FunctionDescriptor.of(bool, pointer, int32));
+		this.getKeyFromScancode = Sdl.link(library, "SDL_GetKeyFromScancode", FunctionDescriptor.of(int32, int32, ValueLayout.JAVA_SHORT, bool));
+		this.getModState = Sdl.link(library, "SDL_GetModState", FunctionDescriptor.of(ValueLayout.JAVA_SHORT));
+		this.startTextInput = Sdl.link(library, "SDL_StartTextInput", FunctionDescriptor.of(bool, pointer));
+		this.stopTextInput = Sdl.link(library, "SDL_StopTextInput", FunctionDescriptor.of(bool, pointer));
+		this.setWindowRelativeMouseMode = Sdl.link(library, "SDL_SetWindowRelativeMouseMode", FunctionDescriptor.of(bool, pointer, bool));
+		this.getWindowRelativeMouseMode = Sdl.link(library, "SDL_GetWindowRelativeMouseMode", FunctionDescriptor.of(bool, pointer));
+		this.getWindowPixelDensity = Sdl.link(library, "SDL_GetWindowPixelDensity", FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, pointer));
 		this.vulkanGetInstanceExtensions = Sdl.link(library, "SDL_Vulkan_GetInstanceExtensions", FunctionDescriptor.of(pointer, pointer));
 		this.vulkanCreateSurface = Sdl.link(library, "SDL_Vulkan_CreateSurface", FunctionDescriptor.of(bool, pointer, pointer, pointer, pointer));
 	}
@@ -270,6 +336,15 @@ final class Sdl {
 			throw error;
 		}
 		return new IllegalStateException(e);
+	}
+
+	/**
+	 * A C string of SDL (UTF-8), copied: SDL frees its own memory at the next event it hands out.
+	 * @param pointer the {@code char *}, may be null
+	 * @return the text, "" for a null pointer
+	 */
+	static String utf8(final MemorySegment pointer) {
+		return Sdl.string(pointer);
 	}
 
 	private static String string(final MemorySegment pointer) {
@@ -465,6 +540,78 @@ final class Sdl {
 	boolean waitEventTimeout(final MemorySegment event, final int timeoutMs) {
 		try {
 			return (boolean) this.waitEventTimeout.invokeExact(event, timeoutMs);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetKeyFromScancode}: the character a key types, as SDL's layout says it. Called on the thread of the window only.
+	 * @param scancode the physical key
+	 * @param mod the modifiers to apply ({@code SDL_Keymod})
+	 * @param keyEvent false: the options of key codes ({@code french_numbers}) do not apply, the key {@code &} of an AZERTY keyboard stays {@code &}
+	 * @return the {@code SDL_Keycode}
+	 */
+	int keyFromScancode(final int scancode, final int mod, final boolean keyEvent) {
+		try {
+			return (int) this.getKeyFromScancode.invokeExact(scancode, (short) mod, keyEvent);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetModState}.
+	 * @return the modifiers held and the locks, as {@code SDL_Keymod}
+	 */
+	int modState() {
+		try {
+			return (short) this.getModState.invokeExact() & 0xFFFF;
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean startTextInput(final MemorySegment window) {
+		try {
+			return (boolean) this.startTextInput.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean stopTextInput(final MemorySegment window) {
+		try {
+			return (boolean) this.stopTextInput.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean setWindowRelativeMouseMode(final MemorySegment window, final boolean enabled) {
+		try {
+			return (boolean) this.setWindowRelativeMouseMode.invokeExact(window, enabled);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	boolean windowRelativeMouseMode(final MemorySegment window) {
+		try {
+			return (boolean) this.getWindowRelativeMouseMode.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetWindowPixelDensity}.
+	 * @param window the window
+	 * @return the pixels of the surface for one coordinate of the window, 0 when SDL fails
+	 */
+	float windowPixelDensity(final MemorySegment window) {
+		try {
+			return (float) this.getWindowPixelDensity.invokeExact(window);
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

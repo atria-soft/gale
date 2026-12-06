@@ -25,9 +25,11 @@ import org.slf4j.LoggerFactory;
  * presenting to its surface through a swapchain. Minimal: the window ({@code SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE}), its
  * title, size and position, its surface and the instance extensions it needs, and a loop on the calling thread (as the headless
  * window: the device first, then per loop the events, a frame, the events again) that reads the closing, the size in pixels,
- * the moves, the minimisation (no pixel then: nothing is presented) and what asks to draw again. The inputs (keyboard, pointer),
- * full screen, the monitors and the pointer grab are lot S1: asked, they are logged once and nothing happens. Its loop is the
- * main thread of SDL.
+ * the moves, the minimisation (no pixel then: nothing is presented) and what asks to draw again. The inputs are lot S1 (doc/SDL_S1.md):
+ * the keyboard, the text, the pointer, the wheel, the focus go through {@link SdlInput}, which gives the listener the events AWT gave;
+ * the layout character is {@code SDL_GetKeyFromScancode}, never the key code of the event; {@link #textInput} starts SDL's text
+ * input and {@link #grabPointer} its relative mouse mode (raw deltas). Full screen and the monitors are still S1 work: asked, they
+ * are logged once and nothing happens. Its loop is the main thread of SDL.
  */
 public final class SdlWindow implements WindowBackend {
 	/** Its name for {@code -Dgale.window}. */
@@ -90,6 +92,7 @@ public final class SdlWindow implements WindowBackend {
 	private WindowListener listener;
 	private Arena arena;
 	private MemorySegment event;
+	private SdlInput input;
 	private volatile int pixelWidth;
 	private volatile int pixelHeight;
 	private volatile boolean minimized;
@@ -171,11 +174,21 @@ public final class SdlWindow implements WindowBackend {
 			this.later("the monitor of the window");
 		}
 		this.readPixelSize();
-		this.minimized = (sdl.windowFlags(made) & Sdl.WINDOW_MINIMIZED) != 0;
+		final long flags = sdl.windowFlags(made);
+		this.minimized = (flags & Sdl.WINDOW_MINIMIZED) != 0;
+		this.input = new SdlInput(this.listener, (scancode, mod) -> sdl.keyFromScancode(scancode, mod, false));
+		this.input.surface(this.pixelHeight, this.density());
+		this.input.focus((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
 		LOGGER.info("SDL window {}x{} pixels on the video driver '{}'", this.pixelWidth, this.pixelHeight, sdl.currentVideoDriver());
 		final int[] position = sdl.windowPosition(made);
 		this.listener.placed(position == null ? Vector2f.ZERO : new Vector2f(position[0], position[1]), -1);
 		this.listener.resized(new Vector2f(this.pixelWidth, this.pixelHeight));
+	}
+
+	/** The pixels of the surface for one coordinate of the window (1 when SDL does not say). */
+	private float density() {
+		final float density = this.sdl().windowPixelDensity(this.requireWindow());
+		return density > 0.0f ? density : 1.0f;
 	}
 
 	private void readPixelSize() {
@@ -237,15 +250,15 @@ public final class SdlWindow implements WindowBackend {
 		}
 	}
 
-	/** One event of SDL: the window's own, the quit; the inputs are lot S1. */
+	/** One event of SDL: the quit, the inputs, the window's own. */
 	private void handle(final MemorySegment current) {
 		final int type = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_TYPE);
 		if (type == Sdl.EVENT_QUIT) {
 			this.listener.closeRequested();
 			return;
 		}
-		if (type >= Sdl.EVENT_FIRST_INPUT && type < Sdl.EVENT_LAST_INPUT) {
-			this.later("the inputs (keyboard, pointer)");
+		if (type >= Sdl.EVENT_KEY_DOWN && type <= Sdl.EVENT_MOUSE_WHEEL) {
+			this.handleInput(type, current);
 			return;
 		}
 		if (type < 0x200 || type >= 0x300 || current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID) != this.windowId) {
@@ -259,9 +272,14 @@ public final class SdlWindow implements WindowBackend {
 				this.pixelWidth = data1;
 				this.pixelHeight = data2;
 				if (data1 > 0 && data2 > 0) {
+					this.input.surface(data2, this.density());
 					this.listener.resized(new Vector2f(data1, data2));
 				}
 			}
+			case Sdl.EVENT_WINDOW_MOUSE_ENTER -> this.input.enter();
+			case Sdl.EVENT_WINDOW_MOUSE_LEAVE -> this.input.leave();
+			case Sdl.EVENT_WINDOW_FOCUS_GAINED -> this.input.focus(true);
+			case Sdl.EVENT_WINDOW_FOCUS_LOST -> this.input.focus(false);
 			case Sdl.EVENT_WINDOW_MOVED -> this.listener.moved(new Vector2f(data1, data2));
 			case Sdl.EVENT_WINDOW_MINIMIZED -> {
 				LOGGER.debug("SDL window minimised: nothing is presented");
@@ -277,7 +295,41 @@ public final class SdlWindow implements WindowBackend {
 			}
 			case Sdl.EVENT_WINDOW_EXPOSED -> this.listener.exposed();
 			default -> {
-				// shown, hidden, focus, mouse enter and leave, display and scale changes: nothing to do before S1
+				// shown, hidden, display and scale changes: nothing to do
+			}
+		}
+	}
+
+	/**
+	 * The keyboard, text, pointer and wheel events of this window, read at the offsets of SDL's structures (doc/SDL_S1.md section
+	 * 2.1) and given to {@link SdlInput}. The key code of a key event is never read: the layout is asked for the character.
+	 */
+	private void handleInput(final int type, final MemorySegment current) {
+		if (current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID) != this.windowId) {
+			return;
+		}
+		switch (type) {
+			case Sdl.EVENT_KEY_DOWN, Sdl.EVENT_KEY_UP -> this.input.key(current.get(ValueLayout.JAVA_INT, Sdl.KEY_SCANCODE),
+					current.get(ValueLayout.JAVA_SHORT, Sdl.KEY_MOD) & 0xFFFF, type == Sdl.EVENT_KEY_DOWN,
+					current.get(ValueLayout.JAVA_BYTE, Sdl.KEY_REPEAT) != 0);
+			case Sdl.EVENT_TEXT_INPUT -> this.input.text(Sdl.utf8(current.get(ValueLayout.ADDRESS, Sdl.TEXT_TEXT)));
+			case Sdl.EVENT_MOUSE_MOTION -> {
+				this.input.modifiers(this.sdl().modState());
+				this.input.motion(current.get(ValueLayout.JAVA_FLOAT, Sdl.MOTION_X), current.get(ValueLayout.JAVA_FLOAT, Sdl.MOTION_Y),
+						current.get(ValueLayout.JAVA_FLOAT, Sdl.MOTION_XREL), current.get(ValueLayout.JAVA_FLOAT, Sdl.MOTION_YREL));
+			}
+			case Sdl.EVENT_MOUSE_BUTTON_DOWN, Sdl.EVENT_MOUSE_BUTTON_UP -> {
+				this.input.modifiers(this.sdl().modState());
+				this.input.button(current.get(ValueLayout.JAVA_BYTE, Sdl.BUTTON_BUTTON) & 0xFF, type == Sdl.EVENT_MOUSE_BUTTON_DOWN,
+						current.get(ValueLayout.JAVA_FLOAT, Sdl.BUTTON_X), current.get(ValueLayout.JAVA_FLOAT, Sdl.BUTTON_Y));
+			}
+			case Sdl.EVENT_MOUSE_WHEEL -> {
+				this.input.modifiers(this.sdl().modState());
+				this.input.wheel(current.get(ValueLayout.JAVA_FLOAT, Sdl.WHEEL_Y), current.get(ValueLayout.JAVA_FLOAT, Sdl.WHEEL_MOUSE_X),
+						current.get(ValueLayout.JAVA_FLOAT, Sdl.WHEEL_MOUSE_Y));
+			}
+			default -> {
+				// the text being composed (no preview in gale), the change of keymap (the layout is asked at each key)
 			}
 		}
 	}
@@ -331,14 +383,52 @@ public final class SdlWindow implements WindowBackend {
 		this.later("full screen");
 	}
 
+	/**
+	 * The pointer grab of the game: SDL's relative mouse mode (the cursor hidden and confined, raw deltas, doc/SDL_S1.md Q-S1-2). SDL
+	 * may refuse (a compositor without the protocols): a warning, and the pointer stays free.
+	 */
 	@Override
 	public void grabPointer(final boolean status) {
-		this.later("the pointer grab");
+		if (this.window == null || this.input.isGrabbed() == status) {
+			return;
+		}
+		if (!this.sdl().setWindowRelativeMouseMode(this.window, status)) {
+			LOGGER.warn("SDL_SetWindowRelativeMouseMode({}) failed: {} (the pointer stays {}; try SDL_VIDEO_DRIVER=x11 on a compositor without the relative pointer)",
+					status, this.sdl().error(), status ? "free" : "grabbed");
+			if (status) {
+				return;
+			}
+		}
+		this.input.grab(status);
 	}
 
+	/** The grab asked, and granted by SDL. */
 	@Override
 	public boolean isPointerGrabbed() {
-		return false;
+		return this.input != null && this.input.isGrabbed();
+	}
+
+	/**
+	 * The text input of SDL ({@code SDL_StartTextInput}): the characters of the focused window then come from SDL as text (dead keys,
+	 * composition, input methods), as ewol's text fields ask with {@code keyboardShow()}.
+	 */
+	@Override
+	public void textInput(final boolean status) {
+		if (this.window == null) {
+			return;
+		}
+		if (status) {
+			if (this.sdl().startTextInput(this.window)) {
+				this.input.textMode(true);
+			} else {
+				LOGGER.warn("SDL_StartTextInput failed: {} (the characters come from the keys)", this.sdl().error());
+			}
+			return;
+		}
+		if (!this.sdl().stopTextInput(this.window)) {
+			LOGGER.warn("SDL_StopTextInput failed: {}", this.sdl().error());
+		}
+		this.input.textMode(false);
 	}
 
 	@Override
