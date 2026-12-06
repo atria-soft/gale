@@ -90,9 +90,12 @@ MODE_FLAGS=()
 if [ "$WINDOW" = sdl ]; then
 	ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
 		|| { echo "render-api-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }
-	# nothing of the session of the user: no session bus (also found at $XDG_RUNTIME_DIR/bus), no input method, the screensaver allowed
+	# nothing of the session of the user: no session bus (also found at $XDG_RUNTIME_DIR/bus, and never launched), no input method, the screensaver allowed
 	unset DBUS_SESSION_BUS_ADDRESS XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODULE
 	mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && XDG_RUNTIME_DIR="$(cd "$OUT/xdg" && pwd)" && export XDG_RUNTIME_DIR
+	# An unset address with DISPLAY set lets libdbus autolaunch a dbus-daemon (on this display), which may outlive the run: an address of
+	# its own, to a socket that does not exist, so that nothing connects and nothing is launched.
+	export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/nobus"
 	export SDL_VIDEO_DRIVER=x11 SDL_VIDEO_ALLOW_SCREENSAVER=1 __GLX_VENDOR_LIBRARY_NAME=mesa
 	# SDL may choose EGL: Mesa's vendor file only (the NVIDIA one is installed on this machine)
 	[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json

@@ -38,6 +38,13 @@ if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
 		|| { echo "vk-swapchain-check: the classpath could not be written" >&2; exit 2; }
 fi
 unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
+# Nothing of the session of the user (no session bus, no input method), the screensaver allowed: SDL talks to D-Bus for the screensaver
+# and the input methods. A runtime directory of its own, empty (the bus is also found at $XDG_RUNTIME_DIR/bus), and an address to a
+# socket that does not exist, so that libdbus launches nothing (an unset address lets it autolaunch a dbus-daemon that may outlive the run).
+unset DBUS_SESSION_BUS_ADDRESS XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODULE
+export SDL_VIDEO_ALLOW_SCREENSAVER=1
+mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && export XDG_RUNTIME_DIR="$(cd "$OUT/xdg" && pwd)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/nobus"
 export SDL_VIDEO_DRIVER=offscreen
 export VK_DRIVER_FILES="$LAVAPIPE"
 export VK_LOADER_LAYERS_DISABLE='~implicit~'
