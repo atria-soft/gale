@@ -26,8 +26,9 @@ Closing the window calls `onKillDemand` on the GUI thread; its default answer is
 (`GaleContext.stop(code)`). At its next loop the window stops the periodic thread, calls
 `onPause`, `onStop` and `onDestroy` **on the GUI thread with the OpenGL context current**
 (release your resources there: the device cleans up what is released as it closes, right after),
-closes the render device and the resource manager, then the AWT window disposes itself and ends the process with
-the exit code (the headless window returns it from `Gale.run`). Override
+closes the render device and the resource manager, then the AWT window ends the process with the exit code (the
+headless window returns it from `Gale.run`). The AWT window is not disposed first: the X server destroys it with the
+process, and a window destroyed during the exit could hang it (`AwtWindow.shutdownAndExit`). Override
 `onKillDemand` to ask a confirmation; call `exit(code)` to end the application from code
 (never `System.exit`, which skips `onDestroy`).
 

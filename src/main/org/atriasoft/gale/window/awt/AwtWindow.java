@@ -717,13 +717,15 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 
 	/**
 	 * End of the application, on the GUI thread: the application is closed with the context of the surface current (its
-	 * objects are deleted), the window and its surface are released (dispose), then the process ends with the exit code
-	 * given to {@code stop(int)}.
+	 * objects are deleted), then the process ends with the exit code given to {@code stop(int)}. The window is not
+	 * disposed: the X server destroys it with the connection of the process. Destroyed here, its drop site makes AWT's
+	 * toolkit thread read the properties of the dead window while the JVM exits; its BadWindow errors call AWT's handler,
+	 * in Java, with the display lock of Xlib held, the call never returns once the JVM is exiting, and libGLX (glvnd)
+	 * waits for that lock forever in its exit handler: the process hangs after "Gale exits".
 	 */
 	private void shutdownAndExit(final FrameDriver frameDriver) {
 		try {
 			frameDriver.shutdown(this.surface);
-			close();
 		} catch (final Throwable ex) {
 			LOGGER.error("Closing the application failed", ex);
 		} finally {
