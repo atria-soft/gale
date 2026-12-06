@@ -15,17 +15,29 @@
 # compared to the GL API mode ($OUT/mode1/api-mode.rgba) cell by cell, to the pixel (the alpha of cell 4 aside, see below); the 4-sample
 # ones to the 1-sample one with the tolerance of cell 3 (VULKAN_4_SAMPLES); debug and not must be equal at each count. Only
 # lavapipe is loaded (VK_DRIVER_FILES, implicit layers off), as in vk-device-check.sh: never a real GPU.
+# With --window sdl (lot S1.4, doc/SDL_S1.md section 3), the API mode (and only it: RenderApiCheck makes its own AWT canvas) runs in the
+# SDL3 window with its OpenGL context (-Dgale.window=sdl, SDL's x11 video driver on the same Xvfb, -Dorg.lwjgl.opengl.explicitInit=true
+# which the SDL window needs), nothing of the session of the user (no session bus, no input method). Its picture must equal the one
+# of the facade run (made by the AWT canvas) outside cell 7, to the pixel, as the AWT window's does; GALE_GL_SAMPLES (default 1, the
+# samples of the AWT canvas under Xvfb, which has no multisample visual for it) sets those of the SDL window.
 # Exit status 0 when all passed, 1 when a check failed or the two runs differ, 2 for a missing tool.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 BACKEND=gl
+WINDOW=awt
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--backend) BACKEND=${2:-}; shift 2 || shift ;;
 		--backend=*) BACKEND=${1#--backend=}; shift ;;
-		*) echo "render-api-check: unknown argument $1 (only --backend gl|vulkan)" >&2; exit 2 ;;
+		--window) WINDOW=${2:-}; shift 2 || shift ;;
+		--window=*) WINDOW=${1#--window=}; shift ;;
+		*) echo "render-api-check: unknown argument $1 (only --backend gl|vulkan, --window awt|sdl)" >&2; exit 2 ;;
 	esac
 done
+case "$WINDOW" in
+	awt|sdl) ;;
+	*) echo "render-api-check: unknown window '$WINDOW' (awt or sdl)" >&2; exit 2 ;;
+esac
 case "$BACKEND" in
 	gl|vulkan) ;;
 	*) echo "render-api-check: unknown backend '$BACKEND' (gl or vulkan)" >&2; exit 2 ;;
@@ -73,6 +85,19 @@ export DISPLAY=":$(cat "$DISPLAY_FILE")"
 unset WAYLAND_DISPLAY
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=${LP_NUM_THREADS:-4}
 STATUS=0
+# The window of the API mode: AWT (the default of OpenGL), or the SDL3 window with its own OpenGL context.
+MODE_FLAGS=()
+if [ "$WINDOW" = sdl ]; then
+	ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
+		|| { echo "render-api-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }
+	# nothing of the session of the user: no session bus (also found at $XDG_RUNTIME_DIR/bus), no input method, the screensaver allowed
+	unset DBUS_SESSION_BUS_ADDRESS XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODULE
+	mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && XDG_RUNTIME_DIR="$(cd "$OUT/xdg" && pwd)" && export XDG_RUNTIME_DIR
+	export SDL_VIDEO_DRIVER=x11 SDL_VIDEO_ALLOW_SCREENSAVER=1 __GLX_VENDOR_LIBRARY_NAME=mesa
+	# SDL may choose EGL: Mesa's vendor file only (the NVIDIA one is installed on this machine)
+	[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+	MODE_FLAGS=(-Dgale.window=sdl -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Dorg.lwjgl.opengl.explicitInit=true -Djava.awt.headless=true)
+fi
 for RUN in run1 run2; do
 	echo "== $RUN"
 	timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m --enable-native-access=ALL-UNNAMED \
@@ -88,9 +113,10 @@ fi
 # the API mode: what the native twins draw through Gale.run, against what the legacy programs drew in the first run
 for RUN in mode1 mode2; do
 	echo "== api mode $RUN"
-	timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m --enable-native-access=ALL-UNNAMED \
+	timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m "${MODE_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \
 		-cp "$OUT/shaders:target/test-classes:target/classes:$(cat target/cp-test.txt)" \
-		org.atriasoft.gale.test.apicheck.ApiCheckRun "$OUT/$RUN" || STATUS=1
+		org.atriasoft.gale.test.apicheck.ApiCheckRun "$OUT/$RUN" > "$OUT/$RUN.log" 2>&1 || STATUS=1
+	cat "$OUT/$RUN.log"
 	"$JAVA_HOME/bin/java" -Xmx128m -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" \
 		org.atriasoft.gale.test.apicheck.ApiCheckCompare "$OUT/run1/api.rgba" "$OUT/$RUN/api-mode.rgba" 7 || STATUS=1
 done

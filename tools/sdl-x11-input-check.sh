@@ -12,24 +12,43 @@
 # logged F12 it has logged everything before), and compares the lines the application logged in between with the lines expected
 # (SdlInputRun documents the format: `K down CHARACTER U+00E9 S` is a key, `P move 0 x,y -` a pointer, y from the bottom).
 # Besides the steps it prints what SDL says about the modifiers of the right Alt under several layouts (`raw modifiers`).
+# --backend gl (lot S1.4, doc/SDL_S1.md section 3.3) runs the same application, the same steps and the same expectations under the
+# OpenGL backend in the SDL window: the window's own context on Mesa's llvmpipe (LIBGL_ALWAYS_SOFTWARE, __GLX_VENDOR_LIBRARY_NAME=mesa:
+# never a real GPU), -Dorg.lwjgl.opengl.explicitInit=true, 4 samples when the Xvfb gives them; no Vulkan needed then.
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package, tool or build.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
+BACKEND=vulkan
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--backend) BACKEND=${2:-}; shift 2 || shift ;;
+		--backend=*) BACKEND=${1#--backend=}; shift ;;
+		*) echo "sdl-x11-input-check: unknown argument $1 (only --backend vulkan|gl)" >&2; exit 2 ;;
+	esac
+done
+case "$BACKEND" in
+	vulkan) APP_FLAGS=(-Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan) ;;
+	gl) APP_FLAGS=(-Dgale.backend=gl -Dgale.window=sdl -Dorg.lwjgl.opengl.explicitInit=true -Djava.awt.headless=true) ;;
+	*) echo "sdl-x11-input-check: unknown backend '$BACKEND' (vulkan or gl)" >&2; exit 2 ;;
+esac
 for TOOL in Xvfb xdotool setxkbmap xev ss; do
 	command -v "$TOOL" > /dev/null || { echo "sdl-x11-input-check: $TOOL is missing (packages xorg-server-xvfb, xdotool, xorg-setxkbmap, xorg-xev, iproute2)" >&2; exit 2; }
 done
 ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
 	|| { echo "sdl-x11-input-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }
 LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
-[ -f "$LAVAPIPE" ] || { echo "sdl-x11-input-check: $LAVAPIPE is missing (package vulkan-swrast)" >&2; exit 2; }
-case "$(basename "$LAVAPIPE")" in
-	lvp_icd*.json) ;;
-	*) [ "${GALE_VK_ALLOW_GPU:-}" = 1 ] \
-		|| { echo "sdl-x11-input-check: GALE_VK_ICD=$LAVAPIPE is not lavapipe (lvp_icd*.json): refused (GALE_VK_ALLOW_GPU=1 to allow)" >&2; exit 2; } ;;
-esac
+if [ "$BACKEND" = vulkan ]; then
+	[ -f "$LAVAPIPE" ] || { echo "sdl-x11-input-check: $LAVAPIPE is missing (package vulkan-swrast)" >&2; exit 2; }
+	case "$(basename "$LAVAPIPE")" in
+		lvp_icd*.json) ;;
+		*) [ "${GALE_VK_ALLOW_GPU:-}" = 1 ] \
+			|| { echo "sdl-x11-input-check: GALE_VK_ICD=$LAVAPIPE is not lavapipe (lvp_icd*.json): refused (GALE_VK_ALLOW_GPU=1 to allow)" >&2; exit 2; } ;;
+	esac
+fi
 [ -f target/test-classes/org/atriasoft/gale/window/sdl/SdlInputRun.class ] || { echo "sdl-x11-input-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
 OUT=${OUTDIR:-target/sdl-x11-input-check}
+[ "$BACKEND" = gl ] && OUT=${OUTDIR:-target/sdl-x11-input-check-gl}
 rm -rf "$OUT"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -56,7 +75,9 @@ mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && export XDG_RUNTIME_DIR="$(cd "$OU
 # its own, to a socket that does not exist, so that nothing connects and nothing is launched.
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/nobus"
 export LIBGL_ALWAYS_SOFTWARE=1
-export __GLX_VENDOR_LIBRARY_NAME=mesa
+export __GLX_VENDOR_LIBRARY_NAME=mesa GALLIUM_DRIVER=llvmpipe
+# SDL may choose EGL: Mesa's vendor file only (the NVIDIA one is installed on some machines)
+[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 
 # The cleanup comes first: whatever is started below is stopped, whatever happens next.
 XVFB_PID=
@@ -116,12 +137,12 @@ xkb fr
 xev -display "$MY_DISPLAY" -geometry 150x100+900+500 > "$OUT/xev.log" 2>&1 &
 XEV_PID=$!
 
-# The application: lavapipe, the x11 video driver of SDL, 320x240.
+# The application: lavapipe (or Mesa's llvmpipe for --backend gl), the x11 video driver of SDL, 320x240.
 export SDL_VIDEO_DRIVER=x11
 export VK_DRIVER_FILES="$LAVAPIPE"
 export VK_LOADER_LAYERS_DISABLE='~implicit~'
 export LP_NUM_THREADS=${LP_NUM_THREADS:-4}
-setsid timeout -k 5 300 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan --enable-native-access=ALL-UNNAMED \
+setsid timeout -k 5 300 "$JAVA_HOME/bin/java" -Xmx256m "${APP_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \
 	-cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.window.sdl.SdlInputRun x11 "$LOG" > "$APP_LOG" 2>&1 &
 GAME_PID=$!
 for _ in $(seq 150); do
@@ -438,7 +459,7 @@ fi
 # The loop of the window under the x11 driver (lot S1.3): the wake-up reaches SDL's wait on the X connection (a client message), not the
 # polling of the offscreen driver; no key is sent, the application only needs the display of this Xvfb (checked again).
 own_display || exit 2
-setsid timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan --enable-native-access=ALL-UNNAMED \
+setsid timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m "${APP_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \
 	-cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.window.sdl.SdlPaceRun relaxed > "$OUT/pace.log" 2>&1 &
 GAME_PID=$!
 wait "$GAME_PID"
