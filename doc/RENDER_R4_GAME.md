@@ -828,3 +828,57 @@ Classe **faces confondues** (§3.7) : les volumes d'aide qui coïncident avec le
 **Vérifications** : suite complète de dementia (`lourd mvn test`, une fois) **3 529 tests, 0 échec** ; `FacadeRatchetTest` aux plafonds exacts (43, 0, 20 ; 51 et 25 au commit des repères) ; `-Dgale.debug=true` avec `MESA_DEBUG=1` sur `village_day`, `night_fog`, `range`, `range_impacts`, `underwater` : 0 px, aucune erreur GL. Tests ajoutés : `InsetGuideDrawingTest` (2 : un dessin par couleur, la constante `GUIDE_ALPHA` dans l'ordre, ni test ni écriture, lot vidé, pas de passe : rien), `LabPainterTest` (2 : un dessin par couleur et sa constante, test sans écriture, lot gardé, rien sans passe ni après `release`) ; `PassLog` (test) est la sonde des passes de tous les tests de dessin (`OverlayDrawingTest` et `RenderOverlayTest` l'utilisent aussi, plus de copie du proxy) ; elle note maintenant le rectangle de chaque `clearDepth`. **Revue** : `InsetGuideDrawingTest` vérifie aussi l'ordre voile, repères, effacement, le rectangle effacé (celui de la vue, pas la fenêtre) et une vignette qui déborde le framebuffer (rien ne lève). Vignettes sans brouillard (`smoke.sh --mode=training`, F2) : vérifiées à l'œil avant / après (la capture n'est pas déterministe au pixel).
 
 **Ce que R4.5f doit savoir** : `InsetRenderer` n'a plus besoin de la façade pour se placer ni pour dessiner (`Scene.window`) ; les trois fichiers qui gardent `OpenGL.` sont l'état d'ewol et ce que lit la passe sous GL. Le banc 3D peut y mettre les vignettes.
+
+### R4.5f : le banc 3D de dementia sans ewol, sous GL et sous Vulkan (2026-12-07)
+
+**Commits** (dementia, au-dessus de `8a77ed41`, poussés) : `95e1c1ea` `[REFACTOR]` la frame 3D sort de `GameSceneWidget` pour `SceneFrame` (8 scènes à 0 px) ; `78aca52b` `[TEST]` le banc (`SceneBenchApplication`, `SceneBenchRun`, `ValidationLog`, `tools/scene-bench.sh`, tolérances, `CLAUDE.md`) ; `2f4e2e85` `[TEST]` les 5 références GL du banc. Rien n'est changé dans gale (hors ce texte), ege, eMapRender, ewol.
+
+**La frame hors du widget** : `SceneFrame` (`scene/SceneFrame.java`, 548 lignes) possède l'`Environement`, la caméra, les deux projections, les réglages d'affichage, les dessinateurs (combat, obstacles, brouillard, ciel, sous l'eau), la cible de la scène, les vignettes (`InsetViews`, `InsetRenderer`), l'éclairage, le lanceur d'ombre du soleil et le cycle du jour. `SceneFrame.draw:346` (`prepare:416`, `renderAhead`, la pile par `GlBridge`, la passe de la vue avec ou sans brouillard, ciel, `renderEnvironment`, obstacles, `renderWorld`, `renderAfter`, `over:462`) rend un `Drawn` (brouillard, rectangle de la fenêtre) ; `drawInsets:492` dessine les vignettes. `GameSceneWidget` (435 lignes, avant 849) garde le HUD, les évènements, les réglages en attente et l'état d'ewol : `onDraw:266` appelle `this.frame.draw(current, getSize(), GameSceneWidget::ewolViewport)` (le rectangle d'ewol en `PixelRect` de gale, `:291`), puis le HUD, puis `drawInsets`. `GameScene.buildMatch:283` construit la partie sur une `SceneFrame` (`Match(world, loop, observed)`, `:270`) ; `build` l'enveloppe pour le widget. `GlBridge` prend `pushStack`, `popStack` et `setViewport(Vector2f)` : `SceneFrame` n'importe pas `OpenGL` (compteur caché 20, inchangé). `MatchResources` et `GameOptions.setCurrent` deviennent publics pour le banc. Une règle apprise : les vignettes ne se règlent (`insets().setMode`) qu'une fois autorisées (`setAllowed(InsetViews.allowedIn(mode))`), le widget le faisait au premier `onRegenerateDisplay`, `buildMatch` le fait avant le mode d'entraînement.
+
+**Le banc** : `SceneBenchApplication` (`src/test/.../scenebench`, une `GaleApplication` de 960 × 540, lancée par `SceneBenchRun` à travers `Gale.run`, `onCreate:76` monte la carte comme `GameScene` et `onDraw:113` appelle `frame.draw` et `frame.drawInsets` sans HUD ni menu, puis `captureWindow`) ; scènes de `CaptureScene` : `village_day night_fog night_fog_msaa range range_impacts`. `ValidationLog` est celui d'ege (reprise).
+- `lourd -c tools/scene-bench.sh record [SCENE...]` : chaque scène dessinée **deux fois**, deux images **égales au pixel** exigées, puis écrite dans `tools/scene-bench/` (committé).
+- `lourd -c tools/scene-bench.sh compare [SCENE...]` : GL, Xvfb à soi (`-displayfd`), Mesa llvmpipe (la ligne `GL_RENDERER` est vérifiée), dossier utilisateur vide, audio muet, ni bus ni méthode de saisie (`DBUS_SESSION_BUS_ADDRESS` vers rien, `XDG_RUNTIME_DIR` à soi) : 0 px par défaut.
+- `lourd -c tools/scene-bench.sh compare --backend vulkan [SCENE...]` : `-Dgale.backend=vulkan -Dgale.window=headless -Dgale.vk.device=cpu -Dgale.vk.windowSamples=1 -Dgale.vk.pipelineCache=off`, **lavapipe seul** (`VK_DRIVER_FILES`, couches implicites coupées, ni `DISPLAY` ni `GALE_VK_ALLOW_GPU` ; une scène sans la ligne `VK_DEVICE=...llvmpipe` échoue). Chaque scène est dessinée trois fois : debug vrai (validation et **validation de synchronisation**, `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true`, **0 message** de l'instance à sa destruction exigé), debug faux, debug faux encore ; les trois images égales au pixel ; la première comparée à la référence GL par région.
+- `tools/scene-bench.sh selftest` : le compte de pixels sur des images synthétiques (40 vérifications).
+
+**Tolérances Vulkan contre GL** (mesurées, écrites dans le script avec leur cause, même structure que `scene-check` : régions `NOM|rect|x0,y0,x1,y1|PIXELS|NIVEAUX`, reste `N1 N2 N3 N6 N11`, 10 % de marge sur le tas à 1 niveau, aucune sur les pixels à 2 niveaux ou plus) :
+
+| scène | pixels à ≥ 1 niveau | régions (pixels mesurés / permis, niveaux) | reste (≥ 1, 2, 3, 6, 11) |
+|---|---|---|---|
+| `village_day` | 95 | `edge` : une arête horizontale d'obstacle, la rangée y = 354 une rangée à côté : 28 / 40, 28 | 74, 48, 48, 46, 35 |
+| `night_fog` | 102 | aucune | 112, 12, 12, 12, 9 |
+| `range` | 732 | `shaded` : un dégradé doux (361 pixels, 204 à 1 niveau, 6 au plus ; cause non isolée, l'ombre ou le filtrage), 361 / 380, 6 | 408, 12, 9, 1, 1 |
+| `range_impacts` | 4 239 | `edge` : le trait d'un impact, 94 / 100, 3 ; `viewmodel` : l'arme à la première personne, couleurs claires, canal bleu à un niveau de moins dans 3 894 pixels sur 3 899 (arrondi du mélange, hypothèse non isolée), 3 899 / 4 200, 120 (un pixel d'arête) | 270, 25, 23, 22, 15 |
+| `night_fog_msaa` | — | non dessinée sous Vulkan (ci-dessous) | — |
+
+Hors régions, les pixels à 2 niveaux ou plus ressemblent (sur les échantillons regardés) à des pixels d'arête que les deux rastériseurs rangent d'un côté ou de l'autre (jusqu'à 83 niveaux là où deux surfaces se touchent), 1 ou 2 pixels par arête, jamais une surface ; aucune ligne ne manque (il y aurait des milliers de pixels).
+
+**Résultats** :
+- **GL** : 5 scènes enregistrées, deux dessins égaux chacune ; **deux `compare` à 0 px** (5 sur 5, deux fois).
+- **Vulkan** : 4 scènes sur 5 dans les tolérances, **0 message de validation** (synchronisation comprise) avec debug, et les trois images égales au pixel (debug / sans / encore) ; **deux exécutions du script**, images identiques d'une exécution à l'autre (`cmp`). Dessin : environ 5 s par scène sous GL, 10 s sous Vulkan (lavapipe, 3 dessins).
+- **`night_fog_msaa` sous Vulkan : le JVM meurt** (SIGSEGV, adresse 8, dans le code JIT des shaders de fragment, un fil de travail de `libvulkan_lvp`, Mesa 26.3.1, aucun message de validation avant, debug ou non, `LP_NUM_THREADS` 0, 1 ou 4 pareil). Bissecté (une scène, passes coupées une à une, shaders réduits) : **seuls les shaders des formes éclairées (`surface.frag`) plantent, et seulement quand le pipeline est à 4 échantillons ET lit une vraie carte d'ombre** : la même scène avec la vue sans ombres (cartes factices 1 × 1), `night_fog` à 1 échantillon, le terrain et le ciel de la même scène à 4 échantillons dessinent sans erreur ; lire `in_cascadeCount` seul passe, un seul `textureLod(in_shadowMap[0], ...)` plante. Ce n'est ni le `switch`, ni le PCF, ni la taille de la carte. Aucune scène d'ege n'échantillonne une ombre à 4 échantillons (`scene-check` : `materials skybox postprocess debug`), le défaut n'était donc pas vu. **Non résolu, laissé à Mesa ou à une enquête plus tard** : la scène est ignorée sous Vulkan par le script (`SKIP`, état 0 ; `BENCH_VK_ALL=1` pour la tenter), sa référence GL est enregistrée. Un vrai GPU n'a pas été essayé (règle : lavapipe seul). **À reprendre** avec une version plus récente de Mesa, ou un équivalent sur un GPU avec l'accord de l'utilisatrice.
+- **Les 8 scènes du jeu** (`reference-images.sh compare`, après la remontée de `8a77ed41` et le rebuild de ewol et eFlora) : **0 px**, 8 sur 8, avant le refactor (code non modifié, mêmes dépendances privées) comme après, deux fois.
+- **Suite de dementia** (`lourd mvn test`, une fois) : **3 539 tests, 0 échec** ; `FacadeRatchetTest` aux plafonds exacts (43, 0, 20).
+
+**Cliquets** : inchangés par ce lot (43 / 0 / 20) ; `GameSceneWidget` a 9 `OpenGL.` (l'état d'ewol : caméra, effacement de profondeur, mélange du HUD), `SceneFrame` aucun.
+
+**Clôture de R4.5** (R4.5a à R4.5f) :
+
+| sous-lot | ce qu'il fait | `OpenGL.` / caché (plafonds) |
+|---|---|---|
+| R4.5a | la frame par `SceneView`, `renderAhead` / `render` / `renderAfter`, vignettes par `RenderOptions` | 157 → 145 / 137 |
+| R4.5b | les lanceurs d'ombre des arbres et des obstacles par l'API | 145 / 186 → 182 |
+| R4.5c | la scène opaque (surface, terrain, lampes, impostors) en shaders natifs, `DrawExtras` | 145 → 101 / 180 → 37 |
+| R4.5d | les translucides, l'arme, la lunette, le voile, `over` dans la passe | 101 → 75 / 37 → 28 |
+| R4.5e | les repères des vignettes, le labo de carte, les rectangles | 75 → 43 / 28 → 20 |
+| R4.5f | la frame hors du widget, le banc GL et Vulkan | 43 / 20 (inchangés) |
+
+Du départ à la fin : `OpenGL.` **157 → 43**, `GlInterop.` **0**, caché (imports de `gale.backend3d`, appels par nom de `ResourceProgram`...) **20** (la mesure a changé de périmètre en R4.5b, les chiffres du tableau sont ceux de chaque section). Rendus à la main (hand-backs) : la façade reste derrière `GlBridge.usable()` et `SceneView.facadeUsable()` ; elle ne sert plus qu'à rendre à ewol son état (caméra, viewport, scissor, test de profondeur, mélange du HUD) et à ce que lit la passe sous GL.
+
+**Ce qui reste** :
+- **R4.2 (rendu d'ewol)** : les 9 `OpenGL.` du widget, les 18 d'`InsetRenderer`, ceux de `LabView` et de `GlBridge` ; des passes de fenêtre ; le HUD et le menu sur l'API (§4.2). C'est la seule chose qui sépare le banc des 8 scènes du jeu sous Vulkan.
+- **R4.6 (éditeurs)** : `WaterPlane`, les éditeurs AWT et GL ; non touchés.
+- **R6.10** : `reference-images.sh compare --backend vulkan` d'emblée après R4.2 (les tolérances de ce banc sont la base), puis la partie complète après S1.
+- **`night_fog_msaa` sous Vulkan** : le plantage de lavapipe ci-dessus.
+
+**Ce que R4.2 doit savoir** : `SceneFrame` est la 3D de la frame ; `GameSceneWidget.onDraw` la sépare de l'état d'ewol par trois appels (`frame.draw`, le HUD, `frame.drawInsets`) : c'est la couture où R4.2 pose ses passes de fenêtre. Le rectangle d'ewol entre par `Supplier<PixelRect> fogViewport`, qu'un widget sous R4.2 remplace par le rectangle de sa passe.
