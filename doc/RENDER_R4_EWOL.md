@@ -526,6 +526,18 @@ S1.7 : indépendant (avant, pendant ou après, Q-R4-13) ; R4.6 (éditeurs) aprè
 | Q-R4-17 | L'alpha de la fenêtre sous Vulkan : les dessins translucides d'ewol y écrivent un alpha sous 255, que les captures gardent. | **(a) sur la fenêtre, alpha `ONE, ONE_MINUS_SRC_ALPHA`** (couleur inchangée) : 0 px sous GL (pas de bits d'alpha), 255 sous Vulkan sur un fond opaque, les cibles hors écran gardent `ALPHA`. (b) garder `ALPHA` partout et tolérer l'alpha dans les comparaisons sous Vulkan : une classe de plus sur toute l'interface translucide. (c) `captureWindow` met 255 : défait la décision de `RENDER_VULKAN.md` (la capture dit ce que l'application a écrit). |
 | Q-R4-18 | Les shaders natifs d'ewol : comment les construire ? | **(a) comme ege et dementia** : exécutions `shader-check` et `shader-build` du `pom` d'ewol, `glslc` et `spirv-cross` exigés, arrêt tôt avec le message de l'outil manquant ; l'exécution d'ewol ne suit pas `-Dexec.skip` (sans ses programmes, ewol n'a plus d'interface) — à vérifier dans le `pom`. (b) les sorties (SPIR-V, réflexion, GL) commises dans ewol et un test qui les compare aux sources quand les outils sont là : build sans outil, sorties à tenir à jour. (c) les sources héritées gardées comme repli sous GL quand les sorties manquent : un repli que Q-R4-9 a refusé pour dementia. |
 
+
+**Décisions de l'utilisatrice (2026-12-07)** :
+
+- **Q-R4-11 : ne pas toucher aux éditeurs, et les refaire dès que l'on est prêt.** eMapFactory et eMapFactoryZeroK ne changent pas pendant R4.2 (pas de `drawMatrix(pass, …)` pour `BillboardText3D`) : ewol garde le chemin de la façade dont les éditeurs ont besoin (`drawMatrix` et son texte hérité, ≈ 15 usages) jusqu'à R4.6 ; R4.6 suit R4.2 sans attendre et ramène ewol à 0.
+- **Q-R4-12 : (c) une tolérance sur les bords du texte.** Partout ailleurs, 0 px sous GL à chaque sous-lot ; sur les seuls bords des glyphes, quelques niveaux sont admis pour permettre un autre filtrage. La tolérance est bornée et écrite (masque des bords du texte, nombre de niveaux, nombre de pixels mesurés) dans les filets de R4.2a, pour ne pas cacher une régression ; tout écart hors de ce masque reste montré et réenregistré seulement après accord.
+- **Q-R4-13 : (a) indépendants.**
+- **Q-R4-14 : (a) aucun repli, famille par famille.**
+- **Q-R4-15 : (a) une passe de fenêtre en segments.**
+- **Q-R4-16 : (a) R4.2a d'abord.**
+- **Q-R4-17 : (a) alpha `ONE, ONE_MINUS_SRC_ALPHA` sur la fenêtre.**
+- **Q-R4-18 : (a) comme ege et dementia.**
+
 ## 10. Faits
 
 Rien encore : chaque sous-lot écrit ici ses commits, ses mesures et ses écarts, comme `RENDER_R4_GAME.md` §9.
