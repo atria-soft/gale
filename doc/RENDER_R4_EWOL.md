@@ -895,3 +895,5 @@ coûte une ; les images ne changent le compte que si elles s'intercalent autreme
 **Suites.** ewol 2049 tests, 0 échec, 1 ignoré ; dementia 3541 tests, 0 échec ; gale 828 tests, 0 échec, 1 ignoré (touché par `openPass()`, `InterruptiblePassTest`). Nouveaux : `UiImagesTest`, cas de passe étrangère de `UiShapesTest`, `UiVertices` (envoi qui échoue), avertissement des matrices.
 
 **Installations.** gale et ewol installés dans `~/.m2` avec `clean install -DskipTests` depuis des arbres égaux à `origin/develop` après la poussée (ewol `e767e5f`) ; manifest poussé (`c9913d4`).
+
+**Corrections : tests d'ege.** `openPass()` (gale `ac64a5f`) manquait aux deux encodeurs anonymes des tests d'ege (`RecordingFrame`, `TestEngineShadowPass`) : les tests ne compilaient plus. Ils délèguent maintenant à l'encodeur réel (ege `5733119`) ; suite ege complète sur gale et ewol de `develop` : 337 tests, 0 échec, 0 ignoré ; tests de dementia compilés sans erreur. Aucun autre encodeur dans eMapRender, eFlora, ewol, ni dans les éditeurs ; le proxy de `dementia` (`PassLog`) délègue `openPass` tel quel (la passe étrangère n'est pas journalisée).
