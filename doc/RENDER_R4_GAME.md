@@ -796,3 +796,34 @@ Recadrages : `scratchpad/r45d/crops/range_impacts-montage.png` (référence, nou
 - **Hachages** : le §9 citait `47722f80` et `61559d89`, qui n'existent pas dans l'historique de dementia (commits locaux d'avant le rebasage) ; ce sont `b0f010a8` et `3e276b66`. Les cinq autres (`3e276b66`, `6d4940dd`, `5e072350`, `b0f010a8`, `351df63a`) existent et sont à leur place.
 
 **Ce que R4.5e doit savoir** : il ne reste de la vue à la façade que les repères des vignettes (`InsetRenderer.drawGuides`, qui demande `handToFacade()` lui-même), l'état d'ewol autour des vignettes et le labo (`LabView`, `LabPainter`) ; `GlBridge.feed` n'est plus appelé que pour ces dessins et l'état d'ewol.
+
+### R4.5e : les repères des vignettes et le labo de carte par l'API (2026-12-07)
+
+**Commits** (dementia, au-dessus de `3e6e2419`) : `7aa28d73` `[FEAT]` les repères des vignettes, **poussé** (8 scènes à 0 px) ; `473f26d1` `[FEAT]` le dessin translucide du labo de carte, **local, non poussé** (branche `r45e` du clone gardé de la session : il change des pixels, voir ci-dessous). Rien n'est changé dans gale (hors ce texte, non poussé non plus), ege, eMapRender, ewol.
+
+**Ce qui est fait** :
+- **Repères des vignettes** (`InsetRenderer.drawGuides`, `drawGuideGroups:490`) : `ShapeRenderer.fadedTriangles` par couleur dans la passe de la vue, `GUIDE_ALPHA` (0,55) en constante de mélange, sans test ni écriture de profondeur ; plus de `handToFacade()`, de `GlBridge.feed`, de mélange ni de constante de la façade, plus de `ResourceColored3DObject`. Le recouvrement, le voile et les repères sont tous dans la passe.
+- **Profondeur d'une vignette** : effacée par sa passe à la fin de `over` (`InsetRenderer:391`, `clearDepth(pass.viewport(), 1)`), plus par `OpenGL.clear` après la fermeture.
+- **Rectangle de la fenêtre** : `InsetRenderer.Scene.window` (le rectangle de la vue principale dans la fenêtre, `GameSceneWidget.drawInsets`), au lieu de `OpenGL.getViewport()` : les vignettes se placent sans la façade.
+- **Façade derrière `GlBridge.usable()`** (`InsetRenderer.render:191`, `drawPane`, `enterRectangle:415` ; `LabView:368`) : ne reste que l'état qu'ewol attend (caméra et projection, viewport, scissor et test de profondeur) et ce que la passe lit sous GL (viewport et scissor posés sur la façade, `clearFacadeView` d'une vue sans brouillard). Plus de sauvegarde du mélange, de sa constante ni de la couleur d'effacement (rien de la vue ne les change plus).
+- **Labo de carte** : `LabPainter.drawTranslucent(pass, vue, lot)` (`:37`) par `ShapeRenderer`, `CONSTANT_ALPHA` de l'alpha de chaque couleur, test sans écriture ; `LabView` appelle `GlBridge.renderEnvironment` (le test de profondeur des repli d'ege) et ne passe plus la vue à la façade ni ne nourrit sa pile.
+- **Cliquets** : `OpenGL.` **75 → 51** (repères) **→ 43** (labo) ; caché **28 → 25 → 20** ; `GlInterop.` 0. L'estimation de §3.6 (≈ 25) ne tient pas : il reste `InsetRenderer` 18, `GameSceneWidget` 11, `LabView` 10, `GlBridge` 4. Le surplus est la sauvegarde et la restitution de l'état d'ewol, qui ne partent qu'avec R4.2.
+
+**Pixels** (compte exact, `REF_FUZZ=0 REF_MAX_PIXELS=0`) : les **8 scènes à 0 px, deux fois** sur l'arbre final (et deux fois sur celui d'avant, 0 aussi) ; `range` et `range_impacts` couvrent les repères (ligne de visée, anneaux). Labo d'armes (6 captures, `smoke.sh --lab=weapon`, avant / après, deux fois chacun) : **0 px**, 6 fois sur 6 (c'est un `Lab` d'ege, ce lot ne le touche pas). **Labo de carte** (`smoke.sh --lab`, avant contre avant 266 à 287, après contre après 397 à 414 : l'heure murale « Read at » de la boîte d'info, `38 × 17` à `(954, 320)`, seul écart d'une exécution à l'autre) :
+
+| capture | avant / après |
+|---|---|
+| `building`, `roofless` (sans repères) | 249 à 410 : l'heure murale seule, **0 px** hors de la boîte |
+| repères allumés (`h`) | **4 312** px (4 064 hors de l'heure), 188 niveaux au plus |
+| proxies des arbres (`m`) | **2 055** px (1 807 hors de l'heure), 119 niveaux au plus (hors heure) |
+| personnage, aura, livre | bruit d'animation (avant contre avant 10 à 1 944 px, après contre après 1 015 à 8 053) : pas de conclusion |
+
+Classe **faces confondues** (§3.7) : les volumes d'aide qui coïncident avec les surfaces du bâtiment (vitres des fenêtres, avant-toits, hauteur libre) gagnent ou perdent le test de profondeur dans l'autre sens, par l'arrondi [0, 1] ; tous les pixels sont dans le masque des repères (écart de l'image avec et sans repères), aucun repère perdu, 25 gagnés, les autres changent de couleur (deux volumes qui se recouvrent). **Ablation** : sans test de profondeur des deux côtés (l'ancien : test coupé et masque d'écriture coupé, le nouveau : `depthTest` faux), les captures sont **identiques au pixel** (535 px, l'heure seule, comme la capture sans repères). Le mélange (constante, couleur) n'est donc pas en cause. Hors partie : le labo n'est pas un combat, aucune règle d'équité n'est touchée ; il n'y a pas de référence du labo de carte à réenregistrer ; **accepté par l'utilisatrice le 2026-12-07** (dementia `473f26d1` poussé).
+
+**Temps** (sonde `nanoTime` autour de `GameSceneWidget.onDraw`, médiane des frames 10 à 39, `range`, 4 exécutions entrelacées avant / après, llvmpipe) : avant **78,2 / 78,6 / 79,3 / 133,8** (médiane **79,0 ms**), après **78,8 / 79,7 / 79,7 / 92,3** (médiane **79,7 ms**) : pas d'écart mesurable (le 133,8 est une exécution perturbée).
+
+**Restitutions par frame** (`GlStateCache.handBackCount()` autour de `onDraw`) : `village_day` **4**, `night_fog` **5**, `range` **9**, inchangées.
+
+**Vérifications** : suite complète de dementia (`lourd mvn test`, une fois) **3 529 tests, 0 échec** ; `FacadeRatchetTest` aux plafonds exacts (43, 0, 20 ; 51 et 25 au commit des repères) ; `-Dgale.debug=true` avec `MESA_DEBUG=1` sur `village_day`, `night_fog`, `range`, `range_impacts`, `underwater` : 0 px, aucune erreur GL. Tests ajoutés : `InsetGuideDrawingTest` (2 : un dessin par couleur, la constante `GUIDE_ALPHA` dans l'ordre, ni test ni écriture, lot vidé, pas de passe : rien), `LabPainterTest` (2 : un dessin par couleur et sa constante, test sans écriture, lot gardé, rien sans passe ni après `release`) ; `PassLog` (test) partage la sonde des passes. Vignettes sans brouillard (`smoke.sh --mode=training`, F2) : vérifiées à l'œil avant / après (la capture n'est pas déterministe au pixel).
+
+**Ce que R4.5f doit savoir** : `InsetRenderer` n'a plus besoin de la façade pour se placer ni pour dessiner (`Scene.window`) ; les trois fichiers qui gardent `OpenGL.` sont l'état d'ewol et ce que lit la passe sous GL. Le banc 3D peut y mettre les vignettes.
