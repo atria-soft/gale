@@ -36,12 +36,12 @@ public final class UploadTracker {
 	 * @param offset first byte written
 	 * @param size bytes written
 	 * @return true when a copy of the frame read or wrote some of these bytes: the upload comes after it, in the order of the calls
-	 * @throws IllegalStateException when the buffer was already drawn in this frame, the range overlaps an upload of the frame, or it
-	 *         follows a copy while a pass that cannot be interrupted is open
+	 * @throws FrameRuleException when the buffer was already drawn in this frame, or the range overlaps an upload of the frame
+	 * @throws IllegalStateException when the upload follows a copy while a pass that cannot be interrupted is open
 	 */
 	public boolean onUpload(final GpuBuffer buffer, final long offset, final long size) {
 		if (this.drawn.contains(buffer)) {
-			throw new IllegalStateException("buffer " + buffer.label()
+			throw new FrameRuleException("buffer " + buffer.label()
 					+ " was already drawn in this frame: a DYNAMIC buffer changes between frames, use the ring for what changes between draws");
 		}
 		boolean afterCopy = false;
@@ -57,7 +57,7 @@ public final class UploadTracker {
 		final List<long[]> ranges = this.uploadedRanges.computeIfAbsent(buffer, key -> new ArrayList<>());
 		for (final long[] done : ranges) {
 			if (UploadTracker.overlap(done, offset, size)) {
-				throw new IllegalStateException("buffer " + buffer.label() + ": the bytes " + offset + ".." + (offset + size)
+				throw new FrameRuleException("buffer " + buffer.label() + ": the bytes " + offset + ".." + (offset + size)
 						+ " overlap an upload already made in this frame: at most one upload per frame");
 			}
 		}
@@ -71,12 +71,12 @@ public final class UploadTracker {
 	 * @param region the texels written
 	 * @return true when a copy, a blit or a mip chain of the frame read or wrote some of these texels: the upload comes after it, in the
 	 *         order of the calls
-	 * @throws IllegalStateException when a draw of the frame sampled the texture, the region overlaps an upload of the frame, or it
-	 *         follows a copy while a pass that cannot be interrupted is open
+	 * @throws FrameRuleException when a draw of the frame sampled the texture, or the region overlaps an upload of the frame
+	 * @throws IllegalStateException when the upload follows a copy while a pass that cannot be interrupted is open
 	 */
 	public boolean onUpload(final GpuTexture texture, final TextureRegion region) {
 		if (this.sampled.contains(texture)) {
-			throw new IllegalStateException("texture " + texture.label()
+			throw new FrameRuleException("texture " + texture.label()
 					+ " was already sampled in this frame: upload before the first draw that samples it (an atlas grows before drawing)");
 		}
 		boolean afterCopy = false;
@@ -92,7 +92,7 @@ public final class UploadTracker {
 		final List<TextureRegion> regions = this.uploadedRegions.computeIfAbsent(texture, key -> new ArrayList<>());
 		for (final TextureRegion done : regions) {
 			if (UploadTracker.overlap(done, region)) {
-				throw new IllegalStateException("texture " + texture.label() + ": the region " + region.x() + "," + region.y() + " "
+				throw new FrameRuleException("texture " + texture.label() + ": the region " + region.x() + "," + region.y() + " "
 						+ region.width() + "x" + region.height() + " overlaps an upload already made in this frame: at most one upload per frame");
 			}
 		}

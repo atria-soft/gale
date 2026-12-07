@@ -28,6 +28,20 @@ class UploadTrackerTest {
 	}
 
 	@Test
+	void theRefusalsOfTheRulesOfTheFrameAreOfTheirOwnType() {
+		final GpuBuffer buffer = this.buffer("twice");
+		this.tracker.onUpload(buffer, 0, 16);
+		assertThrows(FrameRuleException.class, () -> this.tracker.onUpload(buffer, 8, 16), "the same bytes written twice in a frame");
+		final GpuBuffer drawn = this.buffer("drawn");
+		this.tracker.onDraw(drawn);
+		assertThrows(FrameRuleException.class, () -> this.tracker.onUpload(drawn, 0, 16), "a buffer drawn in the frame is written in the next");
+		final GpuTexture texture = this.texture("twice");
+		this.tracker.onUpload(texture, new TextureRegion(0, 0, 8, 8, 0, 0));
+		assertThrows(FrameRuleException.class, () -> this.tracker.onUpload(texture, new TextureRegion(4, 4, 8, 8, 0, 0)));
+		assertTrue(new FrameRuleException("x") instanceof IllegalStateException, "the callers that catch IllegalStateException keep working");
+	}
+
+	@Test
 	void aBufferUploadIsOrderedOnlyWhenACopyTouchedItsBytes() {
 		final GpuBuffer buffer = this.buffer("ordered");
 		assertFalse(this.tracker.onUpload(buffer, 0, 16), "nothing copied yet");
