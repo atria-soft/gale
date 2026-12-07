@@ -440,7 +440,7 @@ par Q-R4-12). « Sonde » : §4.2, point 5.
 | **R4.2a** filets | ewol 2 (outil et application ; images), ege 1, dementia 1 | §4.2 : `ui-reference.sh` et ses ≈ 16 images, `FacadeRatchetTest` d'ewol, scène `widget` d'ege, scène `pause` de dementia, sur le code d'avant | deux dessins égaux par scène, deux `compare` à 0 px ; `selftest` | tout (rien ne change) | ewol 132 / 0 / 141 posé |
 | **R4.2b** contexte de dessin | gale 1 (passe interruptible, dither coupé une fois), ewol 1–2 (`UiFrame`, premier segment, portées, pont ; les 10 shaders morts supprimés dans un commit à part) | §2.1, §2.2, §2.3 ; les compositings dessinent encore par la façade, dans la passe de l'API | gale : tests sur le périphérique nul (interruption par `beginPass`, `blit`, `readback` ; passe non interruptible : exception), `render-api-check.sh` GL et Vulkan ; ewol : tests sur le périphérique nul (segments, scissor dans l'aire, viewport vide sauté) ; images d'ewol, `widget`, dementia 9 × 0 px ; sonde | — | ewol ≈ 125 |
 | **R4.2c** formes | ewol 1 | `CompositingDrawing` sur `ewol.shape`, `color3Native`, `UiVertices` ; `color3` hérité supprimé | 0 px partout ; sonde (mélange, culling) ; tests (`SoftwareRaster` inchangé) | — (en série) | ≈ 117 / ≈ 128 |
-| **R4.2d** images | ewol 1 | images, SVG, icônes, images du thème sur `ewol.image`, `textured3DNative`, sets par (texture, échantillonneur) ; `textured3D` supprimé | 0 px ; `ImageRenderTest` ; scène `images` (texture RGB : culling hérité) | — | ≈ 74 / ≈ 72 |
+| **R4.2d** images (fait 2026-12-07, §10) | ewol 1 | images, SVG, icônes, images du thème sur `ewol.image`, `textured3DNative`, sets par (texture, échantillonneur) ; `textured3D` supprimé | 0 px ; `ImageRenderTest` ; scène `images` (texture RGB : culling hérité) | — | ≈ 74 / ≈ 72 |
 | **R4.2e** texte | ewol 1, eMapFactory 1 | `TextBase`, `CompositingText` sur `ewol.text` et `ewol.textEffect`, atlas qui grandit, `drawMatrix(pass, …)` et `ewol.text.depth` ; `BillboardText3D` ; `text`, `textEffect` hérités supprimés | 0 px (`text`, `glyph`, HUD de dementia) ; éditeur à l'exécution (étiquettes 3D) ; test de l'atlas sur le périphérique nul (sets refaits, `destroyLater`) | — | ≈ 45 / ≈ 10 |
 | **R4.2f** fin de la façade dans ewol | ewol 1–2 | `Window`, `Widget`, `OverlayMotion`, `ScrollableWidget`, `Popover`, `WidgetInspector` sans façade, pont retiré ; voile par la cible empilée, sous tous les backends, ticket de la frame suivante ; alpha de la fenêtre (Q-R4-17) ; `GUIDE.md`, `ARCHITECTURE.md`, `PITFALLS.md` | 0 px ; images d'ewol aussi sous SDL + GL (0 px contre AWT) ; cliquet d'ewol à 0, qui interdit | — | ewol **0 / 0 / 0** |
 | **R4.2g** ege | ege 1–2 | §2.11 : rectangle absolu, `ViewPass` sur la fenêtre, `LabView` du kit ; bloc des éditeurs gardé | `widget` 0 px puis la scène du widget déplacé ; `scene-check` 0 px ; `ViewPassTest` et les tests d'ege ; labos d'eFlora et d'eArchi par `lab-smoke.sh` avant / après ; éditeurs à l'exécution ; dementia 9 × 0 px | R4.2i (ewol) | ege 61 / 2 → ≈ 32 / 1 |
@@ -834,3 +834,64 @@ restitutions tombent à 0 avec R4.2d et R4.2e, quand plus rien ne les alterne.
 Nouveaux tests : `UiShapesTest` (9), `ClipSpaceTest` (2), `UiFrame`/`OwnedResourcesTest` adaptés.
 
 **Installations.** ewol installé dans `~/.m2` avec `-DskipTests` depuis l'arbre égal à `origin/develop` (`01c8d4c`) ; gale non touché, pas réinstallé.
+
+### R4.2d : les images par l'API de rendu, et les corrections de la revue de R4.2c (2026-12-07)
+
+Dans des clones de scratch de `origin/develop` (gale `91402a0`, ewol `01c8d4c`, ege, dementia), un dépôt Maven privé, jamais `~/.m2` avant la fin. Aucun éditeur touché (Q-R4-11),
+aucune image de référence réenregistrée, aucun filet n'a bougé d'un pixel.
+
+| Dépôt | Commits |
+|---|---|
+| gale | `ac64a5f` `[FEAT]` `CommandEncoder.openPass()` (la passe ouverte, quel qu'en soit le propriétaire) ; ce commit `[DOC]` (ce paragraphe, `SHADER_LINT.md` sans `textured3D`) |
+| ewol | `21dc479` `[FIX]` un flux de sommets reste marqué changé jusqu'à ce que son envoi réussisse ; `fde67f2` `[FIX]` le fond d'un texte de billboard dans la passe de la vue 3D ouverte ; `2dc8905` `[FIX]` avertir quand un widget pose les matrices de la façade et dessine des formes ; `a3a264f` `[TEST]` le contrôle des formes régénère le voile à la deuxième frame et dessine hors écran ; `e767e5f` `[FEAT]` les images d'ewol par l'API de rendu |
+| manifest | `c9913d4` `[DOC]` ewol a besoin de `glslc` et `spirv-cross` et ignore `-Dexec.skip` (`README.md:36`, `CLAUDE.md:108`) |
+
+**Ce qui dessine.** `CompositingImage`, `CompositingSVG`, `CompositingIcons` et `CompositingTextured` (image de remplissage et cadres neuf-tranches du thème) n'appellent plus la façade :
+chacun passe `UiImages.instance().draw(sommets, texture, échantillonneur, matrice, opacité)` (`CompositingTextured.java:186`, `CompositingIcons.java:142`, `CompositingSVG.java:94`,
+`CompositingImage.java:89`). `UiImages` (`render/UiImages.java`) écrit les mêmes blocs que `UiShapes` (Draw : projection en [0, 1] et caméra de la portée ; constantes : transformation, opacité).
+- Programme natif `textured3DNative` (`src/resources/resources/ewol/data/textured3DNative.vert:8` bloc Draw set 2, `:13` constantes, `:18-20` entrées `in_position` 0, `in_textureCoords` 1,
+  `in_colors` 3 ; la texture et son échantillonneur en set 1). `textured3D` hérité supprimé dans le même commit : pas de repli sur la façade.
+- Pipelines (`UiImages.java:213-218`) : `ewol.image` (`WINDOW_BLEND`, celui des formes : `ONE, ONE_MINUS_SRC_ALPHA` sur l'alpha, Q-R4-17) et `ewol.image.offscreen` (`ALPHA`). Triangles, pas de
+  culling, pas de profondeur. Disposition à trois liaisons (`:61`), flux de `UiVertices` : positions (fente 0), coordonnées de texture (1), couleurs (3).
+- `UiTextureSets` (`render/UiTextureSets.java`) : un `ResourceSet` par (texture, échantillonneur), gardé (`CAPACITY` 256, le moins récemment utilisé part le premier), refait quand la texture est
+  recréée. L'échantillonneur est le `samplerDesc()` de la ressource (`ResourceThemeImage.java:113` : plus proche voisin ou linéaire, bouclage), faute de quoi les pixels différeraient de la façade.
+  Une texture pas encore envoyée (`getTexture()` nul) n'est pas dessinée ; la façade avertissait puis dessinait avec la texture liée avant (périmée).
+- **Le culling d'héritage.** `ResourceTexture2.bindForRendering` ne peut activer le culling que si `dataColorSpace` n'est pas `rgba` ; or c'est `private final TextureColorMode dataColorSpace =
+  TextureColorMode.rgba` (`ResourceTexture2.java:151`, lu `:180`) : constante, jamais autre pour `ResourceTexture2`, `ResourceTextureFile` et `ResourceThemeImage`. Le culling n'a donc jamais eu
+  d'effet sur un pixel d'ewol (seul `ResourceTexture`, que ewol n'utilise pas, le pouvait). Les pipelines de l'API gardent `CullMode.NONE` ; rien à reproduire, 0 px tenu.
+- Build : le `shader-build` d'ewol (`pom.xml:130`) fait `textured3DNative` comme `color3Native`.
+
+**Corrections de la revue de R4.2c** (commits séparés, filets à 0 px) :
+1. *Passe d'un autre propriétaire, non interruptible (la vue 3D d'ege).* `CompositingText.drawMatrix` dessinait son fond avec `UiFrame.drawPass()`, qui lève quand la passe ouverte n'est pas celle de la
+   fenêtre. Règle : un dessin qui apporte ses matrices (`CompositingDrawing.draw(projection, caméra)`, `CompositingImage.draw(projection, caméra)`, `UiShapes.draw(..., projection, caméra)`,
+   `UiImages.draw(..., projection, caméra)`) passe par `UiFrame.anyPass()` : la passe étrangère ouverte (gale `CommandEncoder.openPass()`, `NullFrame`/`GlFrame`/`VkFrame`) s'il y en a une, sinon la
+   passe de dessin ; il y est compatible (même pipeline, même disposition) et les matrices lues sur la façade avant le fond sont celles de la vue, comme avant. Un dessin qui utilise la portée du widget
+   pendant une passe étrangère est **sauté avec un seul avertissement** (une portée de widget n'est pas celle d'une vue 3D) au lieu de lever : `UiFrame.drawPass()` renvoie nul. `UiFrame.ensurePass()`
+   ne rouvre pas la fenêtre par-dessus une passe étrangère. Tests sur le périphérique nul (`UiShapesTest`, `UiImagesTest`, `OwnedResourcesTest`, `InterruptiblePassTest` de gale).
+2. *Matrices de la façade.* `UiFrame.checkFacadeMatrices()` (`UiFrame.java:306`) avertit une fois (sous le pont GL) quand `OpenGL.getMatrix()` ou `getCameraMatrix()` diffèrent de `projection()` et
+   `camera()` de la portée au moment d'un dessin de formes ou d'images (le widget croit dessiner avec ses matrices, le dessin utilise celles de la portée). `ewol/doc/PITFALLS.md` corrigé (il disait
+   encore que les compositings lisent la façade). `UiFrame.resetWarnings()` pour les tests (l'avertissement est unique pour le processus).
+3. *Contrôle Vulkan.* `UiShapesRun` aplatissait chaque compositing une fois : à la deuxième frame il régénère maintenant le voile avec plus de sommets (réécriture d'un tampon DYNAMIC pendant que la
+   frame d'avant est en vol, tampon plus grand refait) et dessine les formes (et l'image) dans une cible hors écran (`ewol.shape.offscreen`), pour que la validation de synchronisation de lavapipe les voie.
+4. *`UiVertices`.* `changed[fente]` n'est remis à faux qu'après un envoi réussi (`UiVertices.java`, test qui force l'échec de l'envoi : le flux est renvoyé à la frame suivante).
+5. *Manifest.* `README.md:36` et `CLAUDE.md:108` : ewol demande `glslc` et `spirv-cross` et ignore `-Dexec.skip=true`.
+
+**Filets.** Sous GL, 0 pixel partout, sans rien réenregistrer : ewol `ui-reference.sh compare` **24 images à 0 px** (strict, `UI_TEXT_EDGES` non posé) ; ege `scene-check.sh compare` **5 scènes à 0 px** ;
+dementia `reference-images.sh compare`, `REF_FUZZ=0 REF_MAX_PIXELS=0`, **9 scènes à 0 px** ; gale `render-api-check.sh` GL PASS.
+
+**Vulkan (sonde bon marché).** `tools/ui-shapes-check.sh` dessine maintenant aussi les images : une image à bandes transparentes (linéaire), une tuile de quatre texels répétée et échantillonnée au plus
+proche voisin (comme une image du thème), deux icônes, un SVG, plus une image dans la cible hors écran. Lavapipe seul, sans X : validation + synchronisation **0 message** (1 et 4 échantillons) ; débogage ou
+non, **0 px** ; alpha de la fenêtre **255 partout** ; Vulkan à 1 échantillon contre GL (llvmpipe) **0 px, 0 niveau** ; 4 échantillons contre 1 : 402 px, 12 niveaux au plus (bornes 500 / 20). Une première
+version de la sonde, avec la tuile à l'opacité 0,9, mesurait 76 px à 1 niveau (les deux rangées de bord de la tuile, `y` 156 et 195, `x` 276 à 313) : un arrondi de mélange de lavapipe contre llvmpipe sur
+un coin translucide, cause non isolée plus loin ; la tuile est à l'opacité 1 dans la sonde commise, le mélange translucide est couvert par les boîtes des formes (même mélange).
+
+**Cliquets (`FacadeRatchetTest`).** ewol `OpenGL.` 101 → **60**, `GlInterop` 0 → **0**, cachés 128 → **69**, appels de dessin 30 → **12** (comptes exacts, les plafonds sont ces comptes ; R4.2c avait 101 / 0 / 128 / 30 ;
+la correction 2 a ajouté 2 appels : 103 / 0 / 128 / 30 entre les deux). ege et dementia inchangés.
+
+**Segments et restitutions par frame** (sonde non commise, frames de régime ; les nombres de R4.2c sont identiques) : `village_day` 2 segments / 5 restitutions, `night_fog` 2 / 6, `range` 3 / 11, `menu` 1 / 8,
+`pause` 2 / 13. **Les restitutions ne tombent pas à 0 avec R4.2d**, contrairement à ce que R4.2c prévoyait : le texte passe encore par la façade (R4.2e) et chaque alternance dessin API / texte façade en
+coûte une ; les images ne changent le compte que si elles s'intercalent autrement, ce qu'elles ne font pas dans ces scènes. À zéro après R4.2e.
+
+**Suites.** ewol 2049 tests, 0 échec, 1 ignoré ; dementia 3541 tests, 0 échec ; gale 828 tests, 0 échec, 1 ignoré (touché par `openPass()`, `InterruptiblePassTest`). Nouveaux : `UiImagesTest`, cas de passe étrangère de `UiShapesTest`, `UiVertices` (envoi qui échoue), avertissement des matrices.
+
+**Installations.** gale et ewol installés dans `~/.m2` avec `clean install -DskipTests` depuis des arbres égaux à `origin/develop` après la poussée (ewol `e767e5f`) ; manifest poussé (`c9913d4`).
