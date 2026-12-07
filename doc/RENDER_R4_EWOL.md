@@ -1,0 +1,531 @@
+# Lot R4.2 : ewol dessine ses fenêtres par l'API de rendu
+
+Date : 2026-12-07. Document de conception, à relire **avant tout code**. Il prolonge `RENDER_R4.md` (R4.1 et R4.3) et
+`RENDER_R4_GAME.md` (R4.4 et R4.5, faits) pour le lot que les deux renvoient à plus tard : ewol, qui dessine encore toutes ses
+fenêtres par la façade `OpenGL`, et ce qu'ege, dementia et les éditeurs font aujourd'hui pour lui rendre son état. Ce que ces deux
+textes décident n'est pas rediscuté : Q-R4-1 à Q-R4-5 (graphe de passes dans ege, un seul point de conversion vers [0, 1], loader3d
+décrit et ege construit, `scene-check`) ; Q-R4-6 à Q-R4-10 (comptes exacts par sous-lot, chaque pixel rangé dans une classe, montré,
+puis les références réenregistrées dans un commit à part après accord ; le brouillard reste une passe de dementia ; le banc 3D ; aucun
+repli de la façade dans les dessinateurs de dementia ; scènes `scope` et `underwater`) ; D1 à D7 (SDL3 pour le jeu, éditeurs en AWT
+et GL, GL 4.5 au moins, gale-vk par FFM). Le chantier de refonte d'ewol est fini : l'utilisateur a confirmé le 2026-12-07 qu'ewol est
+ouvert à ce lot. Les chemins `module/…:ligne` renvoient à `develop` au 2026-12-07 : gale `4d76f36`, ewol `28611b1`, ege `2759667`,
+dementia `01a83ea7`, eMapFactory `01e9052`, eMapFactoryZeroK `4c3163d`, eMapRender `89fa552`.
+
+**Pourquoi un fichier à part.** `RENDER_R4.md` (760 lignes) et `RENDER_R4_GAME.md` (889) dépassent ce que l'outil de lecture rend
+d'un coup, et leurs faits grandissent en fin de fichier : deux sessions qui y ajoutent se gênent à chaque rebase. R4.2 touche cinq
+dépôts (gale, ewol, ege, dementia, eMapFactory) et aura ses propres faits (§10). `RENDER_R4_GAME.md` §4.2 dit ce que dementia attend
+de R4.2 ; ce texte y répond.
+
+## 0. En bref
+
+- **Inventaire** : ewol **132 `OpenGL.` / 0 `GlInterop.` / 141 cachés** (méthode du cliquet de dementia ; ewol n'a pas encore de
+  cliquet de façade, les anciens textes disaient ≈ 104) dans 15 fichiers : l'état de la frame (`Window`, 31), le découpage et les
+  matrices de chaque widget (`Widget`, `OverlayMotion`, `ScrollableWidget`, `Popover`, `WidgetInspector` : 21) et six compositings
+  (80) qui dessinent tout : formes, texte et ses effets, images, SVG, icônes, images du thème. 4 programmes vivants en dialecte
+  hérité (`color3`, `textured3D`, `text`, `textEffect`), 5 paires mortes. Ailleurs, pour ewol : ege **39 `OpenGL.` + 1
+  `GlInterop.`** (`Ege3DSceneWidget` 10, `ViewPass` 8 + 1, `LabView` 21), dementia **43** (`GameSceneWidget` 8, `InsetRenderer` 18,
+  `LabView` 10, `GlBridge` 7), eMapFactory un appel d'ewol par la façade (`BillboardText3D`). Restitutions par frame dans le jeu :
+  `village_day` 4, `night_fog` 5, `range` 9.
+- **La cible** : une passe de fenêtre par frame, **en segments** : le premier efface (couleur de fond, profondeur 1) là où `Window`
+  efface aujourd'hui, les suivants chargent ; une passe étrangère (vue 3D, vignettes, labo) **l'interrompt d'elle-même** (passe
+  interruptible de gale), le dessin suivant d'ewol la rouvre (§2.1, Q-R4-15). Chaque widget garde son viewport (son découpage) et ses
+  matrices, calculés comme aujourd'hui, plus un scissor ; 4 programmes natifs, un pipeline par programme et par cible (et un avec
+  profondeur pour les éditeurs), mélange `ALPHA` (l'alpha de la fenêtre à part, Q-R4-17), sans profondeur ; tampons de sommets
+  d'ewol gardés d'une frame à l'autre ; atlas des polices déjà sur l'API.
+- **Pixels** : **0 px sous GL à chaque sous-lot, texte compris** (Q-R4-12) : mêmes matrices, même ordre de produit dans les
+  shaders, même troncature du viewport, même atlas, mêmes échantillonneurs. Deux états que la façade laisse traîner et que l'API n'a
+  pas sont à prouver d'abord par la sonde : le culling qu'allume une texture RGB (`gale/…/ResourceTexture2.java:186-188`) et le
+  dither qu'ewol coupe à chaque frame (`ewol/…/Window.java:1006`).
+- **Filets d'abord (R4.2a)** : des images de référence d'ewol (≈ 16 scènes : thèmes, texte et effets, images, découpage, surcouches,
+  voile flou, échelle 1,5), une scène `widget` d'ege (une vue 3D dans une fenêtre d'ewol), une scène `pause` de dementia (pop-up
+  sur la 3D), le cliquet de façade d'ewol ; enregistrés sur le code d'avant (Q-R4-16).
+- **Sous-lots** : R4.2a (filets), R4.2b (contexte de dessin d'ewol, passe interruptible), R4.2c (formes), R4.2d (images), R4.2e
+  (texte), R4.2f (fin de la façade dans ewol, voile), R4.2g (ege), R4.2h (dementia), R4.2i (Vulkan : images d'ewol et 8 des 9
+  scènes de dementia, la moitié de R6.10).
+- **Après R4.2** : ewol et dementia à 0 `OpenGL.` ; `GlBridge`, `handToFacade`, `clearFacadeView` et l'usage de
+  `GlInterop.currentTarget` par ege partis ; 0 restitution par frame dans le jeu. La façade ne sert plus qu'aux éditeurs (leur
+  `onDrawScene`, AWT et GL, jusqu'à R4.6), au `WaterPlane` d'eMapRender et aux replis hérités d'ege, tous sous GL.
+- **Questions** Q-R4-11 à Q-R4-18 (§9) : éditeurs, règle de pixels, ordre avec S1.7, repli de la façade dans ewol, modèle
+  d'imbrication, filets, alpha de la fenêtre sous Vulkan, outils de shaders au build d'ewol.
+
+## 1. Inventaire (develop, 2026-12-07)
+
+### 1.1 Compteurs
+
+Méthode du cliquet de dementia (`FacadeRatchetTest`) : commentaires, chaînes et blocs de texte retirés, imports écartés,
+`(?<![\w$])OpenGL(?:\.|::)` et `GlInterop` comptés ; le compteur caché = imports de `gale.backend3d` + mentions de
+`ResourceProgram`, `ResourceVirtualArrayObject`, `VertexArray`, `ResourceColored3DObject` + appels par nom des programmes. Mesuré
+par un script de scratch qui la reproduit, sur `src/main`.
+
+| Dépôt | `OpenGL.` | `GlInterop.` | caché | cliquet commis |
+|---|---|---|---|---|
+| ewol | **132** | 0 | **141** | aucun (seul `LwjglImportRatchetTest` ; ewol n'importe rien de LWJGL, `Widget.java:1139` est une chaîne) |
+| ege | 61 | 2 | 73 | `FacadeRatchetTest` 61 / 2 / 73 |
+| dementia | 43 | 0 | 20 | `FacadeRatchetTest` 43 / 0 / 20 |
+| eMapRender | 3 | 0 | 24 | le repli de `ComponentRenderTerrain` |
+| eMapFactory | 2 | 0 | — | `ToolMapHeight:1489` (`blendFuncAuto`), `BillboardText3D:77` (`getCameraMatrix`) ; `ResourceColored3DObject` dans 12 fichiers |
+| eMapFactoryZeroK | 2 | 0 | — | `ToolMapHeight:1490` ; `ResourceColored3DObject` dans 16 fichiers |
+| gale (la façade elle-même) | 180 | 21 | — | — |
+
+ewolmaterialdesign, esvg, eArchi et eFlora n'appellent pas la façade (copies partagées).
+
+### 1.2 ewol : la façade, fichier par fichier
+
+| Fichier | `OpenGL.` | caché | Où | Ce que c'est |
+|---|---|---|---|---|
+| `widget/Window.java` | 31 | 1 | `sysDraw:1005-1024`, `systemDraw:1038-1040`, `drawLayers:1076-1078` | l'état de la frame : viewport de la fenêtre, 7 drapeaux coupés (dither, pochoir, test alpha, brouillard, texture 2D, profondeur, culling), mélange et `blendFuncAuto`, matrice de base ; effacement couleur et profondeur ; mélange rétabli après le widget principal (« il a pu changer le mélange et la profondeur pendant sa 3D ») |
+| `widget/Widget.java` | 4 | 1 | `drawInClip:3236-3240` | projection orthographique du découpage (−500, 500) et caméra (`scale(zoom) × translate`) de chaque widget, par `push` / `pop` |
+| `internal/OverlayMotion.java` | 2 | 1 | `setViewPort:168, 171` | le viewport de chaque widget = son découpage ; pendant l'animation d'une surcouche, mis à l'échelle autour de son centre en flottants (tronqués par la façade) |
+| `widget/ScrollableWidget.java` | 6 | 1 | `systemDraw:652-682` | modes `CENTER` et `GAME` : viewport du widget entier, projection pré-multipliée sur le CPU (en `CENTER`, le widget se dessine deux fois : bizarrerie gardée telle quelle) |
+| `widget/meta/Popover.java` | 4 | 1 | `505-509` | la flèche de la bulle |
+| `widget/debug/WidgetInspector.java` | 5 | 1 | `229-243` | viewport de la fenêtre, contour et texte de l'inspecteur |
+| `compositing/CompositingDrawing.java` | 8 | 13 | `draw:371-386` | les formes (`color3`) : tout `CompositingGC`, boîtes, dégradés, neuf-tranches, traits ; le fond des textes |
+| `compositing/CompositingText.java` | 29 | 51 | `drawDepth:186-214`, `drawMatrix:236-272`, `drawWithEffects:680-719` | le texte (`text`) et ses effets en plusieurs dessins (`textEffect` : ombres, contour, lueur) ; `drawMatrix` avec test de profondeur pour les éditeurs |
+| `compositing/TextBase.java` | 0 | 11 | `71`, `83`, `491-499`, `724-742` | programmes, VAO, uniforms par nom |
+| `compositing/CompositingImage.java` | 13 | 15 | `draw:113-145` | images (`ResourceImage`, `ResourceTextureFile`), mélange gardé et rendu (`wasBlending`) |
+| `compositing/CompositingSVG.java` | 10 | 15 | `draw:118-139` | SVG rastérisés dans une `ResourceTexture2` |
+| `compositing/CompositingIcons.java` | 10 | 15 | `151-170` | icônes (atlas `IconAtlas`) |
+| `compositing/CompositingTextured.java` | 10 | 11 | `191-208` | images du thème (`ResourceThemeImage` : plus proche ou linéaire, répétition) |
+| `compositing/Compositing.java` | 0 | 3 | — | la base : `matrixApply`, `applyOpacity` (`in_opacity` = `OverlayMotion.opacity()`) |
+| `widget/BackdropRenderer.java` | 0 | 1 | — | déjà sur l'API (§1.3) |
+
+En plus du cliquet : **33 appels de dessin sur les ressources de gale** (`bindForRendering`, `unBindForRendering`, `renderArrays`,
+`getRendererId`) dans les six compositings.
+
+### 1.3 La frame d'ewol aujourd'hui
+
+1. La boucle de gale (`GaleContext`, ≈ 600-700) : `onRegenerateDisplay` (les widgets refont leurs compositings et les `flush()`),
+   `beginDeviceFrame()`, `resourceManager.updateContext()` (envois des tableaux de sommets, des textures, de l'atlas des polices),
+   `application.onDraw` → `EwolContext.onDraw:351` → `Window.sysDraw:1002`, puis `flushFacade()`, `captureWindow(frame)`, fin de frame.
+2. `Window.sysDraw` pose l'état de la façade (tableau ci-dessus), `systemDraw` met d'abord à jour le voile flou s'il en faut un, puis
+   efface (1038-1040), dessine les calques (`drawLayers` : widget principal, anneau de focus, panneaux flottants, pop-ups par
+   `OverlayMotion.draw`), les fantômes, les bulles, les notifications, l'infobulle, le glisser-déposer, l'inspecteur.
+3. Chaque widget : `Widget.systemDraw` → `clipOf` → `drawInClip:3224` : viewport = découpage, projection orthographique du
+   découpage, caméra du défilement et du zoom ; ses compositings lisent P et V sur la pile de la façade (`getMatrix`,
+   `getCameraMatrix`), T = leur `matrixApply`. Les 4 programmes calculent `gl_Position = P * V * T * pos`.
+4. **Tous les dessins d'ewol** : mélange `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` sur la couleur et l'alpha (`blendFuncAuto`, égal à
+   `BlendState.ALPHA`), sans test de profondeur (`draw()` = `draw(true)` ; le seul `draw(false)`, `WidgetInspector.java:241`, est un
+   texte, qui ignore le drapeau), triangles, sans culling. `drawDepth` du texte allume le mélange sans poser la fonction : il prend
+   celle que `Window` a posée. Seul `drawMatrix(modèle, true)` teste la profondeur : `eMapFactory/…/BillboardText3D.java:104`.
+5. **Sommets** : un `ResourceVirtualArrayObject.createDynamic()` par compositing ; `flush()` le confie au gestionnaire, qui l'envoie
+   au prochain `updateContext`, avant les dessins de la frame, dans des `GpuBuffer` du périphérique (en place quand ils suffisent,
+   `ResourceVirtualArrayObject.java:284-299`). Les données sont déjà dans l'API ; seul le dessin passe par la façade.
+6. **Textures** : `ResourceTexture2` (gale) fait déjà son `GpuTexture` par le périphérique et donne son `samplerDesc()`.
+   `ResourceTexturedFont` en hérite : 4 styles dans les canaux (normal dans l'alpha, italique, gras et gras italique dans R, G, B ;
+   `text.vert` choisit par la partie entière de `in_textureCoords.x`), glyphes 0x20-0x7E chargés d'emblée, les autres ajoutés à la
+   demande (`addGlyph:329`), la hauteur doublée quand l'image est pleine (`:368`), toute l'image renvoyée à la frame suivante
+   (`flush:408`). `ResourceThemeImage` : filtre et répétition (`:114`).
+7. **Le voile flou** (`BackdropRenderer`, déjà sur l'API) : seulement si `FacadeMode.api() == OPENGL` ; passe hors écran
+   `ewol.backdrop` (RGBA8 de la taille de la fenêtre, `CLEAR`, sans profondeur) où les widgets sous la pop-up se dessinent **par la
+   façade, dans la passe de l'API** ; deux blits `LINEAR` (½, ¼), `readback`, flou gaussien sur le CPU (`BackdropBlur`) ;
+   `if (!ticket.isReady()) return null` (toujours vrai sous Vulkan, où un ticket n'est prêt qu'en fin de frame) ; une vue 3D sous la
+   pop-up ouvre sa propre passe → exception de passe imbriquée → `refused`, voile uni pour toujours.
+8. **Pixels** : la géométrie des widgets est en pixels du framebuffer (`px(logique) = logique × Ewol.getUiScale()`,
+   `Widget.java:519`, `Ewol.java:46-90`).
+
+### 1.4 Les shaders d'ewol (`ewol/src/resources/resources/ewol/data/`)
+
+| Programme | Dialecte | Utilisé par | Uniforms |
+|---|---|---|---|
+| `color3` | `400 core`, `varying`, `#ifdef GL_ES` | `CompositingDrawing:533-534` | P, V, T, `in_opacity` |
+| `textured3D` | `400 core`, `texture2D`, `gl_FragColor` | images, SVG, icônes, images du thème | P, V, T, `in_texID`, `in_opacity` |
+| `text` | `400 core`, `texture2D` | `TextBase:71` | P, V, T, `in_texID`, `in_texWidth`, `in_texHeight`, `in_opacity` |
+| `textEffect` | `400 core`, boucles, `discard` | `TextBase:724-742` | les mêmes + `u_offset`, `u_kind`, `u_dilate`, `u_sigma`, `u_reach`, `u_color`, `u_clip` |
+| morts : `color`, `textured`, `textured3D2`, `texturedDF`, `texturedNoMaterial` (10 fichiers, sans `#version`) | — | aucune référence dans aucun dépôt | — |
+
+Les shaders de thème (`theme/shape/*`, `aaRenderShape`) sont déjà partis avec la refonte d'ewol (`f51532e`, `9c8bafd`) : il n'y a plus
+de shader de thème, les formes du thème passent par `CompositingDrawing`. `RENDER_API.md` §5.3 mesurait : des 17 paires d'ewol, 2
+seulement compilaient en SPIR-V ; il en reste 4, toutes à réécrire en natif.
+
+### 1.5 Ce que les autres font pour ewol
+
+| Où | `OpenGL.` | Ce que c'est | Après R4.2 |
+|---|---|---|---|
+| ege `widget/Ege3DSceneWidget.java:150-174` | 10 | `push`, projection, viewport `(0, 0, taille)` **relatif au widget**, effacement et test de profondeur, `pop` ; la vue a le rectangle `new PixelRect(0, 0, taille)` (`sceneView:131`) | rectangle absolu donné par ewol ; le bloc gardé pour les sous-classes qui dessinent par la façade (éditeurs) jusqu'à R4.6 |
+| ege `render/ViewPass.java:94, 98-102, 371-375, 518` | 8 + 1 `GlInterop.` | ouverture sur `GlInterop.currentTarget` (cadre et viewport de la façade) ; `afterPass` (`blendFuncAuto`, `updateAllFlags`) ; `clearFacadeView` ; `handToFacade` (plus aucun appelant) | partis : la passe s'ouvre sur `frame.window()` et le rectangle, sous GL aussi |
+| ege `lab/LabView.java:812-902` (+ `clearFacadeView` `:854`) | 21 | la vue 3D du kit de labos (eFlora, eArchi) : caméra d'ewol gardée, projection, viewport, scissor, profondeur, caméra et mélange rendus | passe interrompue, rectangle d'ewol, rien à rendre |
+| dementia `scene/GameSceneWidget.java:269-292` | 8 | caméra d'ewol gardée (269), profondeur coupée et effacée (274-275), caméra rendue (276), mélange pour les vignettes (281-282), `ewolViewport()` lit le viewport de la façade (292) | rectangle d'ewol |
+| dementia `render/GlBridge.java:41-87` | 7 | matrices et viewport de la façade, `push` / `pop`, test de profondeur pour les replis d'ege (`renderEnvironment:87`) | supprimé |
+| dementia `render/inset/InsetRenderer.java:203-232, 345-346, 364, 437-441, 457` | 18 | sauvegarde et restitution de l'état d'ewol autour des vignettes | supprimés |
+| dementia `lab/LabView.java:368-442` | 10 | labo de carte : même schéma que la vue du jeu | supprimés |
+| dementia `scene/SceneFrame.java:358-367, 385, 405` | 0 | appels de `GlBridge` et de `clearFacadeView` ; `Supplier<PixelRect> fogViewport` lit le viewport d'ewol | le rectangle de la passe |
+| eMapFactory `ApplScene.java:468` (`onDrawScene`), ZeroK `EgeScene` | — | dessins des éditeurs par la façade, dans la `ViewPass` | inchangés jusqu'à R4.6 |
+| eMapFactory `tools/BillboardText3D.java:77, 104` | 1 | étiquettes 3D : `CompositingText.drawMatrix(modèle, true)` sur la caméra de la façade, fond par `ResourceColored3DObject` | texte par l'API dans la passe de la vue (Q-R4-11), fond à la façade jusqu'à R4.6 |
+
+**Un défaut d'aujourd'hui** : `Ege3DSceneWidget` pose le viewport `(0, 0, taille)` et la vue le rectangle `(0, 0, taille)`, sans
+l'origine du widget. La 3D n'est juste que si le widget est au coin bas-gauche de la fenêtre : c'est le cas du jeu (plein écran) et,
+semble-t-il, des éditeurs (barre en haut, panneau à droite), à vérifier à l'exécution. Le découpage d'ewol est aussi ignoré (un widget
+3D à moitié caché par son parent dessine quand même tout son rectangle). R4.2 donne le rectangle absolu : rien ne change pour un
+widget au coin, le reste est corrigé.
+
+### 1.6 Ce que les filets voient aujourd'hui
+
+| Filet | Ce qu'il voit d'ewol | Manque |
+|---|---|---|
+| tests d'ewol (`lourd mvn test`) | rien de dessiné : `HeadlessUi` ne dessine pas ; `SoftwareRaster` lit les triangles de `CompositingDrawing` (champs `outTriangles`, `outColors`) | tout pixel |
+| `ImageRenderTest` (Xvfb, GL réel) | une image à parties transparentes après du texte et des boîtes, tolérance 6 niveaux | le reste |
+| `ewol/tools/author-render.sh` | les widgets d'un auteur (dont un qui remplace le dessin système comme la 3D d'ege), pixels à des endroits connus | images entières |
+| dementia `reference-images.sh` (8 scènes, compte exact) | le menu principal (`menu`), le HUD (`village_day`, `night_fog`, `range`…), les repères des vignettes (`range`), la lunette, le voile sous l'eau | un seul thème, pas de pop-up sur la 3D, ni effets de texte, ni SVG, ni surcouche animée |
+| dementia `smoke.sh --lab`, labo d'armes (6 captures) | labo de carte (`building`, `roofless`), labo d'armes | — |
+| ege `scene-check`, dementia `scene-bench` | rien : sans ewol | — |
+| ege `lab-smoke.sh` | les labos du kit (eFlora, eArchi) : captures horodatées | comparaison exacte |
+| gale `render-api-check.sh` | la grille de l'API, GL et Vulkan | — |
+
+Personne ne voit : les thèmes clair, sombre et médiéval d'ewol ; texte en gras, italique et effets ; SVG teintés, icônes ; découpage
+d'un défilement ; surcouche figée en pleine animation (viewport flottant) ; bulle et sa flèche ; voile flou ; inspecteur ; échelle
+d'interface différente de 1 ; un glyphe hors de 0x20-0x7E (atlas qui grandit) ; une vue 3D d'ege dans une fenêtre d'ewol.
+
+## 2. La cible
+
+### 2.1 La passe de fenêtre et l'imbrication (la question clé)
+
+Les règles de gale ne changent pas : pas de passe dans une passe (`FrameRules.java:89-90`), pas de copie dans une passe, la fenêtre
+chargée d'une passe à l'autre (sous Vulkan, l'image MSAA 4 à nous, résolue dans la swapchain à `Frame.close()`). Les vues 3D (ege
+`ViewPass`, dementia `SceneFrame`, les vignettes, les labos) ouvrent leurs propres passes, dont certaines sur la fenêtre. ewol ne peut
+donc pas les contenir : il **s'interrompt** autour d'elles.
+
+**Modèle retenu (Q-R4-15 (a)) : une passe de fenêtre en segments.**
+
+- Le **premier segment** s'ouvre à l'effacement de la fenêtre (là où `Window.systemDraw:1038-1040` efface aujourd'hui, après la mise
+  à jour du voile) : `LoadOp.CLEAR` couleur (le fond de la fenêtre) et profondeur (1), sur `frame.window()`. Il s'ouvre toujours, même
+  si une vue 3D vient d'abord : sans lui, la fenêtre de Vulkan serait chargée sans avoir été écrite.
+- Les **segments suivants** s'ouvrent paresseusement, au premier dessin d'ewol après une interruption : `LOAD` / `STORE` couleur et
+  profondeur, viewport, scissor, pipeline et sets reposés (rien ne survit à une passe).
+- **L'interruption est automatique** : gale ajoute la *passe interruptible* (R4.2b). Une passe ouverte avec un interrupteur
+  (`RenderPassDesc` le porte) est terminée par `FrameRules` quand un `beginPass`, un `blit`, un `readback` ou une copie est demandé
+  pendant qu'elle est ouverte, l'interrupteur appelé (le propriétaire note qu'elle est suspendue), au lieu de lever l'exception. Les
+  autres passes gardent la règle. Ni `ViewPass`, ni `SceneFrame`, ni un widget d'auteur n'ont à connaître ewol ; ewol garde aussi un
+  `UiFrame.suspend()` explicite. La passe de fenêtre d'ewol ne résout jamais elle-même : rien n'empêche de la suspendre.
+- La passe du **voile** n'est pas interruptible : une vue 3D sous une pop-up lève l'exception d'aujourd'hui, le voile reste uni
+  (`refused`), à l'identique.
+
+Une frame du jeu (`range`) ressemblerait à ceci :
+
+```
+[ewol.window #1] CLEAR   fond de la fenêtre, widgets avant la vue
+   ── interrompue par SceneFrame.draw (le premier beginPass) ──
+[ombres ×3] [scène] [brouillard]          passes d'ege et de dementia (RENDER_R4_GAME.md §3.1), inchangées
+[ewol.window #2] LOAD    HUD (HudRenderer : CompositingGC, CompositingText)
+   ── interrompue par frame.drawInsets ──
+[vignettes ×2 + leur brouillard]
+[ewol.window #3] LOAD    repères des vignettes (InsetHud), pop-ups, bulles, notifications, infobulle
+Frame.close              (Vulkan) résolution MSAA, présentation
+```
+
+Trois segments par frame dans le jeu, un dans le menu. Sous Vulkan avec 4 échantillons, chaque reprise charge et range l'image MSAA
+(≈ 16 Mo par sens à 960 × 540, ≈ 66 Mo à 1920 × 1080) : un coût de bande passante, pas de pixels, mesuré en R4.2i. Le modèle (b)
+(une phase de préparation qui fait les passes hors écran avant la passe de fenêtre, la 3D dessinée dans la passe d'ewol par
+`clearDepth(rect)`) en économiserait, mais découpe `SceneFrame` et les vignettes : plus tard, si la mesure le demande.
+
+**Donner sa passe.** Un widget qui dessine seulement sur la fenêtre par l'API (un auteur, une jauge à soi) demande `UiFrame.pass()` :
+la passe ouverte, viewport et scissor de son découpage posés. ewol repose son état à son dessin suivant.
+
+### 2.2 Le contexte de dessin d'ewol (`UiFrame`)
+
+Une classe d'ewol (`org.atriasoft.ewol.render.UiFrame`), faite par `Window.sysDraw` pour chaque frame à partir de
+`context.getFrame()` et `getRenderDevice()`, courante pendant le dessin (`UiFrame.current()`, fil de rendu seulement, comme
+`ViewPass.current()`). Elle porte :
+
+- **la cible** : la fenêtre, ou une cible hors écran que le voile empile (`UiFrame.into(target, rect, Runnable)`) ;
+- **la portée** du widget en cours : viewport (le découpage, flottant tronqué comme aujourd'hui), scissor, P, V, opacité ;
+  `drawInClip`, `ScrollableWidget`, `Popover`, `WidgetInspector` et `OverlayMotion.setViewPort` la posent au lieu de la façade, avec
+  les **mêmes matrices calculées au même endroit** ; la portée se rend en sortie (remplace `push` / `pop`) ;
+- **le rectangle du widget** en pixels du framebuffer (`widgetRect()`, `clipRect()`), que lisent les vues 3D (§2.11) ;
+- **la passe** (§2.1) et l'état reposé à chaque segment ;
+- jusqu'à R4.2f, **un pont vers la façade** (comme `GlBridge` dans dementia) : tant qu'un compositing dessine encore par la façade,
+  la portée est recopiée dans la façade (viewport, `setMatrix`, `setCameraMatrix`), ses dessins entrent dans la passe de l'API (permis
+  sous GL, `RENDER_API.md` §4). Le pont est compté par le cliquet et part en R4.2f.
+
+`Window.sysDraw` ne pose plus d'état global : l'état de chaque dessin est celui de son pipeline. Les sept drapeaux coupés à chaque
+frame n'ont plus lieu d'être, sauf deux dont l'effet doit être prouvé nul d'abord (§7) : le dither (le backend GL de l'API ne le
+gère pas : gale le coupe une fois à la création du périphérique GL, R4.2b) et le culling hérité d'une texture RGB.
+
+### 2.3 Découpage : viewport et scissor
+
+- **Le modèle d'aujourd'hui est gardé** (Q-R4-12 (a)) : un viewport par widget, égal à son découpage, et sa projection
+  orthographique du découpage. Le même calcul donne les mêmes sommets en coordonnées fenêtre, au bit : c'est ce qui permet 0 px. Le
+  viewport flottant d'une surcouche animée (`OverlayMotion:171`) est tronqué en entiers comme la façade le fait (`OpenGL.java:1664`).
+- **Plus un scissor** = viewport ∩ aire de la passe : la règle de gale l'exige dans l'aire (`PassRules.java:562-565, 619`), Vulkan
+  aussi. Les triangles étant déjà coupés au viewport, il ne change aucun pixel ; il garde Vulkan sûr quand une surcouche glisse hors
+  de la fenêtre (un viewport à origine négative est permis, `PassRules.java:568-573`).
+- **Un viewport vide est refusé** par gale (`PassRules.java:549-555`), accepté par GL : un widget de découpage nul est déjà sauté
+  (`Widget.java:3207`), un viewport d'animation réduit à 0 doit l'être aussi.
+- L'autre modèle (une projection de toute la fenêtre, le découpage par le scissor seul, une portée par frame) simplifierait ewol
+  mais déplace les arrondis (bords à un demi-pixel près) : option (b) de Q-R4-12, non recommandée.
+
+### 2.4 Pipelines et shaders natifs
+
+- **Quatre programmes natifs** (`#version 450`), jumeaux des quatre vivants, mêmes noms de base suffixés (`color3Native`…), sources
+  dans `ewol/src/resources/resources/ewol/data/`, construits par les exécutions `shader-check` et `shader-build` du `pom` d'ewol comme
+  ege et dementia (Q-R4-18) ; l'hérité est supprimé dans le commit qui porte son jumeau (pas de repli, Q-R4-14) ; les 10 fichiers
+  morts partent en R4.2b.
+- **Disposition** : set 1 = la texture et son échantillonneur (`samplerDesc()` de la ressource) ; set 2 = bloc `Draw` dans l'anneau :
+  **P et V**, écrits une fois par portée et retrouvés par les dessins suivants (comme `ShapeRenderer` d'ege) ; `textEffect` y ajoute
+  ses paramètres (`u_offset`, `u_kind`, `u_dilate`, `u_sigma`, `u_reach`, `u_color`, `u_clip`), un bloc par passe d'effet ; push
+  constants : **T** (64 o), l'opacité, la taille de la texture (`in_texWidth`, `in_texHeight`) : ≤ 80 o. Pas de set 0 (la vue de la
+  3D). `RENDER_API.md` §2.7 prévoyait « une MVP pré-multipliée en push constants » pour ewol : non, le produit `P * V * T * pos` reste
+  dans le shader, dans cet ordre (pré-multiplier change les derniers bits ; trois matrices font 192 o, plus que 128).
+- **Profondeur** : P passe par le point de conversion unique (`ClipSpace.zeroToOne`, Q-R4-2), qui ne touche que la ligne z : x et y
+  restent au bit. Sans test ni écriture de profondeur, z ne sert qu'au découpage du volume (z de −500 à 500 dans une projection de −500
+  à 500) : rien ne change.
+- **Pipelines** (`device.pipeline(état, nom)`, en cache) : `ewol.shape` (`color3Native`), `ewol.image` (`textured3DNative`),
+  `ewol.text` (`textNative`), `ewol.textEffect` (`textEffectNative`), tous triangles, sans culling, `DepthState.OFF`, mélange de la
+  cible (§3.2, Q-R4-17 : `ALPHA` hors écran ; sur la fenêtre, `ALPHA` pour la couleur et `ONE, ONE_MINUS_SRC_ALPHA` pour
+  l'alpha) ; plus `ewol.text.depth` (test `LESS`, écriture) pour `drawMatrix` des éditeurs. Neuf pipelines au plus (quatre
+  programmes × deux mélanges, plus celui des éditeurs), faits au premier dessin qui les demande.
+
+### 2.5 Texte et atlas des polices
+
+- L'atlas est déjà une `GpuTexture` (`ResourceTexture2`). Les glyphes ajoutés pendant `onRegenerateDisplay` sont envoyés au
+  `updateContext` suivant, avant les dessins de la frame : la règle de gale (aucun envoi après qu'un dessin l'a lue) tient. Un glyphe
+  ajouté pendant le dessin attend la frame suivante, **comme aujourd'hui**.
+- Quand l'atlas double de hauteur (`ResourceTexturedFont:368`), sa texture est refaite : les sets qui la lient sont refaits (version
+  de la ressource vérifiée à chaque dessin), l'ancienne part par `destroyLater`. Sous Vulkan, un set gardé sur l'ancienne serait une
+  erreur de validation : test sur le périphérique nul.
+- Le choix du canal (style) reste dans `text.vert` ; mêmes coordonnées de texture, même échantillonneur : 0 px attendu.
+- Les effets (`drawWithEffects`) restent plusieurs dessins, dans le même ordre ; le découpage du texte reste sur le CPU (quads coupés)
+  ou dans le shader (`u_clip`, `discard`).
+- `drawMatrix(modèle, profondeur)` (éditeurs) devient `drawMatrix(pass, P, V, modèle, profondeur)` : le texte dessiné dans la passe de
+  la vue qui l'appelle (Q-R4-11).
+
+### 2.6 Images et textures
+
+`CompositingImage`, `CompositingTextured`, `CompositingSVG` et `CompositingIcons` dessinent par `ewol.image` : la `GpuTexture` de leur
+ressource, son `samplerDesc()` (plus proche et répétition pour les images de thème, `ResourceThemeImage:114`), un set par
+(texture, échantillonneur), refait quand la ressource change de version. Le test de profondeur par drapeau de `CompositingImage`
+(`:113-116`) et la sauvegarde du mélange (`wasBlending`) disparaissent : sans profondeur, mélange par pipeline.
+
+### 2.7 Données de sommets
+
+- **Tampons gardés** (recommandé, décision de conception) : chaque compositing a ses `GpuBuffer` `DYNAMIC` (positions, couleurs,
+  coordonnées de texture), dans une petite ressource d'ewol (`UiVertices`) qui garde le moment d'aujourd'hui : `flush()` la confie au
+  gestionnaire, l'envoi se fait au `updateContext`, une fois par frame au plus, avant les dessins (la règle des `DYNAMIC`). La plupart
+  des widgets ne changent pas d'une frame à l'autre : rien n'est recopié. Le compteur caché d'ewol descend à 0
+  (`ResourceVirtualArrayObject` n'y est plus) ; les listes du CPU (`outTriangles`, `outColors`) restent pour `SoftwareRaster`.
+- **L'anneau de la frame** (`transientVertices`, que `RENDER_BACKENDS.md` évoquait) recopierait toute l'interface à chaque frame : à
+  garder pour ce qui change à chaque frame si la mesure le demande (curseur, anneau de focus, inspecteur), pas en R4.2.
+- Un compositing dessiné deux fois dans une frame (sous une pop-up, dans le voile puis dans la fenêtre) lit deux fois le même tampon :
+  permis.
+
+### 2.8 Le voile flou
+
+La passe `ewol.backdrop` devient une cible empilée dans `UiFrame` : les widgets dessous y dessinent par l'API (plus par la façade).
+Le test `FacadeMode.api() == OPENGL` part : le voile existe sous tous les backends. Sous Vulkan, le ticket de `readback` n'est prêt
+qu'en fin de frame : `BackdropRenderer` le garde et floute à la frame suivante (une frame de voile uni, ou du flou précédent, à
+l'ouverture ; rien ne change sous GL, où le ticket est prêt aussitôt). Après le temps de chauffe des captures, l'image est la même.
+
+### 2.9 Pixels logiques et densité
+
+ewol calcule déjà sa géométrie en pixels du framebuffer (l'échelle d'interface appliquée à la mise en page, `Widget.java:519`) et
+`PixelRect` a la même origine en bas à gauche (le backend Vulkan retourne) : les rectangles de `UiFrame` passent tels quels. La
+conversion points → pixels d'une fenêtre à haute densité est celle de gale (`SDL_S1.md` §2.8 ; densité 1 en S1), pas de R4.2. Les
+rectangles des vues 3D sont en pixels du framebuffer (`RENDER_R4_GAME.md` §5) : une scène d'ewol à l'échelle 1,5 et un test sur le
+périphérique nul (rectangles d'un widget 3D à l'échelle 2) le vérifient.
+
+### 2.10 Présentation : AWT et GL, SDL et GL, SDL et Vulkan
+
+ewol ne présente jamais : il dessine dans `frame.window()` et gale termine la frame.
+
+| Fenêtre | `frame.window()` | Présentation |
+|---|---|---|
+| AWT + GL (éditeurs, jeu jusqu'à S1.7) | le framebuffer 0 du canevas (4 échantillons sur un écran, 1 sous Xvfb) | échange du canevas après la frame |
+| SDL + GL (S1.4, jeu après S1.7) | le framebuffer 0 du contexte de SDL (`-Dgale.gl.samples`, alpha 0) | `GlPresenter`, `SDL_GL_SwapWindow` |
+| SDL + Vulkan (R6) | l'image MSAA 4 à nous et sa profondeur | acquisition tardive, résolution dans la swapchain et présentation à `Frame.close()` |
+| sans tête (`-Dgale.window=headless`) | l'image à nous | aucune : captures seulement (bancs, R4.2i) |
+
+Le même code d'ewol tourne sur les quatre ; seul le nombre de segments a un coût différent (§2.1).
+
+### 2.11 Ce que font ege, dementia et les éditeurs
+
+- **ege** (R4.2g) : `Ege3DSceneWidget` prend son rectangle absolu et son découpage dans `UiFrame` (le défaut de §1.5 corrigé) ;
+  `sceneView()` le donne à la vue ; `ViewPass` s'ouvre sur `frame.window()` et ce rectangle sous GL comme sous Vulkan (plus de
+  `GlInterop.currentTarget`, d'`afterPass`, de `handToFacade`) ; `clearFacadeView` reste `@Deprecated` jusqu'à R4.2h. Le bloc de la
+  façade d'`Ege3DSceneWidget` (projection, viewport absolu, profondeur) reste pour les sous-classes qui dessinent par la façade dans
+  `onDrawScene` (les éditeurs), seulement là où la façade tourne, jusqu'à R4.6. Le `LabView` du kit (21) passe au même schéma que le
+  widget.
+- **dementia** (R4.2h) : `GameSceneWidget.onDraw` garde sa couture (`frame.draw`, HUD, `frame.drawInsets`) sans rien de la façade ;
+  le rectangle et le découpage viennent de `UiFrame` (`ewolViewport()` et le `fogViewport` de `SceneFrame` deviennent le rectangle de
+  la passe) ; `GlBridge`, la sauvegarde de l'état d'ewol dans `InsetRenderer` et `LabView` partent. Le test de profondeur que
+  `GlBridge.renderEnvironment:87` allume ne sert qu'aux replis hérités d'ege (lampes avant l'envoi de la palette, ciel sans programme
+  natif) : la sonde doit montrer **0 appel de la façade par frame** dans les 8 scènes, sinon le repli encore vivant est nommé dans les
+  faits.
+- **éditeurs** (Q-R4-11) : AWT et GL. ewol y dessine par l'API comme dans le jeu ; leurs dessins de la façade (`onDrawScene`,
+  `ResourceColored3DObject`, `WaterPlane`) restent dans la `ViewPass` sous GL, une restitution par vue et par frame ; `BillboardText3D`
+  appelle le nouveau `drawMatrix(pass, …)` avec la passe de la vue (`ViewPass.current()`), seul changement d'eMapFactory en R4.2.
+
+### 2.12 Ce qu'il reste de la façade après R4.2
+
+| Dépôt | Avant | Après (estimé) | Ce qui reste |
+|---|---|---|---|
+| ewol | 132 / 0 / 141 | **0 / 0 / 0** | rien (Q-R4-11 (a)) ; ≈ 15 avec (b) (`drawMatrix` à la façade) |
+| dementia | 43 / 0 / 20 | **0 / 0 / ≈ 0** | rien |
+| ege | 61 / 2 / 73 | ≈ 32 / 1 | `Ege3DSceneWidget` (le bloc des éditeurs, 10), `ShadowMapResources` (10 + 1, lanceurs hérités), `EngineSkybox` (4), `TransformRender`, `EnginePostProcess`, `Environement` (2 chacun), `SceneView`, `ComponentRender` (1 chacun) |
+| eMapRender, éditeurs | 3, 2, 2 | inchangés | R4.6 |
+
+La façade reste dans gale, `@Deprecated`, pour ces seuls appelants, tous sous GL ; sous Vulkan elle lève (`FacadeMode`). Elle part
+avec `GlInterop` à la fin de R4, après R4.6. Les restitutions par frame tombent à 0 dans le jeu ; dans un éditeur, une par vue 3D.
+
+## 3. Sous Vulkan
+
+### 3.1 Ce qu'il faut à ewol
+
+Ses 4 programmes natifs, la passe en segments, aucun appel de la façade (R4.2f), le voile lu à la frame suivante, les envois avant les
+dessins (déjà la règle), les pipelines faits au premier dessin (cache disque de gale). ewol tourne sous Vulkan **dès R4.2f**, sans
+attendre ege ni dementia : ses images de référence sous Vulkan (lavapipe, sans tête) en sont la preuve (R4.2i, partie ewol).
+
+### 3.2 L'alpha de la fenêtre
+
+La fenêtre de GL n'a pas d'alpha (AWT sous Xvfb lit 255, SDL est fait avec alpha 0, `SDL_S1.md` S1.4) ; celle de Vulkan en a un, que
+`captureWindow` garde (décision de `RENDER_VULKAN.md`, §5 étape 4). Avec `ALPHA` sur l'alpha, chaque dessin translucide d'ewol y
+écrirait `a² + (1 − a)` : des milliers de pixels d'interface à un alpha sous 255 dans les captures, rien à l'écran (swapchain opaque).
+Recommandation (Q-R4-17 (a)) : sur la fenêtre, alpha `ONE, ONE_MINUS_SRC_ALPHA` (`BlendState` sépare déjà les facteurs,
+`BlendState.java:16-17`) : 0 px sous GL par construction (pas de bits d'alpha), alpha 255 sous Vulkan sur un fond opaque ; les cibles
+hors écran (le voile) gardent `ALPHA`, à l'identique.
+
+### 3.3 La première frame complète de dementia (ce qu'il faut à R6.10)
+
+- R4.2 entier (ewol, ege, dementia) ; le banc 3D de R4.5f donne déjà la 3D sous Vulkan, ses tolérances sont la base.
+- `reference-images.sh compare --backend vulkan` (R4.2i) : `-Dgale.backend=vulkan -Dgale.window=headless -Dgale.vk.device=cpu
+  -Dgale.vk.windowSamples=1 -Dgale.vk.pipelineCache=off`, lavapipe seul, comme `scene-bench.sh` ; 8 scènes sur 9 (`night_fog_msaa` ignorée
+  tant que lavapipe plante, `RENDER_R4_GAME.md` R4.5f) ; tolérances par région écrites dans le script avec leur cause : celles du banc
+  pour la 3D, plus les classes de l'interface (§4.3), mesurées.
+- C'est la moitié de R6.10 ; l'autre, la partie complète à l'écran, attend S1.7 (fenêtre SDL) et R6bis (Vulkan par défaut).
+
+## 4. Filets de pixels
+
+### 4.1 Ceux qui existent
+
+Les 8 scènes de dementia à 0 px (compte exact), `smoke.sh --lab` et les 6 captures du labo d'armes, `ImageRenderTest`,
+`author-render.sh`, les tests d'ewol (`SoftwareRaster`), `scene-check` et `scene-bench` (pour vérifier qu'ils ne bougent pas),
+`render-api-check.sh` (la passe interruptible y gagne une cellule ou un test).
+
+### 4.2 Ceux qu'il faut avant le code (R4.2a, Q-R4-16)
+
+1. **Images de référence d'ewol** : `ewol/tools/ui-reference.sh` (`record`, `compare`, `selftest`, puis `--backend vulkan` en
+   R4.2i), sur le modèle de `reference-images.sh` et `scene-check.sh` : Xvfb à soi (`-displayfd`), llvmpipe vérifié, 960 × 540, chaque
+   scène dessinée deux fois et les deux égales, PNG commis, compte exact. Une application de test d'ewol (`UiReferenceApplication`,
+   sources de test) monte une page du Showcase ou une scène à soi, **horloge figée** (`UiLoop.frame(Clock, long)` la prend déjà),
+   animations et clignotement du curseur coupés, puis `captureWindow`. Scènes (≈ 16) : `buttons` et `form` en clair, sombre et
+   médiéval (formes, dégradés, neuf-tranches, images du thème) ; `text` (styles dans les 4 canaux, balisage, ombre, contour, lueur,
+   texte coupé) ; `images` (bandes transparentes, une texture RGB, SVG teinté, icônes) ; `lists` (défilement coupé à mi-ligne) ;
+   `popovers` (la flèche) ; `dialogs` (pop-up sur voile flou) ; `motion` (surcouche figée à mi-animation : viewport flottant) ;
+   `tooltip` et notification ; `inspector` ; `scale_150` (échelle d'interface 1,5) ; `glyph` (un glyphe hors de 0x20-0x7E : l'atlas
+   qui grandit) ; `author` (les widgets d'auteur d'`AuthorWidgets`).
+2. **Le cliquet de façade d'ewol** (`FacadeRatchetTest`, méthode de dementia) à **132 / 0 / 141**, qui descend à chaque sous-lot.
+3. **Une scène `widget` dans `scene-check` d'ege** : un `Ege3DSceneWidget` au coin bas-gauche d'une fenêtre d'ewol, un panneau à
+   droite, une étiquette par-dessus la 3D ; et, après R4.2g seulement, la même avec le widget ailleurs (le défaut corrigé, une image
+   nouvelle, pas un écart).
+4. **Une scène `pause` dans dementia** : le menu de pause sur la partie (une pop-up sur la 3D : le voile uni de `refused`, les
+   segments).
+5. **La sonde** (non commise, comme en R4.5) : l'état appliqué par dessin d'ewol, façade contre API (mélange et facteurs, culling,
+   profondeur, viewport, scissor, dither), et les restitutions par frame.
+
+### 4.3 Les classes de pixels attendues
+
+- **Sous GL, 0 px** à chaque sous-lot. Classes possibles, à prouver par la sonde avant les images : *culling hérité* (des triangles
+  en sens horaire dessinés après une texture RGB, que la façade coupait et que l'API dessine), *dither* (aucun sur llvmpipe attendu).
+  Avec l'option (b) de Q-R4-12 seulement : *bords à un demi-pixel*.
+- **Sous Vulkan** (R4.2i, tolérances) : *arêtes* (franges anti-crénelées des formes, 1 ou 2 pixels par arête, comme les arêtes du
+  banc), *texte* (interpolation bilinéaire de l'atlas, 1 niveau), *mélange* (arrondi d'un niveau, comme l'arme du banc), *alpha de la
+  fenêtre* (seulement si Q-R4-17 (b)), *3D* (les tolérances du banc).
+
+## 5. Sous-lots
+
+Chaque sous-lot fait un ou deux commits par dépôt, garde les builds verts, et laisse **sous GL** les images d'ewol, la scène `widget`
+d'ege et les 9 scènes de dementia à **0 px** (`REF_FUZZ=0 REF_MAX_PIXELS=0`) **sauf accord de l'utilisateur** (règle de Q-R4-6, reprise
+par Q-R4-12). « Sonde » : §4.2, point 5.
+
+| Lot | Dépôts, commits | Contenu | Prouvé par | En parallèle | Cliquets (estimés) |
+|---|---|---|---|---|---|
+| **R4.2a** filets | ewol 2 (outil et application ; images), ege 1, dementia 1 | §4.2 : `ui-reference.sh` et ses ≈ 16 images, `FacadeRatchetTest` d'ewol, scène `widget` d'ege, scène `pause` de dementia, sur le code d'avant | deux dessins égaux par scène, deux `compare` à 0 px ; `selftest` | tout (rien ne change) | ewol 132 / 0 / 141 posé |
+| **R4.2b** contexte de dessin | gale 1 (passe interruptible, dither coupé une fois), ewol 1–2 (`UiFrame`, premier segment, portées, pont ; les 10 shaders morts supprimés dans un commit à part) | §2.1, §2.2, §2.3 ; les compositings dessinent encore par la façade, dans la passe de l'API | gale : tests sur le périphérique nul (interruption par `beginPass`, `blit`, `readback` ; passe non interruptible : exception), `render-api-check.sh` GL et Vulkan ; ewol : tests sur le périphérique nul (segments, scissor dans l'aire, viewport vide sauté) ; images d'ewol, `widget`, dementia 9 × 0 px ; sonde | — | ewol ≈ 125 |
+| **R4.2c** formes | ewol 1 | `CompositingDrawing` sur `ewol.shape`, `color3Native`, `UiVertices` ; `color3` hérité supprimé | 0 px partout ; sonde (mélange, culling) ; tests (`SoftwareRaster` inchangé) | — (en série) | ≈ 117 / ≈ 128 |
+| **R4.2d** images | ewol 1 | images, SVG, icônes, images du thème sur `ewol.image`, `textured3DNative`, sets par (texture, échantillonneur) ; `textured3D` supprimé | 0 px ; `ImageRenderTest` ; scène `images` (texture RGB : culling hérité) | — | ≈ 74 / ≈ 72 |
+| **R4.2e** texte | ewol 1, eMapFactory 1 | `TextBase`, `CompositingText` sur `ewol.text` et `ewol.textEffect`, atlas qui grandit, `drawMatrix(pass, …)` et `ewol.text.depth` ; `BillboardText3D` ; `text`, `textEffect` hérités supprimés | 0 px (`text`, `glyph`, HUD de dementia) ; éditeur à l'exécution (étiquettes 3D) ; test de l'atlas sur le périphérique nul (sets refaits, `destroyLater`) | — | ≈ 45 / ≈ 10 |
+| **R4.2f** fin de la façade dans ewol | ewol 1–2 | `Window`, `Widget`, `OverlayMotion`, `ScrollableWidget`, `Popover`, `WidgetInspector` sans façade, pont retiré ; voile par la cible empilée, sous tous les backends, ticket de la frame suivante ; alpha de la fenêtre (Q-R4-17) ; `GUIDE.md`, `ARCHITECTURE.md`, `PITFALLS.md` | 0 px ; images d'ewol aussi sous SDL + GL (0 px contre AWT) ; cliquet d'ewol à 0, qui interdit | — | ewol **0 / 0 / 0** |
+| **R4.2g** ege | ege 1–2 | §2.11 : rectangle absolu, `ViewPass` sur la fenêtre, `LabView` du kit ; bloc des éditeurs gardé | `widget` 0 px puis la scène du widget déplacé ; `scene-check` 0 px ; `ViewPassTest` et les tests d'ege ; labos d'eFlora et d'eArchi par `lab-smoke.sh` avant / après ; éditeurs à l'exécution ; dementia 9 × 0 px | R4.2i (ewol) | ege 61 / 2 → ≈ 32 / 1 |
+| **R4.2h** dementia | dementia 1–2, ege 1 (`clearFacadeView` retiré) | §2.11 : `GameSceneWidget`, `InsetRenderer`, `LabView`, `GlBridge`, `fogViewport` | 9 × 0 px, aussi sous SDL + GL (`REF_WINDOW=sdl`) ; `smoke.sh --lab` ; labo d'armes ; sonde : **0 restitution et 0 appel de la façade par frame** ; suite de dementia | R4.2i (ewol) | dementia **0 / 0 / ≈ 0** |
+| **R4.2i** Vulkan | ewol 1, dementia 1–2, gale doc | `ui-reference.sh --backend vulkan` et `reference-images.sh compare --backend vulkan` (§3.3), tolérances mesurées par région avec leur cause | 0 message de validation (synchronisation comprise), trois tirages égaux, deux exécutions égales ; GL inchangé | partie ewol dès R4.2f | — |
+
+```
+R4.2a ── R4.2b ── R4.2c ── R4.2d ── R4.2e ── R4.2f ──┬── R4.2g ── R4.2h ──┐
+                                                     └── R4.2i (ewol) ─────┴── R4.2i (dementia) = moitié de R6.10
+S1.7 : indépendant (avant, pendant ou après, Q-R4-13) ; R4.6 (éditeurs) après R4.2g ; fin de la façade après R4.6
+```
+
+- **En série** de R4.2b à R4.2f : chacun peut bouger des pixels de l'interface, un écart doit être attribué à un seul sous-lot. R4.2c,
+  R4.2d et R4.2e peuvent se préparer en parallèle dans des clones, ils se posent l'un après l'autre, chacun mesuré sur la base du
+  précédent. L'ablation (un compositing remis à la façade dans le scratch) range un écart.
+- **R4.2g avant R4.2h** : dementia ouvre ses vues par `ViewPass` ; le passage de la passe sur la fenêtre et le rectangle doit précéder
+  le retrait du pont de dementia.
+- **Coordination** (comme `RENDER_R4_GAME.md` §5) : clones de scratch à `origin/develop` de chaque dépôt touché ou mesuré, jamais les
+  copies partagées ; `git pull --rebase`, jamais de `push --force`, push avec le `core.sshcommand` du dépôt ; le `cp.txt` de dementia
+  fait dans le clone, sur un dépôt Maven privé ; installation dans `~/.m2` seulement depuis l'arbre poussé, dans l'ordre du build (gale,
+  ewol, ege, eMapRender, dementia, éditeurs), l'heure notée dans les faits ; la session de S1 (gale, dementia `--window`) touche
+  d'autres fichiers, à rebaser juste avant de pousser.
+
+## 6. Vérifications
+
+- **Images** : `ui-reference.sh compare`, `scene-check.sh compare` (avec `widget`), `reference-images.sh compare`, compte exact, avant et
+  après chaque commit de comportement ; un écart : l'image de différence, une classe par groupe de pixels (§4.3), l'ablation qui le
+  prouve. Sous SDL + GL en R4.2f et R4.2h.
+- **Tests sur le périphérique nul** (`NullDevice` compte passes, dessins, envois, destructions) : segments d'une frame d'ewol, passe
+  interrompue et reprise, scissor dans l'aire, viewport vide sauté, pipelines par compositing, blocs aux décalages de la réflexion,
+  sets refaits quand l'atlas grandit, rectangles d'un widget 3D à l'échelle 2. Ils exigent les sorties des shaders natifs.
+- **Sonde** (non commise) : état par dessin, façade contre API ; restitutions et appels de la façade par frame.
+- **Tests** : suite d'ewol (`lourd mvn test`, `GuideExamplesTest`, `ReferenceTest`, `ImageRenderTest` sous Xvfb), d'ege, de dementia,
+  une fois chacune à la fin d'un sous-lot qui les touche.
+- **À l'exécution** : labos du kit (`lab-smoke.sh`), labo de carte (`smoke.sh --lab`), éditeurs (sous Xvfb, captures avant / après).
+- **Vulkan** (R4.2i) : lavapipe seul, validation avec synchronisation, comme `scene-bench.sh`.
+- Lancés sous `lourd -c`, sorties dans des fichiers ; jamais une application hors de ses scripts (Xvfb à soi).
+
+## 7. Risques
+
+- **Parité des pixels sous GL.** (1) **Culling hérité** : `ResourceTexture2.bindForRendering` (`gale/…/ResourceTexture2.java:186-188`,
+  et `ResourceTexture.java:131`) allume le culling pour une texture RGB ; la façade le laisse allumé jusqu'au `Window.sysDraw` suivant
+  (`Window.java:1013`) : un dessin d'ewol en sens horaire après une image RGB est aujourd'hui caché, il serait dessiné par l'API. La
+  sonde le dit avant les images (scène `images`) ; si c'est vu, l'écart est montré (Q-R4-12), pas imité. (2) **Dither** : coupé par
+  ewol à chaque frame, ignoré par le backend GL de l'API ; gale le coupe une fois (R4.2b). (3) **Mélange** : `drawDepth` du texte prend
+  la fonction laissée par le dessin d'avant : aujourd'hui toujours `blendFuncAuto` (`Window`, `ViewPass.afterPass`, `GameSceneWidget`
+  la reposent), la sonde le vérifie. (4) **Viewport flottant** : troncature identique, sinon une classe « bords d'animation ».
+  (5) **Shaders natifs** : `spirv-cross` peut réordonner une expression ; l'ablation hérité-par-l'API contre natif (dialecte hérité
+  par l'API sous GL, `RENDER_API.md` §5.4) range un écart.
+- **Imbrication.** Une passe étrangère qui s'ouvre pendant un dessin d'ewol ne peut pas arriver (les passes s'ouvrent entre deux
+  dessins) ; un widget d'auteur qui garde l'encodeur de `UiFrame.pass()` au-delà de son dessin écrirait dans une passe finie :
+  `PassRules` lève (passe fermée). Une vue 3D sous le voile : `refused`, comme aujourd'hui.
+- **Performance.** Pendant R4.2c à R4.2e, les compositings encore à la façade alternent avec ceux de l'API dans la passe : une
+  restitution par alternance (diff du suivi d'état, ≈ 1 µs), des centaines par frame, transitoires ; mesuré, pas optimisé. Après R4.2f :
+  9 pipelines au plus, un bloc `Draw` par portée, aucun envoi pour une interface immobile. Sous Vulkan : segments MSAA (§2.1), pipelines au
+  premier dessin (cache disque).
+- **Auteurs de widgets.** Un widget qui dessine lui-même par la façade continue sous GL (dans la passe, une restitution) et lève sous
+  Vulkan ; `GUIDE.md` dit d'utiliser les compositings ou `UiFrame.pass()`. ewolmaterialdesign n'appelle pas la façade.
+- **Build.** ewol exigera `glslc` et `spirv-cross` (Q-R4-18) : un ewol sans ses programmes n'a plus d'interface du tout, pire qu'un ege
+  sans 3D ; `init-maven-repo.sh` les exige déjà pour ege et dementia (il ne passe pas `-Dexec.skip`).
+- **Équité et déterminisme** (`dementia/CLAUDE.md`) : le HUD reste au pixel (lisibilité inchangée) ; rien des paquets de simulation,
+  d'IA ou de télémétrie n'est touché ; les captures restent déterministes et ne lisent pas l'horloge murale (horloge figée des images
+  d'ewol).
+- **Documentation d'ewol** : `CLAUDE.md` et `PITFALLS.md` décrivent le viewport posé « hors de `push` / `pop` » : réécrits en R4.2f.
+
+## 8. Ce que R4.2 laisse
+
+- **R4.6** (éditeurs) : leurs dessins de la façade (`onDrawScene`, `ResourceColored3DObject`, le fond de `BillboardText3D`,
+  `ToolMapHeight`), `WaterPlane` ; le bloc des éditeurs d'`Ege3DSceneWidget`.
+- **Fin de R4** : les replis hérités d'ege (§2.12), puis la façade et `GlInterop` retirés de gale.
+- **Plus tard, si la mesure le demande** : le modèle (b) d'imbrication (§2.1), l'anneau pour les sommets refaits à chaque frame (§2.7).
+
+## 9. Questions
+
+| # | Question | Options (recommandation d'abord) |
+|---|---|---|
+| Q-R4-11 | Les éditeurs restent en AWT et GL avec la façade jusqu'à R4.6. Que leur garde ewol ? | **(a) rien de la façade** : ewol dessine par l'API sous GL dans les éditeurs comme dans le jeu ; leurs dessins de la façade restent dans la `ViewPass` (une restitution par vue) ; `BillboardText3D` passe à `drawMatrix(pass, P, V, modèle, profondeur)` avec un pipeline à profondeur (un fichier d'eMapFactory, R4.2e) ; son fond reste à la façade jusqu'à R4.6. ewol finit à 0. (b) ewol garde le chemin de la façade de `drawMatrix` jusqu'à R4.6 : eMapFactory inchangé, ewol finit à ≈ 15 et garde `text` hérité. (c) les éditeurs sur un ewol figé jusqu'à R4.6 : deux arbres, non. |
+| Q-R4-12 | Le rendu de l'interface, texte compris, peut-il changer au pixel en R4.2, et de combien ? | **(a) 0 px sous GL à chaque sous-lot** : modèle de découpage d'aujourd'hui (viewport par widget, plus un scissor), mêmes matrices dans le même ordre, même atlas, mêmes échantillonneurs ; un écart (culling hérité…) est mesuré, rangé, montré, et les références réenregistrées à part après accord (règle de Q-R4-6) ; sous Vulkan, des tolérances par région mesurées en R4.2i. (b) une projection de toute la fenêtre et le découpage par scissor seul (plus simple, une portée par frame), en acceptant une classe « bords à un demi-pixel » réenregistrée une fois. (c) une tolérance de quelques niveaux sur les bords du texte pour s'autoriser un autre filtrage : cache les régressions. |
+| Q-R4-13 | R4.2 et S1.7 (la bascule du jeu sur SDL) : quel ordre ? | **(a) indépendants** : R4.2 ne dessine que dans `frame.window()` ; chaque sous-lot se prouve sous AWT + GL, R4.2f et R4.2h aussi sous SDL + GL (0 px contre AWT, prouvé possible en S1.4) ; S1.7 se fait après l'essai de l'utilisateur (S1.6), avant, pendant ou après R4.2. (b) S1.7 d'abord, R4.2 prouvé sur la fenêtre finale seulement : attend un essai manuel pour un lot qui n'en dépend pas. (c) R4.2 d'abord, S1.7 après : bloque S1 sans raison. |
+| Q-R4-14 | Un repli de la façade dans ewol pendant la migration ? | **(a) aucun, famille par famille** : formes, images, texte passent l'un après l'autre ; une famille portée n'a plus de chemin de la façade, son shader hérité est supprimé dans le même commit ; les familles pas encore portées restent à la façade sous GL jusqu'à leur sous-lot ; l'ablation se fait dans le scratch. (b) un interrupteur global (`-Dewol.render=facade`) qui garde les deux chemins jusqu'à R4.2f : chaque compositing écrit deux fois, deux chemins à tenir égaux. (c) les programmes hérités par l'API sous GL comme étape intermédiaire commise : deux dispositions d'uniforms à écrire, à jeter ensuite. |
+| Q-R4-15 | Comment les vues 3D s'imbriquent-elles dans la frame de la fenêtre ? | **(a) une passe de fenêtre en segments** (§2.1) : le premier efface, les suivants chargent, interrompue d'elle-même par toute passe ou copie étrangère (passe interruptible de gale), rouverte au dessin suivant d'ewol ; rien à changer dans `ViewPass` ni `SceneFrame` pour l'imbrication ; 3 segments par frame dans le jeu. (b) une phase de préparation (passes hors écran avant la passe de fenêtre, la 3D dans la passe d'ewol) : un seul segment, mais `SceneFrame` et les vignettes découpés ; plus tard si la bande passante MSAA le demande. (c) une passe par widget : des dizaines de passes, chacune avec son chargement sous Vulkan. |
+| Q-R4-16 | Quels filets avant le code ? | **(a) R4.2a d'abord** : ≈ 16 images de référence d'ewol (`ui-reference.sh`, horloge figée, commises), scène `widget` d'ege, scène `pause` de dementia, cliquet de façade d'ewol, tous enregistrés sur le code d'avant, comme `scope` et `underwater` avant R4.5d. (b) des captures avant / après dans le scratch à chaque sous-lot : pas de filet durable, rien pour R4.2i. |
+| Q-R4-17 | L'alpha de la fenêtre sous Vulkan : les dessins translucides d'ewol y écrivent un alpha sous 255, que les captures gardent. | **(a) sur la fenêtre, alpha `ONE, ONE_MINUS_SRC_ALPHA`** (couleur inchangée) : 0 px sous GL (pas de bits d'alpha), 255 sous Vulkan sur un fond opaque, les cibles hors écran gardent `ALPHA`. (b) garder `ALPHA` partout et tolérer l'alpha dans les comparaisons sous Vulkan : une classe de plus sur toute l'interface translucide. (c) `captureWindow` met 255 : défait la décision de `RENDER_VULKAN.md` (la capture dit ce que l'application a écrit). |
+| Q-R4-18 | Les shaders natifs d'ewol : comment les construire ? | **(a) comme ege et dementia** : exécutions `shader-check` et `shader-build` du `pom` d'ewol, `glslc` et `spirv-cross` exigés, arrêt tôt avec le message de l'outil manquant ; l'exécution d'ewol ne suit pas `-Dexec.skip` (sans ses programmes, ewol n'a plus d'interface) — à vérifier dans le `pom`. (b) les sorties (SPIR-V, réflexion, GL) commises dans ewol et un test qui les compare aux sources quand les outils sont là : build sans outil, sorties à tenir à jour. (c) les sources héritées gardées comme repli sous GL quand les sorties manquent : un repli que Q-R4-9 a refusé pour dementia. |
+
+## 10. Faits
+
+Rien encore : chaque sous-lot écrit ici ses commits, ses mesures et ses écarts, comme `RENDER_R4_GAME.md` §9.
