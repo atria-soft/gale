@@ -66,4 +66,33 @@ class VkPassSetsTest {
 		assertEquals(0, VkPass.firstToBind(new long[] { 100, 0, 300 }, new int[] { 0, -1, 64 }, new long[3], new int[3],
 				new VkLayouts.ProgramLayout[3], lit), "nothing bound yet: from the first set used");
 	}
+
+	@Test
+	void aSetBoundWithAnotherLayoutIsForgottenWhenAShapeBindsASetAboveIt() {
+		// a text (set 1: the atlas, set 2: the Draw block), a shape (set 1 empty, set 2: the Draw block), the text again: the binding of the
+		// shape's set 2 disturbs the atlas of set 1, so the second text must bind it again, though it is the same set as before
+		final VkLayouts.ProgramLayout text = VkPassSetsTest.layout(10, 20, 30, 1);
+		final VkLayouts.ProgramLayout shape = VkPassSetsTest.layout(10, 21, 30, 2);
+		final long[] handles = { 100, 200, 300 };
+		final VkLayouts.ProgramLayout[] boundWith = { text, text, text };
+		VkPass.forgetDisturbed(handles, boundWith, shape);
+		assertEquals(100, handles[0], "set 0 has the same layout in both: it stays");
+		assertEquals(0, handles[1], "set 1 has another layout in the shape: forgotten");
+		assertEquals(0, handles[2], "and set 2 above it, bound with the text's layout, is disturbed too");
+		assertEquals(null, boundWith[1]);
+		// the text's draw then binds from set 1
+		assertEquals(1, VkPass.firstToBind(new long[] { 100, 200, 300 }, new int[3], handles, new int[3], boundWith, text));
+	}
+
+	@Test
+	void nothingIsForgottenWhenTheLayoutOfTheBindingIsTheSameOrCompatible() {
+		final VkLayouts.ProgramLayout lit = VkPassSetsTest.layout(10, 20, 30, 1);
+		final long[] handles = { 100, 200, 300 };
+		final VkLayouts.ProgramLayout[] boundWith = { lit, lit, lit };
+		VkPass.forgetDisturbed(handles, boundWith, lit);
+		VkPass.forgetDisturbed(handles, boundWith, VkPassSetsTest.layout(10, 20, 30, 2));
+		assertEquals(100, handles[0]);
+		assertEquals(200, handles[1]);
+		assertEquals(300, handles[2]);
+	}
 }

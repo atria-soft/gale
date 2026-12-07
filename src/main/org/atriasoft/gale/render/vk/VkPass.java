@@ -500,6 +500,26 @@ final class VkPass implements RenderPassEncoder {
 		if (count > 0) {
 			this.bindSets(programLayout, first, count, dynamicCount);
 		}
+		// binding with this pipeline layout also disturbs the lower sets, bound with a layout that differs from it for them
+		VkPass.forgetDisturbed(this.setHandles, this.setBoundWith, programLayout);
+	}
+
+	/**
+	 * Forget the sets that a binding made with {@code programLayout} disturbed: a set bound with another pipeline layout stays valid only
+	 * while the set layouts up to its number are the same (the specification, "Pipeline Layout Compatibility"). The draw that bound
+	 * them did not use them (a draw rebinds a set it uses that is not compatible), so they are met again by a later draw of the layout
+	 * they were bound with, which must then bind them: a shape (no set 1) between two texts that share the set 1 of the atlas.
+	 * @param handles the VkDescriptorSet bound at each set, {@link #NO_SET} once forgotten
+	 * @param boundWith the pipeline layout each set was bound with
+	 * @param programLayout the pipeline layout of the binding that was just made
+	 */
+	static void forgetDisturbed(final long[] handles, final VkLayouts.ProgramLayout[] boundWith, final VkLayouts.ProgramLayout programLayout) {
+		for (int set = 0; set < handles.length; set++) {
+			if (handles[set] != VkPass.NO_SET && !VkPass.compatible(boundWith[set], programLayout, set)) {
+				handles[set] = VkPass.NO_SET;
+				boundWith[set] = null;
+			}
+		}
 	}
 
 	/**
