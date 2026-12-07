@@ -694,8 +694,8 @@ exclu), le mélange et `setBasicMatrix` de `Window` sont inchangés : ils parten
 frame sans périphérique, `pass()` avant l'effacement, frame laissée ouverte.
 
 **Segments mesurés** (compteurs à `UiFrame.end()`, non commis) : `menu` 1 ; `village_day` et `pause` 2 (une interruption : les passes de la scène) ; `range` 2
-(le §2.1 en annonçait 3 : le HUD et les repères des vignettes tiennent dans le même segment, les passes des vignettes n'interrompent pas
-une seconde fois) ; toutes les images d'ewol 1.
+(le §2.1 en annonçait 3 ; la raison n'est pas celle écrite ici d'abord : le HUD et les repères des vignettes ne sont dans aucun segment, voir « R4.2b corrections »)
+; toutes les images d'ewol 1.
 
 **Filets** (sous GL, clones à `origin/develop`, gale installé dans le dépôt privé avant les mesures) :
 - ewol `ui-reference.sh compare` avec `UI_EDGE_LEVELS=0` : **17 images à 0 px**, masque compris ; les segments sont bien empruntés (26 frames de `dialogs`, 1
@@ -706,8 +706,8 @@ une seconde fois) ; toutes les images d'ewol 1.
 Rien n'est réenregistré.
 
 **Cliquets.** ewol **132 / 0 / 141 → 109 / 0 / 139** (le §5 estimait ≈ 125) : les 21 appels de portée de `Widget`, `OverlayMotion`, `ScrollableWidget`, `Popover` et
-`WidgetInspector` et les 5 de l'effacement et du viewport de `Window` partent ; `UiFrame` garde les 6 du pont (`setViewPort`, `push`, `pop`, `setMatrix`,
-`setCameraMatrix`, `setBasicMatrix`), qui partent avec R4.2f ; le dither (1) aussi. ege et dementia inchangés (61 / 2 / 73 et 43 / 0 / 20).
+`WidgetInspector` et 9 de `Window` (31 → 22) partent ; `UiFrame` en prend 7, le pont (`setViewPort` deux fois, `push`, `pop`, `setMatrix`,
+`setCameraMatrix`, `setBasicMatrix`), qui partent avec R4.2f (132 − 21 − 9 + 7 = 109) ; le dither (1) aussi, hors de ce compte (corrigé : voir « R4.2b corrections »). ege et dementia inchangés (61 / 2 / 73 et 43 / 0 / 20).
 
 **Restitutions par frame** (sonde `GlStateCache.handBackCount()` autour de `GameSceneWidget.onDraw`, non commise ; frames 10 à 39) : `village_day` **4**,
 `night_fog` **5**, `range` **9**, inchangées : fermer un segment ne compte pas (aucune écriture de l'API entre l'ouverture et la fermeture que la façade ait à
@@ -715,3 +715,69 @@ se faire rendre).
 
 **Reste.** `UiFrame` n'a pas encore de cible hors écran empilée (le voile, R4.2f) ; l'alpha de la fenêtre `ONE, ONE_MINUS_SRC_ALPHA` (R4.2c et suivants, avec
 les pipelines) ; les images sous Vulkan (R4.2i).
+
+### R4.2b corrections (2026-12-07, revue)
+
+Dans des clones de scratch de `origin/develop` (gale `5d462d6`, ewol `94f718b`), un dépôt Maven privé ; ni `tools/ui-reference*` ni les images, ni un éditeur, ni
+ege, ni dementia touchés.
+
+| Dépôt | Commits |
+|---|---|
+| gale | `24d146d` `[FIX]` un envoi après une copie et un groupe de débogage terminent la passe interruptible ; `ead30a0` `[FIX]` la seconde exception gardée, aucune passe depuis la fonction de rappel ; `60aea76` `[TEST]` profondeur, résolution multi-échantillon, envoi, groupe, viewport de la façade (GL et Vulkan) ; `1435a6e` `[DOC]` `API.md`, `RENDER_API.md` ; `97dd3f2` `[DOC]` `SHADER_LINT.md` |
+| ewol | `004c992` `[CLEAN]` l'import de `ScrollableWidget`, le plafond caché à 138 ; `30b7d17` `[FIX]` le scissor d'un segment au viewport vide, le viewport de la façade à l'ouverture d'un segment |
+
+**1. Le HUD de dementia est dans aucun segment.** `GameSceneWidget.onDraw` (`:271-286`) dessine, après `frame.draw` (qui interrompt la passe de fenêtre), `hudRenderer.draw()`
+puis, après `frame.drawInsets`, `insetHud.draw()` par la façade, sans segment ouvert : sous GL la façade dessine sans passe. C'est pourquoi `range` a **2** segments
+(le premier avant la vue, le second ouvert par la portée du widget suivant) et non les 3 du §2.1. Le §10 de R4.2b le disait à tort (« le HUD et les repères tiennent dans le
+même segment »). **Ce que fera R4.2c et suivants : rien de plus qu'appeler `UiFrame.current().pass()`.** Un compositing porté prend sa passe par
+`UiFrame.pass()` ; `pass()` appelle `ensurePass()`, qui rouvre un segment `LOAD` (couleur et profondeur) avec le viewport et le scissor de la portée quand aucun n'est ouvert
+(testé : `UiFrameTest`, `aForeignPassInterruptsTheWindowPassAndTheNextScopeReopensIt`). Le HUD rouvrira donc un segment, `frame.drawInsets` l'interrompra, les repères en
+rouvriront un autre : **3 segments pour `range` après le port du texte et des formes du HUD, à mesurer en R4.2c puis R4.2e**. Aucune réouverture explicite n'est ajoutée à
+dementia : elle n'aurait pour effet que de compter un segment de plus pour des dessins de la façade, sans changer un pixel, et `GameSceneWidget` est repris en R4.2h. Deux
+points pour ces sous-lots : l'effacement de profondeur de la façade (`:273`) et le `setCameraMatrix(widgetCamera)` tombent avant la réouverture, donc avant le `LOAD`
+(l'ordre est celui d'aujourd'hui) ; un compositing porté ne doit plus appeler `OpenGL.disable(flag_depthTest)` ni `OpenGL.enable(flag_blend)` autour : son pipeline porte son état.
+Les compteurs mesurés (non commis) sont les mêmes qu'avant la correction : `menu` 1, `village_day`, `night_fog`, `night_fog_msaa`, `pause`, `range`, `range_impacts`, `scope`,
+`underwater` 2 (une interruption), les images d'ewol 1.
+
+**2. Un viewport vide laissait le viewport et le scissor du segment d'avant.** Gale refuse un viewport vide (`PassRules.setViewport`), donc `UiFrame` ne le posait pas, et le
+scissor non plus : le segment dessinait dans la portée d'avant. Il pose maintenant le scissor vide de la portée (`intersect` donne un rectangle de taille 0) et garde le
+viewport qu'il a ; aussi quand une portée vide rouvre le segment. Testé sur le périphérique nul (`UiFrame.passScissor()` et `passViewport()`, deux tests).
+
+**3. Une réouverture par `pass()` laissait la façade au viewport de la fenêtre.** `openSegment` rend maintenant à la façade le viewport de la portée (comme `viewport()`,
+et comme l'interruption : le même `facadeViewport()`). Testé (`UiFrameTest`, `theFacadeHasTheViewportOfTheScope…`, par la façade qui suit son état sous le périphérique nul)
+et, sur le vrai GL, par `GlDeviceSmoke` : la fermeture d'un segment rend à la façade le viewport qu'il avait à l'ouverture (la raison du rappel à l'interruption), et
+`OpenGL.setViewPort` reprend celui de la portée (viewport lu par `glGetIntegerv`, suivi du suivi d'état de la façade). Les restitutions par frame ne bougent pas
+(sonde non commise, frames 10 à 39 : `village_day` 4, `night_fog` 5, `range` 9, comme avant).
+
+**4. Ce qui lançait encore dans un segment ouvert.** (a) Un envoi (`upload`) qui suit une copie des mêmes octets ou texels : il s'enregistre entre les passes, comme la copie ; il
+**termine** maintenant une passe interruptible ouverte (`UploadTracker.endPassForUpload`), et refuse toujours une autre passe, avec le nom de la passe à fermer. (b)
+`pushDebugGroup` et `popDebugGroup` : **ils terminent** aussi la passe interruptible ouverte (`requireNoPassInterrupting`), ils refusent toujours une passe ordinaire. Décision
+sur les groupes : ils restent hors des passes, parce qu'un groupe ouvert dans une passe qu'une interruption coupe serait coupé avec elle (l'étiquette de Vulkan entourerait
+`vkCmdEndRendering`), alors qu'un groupe qui enveloppe les passes d'un propriétaire reste valable ; le segment d'ewol rouvert dans un groupe est terminé à la fin du groupe.
+Aucun appelant d'ewol, d'ege ni de dementia ne pose de groupe aujourd'hui (seuls des tests). Vérifié sur GL et Vulkan (`InterruptScenarios.uploadsAndGroupsInterrupt`) : l'envoi
+atterrit après la copie, qui garde l'ancien contenu.
+
+**5. Couverture.** `InterruptScenarios` (GL et lavapipe, le même code) : une **profondeur** gardée sur trois segments, `STORE` puis `LOAD`, par des quads testés `LESS` à 0,5 / 0,75 /
+0,6 (une profondeur qui ne revient pas recouvre la moitié gauche), sur une cible hors écran et dans la fenêtre (le coin 16 × 16 ; la fenêtre de Vulkan a 4 échantillons) ; une
+cible **multi-échantillon** résolue dans `resolveTo` à chaque segment (l'API le permet : les échantillons sont rangés et rechargés, l'image résolue montre chaque fois ce que les
+segments d'avant ont dessiné) ; l'envoi et le groupe ci-dessus.
+
+**6. Exceptions et rappel** (`PassRules.interrupt`). Si la fermeture du backend lance, la passe est terminée et le propriétaire averti quand même ; si le rappel lance aussi, la
+seconde exception est attachée à la première en `suppressed` ; une exception seule est lancée telle quelle. Pendant le rappel, `FrameRules.beginPass` lance (« called from the
+interrupt callback ») : le rappel note, il ne rouvre pas ; la garde est levée après lui, exception comprise. Tests : `PassInterruptRulesTest` (5), `UploadTrackerTest` (4),
+`InterruptiblePassTest` (8).
+
+**Cliquets, arithmétique corrigée.** ewol `OpenGL.` : 132 → 109 = −21 (`Widget` 4, `OverlayMotion` 2, `ScrollableWidget` 6, `Popover` 4, `WidgetInspector` 5) −9 (`Window`
+31 → 22) +7 (le pont de `UiFrame` : `setViewPort` compte deux fois, au `viewport` et au rappel d'interruption). Ni le dither ni « 5 appels de `Window` » ne figurent dans ce
+compte. Cachés : 141 → 139 à R4.2b (−5 imports de `gale.backend3d` des cinq fichiers, +2 de `UiFrame`) → **138** : l'import de `OpenGL` de `ScrollableWidget` n'était plus utilisé
+(`004c992`), le plafond est le compte exact. Les 33 appels de dessin et les 0 de `GlInterop` ne bougent pas.
+
+**Filets, après les corrections** (GL sous Xvfb + llvmpipe ; Vulkan sous lavapipe seul) : ewol `ui-reference.sh compare` (`UI_EDGE_LEVELS` n'a d'effet qu'avec `UI_TEXT_EDGES=1` : la règle
+par défaut est 0 pixel partout, masque compris) **24 images à 0 px** ; ege `scene-check.sh compare` **5 scènes à 0 px**, et `--backend vulkan` (4 scènes, 1 et 4 échantillons, débogage ou
+non, 0 message de validation, dans les bornes d'avant) ; dementia `reference-images.sh compare`, `REF_FUZZ=0 REF_MAX_PIXELS=0`, **9 scènes à 0 px** ; gale `render-api-check.sh` GL et
+`--backend vulkan` PASS ; `gl-device-check.sh` (38 PASS) et `vk-device-check.sh` (147 PASS, 0 message de validation, avec et sans débogage). Suites : gale 824 tests, ewol 2021, 0 échec ;
+dementia non touché, sa suite n'est pas relancée. Rien n'est réenregistré.
+
+**Lint des shaders.** `SHADER_LINT.md` : les dix fichiers supprimés d'ewol (le tableau en gardait 16 lignes) retirés, `textEffect` ajouté (8 lignes, plus aucune sans `#version`) ; les totaux et
+les règles les plus fréquentes sont ajustés de la même différence à la main (les autres modules ne sont pas dans le scratch où l'outil a tourné : un `shader-lint.sh` complet les
+régénérera).
