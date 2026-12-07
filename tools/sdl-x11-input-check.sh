@@ -388,13 +388,15 @@ P move 0 0.0,20.0 -" "xd mousemove_relative -- 10 5 mousemove_relative -- -7 -3 
 step "a click while grabbed is at the last position of the pointer" \
 	"P down 1 53.0,168.0 -
 P up 1 53.0,168.0 -" "xd click 1"
-step "the grab ends: the pointer is where it was, as an absolute position" \
-	"P move 0 53.0,168.0 -" "xd key F6" "sleep 0.5"
+# When the grab ends SDL puts the pointer back where it believes it is (53, 168 here) and says so by a motion without any move: SdlInput
+# does not send it (nobody moved; AWT sends nothing either, and ewol would hover what lies under the pointer: a line of the pause menu of
+# dementia, doc/SDL_S1.md section 7, « La pause sous SDL »). The next real move is sent.
+step "the grab ends: SDL's warp of the pointer back is not a move, nothing is sent" "" "xd key F6" "sleep 0.5"
 step "absolute positions again" "P move 0 60.0,180.0 -" "xd mousemove --window $WID 60 60"
 step "the grab taken with the pointer in the corner of the window: the same, no recentring" \
 	"P move 0 5.0,235.0 -
 P move 0 -2.0,2.0 -" "xd mousemove --window $WID 5 5" "sleep 0.3" "xd key F5" "sleep 0.5" "xd mousemove_relative -- 3 1 mousemove_relative -- 2 2"
-step "the grab ends again" "P move 0 10.0,232.0 -" "xd key F6" "sleep 0.5"
+step "the grab ends again: nothing is sent" "" "xd key F6" "sleep 0.5"
 
 # The focus.
 step "a key held when the focus goes is released, what is typed in the other window is not seen" \
@@ -406,12 +408,11 @@ P move 0 80.0,160.0 -" "xd windowfocus $XEV_WID" "xd mousemove --window $WID 70 
 # Grabbed and unfocused: SDL gives the window no motion at all (none reaches SdlInput, which would ignore it); the refocus brings no
 # recentring either: its first motion is dropped by the rule of the return of the focus while grabbed, and for that rule to be the one
 # that acts, the grab's own drop is used up before the focus goes (the first move (1, 1) is the grab's, the second (2, 1) is seen).
-# What is seen last is the pointer put back where it was when the grab ends: 80 + 1 + 2 + 30 + 5 + 4 + 3 = 125 across, 80 + 1 + 1 + 30
-# + 5 + 2 + 1 = 120 down (240 - 120 from the bottom).
+# The end of the grab sends nothing: SDL's warp of the pointer back, to where the moves left it (80 + 1 + 2 + 30 + 5 + 4 + 3 = 125 across,
+# 80 + 1 + 1 + 30 + 5 + 2 + 1 = 120 down; SdlInput's DEBUG line says it), is not a move.
 step "grabbed, the window loses the focus: no aim moves, the first one after the focus back is dropped" \
 	"P move 0 -2.0,1.0 -
-P move 0 -3.0,1.0 -
-P move 0 125.0,120.0 -" "xd key F5" "sleep 0.5" "xd mousemove_relative -- 1 1 mousemove_relative -- 2 1" "xd windowfocus $XEV_WID" "sleep 0.3" \
+P move 0 -3.0,1.0 -" "xd key F5" "sleep 0.5" "xd mousemove_relative -- 1 1 mousemove_relative -- 2 1" "xd windowfocus $XEV_WID" "sleep 0.3" \
 	"xd mousemove_relative -- 30 30 mousemove_relative -- 5 5" "xd windowfocus $WID" "sleep 0.5" "xd mousemove_relative -- 4 2 mousemove_relative -- 3 1" \
 	"xd key F6" "sleep 0.5"
 

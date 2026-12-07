@@ -23,7 +23,8 @@ import org.slf4j.LoggerFactory;
  * <li>Buttons 1, 2, 3 as AWT numbers them (SDL's X1 and X2 are 6 and 7); the wheel is a press and a release per notch,
  * {@code 5} away from the user ({@code y > 0}), {@code 4} toward.</li>
  * <li>While the pointer is grabbed (relative mouse) a motion gives {@code (-xrel, +yrel)}, and the first one after the grab,
- * the recentring of the pointer, is dropped.</li>
+ * the recentring of the pointer, is dropped. The motion without any move that follows the release, SDL putting the pointer
+ * back where it believes it is, is dropped too: nobody moved, and AWT sends nothing there.</li>
  * <li>A key without character is its {@link KeyKeyboard}; any other is {@link KeyKeyboard#CHARACTER} with the character the
  * layout types (Shift, Caps Lock and AltGr applied, Ctrl, Alt and Meta not), Enter being {@code '\n'}; a release carries the
  * character of its press; an auto-repeat is a press flagged as repeat, never a release (one press, the repeats, then one
@@ -68,6 +69,8 @@ public final class SdlInput {
 	private boolean grabbed = false;
 	/** The next motion is the recentring of the pointer that follows the grab. */
 	private boolean dropNextMotion = false;
+	/** The grab was released: the next motion may be SDL's warp of the pointer back to where it believes it is. */
+	private boolean releaseWarp = false;
 	private float wheelRest = 0.0f;
 
 	/**
@@ -129,7 +132,11 @@ public final class SdlInput {
 
 	/**
 	 * The relative mouse mode of SDL was turned on or off ({@code SDL_SetWindowRelativeMouseMode}). The first motion that
-	 * follows the turning on is dropped.
+	 * follows the turning on is dropped. Turned off, SDL warps the pointer back to the position it kept
+	 * ({@code SDL_PerformWarpMouseInWindow}) and sends that position as a motion without any move ({@code xrel} and
+	 * {@code yrel} 0): the first motion that follows, when it does not move, only sets the position of the pointer. Sent, it
+	 * would make ewol hover what lies under a pointer nobody moved (the line of a menu, selected in place of the one the
+	 * keyboard had); AWT sends nothing when its grab ends. A real move is sent, and ends the wait.
 	 * @param status true while the pointer is grabbed
 	 */
 	public void grab(final boolean status) {
@@ -139,6 +146,7 @@ public final class SdlInput {
 		}
 		this.grabbed = status;
 		this.dropNextMotion = status;
+		this.releaseWarp = !status;
 	}
 
 	/**
@@ -292,6 +300,13 @@ public final class SdlInput {
 		} else {
 			position = at(x, y);
 			this.cursor = position;
+			if (this.releaseWarp) {
+				this.releaseWarp = false;
+				if (xrel == 0.0f && yrel == 0.0f) {
+					LOGGER.debug("Motion dropped, the warp of the pointer that ends the grab: x {} y {}", x, y);
+					return;
+				}
+			}
 		}
 		boolean any = false;
 		for (int number = 1; number < this.buttonDown.length; number++) {

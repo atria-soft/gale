@@ -633,6 +633,42 @@ class SdlInputTest {
 	}
 
 	@Test
+	void theWarpWithoutMoveThatFollowsTheReleaseIsNotSentButPlacesThePointer() {
+		this.input.grab(true);
+		this.input.motion(0, 0, 540, 350); // the recentring
+		this.input.grab(false);
+		this.recorder.clear();
+		// SDL puts the pointer back where it believes it is: under Xvfb the centre of the first window, (400, 300)
+		this.input.motion(400, 300, 0, 0);
+		assertEquals(List.of(), this.recorder.pointers, "nobody moved: ewol would hover the line of the pause under it");
+		this.input.leave();
+		assertEquals(List.of("leave 0 400.0,300.0"), this.recorder.pointers, "the pointer is there all the same");
+		this.recorder.clear();
+		this.input.motion(401, 300, 1, 0);
+		this.input.motion(401, 300, 0, 0);
+		assertEquals(List.of("move 0 401.0,300.0", "move 0 401.0,300.0"), this.recorder.pointers, "one warp dropped, no more");
+	}
+
+	@Test
+	void aRealMoveRightAfterTheReleaseIsSent() {
+		this.input.grab(true);
+		this.input.motion(0, 0, 540, 350);
+		this.input.grab(false);
+		this.recorder.clear();
+		this.input.motion(10, 10, 4, 4);
+		this.input.motion(10, 10, 0, 0);
+		assertEquals(List.of("move 0 10.0,590.0", "move 0 10.0,590.0"), this.recorder.pointers,
+				"no warp came: the move and the next one both go through");
+	}
+
+	@Test
+	void aReleaseWhenNotGrabbedDropsNoWarp() {
+		this.input.grab(false);
+		this.input.motion(400, 300, 0, 0);
+		assertEquals(List.of("move 0 400.0,300.0"), this.recorder.pointers, "nothing was released: SDL did not warp");
+	}
+
+	@Test
 	void theMotionsOfAGrabbedWindowWithoutFocusAreIgnored() {
 		this.input.grab(true);
 		this.input.motion(0, 0, 540, 350);
