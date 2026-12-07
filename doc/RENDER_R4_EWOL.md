@@ -540,4 +540,83 @@ S1.7 : indépendant (avant, pendant ou après, Q-R4-13) ; R4.6 (éditeurs) aprè
 
 ## 10. Faits
 
-Rien encore : chaque sous-lot écrit ici ses commits, ses mesures et ses écarts, comme `RENDER_R4_GAME.md` §9.
+Chaque sous-lot écrit ici ses commits, ses mesures et ses écarts, comme `RENDER_R4_GAME.md` §9.
+
+### R4.2a : les filets (2026-12-07)
+
+Sur le code d'avant (develop : gale `5bc971b`, ewol `28611b1`, ege `2759667`, dementia `01a83ea7`), dans des clones de scratch, un dépôt
+Maven privé, jamais dans `~/.m2`. Aucun fichier d'éditeur touché (Q-R4-11).
+
+**Commits.**
+
+| Dépôt | Commits |
+|---|---|
+| ewol | `e4e4637` `[TEST] Add the reference images tool of the interface` (`tools/ui-reference.sh`, `UiReferenceApplication`, `UiReferenceScenes`, `InspectorProbe`, `AuthorWidgetsGateway`, `CLAUDE.md`) ; `ae78363` `[TEST] Record the reference images of the interface` (17 images, 17 masques, `text-edges.txt`) ; `cbc6161` `[TEST] Add the facade ratchet of ewol at 132 / 0 / 141` |
+| ege | `7c0e9f3` `[TEST] Add the widget scene to the scene check of ege` (`SceneCheckWidgetRun`, `scene-check.sh`, `widget.png`) |
+| dementia | `dc66f2fd` `[TEST] Add the pause reference scene, recorded before R4.2` (`CaptureScene.PAUSE`, `GameLoop.chainCaptureFrame`, `pause.png`) |
+| gale | ce texte |
+
+**Images d'ewol** (`ewol/tools/ui-reference/*.png`, 960 × 540, llvmpipe, un Xvfb à soi par `-displayfd`, jamais `:99` ni `:101`, vérifié
+par `ss -xlp` ; `DBUS_SESSION_BUS_ADDRESS` vers un socket absent, `XDG_RUNTIME_DIR` vide, pas de méthode de saisie, `NO_AT_BRIDGE`) :
+`buttons_light`, `buttons_dark`, `buttons_medieval` (formes, dégradés, neuf-tranches du thème médiéval, interrupteurs, curseur, pastilles),
+`form_light`, `form_dark`, `form_medieval` (champs, liste déroulante, boutons radio, case), `text` (les quatre styles en balisage, tailles, ombre,
+contour, lueur, dégradé avec contour, lettres capitales, texte coupé par son défilement, ombre coupée au bord de la vue), `images` (photo RVB
+avant les bandes transparentes, une texture sans alpha, SVG à deux tailles, icônes teintées), `lists` (liste et arbre coupés au milieu
+d'une ligne), `popovers` (la bulle et sa flèche), `dialogs` (pop-up sur le voile flou, 8 px), `motion` (la boîte d'alerte arrêtée à
+mi-ouverture : horloge de l'animation figée à `départ + 75 ms` sur 150 ms, viewport mis à l'échelle autour de son centre, demi-opacité),
+`tooltip` (infobulle montrée par le focus du clavier, et une notification), `inspector` (le contour et le texte de l'inspecteur sur un
+widget), `scale_150`, `glyph` (Latin-1, Latin étendu A, grec, cyrillique, en gras et en italique : 370 glyphes hors de 0x20-0x7E, l'atlas
+grandit), `author` (les widgets d'`AuthorWidgets`). Les animations sont coupées partout sauf `motion` (horloge de `ThemeManager`
+figée) ; aucun widget n'a le focus (pas de curseur qui clignote) ; l'horloge murale n'atteint aucune image. Chaque scène est dessinée
+deux fois dans un même lancement (à trois frames d'écart) et les deux images doivent être égales ; `record` la fait en plus dans deux
+lancements : quatre dessins égaux. **Deux `compare` à 0 px, 17 sur 17.** `inspector` écrit le fichier et la ligne de création du widget
+visé (`InspectorProbe.java:15`) : déplacer cette ligne change l'image. Le fichier du Showcase n'est pas utilisé (projet à part) : les
+scènes sont faites à la main.
+
+**Tolérance sur les bords du texte (Q-R4-12 (c)).** `ui-reference.sh compare` applique, par scène :
+- hors du masque : **0 px** (`UI_OUTSIDE_PIXELS=0`) ;
+- dans le masque : au plus les pixels du masque de la scène (nombre écrit dans `text-edges.txt`, vérifié à chaque `compare` : un masque
+  modifié échoue), chacun d'au plus **6 niveaux** de 8 bits (`UI_EDGE_LEVELS`, « quelques niveaux » ; `UI_EDGE_LEVELS=0` la coupe : à
+  utiliser pour R4.2b à R4.2d, qui ne doivent pas bouger un pixel de texte) ;
+- le masque vient du rendu lui-même, à l'enregistrement : la scène est redessinée avec l'atlas des polices rendu noir et blanc (un
+  texel d'un glyphe vaut 255 dès qu'il vaut plus que 0, dans les quatre canaux ; `--atlas=binary` de l'application, par
+  `ResourceManager.snapshot()` en réflexion, test seulement) ; les pixels qui diffèrent de l'image normale sont les bords des glyphes (et
+  de leurs ombres, contours et lueurs, qui lisent le même atlas), élargis d'un pixel (dilatation 3 × 3 : un autre filtrage lit le
+  texel voisin) ; image de niveaux de gris `masks/SCÈNE.png` commise. Une scène sans texte (`author`) a un masque vide : règle stricte.
+- bornes mesurées (pixels du masque, au plus autant de pixels qui diffèrent) : `author` 0, `buttons_dark`, `buttons_light`,
+  `buttons_medieval` 13 610, `form_dark`, `form_light`, `form_medieval` 12 382, `dialogs` 47 634, `glyph` 66 652, `images` 5 219,
+  `inspector` 7 774, `lists` 11 806, `motion` 39 826, `popovers` 8 185, `scale_150` 11 814, `text` 31 670, `tooltip` 11 483 (de 0 à
+  13 % de l'image ; sur le code d'avant, 0 px différent partout, dans le masque et hors de lui).
+- `selftest` vérifie les comptes (`differ`), la dilatation du masque, et la règle (0 px hors masque, niveaux et pixels dans le masque,
+  masque absent, `UI_EDGE_LEVELS=0`), sur des images synthétiques.
+La borne de 6 niveaux est celle d'`ImageRenderTest` ; R4.2e la mesurera : un autre filtrage qui la dépasse n'est pas accepté sans
+accord, comme tout écart hors du masque.
+
+**Cliquet de façade d'ewol** (`FacadeRatchetTest`, méthode de dementia et d'ege) : **132 `OpenGL.` / 0 `GlInterop.` / 141 cachés**
+mesurés par le test lui-même, égaux à §1.1.
+
+**Scène `widget` d'ege** (`scene-check.sh`, 5 scènes) : un `Ege3DSceneWidget` à 480 × 360 au coin bas-gauche d'une fenêtre d'ewol de
+640 × 360, un panneau à droite (titre, deux textes, un bouton), l'étiquette « 3D view » par-dessus la vue (premier enfant d'un `Stack` =
+dessus). L'environnement est celui de `materials` sans arbre ni lampe ; le widget n'appelle pas `env.periodicCall()` (les moteurs
+avanceraient avec l'horloge murale). Deux images dans le lancement, égales ; l'image est celle de la fenêtre, en RVB. `--backend vulkan`
+refuse la scène (exit 2) tant qu'ewol n'a pas de chemin Vulkan, et joue les quatre autres. **Les cinq scènes comparent à 0 px, deux
+fois.** La scène du widget déplacé (après R4.2g) reste à faire. Le script isole aussi la session D-Bus et la méthode de saisie.
+
+**Scène `pause` de dementia** (9 scènes) : le village à midi (`random:hamlet:1`, la pose de `village_day`) avec le menu de pause ouvert
+à la frame 15 (`GameScene.openPauseForCapture`, par `GameLoop.chainCaptureFrame`), la photo à la frame 40 : un pop-up d'ewol sur la 3D.
+**Neuf scènes à 0 px (`REF_FUZZ=0 REF_MAX_PIXELS=0`), deux fois** ; les huit images existantes ne sont pas touchées.
+
+**La sonde** (non commise, comme en R4.5) : `scratchpad/probe/` de la session (`src/StateProbe.java`, `run.sh`, `out.log`). Des widgets
+sondes, placés entre les widgets d'une fenêtre, lisent par `glGet` l'état de GL à leur dessin (mélange et facteurs, culling et sens de
+face, profondeur et fonction, dither, scissor et sa boîte, viewport, programme) ; après R4.2b les mêmes lignes se liront sur l'API et se
+compareront. Mesuré sur le code d'avant, sous llvmpipe : mélange `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` sur la couleur et l'alpha, équation
+`ADD`, pas de culling, y compris après une image RVB (le culling que la texture allume n'est donc pas visible aux dessins suivants :
+à reprouver au sous-lot des images), pas de profondeur, pas de scissor, boîte de scissor = la fenêtre, viewport = le découpage du
+widget, **dither allumé** à l'instant des dessins (malgré le « coupé à chaque frame » de `Window.sysDraw:1006` : la lecture se fait
+dans un widget, avant tout dessin de la façade qui appliquerait le drapeau) ; la sonde ne compte pas encore les restitutions par
+frame (il lui faudrait un crochet dans gale). Limite : une lecture entre deux widgets voit l'état appliqué, pas celui que la façade
+tient en attente.
+
+**Suites** (une fois, à la fin) : ewol 2 006 tests (0 échec, 1 ignoré), ege 337, dementia 3 540, tous verts.
+
+**Reste.** La sonde des restitutions par frame ; la scène `widget` déplacée (R4.2g) ; les images sous Vulkan (R4.2i).
