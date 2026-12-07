@@ -781,3 +781,56 @@ dementia non touché, sa suite n'est pas relancée. Rien n'est réenregistré.
 **Lint des shaders.** `SHADER_LINT.md` : les dix fichiers supprimés d'ewol (le tableau en gardait 16 lignes) retirés, `textEffect` ajouté (8 lignes, plus aucune sans `#version`) ; les totaux et
 les règles les plus fréquentes sont ajustés de la même différence à la main (les autres modules ne sont pas dans le scratch où l'outil a tourné : un `shader-lint.sh` complet les
 régénérera).
+
+### R4.2c : les formes par l'API de rendu (2026-12-07)
+
+Dans des clones de scratch de `origin/develop` (gale `d9f7b4e`, ewol `30b7d17`, ege, eMapRender, eFlora, dementia `6eeb8efc`), un dépôt Maven privé, jamais `~/.m2` avant
+la fin. Aucun éditeur touché (Q-R4-11), aucune image de référence réenregistrée.
+
+| Dépôt | Commits |
+|---|---|
+| ewol | `01c8d4c` `[FEAT]` les formes d'ewol par l'API de rendu (code, tests, build des shaders, `tools/ui-shapes-check.sh`, `CLAUDE.md`) |
+| gale | ce commit `[DOC]` (ce paragraphe, `SHADER_LINT.md` sans `color3`) ; gale n'est pas touché autrement |
+
+**Ce qui dessine.** `CompositingDrawing` (et ses sous-classes : boîtes, dégradés, neuf-tranches, traits, fond de texte) ne passe plus par la façade : `draw()` appelle
+`UiShapes.instance().draw(vertices, matrixApply, opacity)` (`CompositingDrawing.java:357`). `UiShapes` (`render/UiShapes.java:103`) prend la passe de `UiFrame.drawPass()`
+(le segment de fenêtre rouvert avec `LOAD` si une interruption l'avait fini, ou la passe hors écran du voile), écrit le bloc Draw (projection en [0, 1] par `ClipSpace`,
+vue = caméra de la portée : `:118-119`, inchangé tant que la portée ne bouge pas, donc une copie par frame dans l'anneau) et les constantes (transformation, opacité : `:120-121`).
+- Programme natif `color3Native` : `src/resources/resources/ewol/data/color3Native.vert:8` (bloc Draw, set 2) et `:13` (constantes), `.frag` ; entrées `in_position`
+  (location 0) et `in_colors` (location 3). Le `color3` hérité est supprimé dans le même commit (Q-R4-14) : pas de repli sur la façade pour les formes.
+- Pipelines (`UiShapes.java:172-185`) : `ewol.shape` (fenêtre ; `WINDOW_BLEND` `:61`, `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` sur la couleur et `ONE, ONE_MINUS_SRC_ALPHA` sur l'alpha,
+  Q-R4-17), `ewol.shape.offscreen` (`ALPHA` : le voile flou garde son mélange d'avant). Triangles, pas de culling, pas de profondeur. Disposition : deux liaisons (`:64`),
+  positions à 0 et couleurs à 3.
+- Sommets : `UiVertices` (`resource/UiVertices.java`), tampons DYNAMIC de capacité puissance de deux, réécrits seulement après un `flush()` du compositing.
+  `CompositingTextured` garde sa voie par la façade (son programme `textured3D` et son propre VAO) jusqu'à R4.2d.
+- `UiFrame` : `begin(Frame, RenderDevice)` (`:101`), `drawPass()` (`:255`), `into(pass, aire, travail)` (`:284`, la passe hors écran du voile : `BackdropRenderer.java:132`,
+  portée viewport/scissor restituée à la sortie), `clipProjection()` (`:459`, en cache). **Règle de portée** : les compositings ne lisent plus les matrices de la façade ; un widget
+  qui pose les siennes (les widgets de scène des tests d'auteur, `Ege3DSceneWidget` en R4.2g) passe par `UiFrame.push/viewport/projection/camera/pop` (`AuthorWidgets.Scene` migré).
+- Build des shaders (Q-R4-18) : `pom.xml:104` (`shader-check`, au `validate`) et `:130` (`shader-build`, au `compile`), comme ege et dementia ; `glslc` et `spirv-cross` requis, arrêt
+  prématuré qui nomme l'outil manquant (vérifié avec `-Dgale.glslc=/nonexistent/glslc`) ; l'exécution d'ewol ignore `-Dexec.skip=true` (vérifié : les shaders sont faits quand même).
+
+**Filets.** Sous GL, 0 pixel partout, sans rien réenregistrer : ewol `ui-reference.sh compare` **24 images à 0 px** (par défaut, strict ; `UI_TEXT_EDGES` non posé, Q-R4-12) ;
+ege `scene-check.sh compare` **5 scènes à 0 px** ; dementia `reference-images.sh compare`, `REF_FUZZ=0 REF_MAX_PIXELS=0`, **9 scènes à 0 px** ; gale `render-api-check.sh` GL PASS. Le
+`author` (widget de scène qui posait les matrices de la façade) était à 3200 px avant la migration de `AuthorWidgets.Scene` sur `UiFrame` ; il est à 0 après (le test était à
+corriger, pas l'image). Dementia par SDL + GL (`REF_WINDOW=sdl`, strict) : **8 scènes sur 9 à 0 px** ; `pause` est à 15418 px (148 niveaux) **identiquement avant R4.2c**
+(mesuré sur ewol `30b7d17`, mêmes 15418 px) : l'écart est celui de la fenêtre SDL sur cette scène, pas des formes ; à examiner avec S1, non attribué à R4.2c.
+
+**Vulkan (sonde bon marché).** Une fenêtre d'ewol ne peut pas tourner sous Vulkan avant R4.2f (textes et images lèvent par la façade). `tools/ui-shapes-check.sh` (ewol,
+`UiShapesRun`, une application de gale sans fenêtre d'ewol) dessine par `UiFrame` et `CompositingGC` des boîtes translucides arrondies, un cercle, un trait, une ellipse, dans
+deux widgets, puis une passe d'un autre propriétaire interrompt la passe de fenêtre et un troisième widget la rouvre avec `LOAD` : trois frames, capture de la fenêtre. Résultats,
+lavapipe seul, sans X : validation couche + synchronisation **0 message** (1 et 4 échantillons) ; débogage ou non, **0 px** d'écart ; alpha de la fenêtre **255 partout** (Q-R4-17) ;
+Vulkan à 1 échantillon contre GL (llvmpipe) **0 px, 0 niveau** ; 4 échantillons contre 1 : 366 px, 12 niveaux au plus (bornes 500 / 20). GL : deux exécutions à 0 px.
+
+**Cliquets (`FacadeRatchetTest`).** ewol `OpenGL.` 109 → **101**, `GlInterop` 0, cachés 138 → **128**, appels de dessin 33 → **30** (comptes exacts, les plafonds sont ces comptes).
+ege et dementia inchangés (`FacadeRatchetTest` d'ege et de dementia non touchés).
+
+**Segments et restitutions par frame** (sonde non commise, frames de régime). Avant R4.2c : `village_day` 2 segments / 4 restitutions, `night_fog` 2 / 5, `range` 2 / 9, `menu` 1 / 0,
+`pause` 2 / 4. Après : `village_day` 2 / 5, `night_fog` 2 / 6, **`range` 3 / 11**, `menu` 1 / 8, `pause` 2 / 13. **`range` mesure bien 3 segments** (le HUD, dessiné par des formes,
+rouvre un segment après `frame.draw`, `drawInsets` l'interrompt, les repères en rouvrent un autre : prévu au §10 R4.2b-corrections). Les restitutions montent parce que les formes
+écrivent maintenant l'état par l'API alors que les textes et les images passent encore par la façade : chaque alternance forme (API) puis texte (façade) en coûte une. Provisoire, ces
+restitutions tombent à 0 avec R4.2d et R4.2e, quand plus rien ne les alterne.
+
+**Suites.** ewol 2032 tests, 0 échec, 1 ignoré ; dementia 3541 tests, 0 échec (première exécution depuis `6eeb8efc`). gale n'est pas touché (doc seulement) : sa suite n'est pas relancée.
+Nouveaux tests : `UiShapesTest` (9), `ClipSpaceTest` (2), `UiFrame`/`OwnedResourcesTest` adaptés.
+
+**Installations.** ewol installé dans `~/.m2` avec `-DskipTests` depuis l'arbre égal à `origin/develop` (`01c8d4c`) ; gale non touché, pas réinstallé.
