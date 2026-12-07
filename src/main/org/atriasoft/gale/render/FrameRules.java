@@ -82,12 +82,26 @@ public final class FrameRules {
 	}
 
 	/**
-	 * Start a pass.
+	 * Like {@link #requireNoPass}, except that an interruptible pass ({@link RenderPassDesc#onInterrupt()}) that is open is ended
+	 * first, its owner told: the rule of the passes and copies (no nesting, no copy inside) stays for the other passes.
+	 * @param operation name of the call, for the message
+	 */
+	private void requireNoPassInterrupting(final String operation) {
+		requireOpen(operation);
+		final PassRules open = this.pass;
+		if (open != null && open.interruptible()) {
+			open.interrupt();
+		}
+		requireNoPass(operation);
+	}
+
+	/**
+	 * Start a pass. An interruptible pass that is open is ended first.
 	 * @param desc the pass
 	 * @return the rules of the pass, to call before each draw command
 	 */
 	public PassRules beginPass(final RenderPassDesc desc) {
-		requireNoPass("beginPass");
+		requireNoPassInterrupting("beginPass");
 		Objects.requireNonNull(desc, "desc");
 		final PassRules rules = new PassRules(this, desc);
 		this.pass = rules;
@@ -148,7 +162,7 @@ public final class FrameRules {
 	 * @param size bytes to copy
 	 */
 	public void copyBuffer(final GpuBuffer source, final long sourceOffset, final GpuBuffer target, final long targetOffset, final long size) {
-		requireNoPass("copyBuffer");
+		requireNoPassInterrupting("copyBuffer");
 		RenderRules.requireAlive(source, "copyBuffer source");
 		RenderRules.requireAlive(target, "copyBuffer target");
 		if (!source.desc().usage().contains(BufferUsage.TRANSFER_SRC)) {
@@ -178,7 +192,7 @@ public final class FrameRules {
 	 * @param y bottom edge in the target
 	 */
 	public void copyTexture(final TextureView source, final PixelRect rect, final TextureView target, final int x, final int y) {
-		requireNoPass("copyTexture");
+		requireNoPassInterrupting("copyTexture");
 		checkTransferViews(source, target, "copyTexture");
 		if (source.texture().desc().format() != target.texture().desc().format()) {
 			throw new IllegalArgumentException("copyTexture: formats differ (" + source.texture().desc().format() + ", "
@@ -202,7 +216,7 @@ public final class FrameRules {
 	 */
 	public void blit(final TextureView source, final PixelRect sourceRect, final TextureView target, final PixelRect targetRect,
 			final Filter filter) {
-		requireNoPass("blit");
+		requireNoPassInterrupting("blit");
 		Objects.requireNonNull(filter, "filter");
 		checkTransferViews(source, target, "blit");
 		final TextureFormat from = source.texture().desc().format();
@@ -243,7 +257,7 @@ public final class FrameRules {
 	 * @param texture the texture
 	 */
 	public void generateMipmaps(final GpuTexture texture) {
-		requireNoPass("generateMipmaps");
+		requireNoPassInterrupting("generateMipmaps");
 		RenderRules.requireAlive(texture, "generateMipmaps");
 		final TextureDesc desc = texture.desc();
 		if (desc.levelCount() == 1) {
@@ -297,7 +311,7 @@ public final class FrameRules {
 	 * @param rect the rectangle
 	 */
 	public void readback(final TextureView source, final PixelRect rect) {
-		requireNoPass("readback");
+		requireNoPassInterrupting("readback");
 		RenderRules.requireAlive(source.texture(), "readback");
 		final TextureDesc desc = source.texture().desc();
 		if (!desc.usage().contains(TextureUsage.TRANSFER_SRC)) {

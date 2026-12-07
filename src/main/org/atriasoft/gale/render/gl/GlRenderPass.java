@@ -96,6 +96,8 @@ final class GlRenderPass implements RenderPassEncoder {
 		} finally {
 			this.cache.endOwnWrites();
 		}
+		// an interruptible pass is ended by the rules when a foreign pass or a copy is asked: it is closed as close() does
+		rules.setCloser(this::close);
 	}
 
 	/**

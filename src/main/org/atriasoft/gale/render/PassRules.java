@@ -41,6 +41,7 @@ public final class PassRules {
 	private long pushSentVersion;
 	private Pipeline pipeline;
 	private boolean closed;
+	private Runnable closer;
 
 	PassRules(final FrameRules frame, final RenderPassDesc desc) {
 		this.frame = frame;
@@ -227,6 +228,38 @@ public final class PassRules {
 
 	void abandon() {
 		this.closed = true;
+	}
+
+	/**
+	 * Tell what the backend does to close this pass (store, resolve, give the state back): an interruption runs it, as a call of close
+	 * on the encoder would. Without one, the interruption only ends the pass in the rules (the null backend).
+	 * @param backendClose the close of the backend's pass, which calls {@link #end()}
+	 */
+	public void setCloser(final Runnable backendClose) {
+		this.closer = backendClose;
+	}
+
+	/**
+	 * Tell if another pass or a copy ends this pass by itself ({@link RenderPassDesc#onInterrupt()}).
+	 * @return true for an interruptible pass
+	 */
+	boolean interruptible() {
+		return this.desc.interruptible();
+	}
+
+	/** End the pass because a foreign pass or a copy is asked: the backend closes it, then its owner is told. */
+	void interrupt() {
+		if (this.closed) {
+			return;
+		}
+		try {
+			if (this.closer != null) {
+				this.closer.run();
+			}
+		} finally {
+			end();
+			this.desc.onInterrupt().run();
+		}
 	}
 
 	/**

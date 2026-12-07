@@ -66,6 +66,7 @@ import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
 import org.atriasoft.gale.render.TextureView;
 import org.atriasoft.gale.render.Topology;
+import org.atriasoft.gale.render.InterruptScenarios;
 import org.atriasoft.gale.render.TransferScenarios;
 import org.atriasoft.gale.render.TransientSlice;
 import org.atriasoft.gale.render.UniformData;
@@ -956,6 +957,12 @@ public final class GlDeviceSmoke {
 		check("transfers: texture copies and blits read back", () -> {
 			TransferScenarios.textureCopies(device, System.out::println);
 			TransferScenarios.blits(device, System.out::println);
+		});
+		check("interruptible pass: the window in three segments, interrupted by a pass and by a readback, reopened with load (the Vulkan check runs the same)", () -> {
+			InterruptScenarios.windowInSegments(device, System.out::println);
+		});
+		check("interruptible pass: interrupted by a copy, a blit and a readback of an off-screen target (the Vulkan check runs the same)", () -> {
+			InterruptScenarios.copiesInterrupt(device, System.out::println);
 		});
 		check("frames: the ring grows when a frame asks for more than its region", () -> {
 			final TransientSlice before;

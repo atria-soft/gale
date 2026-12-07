@@ -20,6 +20,7 @@ import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.FrontFace;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.IndexType;
+import org.atriasoft.gale.render.InterruptScenarios;
 import org.atriasoft.gale.render.LoadOp;
 import org.atriasoft.gale.render.PixelData;
 import org.atriasoft.gale.render.PixelRect;
@@ -134,6 +135,10 @@ final class VkPassChecks {
 				() -> VkPassChecks.onDevice(instance, gpu, critical, VkPassChecks::sets));
 		VkDeviceSmoke.check("R6.5 the limit case of R6.3: textures made, attached (cleared, loaded) and destroyed in one frame",
 				() -> VkPassChecks.onDevice(instance, gpu, critical, VkPassChecks::madeAndDestroyedInFrame));
+		VkDeviceSmoke.check("R4.2b the interruptible pass: the window (MSAA) in three segments, interrupted by a pass and by a readback, reopened with load (the GL check runs the same)",
+				() -> VkPassChecks.onDevice(instance, gpu, critical, render -> InterruptScenarios.windowInSegments(render, System.out::println)));
+		VkDeviceSmoke.check("R4.2b the interruptible pass: interrupted by a copy, a blit and a readback of an off-screen target (the GL check runs the same)",
+				() -> VkPassChecks.onDevice(instance, gpu, critical, render -> InterruptScenarios.copiesInterrupt(render, System.out::println)));
 		if (messenger == null) {
 			VkDeviceSmoke.check("R6.5 the cost of a draw, the vkCmd* functions critical then normal", () -> VkPassChecks.drawCost(instance, gpu));
 		} else {

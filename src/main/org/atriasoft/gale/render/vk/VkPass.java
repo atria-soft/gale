@@ -138,6 +138,8 @@ final class VkPass implements RenderPassEncoder {
 		this.biasClamp = this.device.capabilities().depthBiasClamp();
 		this.viewport = this.area;
 		this.scissor = this.area;
+		// an interruptible pass is ended by the rules when a foreign pass or a copy is asked: the end is recorded as close() does
+		rules.setCloser(this::close);
 	}
 
 	/** Record the end once (vkCmdEndRendering and the barriers back to rest). */
