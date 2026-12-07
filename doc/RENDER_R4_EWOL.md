@@ -565,7 +565,7 @@ avant les bandes transparentes, une texture sans alpha, SVG à deux tailles, ic�
 d'une ligne), `popovers` (la bulle et sa flèche), `dialogs` (pop-up sur le voile flou, 8 px), `motion` (la boîte d'alerte arrêtée à
 mi-ouverture : horloge de l'animation figée à `départ + 75 ms` sur 150 ms, viewport mis à l'échelle autour de son centre, demi-opacité),
 `tooltip` (infobulle montrée par le focus du clavier, et une notification), `inspector` (le contour et le texte de l'inspecteur sur un
-widget), `scale_150`, `glyph` (Latin-1, Latin étendu A, grec, cyrillique, en gras et en italique : 370 glyphes hors de 0x20-0x7E, l'atlas
+widget), `scale_150`, `glyph` (Latin-1, Latin étendu A, grec, cyrillique, en gras et en italique : 344 points de code hors de 0x20-0x7E (472 avec le gras et l'italique), l'atlas
 grandit), `author` (les widgets d'`AuthorWidgets`). Les animations sont coupées partout sauf `motion` (horloge de `ThemeManager`
 figée) ; aucun widget n'a le focus (pas de curseur qui clignote) ; l'horloge murale n'atteint aucune image. Chaque scène est dessinée
 deux fois dans un même lancement (à trois frames d'écart) et les deux images doivent être égales ; `record` la fait en plus dans deux
@@ -573,27 +573,47 @@ lancements : quatre dessins égaux. **Deux `compare` à 0 px, 17 sur 17.** `insp
 visé (`InspectorProbe.java:15`) : déplacer cette ligne change l'image. Le fichier du Showcase n'est pas utilisé (projet à part) : les
 scènes sont faites à la main.
 
-**Tolérance sur les bords du texte (Q-R4-12 (c)).** `ui-reference.sh compare` applique, par scène :
-- hors du masque : **0 px** (`UI_OUTSIDE_PIXELS=0`) ;
-- dans le masque : au plus les pixels du masque de la scène (nombre écrit dans `text-edges.txt`, vérifié à chaque `compare` : un masque
-  modifié échoue), chacun d'au plus **6 niveaux** de 8 bits (`UI_EDGE_LEVELS`, « quelques niveaux » ; `UI_EDGE_LEVELS=0` la coupe : à
-  utiliser pour R4.2b à R4.2d, qui ne doivent pas bouger un pixel de texte) ;
-- le masque vient du rendu lui-même, à l'enregistrement : la scène est redessinée avec l'atlas des polices rendu noir et blanc (un
-  texel d'un glyphe vaut 255 dès qu'il vaut plus que 0, dans les quatre canaux ; `--atlas=binary` de l'application, par
-  `ResourceManager.snapshot()` en réflexion, test seulement) ; les pixels qui diffèrent de l'image normale sont les bords des glyphes (et
-  de leurs ombres, contours et lueurs, qui lisent le même atlas), élargis d'un pixel (dilatation 3 × 3 : un autre filtrage lit le
-  texel voisin) ; image de niveaux de gris `masks/SCÈNE.png` commise. Une scène sans texte (`author`) a un masque vide : règle stricte.
-- bornes mesurées (pixels du masque, au plus autant de pixels qui diffèrent) : `author` 0, `buttons_dark`, `buttons_light`,
-  `buttons_medieval` 13 610, `form_dark`, `form_light`, `form_medieval` 12 382, `dialogs` 47 634, `glyph` 66 652, `images` 5 219,
-  `inspector` 7 774, `lists` 11 806, `motion` 39 826, `popovers` 8 185, `scale_150` 11 814, `text` 31 670, `tooltip` 11 483 (de 0 à
-  13 % de l'image ; sur le code d'avant, 0 px différent partout, dans le masque et hors de lui).
-- `selftest` vérifie les comptes (`differ`), la dilatation du masque, et la règle (0 px hors masque, niveaux et pixels dans le masque,
-  masque absent, `UI_EDGE_LEVELS=0`), sur des images synthétiques.
-La borne de 6 niveaux est celle d'`ImageRenderTest` ; R4.2e la mesurera : un autre filtrage qui la dépasse n'est pas accepté sans
-accord, comme tout écart hors du masque.
+**Tolérance sur les bords du texte (Q-R4-12 (c)), bornée et sur demande.** Par défaut, `ui-reference.sh compare` n'accepte **aucun pixel
+différent** (R4.2b à R4.2d, et tout lot qui ne doit pas bouger un pixel de texte). `UI_TEXT_EDGES=1` (R4.2e seulement ; `UI_EDGE_LEVELS`
+sans lui sort en erreur, 2) ouvre la tolérance, et elle est bornée :
+- hors du masque : **0 px**, y compris l'intérieur des traits et le fond flou sous un voile ;
+- le masque a deux parties (image de niveaux de gris `masks/SCÈNE.png`) : le **cœur** (255) = les pixels non dilatés où le rendu de
+  l'atlas noir et blanc (`--atlas=binary`) diffère du rendu normal, donc la couverture partielle des bords ; l'**anneau** (85) = la
+  dilatation de 1 px moins le cœur. Dans le cœur : au plus **6 niveaux** (`UI_EDGE_LEVELS`, 6 au plus) ; dans l'anneau : au plus **2** ;
+  l'intérieur des glyphes (couverture pleine) reste à 0 ;
+- par scène (`text-edges.txt`, colonnes `scène cœur anneau plafond plus2`) : au plus `plafond` pixels du masque différents (par défaut
+  25 % du masque), au plus `plus2` pixels de plus de 2 niveaux (par défaut 10 %), et une **différence signée moyenne** sur le masque d'au
+  plus 1 niveau (un changement de teinte systématique ne passe pas) ; les comptes du masque sont vérifiés à chaque `compare` ;
+- les scènes à voile flou (`dialogs`, `motion`) font leur masque avec une fenêtre vide dessous (`--empty-backdrop`) : le fond flou
+  n'entre pas dans le masque, il est tenu à 0 px ; `author` (sans texte) a un masque vide ; le chemin « sans masque » est supprimé ;
+- `selftest` vérifie les comptes, la dilatation, le cœur et l'anneau, et la règle, sur des images synthétiques.
+Le plafond d'avant (la taille du masque) ne se déclenchait jamais : bug corrigé. **Preuves, dans les deux sens** (changements
+temporaires locaux dans `src/main`, jamais commis, `UI_TEXT_EDGES=1`, bornes de 25 %/10 %) : la couleur du texte à +4 niveaux
+**échoue** sur les 5 scènes essayées (moyenne signée 1,15 à 1,37 pour 1 permis, anneau à 4 pour 2, trop de pixels) ; un filtrage
+`NEAREST` de l'atlas échoue aussi aux bornes de 25 % (cœur jusqu'à 86 à 173 niveaux, 434 à 19 437 pixels), de sorte que les bornes
+**ne sont pas calibrées sur ce changement** : un décalage des coordonnées de texture de 1/1000 de texel passe (jusqu'à 2 niveaux, moyenne
+0,002, 0 px hors masque) et celui de 2/1000 échoue (au-delà des pixels permis, et des pixels hors masque à 1 niveau). R4.2e, qui change
+le filtrage de l'atlas, mesurera l'écart réel de son changement puis écrira ses bornes par scène dans `text-edges.txt` ; sans accord,
+rien d'autre que cette mesure n'élargit la tolérance. Sur le code d'avant, 0 px différent partout, dans le masque et hors de lui.
+
+**Images ajoutées après la revue** (enregistrées sur le code d'avant R4.2b, ewol `cbc6161`, gale `a1d0a57` ; quatre dessins égaux chacune ;
+24 scènes en tout) : `nested_scroll` (un défilement dans un défilement, coupe à l'intersection), `layers_main` et `layers_panel` (anneau de
+focus du clavier et panneaux flottants de `Window.drawLayers`, dans le contenu et dans le panneau de devant), `drag_ghost` (le fantôme du
+glisser-déposer, `OverlayMotion.drawFaded`), `zoom` (widgets de zoom différent de 1), `theme_images` (images de thème au texel le plus
+proche et en mosaïque), `billboard_text` (le texte de `CompositingText.drawMatrix` sous une perspective avec une matrice de modèle de
+panneau, comme `BillboardText3D` ; aucun éditeur touché, Q-R4-11).
+
+**Déterminisme** : `LC_ALL=C.UTF-8`, `TZ=UTC`, `LANGUAGE`, `GDK_SCALE`, `GDK_DPI_SCALE`, `J2D_UISCALE`, `JAVA_TOOL_OPTIONS` et
+voisins effacés ; `-Duser.language=en -Duser.country=US -Duser.timezone=UTC -Dsun.java2d.uiScale=1`, dossier utilisateur vide, `-Dewol.lang=en` ;
+`sort -u` hors des locales ; `ss` obligatoire (échec franc sans lui) ; `-Xmx512m` ajouté à `MAVEN_OPTS` s'il n'en a pas ; l'atlas binaire est
+dessiné deux fois et les deux sont égaux. Même bloc dans `scene-check.sh` d'ege (scène `widget` : `-Duser.home`, `-Dewol.lang`) et dans
+`reference-images.sh` de dementia. Dementia : `pause.png` et `menu.png` affichaient la version de `pom.xml` ; en mode capture le jeu affiche
+`GameVersion.CAPTURE` (0.1.0), les neuf images comparent à 0 px sans en enregistrer une seule de nouveau.
 
 **Cliquet de façade d'ewol** (`FacadeRatchetTest`, méthode de dementia et d'ege) : **132 `OpenGL.` / 0 `GlInterop.` / 141 cachés**
-mesurés par le test lui-même, égaux à §1.1.
+mesurés par le test lui-même, égaux à §1.1. Un **quatrième compteur** compte les appels de tirage sur les ressources de gale que les trois
+autres ne voient pas (`bindForRendering`, `unBindForRendering`, `renderArrays`, `getRendererId`, hors des imports) : **33**, plafond = compte exact
+(mesuré aussi sur develop après R4.2b : toujours 33, avec 109 / 0 / 139 pour les trois premiers).
 
 **Scène `widget` d'ege** (`scene-check.sh`, 5 scènes) : un `Ege3DSceneWidget` à 480 × 360 au coin bas-gauche d'une fenêtre d'ewol de
 640 × 360, un panneau à droite (titre, deux textes, un bouton), l'étiquette « 3D view » par-dessus la vue (premier enfant d'un `Stack` =
