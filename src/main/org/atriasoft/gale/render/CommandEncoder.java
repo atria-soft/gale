@@ -10,6 +10,13 @@ public interface CommandEncoder {
 	RenderPassEncoder beginPass(final RenderPassDesc desc);
 
 	/**
+	 * The pass that is open now, whoever opened it: for a drawer that must record into the pass of another owner (an ordinary pass
+	 * cannot be interrupted, and none can be nested). The owner of the pass stays responsible for it: its viewport, its scissor, its end.
+	 * @return the encoder of the open pass, null when no pass is open (a pass ended by an interruption included)
+	 */
+	RenderPassEncoder openPass();
+
+	/**
 	 * Copy bytes between two buffers.
 	 * @param source source buffer (TRANSFER_SRC)
 	 * @param sourceOffset offset in the source

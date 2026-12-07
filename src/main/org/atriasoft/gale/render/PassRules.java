@@ -296,6 +296,14 @@ public final class PassRules {
 	}
 
 	/**
+	 * Tell whether the pass has ended (closed by its owner, or interrupted).
+	 * @return true once ended
+	 */
+	public boolean isClosed() {
+		return this.closed;
+	}
+
+	/**
 	 * End the pass. Closing twice does nothing.
 	 * @return true when the pass was open (the backend stores and resolves), false when it was already closed
 	 */

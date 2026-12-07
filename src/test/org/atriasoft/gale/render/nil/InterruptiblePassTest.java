@@ -3,6 +3,8 @@ package org.atriasoft.gale.render.nil;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -70,6 +72,19 @@ class InterruptiblePassTest {
 			assertEquals(List.of("ui interrupted"), this.events, "a pass closed by its owner is not an interruption");
 		}
 		assertEquals(3, this.device.passCount());
+	}
+
+	@Test
+	void theEncoderTellsWhichPassIsOpenWhoeverOpenedIt() {
+		try (Frame frame = this.device.beginFrame()) {
+			assertNull(frame.encoder().openPass(), "no pass yet");
+			final RenderPassEncoder first = frame.encoder().beginPass(interruptible("ui", LoadOp.CLEAR));
+			assertSame(first, frame.encoder().openPass());
+			final RenderPassEncoder foreign = frame.encoder().beginPass(ordinary("scene"));
+			assertSame(foreign, frame.encoder().openPass(), "the interrupted pass is no longer the open one");
+			foreign.close();
+			assertNull(frame.encoder().openPass(), "closed by its owner");
+		}
 	}
 
 	@Test

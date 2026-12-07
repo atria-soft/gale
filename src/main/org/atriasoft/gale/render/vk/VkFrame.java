@@ -528,6 +528,11 @@ final class VkFrame implements Frame {
 	/** The encoder of the frame. */
 	private final class Encoder implements CommandEncoder {
 		@Override
+		public RenderPassEncoder openPass() {
+			return VkFrame.this.pass;
+		}
+
+		@Override
 		public RenderPassEncoder beginPass(final RenderPassDesc desc) {
 			VkFrame.this.device.requireFrameLive("beginPass");
 			for (final ColorAttachment color : desc.colors()) {

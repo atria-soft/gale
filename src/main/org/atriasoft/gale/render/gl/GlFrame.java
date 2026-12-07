@@ -204,6 +204,11 @@ final class GlFrame implements Frame {
 	/** The encoder of the frame: each call runs at once. */
 	private final class Encoder implements CommandEncoder {
 		@Override
+		public RenderPassEncoder openPass() {
+			return GlFrame.this.pass;
+		}
+
+		@Override
 		public RenderPassEncoder beginPass(final RenderPassDesc desc) {
 			final GlDevice device = GlFrame.this.device;
 			for (final ColorAttachment color : desc.colors()) {

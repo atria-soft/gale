@@ -37,6 +37,8 @@ final class NullFrame implements Frame {
 	private final FrameRules rules;
 	private final long index;
 	private final WindowTarget window;
+	/** The last pass begun: the open one unless it has ended. */
+	private Pass open = null;
 	private final RingBlockCache ringBlocks = new RingBlockCache();
 	private final List<Consumer<PixelData>> captures = new ArrayList<>();
 	private final List<NullTicket> tickets = new ArrayList<>();
@@ -127,7 +129,15 @@ final class NullFrame implements Frame {
 			}
 			final PassRules passRules = NullFrame.this.rules.beginPass(desc);
 			NullFrame.this.device.passStarted();
-			return new Pass(passRules);
+			final Pass opened = new Pass(passRules);
+			NullFrame.this.open = opened;
+			return opened;
+		}
+
+		@Override
+		public RenderPassEncoder openPass() {
+			final Pass last = NullFrame.this.open;
+			return last != null && !last.pass.isClosed() ? last : null;
 		}
 
 		@Override
