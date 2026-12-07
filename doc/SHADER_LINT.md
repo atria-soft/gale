@@ -21,27 +21,25 @@ never fails the build.
 | eMapFactoryZeroK | 2 | 2 | 0 | 2 | 0 |
 | eMapRender | 10 | 9 | 1 | 10 | 0 |
 | ege | 25 | 23 | 2 | 25 | 0 |
-| ewol | 16 | 0 | 16 | 4 | 10 |
+| ewol | 8 | 0 | 8 | 5 | 0 |
 | gale | 12 | 12 | 0 | 12 | 0 |
-| **all** | 80 | 56 | 24 | 68 | 10 |
+| **all** | 72 | 56 | 16 | 69 | 0 |
 
 ## Top issues
 
 | Rule | Impact | Shaders | Occurrences | What to do |
 |---|---|---|---|---|
-| `gl-es` | mechanical | 77 | 77 | drop the precision block |
-| `old-version` | mechanical | 74 | 74 | write #version 450 |
+| `old-version` | mechanical | 76 | 76 | write #version 450 |
+| `gl-es` | mechanical | 69 | 69 | drop the precision block |
 | `no-location` | mechanical | 65 | 217 | give every in/out a layout(location = N): vertex inputs keep 0 position, 1 uv, 2 normal, 3 colour |
-| `free-uniforms` | mechanical | 57 | 251 | move into View (per view pass), the Draw block (per draw) or the push constants (RENDER_API.md 2.7); the names stay |
-| `samplers` | mechanical | 32 | 38 | declare in set 1 (set 0 binding 1 for in_shadowMap) with layout(set, binding) |
-| `dialect-attribute-varying` | care | 16 | 41 | rewrite as in / out with locations |
-| `no-version` | mechanical | 10 | 10 | add #version 450 (the file is read as GLSL 1.10) |
-| `dialect-fragment-output` | care | 8 | 10 | declare layout(location = 0) out vec4 |
+| `free-uniforms` | mechanical | 55 | 255 | move into View (per view pass), the Draw block (per draw) or the push constants (RENDER_API.md 2.7); the names stay |
+| `samplers` | mechanical | 29 | 35 | declare in set 1 (set 0 binding 1 for in_shadowMap) with layout(set, binding) |
+| `dialect-attribute-varying` | care | 8 | 20 | rewrite as in / out with locations |
 | `shadow-depth-remap` | care | 7 | 7 | with a [0, 1] depth only xy is remapped (section 5.5) |
-| `dialect-texture-function` | care | 6 | 6 | use texture(): the same result for a bound sampler |
+| `dialect-fragment-output` | care | 4 | 15 | declare layout(location = 0) out vec4 |
+| `dialect-texture-function` | care | 3 | 3 | use texture(): the same result for a bound sampler |
 | `frag-depth-write` | care | 2 | 2 | keep consistent with the depth convention of the pass (section 7), disables early-z |
 | `sampler-array-dynamic-index` | care | 2 | 4 | index a sampler array by a constant (Vulkan needs shaderSampledImageArrayDynamicIndexing otherwise) |
-| `extension` | care | 1 | 1 | check that the extension is core in 450 or has a Vulkan equivalent |
 | `frag-coord` | care | 1 | 1 | origin is bottom-left on GL, top-left in the Vulkan window pass (section 7) |
 
 ## By shader
@@ -127,22 +125,14 @@ never fails the build.
 
 | Shader | Version | Port | Vulkan as is | Issues |
 |---|---|---|---|---|
-| ewol/data/color.frag | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `gl-es`; `dialect-attribute-varying`; `dialect-fragment-output` |
-| ewol/data/color.vert | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `free-uniforms`; `gl-es`; `dialect-attribute-varying` x3 |
-| ewol/data/color3.frag | 400 | care | yes | `old-version`; `gl-es`; `dialect-attribute-varying`; `dialect-fragment-output` |
+| ewol/data/color3.frag | 400 | care | yes | `old-version`; `free-uniforms`; `gl-es`; `dialect-attribute-varying`; `dialect-fragment-output` x3 |
 | ewol/data/color3.vert | 400 | care | yes | `old-version`; `free-uniforms` x3; `gl-es`; `dialect-attribute-varying` |
-| ewol/data/text.frag | 400 | care | no: ERROR: text.frag:39: 'sampler/image' : cannot construct this type | `old-version`; `samplers`; `gl-es`; `dialect-attribute-varying` x3; `dialect-fragment-output` x3; `dialect-texture-function` |
+| ewol/data/text.frag | 400 | care | no: ERROR: text.frag:41: 'sampler/image' : cannot construct this type | `old-version`; `free-uniforms`; `samplers`; `gl-es`; `dialect-attribute-varying` x3; `dialect-fragment-output` x3; `dialect-texture-function` |
 | ewol/data/text.vert | 400 | care | yes | `old-version`; `free-uniforms` x3; `gl-es`; `dialect-attribute-varying` x3 |
-| ewol/data/textured.frag | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `samplers`; `gl-es`; `dialect-attribute-varying` x2; `dialect-fragment-output`; `dialect-texture-function` |
-| ewol/data/textured.vert | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `free-uniforms`; `gl-es`; `dialect-attribute-varying` x5 |
-| ewol/data/textured3D.frag | 400 | care | no: ERROR: textured3D.frag:15: 'sampler/image' : cannot construct this type | `old-version`; `samplers`; `gl-es`; `dialect-attribute-varying` x2; `dialect-fragment-output`; `dialect-texture-function` |
+| ewol/data/textEffect.frag | 400 | care | no: ERROR: textEffect.frag:33: 'sampler/image' : cannot construct this type | `old-version`; `free-uniforms` x9; `samplers`; `gl-es`; `dialect-attribute-varying` x4; `dialect-fragment-output` x6; `dialect-texture-function` |
+| ewol/data/textEffect.vert | 400 | care | yes | `old-version`; `free-uniforms` x4; `gl-es`; `dialect-attribute-varying` x4 |
+| ewol/data/textured3D.frag | 400 | care | no: ERROR: textured3D.frag:17: 'sampler/image' : cannot construct this type | `old-version`; `free-uniforms`; `samplers`; `gl-es`; `dialect-attribute-varying` x2; `dialect-fragment-output` x3; `dialect-texture-function` |
 | ewol/data/textured3D.vert | 400 | care | yes | `old-version`; `free-uniforms` x3; `gl-es`; `dialect-attribute-varying` x2 |
-| ewol/data/textured3D2.frag | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `free-uniforms` x2; `samplers`; `gl-es`; `dialect-attribute-varying` x2; `dialect-fragment-output`; `dialect-texture-function` |
-| ewol/data/textured3D2.vert | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `free-uniforms` x2; `gl-es`; `dialect-attribute-varying` x5 |
-| ewol/data/texturedDF.frag | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `free-uniforms` x3; `samplers`; `gl-es`; `dialect-attribute-varying` x2; `dialect-fragment-output`; `dialect-texture-function`; `extension` |
-| ewol/data/texturedDF.vert | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `free-uniforms`; `gl-es`; `dialect-attribute-varying` x5 |
-| ewol/data/texturedNoMaterial.frag | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `samplers`; `gl-es`; `dialect-attribute-varying`; `dialect-fragment-output`; `dialect-texture-function` |
-| ewol/data/texturedNoMaterial.vert | none | care | no: ERROR: #version: ES shaders for SPIR-V require version 310 or higher | `no-version`; `free-uniforms` x2; `gl-es`; `dialect-attribute-varying` x3 |
 
 ### gale
 
