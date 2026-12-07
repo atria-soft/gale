@@ -177,8 +177,12 @@ no LWJGL type is in it.
 - **Passes**: `beginPass(RenderPassDesc)` returns a `RenderPassEncoder` (pipeline, viewport, scissor, resource sets, push constants,
   draws). One pass at a time; the facade may draw inside it but not bind another framebuffer. A pass opened with an interrupt
   callback (`RenderPassDesc.onInterrupt`, the *interruptible pass*, lot R4.2b) is ended by itself when a pass, a copy, a blit, a mip
-  chain or a readback is asked while it is open: the backend closes it as `close()` does (store, resolve), the callback tells its
-  owner it is suspended, its encoder is closed; the owner reopens its work with a new pass that loads (`LoadOp.LOAD`). The other
+  chain, a readback, an upload that follows a copy of the same bytes or texels, or a debug group (`pushDebugGroup` /
+  `popDebugGroup`, which stay outside the passes: a pass interrupted inside a group would split it, so the group wraps the passes
+  that follow) is asked while it is open: the backend closes it as `close()` does (store, resolve), the callback tells its
+  owner it is suspended, its encoder is closed; the owner reopens its work with a new pass that loads (`LoadOp.LOAD`). The callback
+  only notes the interruption: a `beginPass` from inside it throws. When the close and the callback both throw, the first exception
+  is thrown and the second is attached to it as suppressed. The other
   passes keep the rule (no nesting, no copy inside); a pass left open at the end of the frame is still a bug. Misuse throws
   `IllegalStateException` / `IllegalArgumentException` / `RenderException` from checks shared by every backend.
 - **Deferred destruction**: `device.destroyLater(object)` gives an object back; the device deletes it once the frames in flight that

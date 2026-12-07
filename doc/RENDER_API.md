@@ -430,7 +430,9 @@ public sealed interface ResourceBinding permits ResourceBinding.Textures, Resour
 
 ```java
 /** One pass: what is drawn into, how it starts and ends. No nesting, no copy inside, except for an interruptible pass (onInterrupt not null, R4.2b):
- *  a pass, copy, blit, mip chain or readback asked while it is open ends it (the backend stores and resolves), then calls onInterrupt. */
+ *  a pass, copy, blit, mip chain, readback, debug group or upload that follows a copy of the same bytes or texels, asked while it is open, ends it
+ *  (the backend stores and resolves), then calls onInterrupt (which may not open a pass; if the close and the callback both throw, the second
+ *  exception is suppressed under the first). */
 public record RenderPassDesc(String label, List<ColorAttachment> colors, DepthAttachment depth, PixelRect area, Runnable onInterrupt) {}
 public record ColorAttachment(TextureView view, LoadOp load, StoreOp store, Color clearColor, TextureView resolveTo) {}
 public record DepthAttachment(TextureView view, LoadOp load, StoreOp store, float clearDepth, TextureView resolveTo,
