@@ -287,7 +287,9 @@ Two sets are kept: the flags **asked for** (`enable`/`disable`; what `OpenGL.isE
 `OpenGL.lock()` (each frame) and `OpenGL.resetFlagState()` forget only the flags asked for: the next draw disables what
 the previous frame left enabled and the new frame did not ask for again, and a flag asked for again is not written
 twice. (Before, the applied set was reset too, which left such flags enabled in OpenGL without gale knowing.) The OpenGL
-defaults that are on at the start (dither, multisample) are not modelled: gale never touches them unless asked.
+defaults that are on at the start (multisample) are not modelled: gale never touches them unless asked. Dither is the exception:
+the GL device switches it off once, when it is made for a context (the facade's flag table starts at "off", so an `OpenGL.disable(flag_dither)`
+never reached OpenGL).
 
 ### Drawing
 

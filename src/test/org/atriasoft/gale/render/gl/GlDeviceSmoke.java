@@ -964,6 +964,9 @@ public final class GlDeviceSmoke {
 		check("interruptible pass: interrupted by a copy, a blit and a readback of an off-screen target (the Vulkan check runs the same)", () -> {
 			InterruptScenarios.copiesInterrupt(device, System.out::println);
 		});
+		check("dither: off on the context the device was made for", () -> {
+			require(!GL11C.glIsEnabled(GL11C.GL_DITHER), "GL_DITHER is on: the device switches it off once, the interface no longer does it every frame");
+		});
 		check("frames: the ring grows when a frame asks for more than its region", () -> {
 			final TransientSlice before;
 			final TransientSlice large;

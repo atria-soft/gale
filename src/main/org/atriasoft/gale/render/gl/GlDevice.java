@@ -190,6 +190,9 @@ public final class GlDevice implements RenderDevice {
 		this.caps = queryCapabilities(this.anisotropy);
 		this.maxLabelLength = GL11C.glGetInteger(GL43C.GL_MAX_LABEL_LENGTH);
 		this.checks = GlDevice.wantsChecks(DebugSetting.enabled(), GL11C.glGetInteger(GL30C.GL_CONTEXT_FLAGS));
+		// OpenGL starts with dithering on and the pipelines of the API do not model it: it is off once for the context (the facade never
+		// turned it on either: its flag table starts at "off" and no caller asks for it), instead of every frame in the interface
+		GL11C.glDisable(GL11C.GL_DITHER);
 		// the window: framebuffer 0, the size of the first viewport the context had (setWindowSize when it changes)
 		final int[] viewport = new int[4];
 		GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, viewport);
