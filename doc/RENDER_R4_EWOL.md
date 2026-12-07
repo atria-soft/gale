@@ -620,3 +620,78 @@ tient en attente.
 **Suites** (une fois, à la fin) : ewol 2 006 tests (0 échec, 1 ignoré), ege 337, dementia 3 540, tous verts.
 
 **Reste.** La sonde des restitutions par frame ; la scène `widget` déplacée (R4.2g) ; les images sous Vulkan (R4.2i).
+
+### R4.2b : le contexte de dessin d'ewol et la passe interruptible (2026-12-07)
+
+Dans des clones de scratch de `origin/develop` (gale `a1d0a57`, ewol `cbc6161`, ege `7c0e9f3`, dementia `dc66f2fd`), un dépôt Maven privé, jamais
+`~/.m2`. Aucun fichier d'éditeur, d'ege, de dementia ni de `ui-reference*` touché. Les compositings dessinent encore par la façade.
+
+**Commits.**
+
+| Dépôt | Commits |
+|---|---|
+| gale | `45505bb` `[FEAT]` la passe interruptible (code, tests, `API.md`, `RENDER_API.md`) ; `4707256` `[FEAT]` le dither coupé une fois à la création du périphérique GL |
+| ewol | `d0de9e9` `[REFACTOR]` les dix fichiers de shaders morts supprimés ; `32985b1` `[FEAT]` `UiFrame`, le premier segment, les portées, le pont, le cliquet à 109 / 0 / 139 |
+
+**La passe interruptible** (gale). `RenderPassDesc` porte un cinquième composant `Runnable onInterrupt` (`RenderPassDesc.java:17`, le
+constructeur à quatre composants reste : une passe ordinaire est `onInterrupt == null`). `FrameRules.requireNoPassInterrupting`
+(`FrameRules.java:89`) remplace `requireNoPass` dans `beginPass`, `copyBuffer`, `copyTexture`, `blit`, `generateMipmaps` et `readback` : si la
+passe ouverte est interruptible, `PassRules.interrupt()` (`PassRules.java:251`) lance la fermeture du backend (`setCloser`, `:238` : le `close()` de
+`GlRenderPass` qui résout, range et rend l'état à la façade, `GlRenderPass.java:100`, ou celui de `VkPass`, qui note `vkCmdEndRendering` et les
+barrières, `VkPass.java:142` ; sans fermeture, le périphérique nul n'a que la règle), puis `end()`, puis rappelle l'interrupteur ; la règle
+(« pas de passe dans une passe », « pas de copie dans une passe ») reste telle quelle pour toute autre passe, et une passe interruptible laissée
+ouverte à `Frame.close()` reste un bug de l'appelant. Les groupes de débogage ne la suspendent pas. L'encodeur suspendu est fermé : un dessin
+dessus lève « pass is closed », un `close()` de plus ne fait rien. Une passe que les règles refusent (aucun attachement) a déjà interrompu la
+passe ouverte. Preuves : `InterruptiblePassTest` (périphérique nul, 5 tests : par `beginPass`, copie de tampon et de texture, blit, chaîne de mips,
+readback ; passe ordinaire : exception ; passe laissée ouverte à la fin de la frame) ; `InterruptScenarios` (sources de test, le même code sur GL et sur
+Vulkan) : la fenêtre en trois segments (le premier efface, interrompue par une passe étrangère puis par un readback, rouverte avec `LOAD`) et une
+cible hors écran interrompue par une copie, un blit et un readback, comparées à un modèle à l'octet ; `gl-device-check.sh` (Xvfb, llvmpipe) et
+`vk-device-check.sh` (lavapipe, 4 échantillons sur la fenêtre, 0 message de validation, synchronisation comprise, avec et sans débogage) les
+passent ; `render-api-check.sh` GL et `--backend vulkan` inchangés (PASS, 0 px dehors la cellule 7).
+
+**Le dither.** Constat qui corrige §7 (2) : la table de drapeaux de la façade part de « tout éteint » (`StateFlag.current = false`) ; le
+`OpenGL.disable(flag_dither)` de `Window.sysDraw` demandait donc un état déjà « appliqué » et n'a **jamais** atteint OpenGL (la sonde de R4.2a lisait
+bien le dither allumé). Gale le coupe maintenant une fois, au constructeur de `GlDevice` (`GlDevice.java:195`, `glDisable(GL_DITHER)` : valable pour AWT,
+SDL et le contrôle de périphérique) ; `gl-device-check.sh` le lit (`glIsEnabled`). Sur llvmpipe (8 bits par canal) la sonde ne voit aucun écart :
+toutes les images restent à 0 px. `API.md` ne dit plus que le dither n'est pas modélisé.
+
+**`UiFrame`** (`ewol/src/main/org/atriasoft/ewol/render/UiFrame.java`). Faite par `Window.sysDraw` à partir de `Gale.getContext().getFrame()` (nulle sans
+frame : rien n'est enregistré, le pont copie encore la portée), courante pendant le dessin (`UiFrame.current()`, fil de rendu), terminée dans un
+`finally`. **Premier segment** : `UiFrame.clearWindow(fond)` à la place des trois appels de la façade (`clearColor`, `clear` couleur, `clear`
+profondeur), après la mise à jour du voile (le voile dessine dans sa propre passe : aucun segment n'est ouvert avant l'effacement) ;
+`CLEAR` couleur et profondeur 1 sur `frame.window()` (`STORE`, la profondeur seulement si la fenêtre en a une). **Segments suivants** :
+paresseux, au premier changement de portée après une interruption (`LOAD`) ; `UiFrame.pass()` rouvre aussi pour un widget qui dessine par l'API ;
+`suspend()` explicite. **Portée** : `UiFrame.viewport(...)` (flottants tronqués un à un, comme `OpenGL.setViewPort`), le scissor = viewport ∩ aire
+(un rectangle vide hors de la fenêtre donne un scissor de taille 0), un viewport vide jamais posé sur la passe (gale le refuse ; la façade le reçoit,
+et ne dessine rien comme avant), `push`, `projection`, `camera`, `pop` (la pop rend la projection d'avant et remet la caméra à l'identité, comme la pile
+de la façade), `resetMatrices`. Posés par `Window` (viewport de la fenêtre), `Widget.drawInClip`, `OverlayMotion.setViewPort`, `ScrollableWidget`
+(modes `CENTER` et `GAME`, le double dessin gardé), `Popover` (la flèche), `WidgetInspector`, avec les mêmes matrices calculées au même endroit.
+**Le pont** : chaque appel de `UiFrame` refait l'appel de la façade (sauf sous Vulkan, `FacadeMode.isUsable()`), dans la passe ouverte (permis sous GL).
+Écart avec §2.2 : à l'interruption, `UiFrame` redonne à la façade le viewport de la portée (la fermeture de la passe lui rend celui qu'elle avait à
+l'ouverture, que les dessins de la portée avaient déjà remplacé) : ce que faisait la façade seule à travers la passe d'ege. Les drapeaux (dither
+exclu), le mélange et `setBasicMatrix` de `Window` sont inchangés : ils partent avec R4.2f. Tests : `UiFrameTest` (11, périphérique nul, `FacadeMode` sur
+`NONE`) : premier segment, interruption par passe, readback et copie, reprise avec scissor dans l'aire, viewport vide sauté, troncature, matrices,
+frame sans périphérique, `pass()` avant l'effacement, frame laissée ouverte.
+
+**Segments mesurés** (compteurs à `UiFrame.end()`, non commis) : `menu` 1 ; `village_day` et `pause` 2 (une interruption : les passes de la scène) ; `range` 2
+(le §2.1 en annonçait 3 : le HUD et les repères des vignettes tiennent dans le même segment, les passes des vignettes n'interrompent pas
+une seconde fois) ; toutes les images d'ewol 1.
+
+**Filets** (sous GL, clones à `origin/develop`, gale installé dans le dépôt privé avant les mesures) :
+- ewol `ui-reference.sh compare` avec `UI_EDGE_LEVELS=0` : **17 images à 0 px**, masque compris ; les segments sont bien empruntés (26 frames de `dialogs`, 1
+  segment chacune).
+- ege `scene-check.sh compare` : **5 scènes à 0 px** (dont `widget`) ; `--backend vulkan` (lavapipe) : les 4 scènes 3D dans leurs bornes, 0 message de validation.
+- dementia `reference-images.sh compare` avec `REF_FUZZ=0 REF_MAX_PIXELS=0` : **9 scènes à 0 px**.
+- gale `render-api-check.sh` GL et `--backend vulkan` : PASS.
+Rien n'est réenregistré.
+
+**Cliquets.** ewol **132 / 0 / 141 → 109 / 0 / 139** (le §5 estimait ≈ 125) : les 21 appels de portée de `Widget`, `OverlayMotion`, `ScrollableWidget`, `Popover` et
+`WidgetInspector` et les 5 de l'effacement et du viewport de `Window` partent ; `UiFrame` garde les 6 du pont (`setViewPort`, `push`, `pop`, `setMatrix`,
+`setCameraMatrix`, `setBasicMatrix`), qui partent avec R4.2f ; le dither (1) aussi. ege et dementia inchangés (61 / 2 / 73 et 43 / 0 / 20).
+
+**Restitutions par frame** (sonde `GlStateCache.handBackCount()` autour de `GameSceneWidget.onDraw`, non commise ; frames 10 à 39) : `village_day` **4**,
+`night_fog` **5**, `range` **9**, inchangées : fermer un segment ne compte pas (aucune écriture de l'API entre l'ouverture et la fermeture que la façade ait à
+se faire rendre).
+
+**Reste.** `UiFrame` n'a pas encore de cible hors écran empilée (le voile, R4.2f) ; l'alpha de la fenêtre `ONE, ONE_MINUS_SRC_ALPHA` (R4.2c et suivants, avec
+les pipelines) ; les images sous Vulkan (R4.2i).
