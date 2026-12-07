@@ -18,7 +18,8 @@ import java.util.Set;
  * is ordered with the uploads that follow it: an upload to bytes or texels it read or wrote (the buffer byte by byte, the texture
  * texel by texel) is told so ({@code onUpload} returns true) and the backend that defers its uploads (Vulkan) records it at its
  * place among the commands, as GL does by running it at the call. That needs no pass open: a pass is a stretch of commands that
- * nothing can be copied into.
+ * nothing can be copied into, so an upload that follows a copy ends an interruptible pass that is open (as the copy did) and is refused
+ * inside any other.
  */
 public final class UploadTracker {
 	private final Map<GpuBuffer, List<long[]>> uploadedRanges = new IdentityHashMap<>();
@@ -27,7 +28,7 @@ public final class UploadTracker {
 	private final Set<GpuTexture> sampled = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final Map<GpuBuffer, List<long[]>> copiedBufferRanges = new IdentityHashMap<>();
 	private final Map<GpuTexture, List<TextureRegion>> copiedRegions = new IdentityHashMap<>();
-	private boolean passOpen;
+	private PassRules pass;
 
 	/**
 	 * Record an upload to a range of a buffer.
@@ -36,7 +37,7 @@ public final class UploadTracker {
 	 * @param size bytes written
 	 * @return true when a copy of the frame read or wrote some of these bytes: the upload comes after it, in the order of the calls
 	 * @throws IllegalStateException when the buffer was already drawn in this frame, the range overlaps an upload of the frame, or it
-	 *         follows a copy while a pass is open
+	 *         follows a copy while a pass that cannot be interrupted is open
 	 */
 	public boolean onUpload(final GpuBuffer buffer, final long offset, final long size) {
 		if (this.drawn.contains(buffer)) {
@@ -49,9 +50,9 @@ public final class UploadTracker {
 				afterCopy = true;
 			}
 		}
-		if (afterCopy && this.passOpen) {
-			throw new IllegalStateException("buffer " + buffer.label() + ": the bytes " + offset + ".." + (offset + size)
-					+ " were copied from or to earlier in this frame and a pass is open: the upload follows the copy, close the pass first");
+		if (afterCopy) {
+			this.endPassForUpload("buffer " + buffer.label() + ": the bytes " + offset + ".." + (offset + size)
+					+ " were copied from or to earlier in this frame");
 		}
 		final List<long[]> ranges = this.uploadedRanges.computeIfAbsent(buffer, key -> new ArrayList<>());
 		for (final long[] done : ranges) {
@@ -71,7 +72,7 @@ public final class UploadTracker {
 	 * @return true when a copy, a blit or a mip chain of the frame read or wrote some of these texels: the upload comes after it, in the
 	 *         order of the calls
 	 * @throws IllegalStateException when a draw of the frame sampled the texture, the region overlaps an upload of the frame, or it
-	 *         follows a copy while a pass is open
+	 *         follows a copy while a pass that cannot be interrupted is open
 	 */
 	public boolean onUpload(final GpuTexture texture, final TextureRegion region) {
 		if (this.sampled.contains(texture)) {
@@ -84,10 +85,9 @@ public final class UploadTracker {
 				afterCopy = true;
 			}
 		}
-		if (afterCopy && this.passOpen) {
-			throw new IllegalStateException("texture " + texture.label() + ": the region " + region.x() + "," + region.y() + " " + region.width() + "x"
-					+ region.height() + " was copied from or to earlier in this frame (a blit, a copy or the mip chain) and a pass is open:"
-					+ " the upload follows the copy, close the pass first");
+		if (afterCopy) {
+			this.endPassForUpload("texture " + texture.label() + ": the region " + region.x() + "," + region.y() + " " + region.width() + "x"
+					+ region.height() + " was copied from or to earlier in this frame (a blit, a copy or the mip chain)");
 		}
 		final List<TextureRegion> regions = this.uploadedRegions.computeIfAbsent(texture, key -> new ArrayList<>());
 		for (final TextureRegion done : regions) {
@@ -100,14 +100,32 @@ public final class UploadTracker {
 		return afterCopy;
 	}
 
-	/** A pass of the frame opens: nothing can be copied inside it. */
-	void passBegan() {
-		this.passOpen = true;
+	/**
+	 * An upload that follows a copy is recorded between the passes, as the copy is: an interruptible pass that is open is ended first
+	 * (as the copy itself ended it), any other pass refuses it.
+	 */
+	private void endPassForUpload(final String what) {
+		final PassRules open = this.pass;
+		if (open == null) {
+			return;
+		}
+		if (!open.interruptible()) {
+			throw new IllegalStateException(what + " and a pass is open: the upload follows the copy, close the pass '" + open.label() + "' first");
+		}
+		open.interrupt();
+	}
+
+	/**
+	 * A pass of the frame opens: nothing can be copied inside it.
+	 * @param opened its rules
+	 */
+	void passBegan(final PassRules opened) {
+		this.pass = opened;
 	}
 
 	/** The pass of the frame is over. */
 	void passEnded() {
-		this.passOpen = false;
+		this.pass = null;
 	}
 
 	/**
@@ -162,6 +180,6 @@ public final class UploadTracker {
 		this.sampled.clear();
 		this.copiedBufferRanges.clear();
 		this.copiedRegions.clear();
-		this.passOpen = false;
+		this.pass = null;
 	}
 }

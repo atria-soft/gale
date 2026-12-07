@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -26,6 +27,7 @@ import org.atriasoft.gale.render.StoreOp;
 import org.atriasoft.gale.render.TextureDesc;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
+import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
 import org.atriasoft.gale.render.TextureView;
 import org.junit.jupiter.api.Test;
@@ -110,10 +112,60 @@ class InterruptiblePassTest {
 	void anInterruptiblePassLeftOpenAtTheEndOfTheFrameIsStillABug() {
 		final Frame frame = this.device.beginFrame();
 		final RenderPassEncoder pass = frame.encoder().beginPass(interruptible("ui", LoadOp.CLEAR));
-		assertThrows(IllegalStateException.class, () -> frame.encoder().pushDebugGroup("group"), "a debug group is not a copy: outside the pass");
 		assertTrue(this.events.isEmpty());
 		assertThrows(IllegalStateException.class, frame::close, "the owner ends its own pass before the end of the frame");
 		assertThrows(IllegalStateException.class, () -> pass.setScissor(new PixelRect(0, 0, 8, 8)));
+	}
+
+	@Test
+	void aDebugGroupStaysOutsideThePassesSoItEndsAnInterruptiblePassLikeACopyDoes() {
+		try (Frame frame = this.device.beginFrame()) {
+			final RenderPassEncoder first = frame.encoder().beginPass(interruptible("ui", LoadOp.CLEAR));
+			frame.encoder().pushDebugGroup("scene");
+			assertEquals(List.of("ui interrupted"), this.events);
+			assertThrows(IllegalStateException.class, () -> first.setScissor(new PixelRect(0, 0, 8, 8)), "the interrupted encoder is closed");
+			// the passes of the group, then the owner reopens its pass inside the group, and the end of the group ends it again
+			try (RenderPassEncoder foreign = frame.encoder().beginPass(ordinary("scene"))) {
+				assertNotNull(foreign);
+			}
+			frame.encoder().beginPass(interruptible("ui", LoadOp.LOAD));
+			frame.encoder().popDebugGroup();
+			assertEquals(List.of("ui interrupted", "ui interrupted"), this.events);
+		}
+	}
+
+	@Test
+	void aDebugGroupStillRefusesAnOrdinaryPassThatIsOpen() {
+		try (Frame frame = this.device.beginFrame()) {
+			final RenderPassEncoder pass = frame.encoder().beginPass(ordinary("scene"));
+			final IllegalStateException refused = assertThrows(IllegalStateException.class, () -> frame.encoder().pushDebugGroup("group"));
+			assertTrue(refused.getMessage().contains("pass 'scene' is open"), refused.getMessage());
+			assertThrows(IllegalStateException.class, () -> frame.encoder().popDebugGroup());
+			assertDoesNotThrow(pass::close);
+		}
+	}
+
+	@Test
+	void anUploadThatFollowsACopyOfTheSameTexelsEndsAnInterruptiblePassAndIsRefusedInAnOrdinaryOne() {
+		final MemorySegment texels = MemorySegment.ofArray(new byte[4 * 4 * 4]);
+		final TextureRegion corner = new TextureRegion(0, 0, 4, 4, 0, 0);
+		final GpuBuffer dynamic = this.fx.buffer("dynamic", 64, BufferUpdate.DYNAMIC, BufferUsage.TRANSFER_SRC, BufferUsage.TRANSFER_DST);
+		try (Frame frame = this.device.beginFrame()) {
+			frame.encoder().copyTexture(TextureView.of(this.fx.color), new PixelRect(0, 0, 8, 8), TextureView.of(this.other), 0, 0);
+			frame.encoder().copyBuffer(dynamic, 0, dynamic, 32, 16);
+			frame.encoder().beginPass(interruptible("ui", LoadOp.CLEAR));
+			this.device.upload(this.other, new TextureRegion(8, 8, 4, 4, 0, 0), texels);
+			assertTrue(this.events.isEmpty(), "texels the copy did not touch wait for the passes as always");
+			this.device.upload(this.other, corner, texels);
+			assertEquals(List.of("ui interrupted"), this.events, "the upload follows the copy: the window pass is ended, as the copy did");
+			frame.encoder().beginPass(interruptible("ui", LoadOp.LOAD));
+			this.device.upload(dynamic, 40, MemorySegment.ofArray(new byte[4]));
+			assertEquals(List.of("ui interrupted", "ui interrupted"), this.events, "a buffer range follows the same rule");
+			final RenderPassEncoder plain = frame.encoder().beginPass(ordinary("scene"));
+			final TextureRegion again = new TextureRegion(0, 4, 4, 4, 0, 0);
+			assertThrows(IllegalStateException.class, () -> this.device.upload(this.other, again, texels), "texels a copy touched, in a pass that cannot be interrupted");
+			assertDoesNotThrow(plain::close);
+		}
 	}
 
 	@Test

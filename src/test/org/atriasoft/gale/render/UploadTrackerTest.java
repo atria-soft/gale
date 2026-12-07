@@ -1,11 +1,15 @@
 package org.atriasoft.gale.render;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.EnumSet;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import org.atriasoft.etk.Color;
 import org.atriasoft.gale.render.nil.NullDevice;
 import org.junit.jupiter.api.Test;
 
@@ -47,15 +51,48 @@ class UploadTrackerTest {
 		assertTrue(this.tracker.onUpload(texture, new TextureRegion(14, 14, 2, 2, 0, 1)), "the corner of the copied rectangle");
 	}
 
+	private GpuTexture target(final String label) {
+		return this.device.createTexture(new TextureDesc(label, TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 1, 1,
+				EnumSet.of(TextureUsage.COLOR_TARGET)));
+	}
+
+	private RenderPassDesc pass(final GpuTexture target, final Runnable onInterrupt) {
+		return new RenderPassDesc("pass", List.of(new ColorAttachment(TextureView.of(target), LoadOp.CLEAR, StoreOp.STORE, Color.BLACK, null)), null,
+				null, onInterrupt);
+	}
+
 	@Test
-	void anUploadThatFollowsACopyIsRefusedWhileAPassIsOpenAndTheRefusalRecordsNothing() {
+	void anUploadThatFollowsACopyIsRefusedInAPassThatCannotBeInterruptedAndTheRefusalRecordsNothing() {
 		final GpuBuffer buffer = this.buffer("pass");
+		final FrameRules rules = new FrameRules(this.device.capabilities(), 1, this.tracker, new RenderThreadGuard());
 		this.tracker.onCopy(buffer, 0, 32);
-		this.tracker.passBegan();
+		final PassRules open = rules.beginPass(this.pass(this.target("ordinary"), null));
 		final IllegalStateException refused = assertThrows(IllegalStateException.class, () -> this.tracker.onUpload(buffer, 8, 8));
-		assertTrue(refused.getMessage().contains("pass is open"), refused.getMessage());
+		assertTrue(refused.getMessage().contains("pass is open") && refused.getMessage().contains("close the pass 'pass'"), refused.getMessage());
 		assertFalse(this.tracker.onUpload(buffer, 64, 8), "bytes the copy did not touch are not ordered: they wait for the passes as always");
-		this.tracker.passEnded();
+		open.end();
 		assertTrue(this.tracker.onUpload(buffer, 8, 8), "the pass is over, and the refused call left no range behind");
+	}
+
+	@Test
+	void anUploadThatFollowsACopyEndsAnInterruptiblePassAsTheCopyDid() {
+		final GpuBuffer buffer = this.buffer("interrupted");
+		final GpuTexture texture = this.texture("interrupted texture");
+		final FrameRules rules = new FrameRules(this.device.capabilities(), 1, this.tracker, new RenderThreadGuard());
+		final AtomicInteger interruptions = new AtomicInteger();
+		final GpuTexture side = this.target("side");
+		this.tracker.onCopy(buffer, 0, 32);
+		this.tracker.onCopy(texture, new TextureRegion(0, 0, 16, 16, 0, 0));
+		rules.beginPass(this.pass(side, interruptions::incrementAndGet));
+		assertFalse(this.tracker.onUpload(buffer, 64, 8), "bytes no copy touched: the pass stays open, the upload waits for the passes");
+		assertFalse(this.tracker.onUpload(texture, new TextureRegion(0, 0, 16, 16, 1, 0)), "another level of the texture");
+		assertEquals(0, interruptions.get());
+		assertTrue(this.tracker.onUpload(buffer, 8, 8), "after the copy");
+		assertEquals(1, interruptions.get(), "the pass was ended and its owner told");
+		// the next pass opens without the refusal of a pass left open
+		final PassRules again = rules.beginPass(this.pass(side, interruptions::incrementAndGet));
+		assertTrue(this.tracker.onUpload(texture, new TextureRegion(4, 4, 4, 4, 0, 0)), "a texture follows the same rule");
+		assertEquals(2, interruptions.get());
+		assertFalse(again.end(), "an interrupted pass is already ended");
 	}
 }

@@ -71,7 +71,8 @@ public final class FrameRules {
 	}
 
 	/**
-	 * Refuse a call while a pass is open (copies, readbacks, debug groups and new passes are outside passes).
+	 * Refuse a call while a pass is open (copies, readbacks, debug groups and new passes are outside passes). For the operations an
+	 * interruptible pass gives way to, {@link #requireNoPassInterrupting} is used instead.
 	 * @param operation name of the call, for the message
 	 */
 	public void requireNoPass(final String operation) {
@@ -105,7 +106,7 @@ public final class FrameRules {
 		Objects.requireNonNull(desc, "desc");
 		final PassRules rules = new PassRules(this, desc);
 		this.pass = rules;
-		this.uploads.passBegan();
+		this.uploads.passBegan(rules);
 		return rules;
 	}
 
@@ -360,18 +361,19 @@ public final class FrameRules {
 	}
 
 	/**
-	 * Check the opening of a debug group.
+	 * Check the opening of a debug group. A group stays outside the passes (a pass interrupted inside it would split it), so an
+	 * interruptible pass that is open is ended first, as a copy does: the group wraps the passes that follow.
 	 * @param label name of the group
 	 */
 	public void pushDebugGroup(final String label) {
-		requireNoPass("pushDebugGroup");
+		requireNoPassInterrupting("pushDebugGroup");
 		Objects.requireNonNull(label, "label");
 		this.debugDepth++;
 	}
 
-	/** Check the closing of a debug group. */
+	/** Check the closing of a debug group (an interruptible pass that is open is ended first, as for the opening). */
 	public void popDebugGroup() {
-		requireNoPass("popDebugGroup");
+		requireNoPassInterrupting("popDebugGroup");
 		if (this.debugDepth == 0) {
 			throw new IllegalStateException("popDebugGroup without pushDebugGroup");
 		}
