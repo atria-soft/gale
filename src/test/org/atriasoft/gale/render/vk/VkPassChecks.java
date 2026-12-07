@@ -133,6 +133,8 @@ final class VkPassChecks {
 				() -> VkPassChecks.onDevice(instance, gpu, critical, VkPassChecks::drawsReadBack));
 		VkDeviceSmoke.check("R6.5 the sets: ring-block variants that follow the ring grown in the frame, the Draw block alone, a durable set, set 2 bound again",
 				() -> VkPassChecks.onDevice(instance, gpu, critical, VkPassChecks::sets));
+		VkDeviceSmoke.check("R4.2f a textured draw, a draw of another layout, the textured draw again: its set 1 is bound again (without the fix the validation layer reports VUID-vkCmdDrawIndexed-None-08600, counted by the last check)",
+				() -> VkPassChecks.onDevice(instance, gpu, critical, VkPassChecks::aSetDisturbedByAnotherLayoutIsBoundAgain));
 		VkDeviceSmoke.check("R6.5 the limit case of R6.3: textures made, attached (cleared, loaded) and destroyed in one frame",
 				() -> VkPassChecks.onDevice(instance, gpu, critical, VkPassChecks::madeAndDestroyedInFrame));
 		VkDeviceSmoke.check("R4.2b the interruptible pass: the window (MSAA) in three segments, interrupted by a pass and by a readback, reopened with load (the GL check runs the same)",
@@ -420,6 +422,71 @@ final class VkPassChecks {
 				+ descriptors.liveSets() + " sets two frames later, 1 and 1 expected (the Draw set of the old ring buffer freed with it)");
 		VkDeviceSmoke.require(descriptors.ringSetCount() == 0, "the released ring set is still held by the descriptors");
 		System.out.println("  " + descriptors.poolCount() + " descriptor pool, sets per ring buffer freed with it");
+		render.destroyLater(texture);
+		render.destroyLater(target);
+	}
+
+	/**
+	 * What ewol's text, shape, text does (lot R4.2f): the text binds its atlas in set 1, the shape (set 1 empty, set 2 the Draw block)
+	 * binds a set 2 with a layout whose set 1 differs, which disturbs the atlas, and the text that follows binds the same set 1 again,
+	 * which the pass must not take for already bound. Cyan, red, cyan; without the fix of the pass the validation layer reports
+	 * VUID-vkCmdDrawIndexed-None-08600 on the third draw (the check of the validation messages at the end of the run fails), which the check of validation messages of the run turns into a failure.
+	 */
+	private static void aSetDisturbedByAnotherLayoutIsBoundAgain(final VkRenderDevice render) {
+		final Programs programs = VkPassChecks.programs(render);
+		final GpuTexture texture = render.createTexture(new TextureDesc("cyan", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 2, 2, 1, 1, 1,
+				EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST)));
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment pixels = arena.allocate(16);
+			for (int i = 0; i < 4; i++) {
+				pixels.set(ValueLayout.JAVA_BYTE, i * 4L, (byte) 0);
+				pixels.set(ValueLayout.JAVA_BYTE, i * 4L + 1, (byte) 255);
+				pixels.set(ValueLayout.JAVA_BYTE, i * 4L + 2, (byte) 255);
+				pixels.set(ValueLayout.JAVA_BYTE, i * 4L + 3, (byte) 255);
+			}
+			render.upload(texture, new TextureRegion(0, 0, 2, 2, 0, 0), pixels);
+		}
+		final ResourceSet textureSet = render.createResourceSet(programs.textured().reflection().set(1),
+				List.of(new ResourceBinding.Textures(0, List.of(texture), render.sampler(SamplerDesc.NEAREST_CLAMP))));
+		final GpuTexture target = render.createTexture(new TextureDesc("disturbed", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 48, 16, 1, 1, 1,
+				EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC)));
+		final UniformData drawTint = VkPassChecks.tint(programs.color(), 1f, 0f, 0f);
+		final Frame frame = render.beginFrame();
+		try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("disturbed", List.of(new ColorAttachment(TextureView.of(target),
+				LoadOp.CLEAR, StoreOp.STORE, new Color(0f, 0f, 0f, 1f), null)), null, null))) {
+			final TransientSlice quad = VkPassChecks.floats(frame, VkPassChecks.QUAD);
+			final TransientSlice white = VkPassChecks.colour(frame, VkPassChecks.WHITE);
+			final TransientSlice indices = frame.transientIndices(12);
+			final short[] order = { 0, 1, 2, 0, 2, 3 };
+			for (int i = 0; i < order.length; i++) {
+				indices.memory().setAtIndex(ValueLayout.JAVA_SHORT, i, order[i]);
+			}
+			final TransientSlice uv = VkPassChecks.floats(frame, -1, -1, 0, 0, 0, 1, -1, 0, 1, 0, 1, 1, 0, 1, 1, -1, 1, 0, 0, 1);
+			pass.setIndexBuffer(indices, IndexType.UINT16);
+			for (int column = 0; column < 3; column++) {
+				pass.setViewport(new PixelRect(column * 16, 0, 16, 16));
+				if (column == 1) {
+					// the shape: set 1 empty, set 2 the Draw block
+					pass.setPipeline(programs.colorPipeline());
+					pass.setDrawUniforms(drawTint);
+					pass.pushConstants(programs.push());
+					pass.setVertexBuffer(0, quad);
+					pass.setVertexBuffer(1, white);
+				} else {
+					// the text: the atlas in set 1, bound at each draw
+					pass.setPipeline(programs.texturedPipeline());
+					pass.bindSet(1, textureSet);
+					pass.pushConstants(programs.texturedPush());
+					pass.setVertexBuffer(0, uv);
+				}
+				pass.drawIndexed(6, 0, 0);
+			}
+		}
+		final ReadbackTicket ticket = frame.encoder().readback(TextureView.of(target), new PixelRect(0, 0, 48, 16));
+		frame.close();
+		final int[] columns = { VkPassChecks.CYAN, VkPassChecks.RED, VkPassChecks.CYAN };
+		VkPassChecks.requirePixels("cyan, red, cyan", ticket.await(), 48, 16, (x, y) -> columns[x / 16]);
+		render.destroyLater(textureSet);
 		render.destroyLater(texture);
 		render.destroyLater(target);
 	}
