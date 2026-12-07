@@ -563,7 +563,7 @@ Fait le 2026-12-06 (gale `c74db15`, `4bdffa3`, `5665592`, `6e09b62`) : les entr�
      la téléportation du pointeur. Conséquence : la règle « jeter le premier mouvement après `grab(true)` et après le retour du focus » (S1.1, revue) **jette un vrai mouvement**
      (le journal DEBUG le dit : `Motion dropped ... xrel 10.0 yrel 5.0`) : **un mouvement par prise de capture ET un par retour du focus pendant la capture** (le focus qui revient
      réarme le jet), sans effet de jeu, mais inutile sur X11. Gardée telle quelle (décision de S1.1) ; à retirer, ou à restreindre à un delta aberrant, si l'essai de S1.6 (Wayland, labwc) n'en montre pas non plus. Elle est dans `SdlInput.grab` / `focus` / `motion`.
-   - À la fin de la capture SDL **remet le pointeur où il était** et l'envoie comme un `MOUSE_MOTION` absolu (`P move` à la position d'avant la prise), à attendre dans une suite.
+   - À la fin de la capture SDL **remet le pointeur où il était** et l'envoie comme un `MOUSE_MOTION` absolu (`P move` à la position d'avant la prise), à attendre dans une suite. **Depuis le 2026-12-07 `SdlInput` ne l'envoie plus** (un mouvement sans déplacement : voir « La pause sous SDL : faits »).
 4. **Pilote `offscreen`** : `SDL_SetWindowRelativeMouseMode` y échoue (« That operation is not supported ») : `sdl-input-check.sh` saute les deux étapes de capture (loguées
    `skip`) ; le fenêtrage a le focus à l'ouverture (`SDL_WINDOW_INPUT_FOCUS` vrai) ; `SDL_PushEvent` d'un `TEXT_INPUT` garde le pointeur de texte jusqu'au tirage suivant
    (la mémoire doit être celle de SDL, `SDL_strdup`, pas une arène Java : un test qui libère le texte lit des octets au hasard).
@@ -743,3 +743,26 @@ Fait le 2026-12-06, après la revue du correctif ci-dessus.
 2. **Demi-pixel (AWT, plus ancien)** : le centre était un flottant (`width / 2.0f`) mais le `Robot` allait à son `(int)` : sur une taille impaire, les mouvements à gauche et en haut comptaient 0,5 px de plus, ceux à droite et en bas 0,5 px de moins. Un seul centre entier (`GrabbedMotion.centre`) sert au delta, au test de l'écho et à `mouseMove`. Test : `onAnOddSizeTheMovesToTheFourSidesAreExactlySymmetric` (±1 et ±4 px, taille impaire).
 3. **Sans focus** : AWT ignore les mouvements d'une fenêtre capturée sans le focus (sans recentrer le pointeur du bureau), comme `SdlInput.motion`. Test : `anUnfocusedGrabbedWindowIgnoresTheMotions...`.
 4. **Fils** : tout (événements, focus, capture postée par le contexte) tourne sur le fil des événements d'AWT (EDT) ; il n'y a pas de « fil d'entrée » distinct du fil de l'application, l'état de `GrabbedMotion` n'est donc plus atomique.
+
+### La pause sous SDL : faits
+
+Fait le 2026-12-07 (gale `6b82a6e`). La scène `pause` de dementia (R4.2a, dementia `dc66f2fd`) différait de **15 418 px** (au plus 148 niveaux) sous `REF_WINDOW=sdl`, contre 0 px sous AWT et 0 px pour les 8 autres scènes sous SDL,
+déjà sur ewol `30b7d17`, avant R4.2c (`RENDER_R4_EWOL.md`, filets de R4.2c). Vérifié sur gale `285a0f0` + le correctif, ewol `01c8d4c`, dementia `6eeb8efc`, Xvfb à soi (`-displayfd`, contrôlé par `ss -xlp`), llvmpipe, `lourd -c`.
+1. **Où.** Seulement dans les lignes du menu de la pause : boîte de 330x123 px en (314, 187), de « Resume [Esc] » à « Restart [R] ». Sous SDL **« Restart [R] » est survolée et porte le curseur du menu** (cadre doré),
+   « Resume [Esc] » l'a perdu ; ailleurs 0 px (vue 3D, voile, fond flouté, textes, HUD). Ni taille, ni DPI, ni horloge : la pause s'ouvre à l'image 15 et la photo est prise après 40 images sous les deux fenêtres (`CaptureRun`),
+   la fenêtre fait 960x540 des deux côtés.
+2. **Cause : un mouvement que personne n'a fait.** La pause rend la capture du pointeur (`AimGrab.paused(true)`, puis `SdlWindow.grabPointer(false)` → `SDL_SetWindowRelativeMouseMode(false)`). SDL remet alors le pointeur
+   là où il le croit (`SDL_PerformWarpMouseInWindow` : la position d'avant la prise plus les mouvements relatifs depuis) et l'annonce par un `MOUSE_MOTION` **sans déplacement** (`xrel = yrel = 0`). `SdlInput.motion` l'envoyait
+   comme un `move 0` : ewol survole ce qui est sous le pointeur, et dans un menu de dementia un survol **déplace le curseur du menu** (`MenuPageView` : `onHoverEnter` → `page.select`). Sous Xvfb, sans souris, ce point est
+   (400, 300), le centre de la première fenêtre de 800x600, que le passage à 960x540 laisse sur « Restart ». AWT n'envoie rien quand sa capture finit (§1.2 : le retour au centre n'envoie rien) : la ligne du clavier,
+   « Resume », reste. Preuve par un journal temporaire (non commité) de `SdlWindow` : `grabPointer(false)` (une action postée, servie par `GaleContext.processEventsGui`), puis aussitôt `motion x 400.0 y 300.0 xrel 0.0 yrel 0.0 grabbed false` ;
+   le seul autre mouvement de la partie est celui de l'ouverture de la fenêtre, au même point. Le fait 3 de S1.2 avait vu ce mouvement (« à la fin de la capture SDL remet le pointeur où il était ») et `sdl-x11-input-check.sh` l'attendait.
+3. **Correctif (gale `6b82a6e`).** `SdlInput.grab(false)` arme `releaseWarp` ; le premier mouvement qui suit, **s'il ne bouge pas**, ne fait que poser la position du pointeur (`cursor`, pour `enter`/`leave`) et n'envoie rien
+   (une ligne `DEBUG` : `Motion dropped, the warp of the pointer that ends the grab`) ; un vrai mouvement passe et désarme. Armé à chaque relâchement, focus ou non : au pire un mouvement nul de plus est jeté, sans effet.
+   Tests : `SdlInputTest` (3 nouveaux, 54) ; `sdl-x11-input-check.sh` : les trois étapes qui attendaient le mouvement de fin de capture (`P move 0 53.0,168.0`, `10.0,232.0`, `125.0,120.0`) n'attendent plus rien, et
+   le journal montre les trois mouvements jetés, chacun à `xrel = yrel = 0`. Ni dementia ni ewol ne changent ; aucune image de référence n'est réenregistrée, rien ne change sous AWT.
+4. **Preuves.** `REF_FUZZ=0 REF_MAX_PIXELS=0 tools/reference-images.sh compare` : **9 scènes à 0 px, 0 niveau sous `REF_WINDOW=sdl`**, et 9 à 0 px sous AWT ; `sdl-x11-input-check.sh` tout vert sous Vulkan et sous
+   `--backend gl` ; suite complète de gale : 827 tests, 0 échec (1 ignoré).
+5. **Pour l'essai de S1.6.** Sans le correctif, à Échap, **sans toucher la souris**, la ligne de la pause sous la position que SDL a gardée (celle d'avant la prise plus les mouvements de la visée) aurait été surlignée et aurait
+   pris le curseur du menu : Échap puis Entrée aurait lancé cette ligne (« Restart », « Quit »…) au lieu de « Resume ». Pas à chaque fois : seulement quand ce point tombe sur une ligne. Mesuré sous x11 seulement ; sous
+   Wayland (labwc) ce mouvement n'a pas été observé : à regarder à l'essai (la ligne `DEBUG` dit quand il est jeté ; un mouvement de fin de capture qui bouge passerait encore).
