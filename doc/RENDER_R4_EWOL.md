@@ -883,17 +883,80 @@ dementia `reference-images.sh compare`, `REF_FUZZ=0 REF_MAX_PIXELS=0`, **9 scèn
 proche voisin (comme une image du thème), deux icônes, un SVG, plus une image dans la cible hors écran. Lavapipe seul, sans X : validation + synchronisation **0 message** (1 et 4 échantillons) ; débogage ou
 non, **0 px** ; alpha de la fenêtre **255 partout** ; Vulkan à 1 échantillon contre GL (llvmpipe) **0 px, 0 niveau** ; 4 échantillons contre 1 : 402 px, 12 niveaux au plus (bornes 500 / 20). Une première
 version de la sonde, avec la tuile à l'opacité 0,9, mesurait 76 px à 1 niveau (les deux rangées de bord de la tuile, `y` 156 et 195, `x` 276 à 313) : un arrondi de mélange de lavapipe contre llvmpipe sur
-un coin translucide, cause non isolée plus loin ; la tuile est à l'opacité 1 dans la sonde commise, le mélange translucide est couvert par les boîtes des formes (même mélange).
+un coin translucide, cause non isolée plus loin ; la tuile est à l'opacité 1 dans la sonde commise, le mélange translucide est couvert par les boîtes des formes (même mélange), et le translucide texturé par le SVG (opacité 0,85) et les bandes de l'image (alpha de texel 0x50), qui passent à 0 px contre GL : la tuile à 0,9 tombait à 229,5, le milieu d'un arrondi (255 × 0,9), d'où les deux lavapipe et llvmpipe divergeaient d'un niveau, ce que ni 0,85 ni 0x50 n'atteignent.
 
 **Cliquets (`FacadeRatchetTest`).** ewol `OpenGL.` 101 → **60**, `GlInterop` 0 → **0**, cachés 128 → **69**, appels de dessin 30 → **12** (comptes exacts, les plafonds sont ces comptes ; R4.2c avait 101 / 0 / 128 / 30 ;
 la correction 2 a ajouté 2 appels : 103 / 0 / 128 / 30 entre les deux). ege et dementia inchangés.
 
 **Segments et restitutions par frame** (sonde non commise, frames de régime ; les nombres de R4.2c sont identiques) : `village_day` 2 segments / 5 restitutions, `night_fog` 2 / 6, `range` 3 / 11, `menu` 1 / 8,
 `pause` 2 / 13. **Les restitutions ne tombent pas à 0 avec R4.2d**, contrairement à ce que R4.2c prévoyait : le texte passe encore par la façade (R4.2e) et chaque alternance dessin API / texte façade en
-coûte une ; les images ne changent le compte que si elles s'intercalent autrement, ce qu'elles ne font pas dans ces scènes. À zéro après R4.2e.
+coûte une ; les images ne changent le compte que si elles s'intercalent autrement, ce qu'elles ne font pas dans ces scènes. Elles ne sont pas tombées à zéro avec R4.2e non plus : voir R4.2e, le pont de `UiFrame` les garde jusqu'à R4.2f.
 
 **Suites.** ewol 2049 tests, 0 échec, 1 ignoré ; dementia 3541 tests, 0 échec ; gale 828 tests, 0 échec, 1 ignoré (touché par `openPass()`, `InterruptiblePassTest`). Nouveaux : `UiImagesTest`, cas de passe étrangère de `UiShapesTest`, `UiVertices` (envoi qui échoue), avertissement des matrices.
 
 **Installations.** gale et ewol installés dans `~/.m2` avec `clean install -DskipTests` depuis des arbres égaux à `origin/develop` après la poussée (ewol `e767e5f`) ; manifest poussé (`c9913d4`).
 
 **Corrections : tests d'ege.** `openPass()` (gale `ac64a5f`) manquait aux deux encodeurs anonymes des tests d'ege (`RecordingFrame`, `TestEngineShadowPass`) : les tests ne compilaient plus. Ils délèguent maintenant à l'encodeur réel (ege `5733119`) ; suite ege complète sur gale et ewol de `develop` : 337 tests, 0 échec, 0 ignoré ; tests de dementia compilés sans erreur. Aucun autre encodeur dans eMapRender, eFlora, ewol, ni dans les éditeurs ; le proxy de `dementia` (`PassLog`) délègue `openPass` tel quel (la passe étrangère n'est pas journalisée).
+
+### R4.2e : les textes par l'API de rendu, et les corrections de la revue de R4.2d (2026-12-07)
+
+Dans des clones de scratch de `origin/develop` (gale `e0016c8`, ewol `e767e5f` puis les corrections, ege `5733119`, dementia, eMapRender, eFlora, les deux éditeurs), un dépôt Maven privé, jamais `~/.m2` avant la fin.
+Aucun éditeur touché (Q-R4-11), aucune image de référence réenregistrée, **la tolérance `UI_TEXT_EDGES=1` (Q-R4-12 c) n'a pas servi** : tout est à 0 px, strict.
+
+| Dépôt | Commits |
+|---|---|
+| ewol, revue de R4.2d | `bef2f4e` `[REFACTOR]` `CompositingImage.draw(projection, caméra)` supprimé ; `ee4d2bb` `[FIX]` `UiTextureSets` ne s'effondre plus au-delà de `CAPACITY` ; `2114b3a` `[FIX]` `UiFrame.pass()` lève au lieu de renvoyer nul ; `1778edf` `[FEAT]` `UiFrame.skippedDrawCount()` ; `d3140ec` `[DOC]` mélange d'une passe étrangère, règle du saut, plafonds du cliquet |
+| ewol, R4.2e | `da1d890` `[FIX]` un flux de sommets identique n'est pas renvoyé ; `d8e65e3` `[FIX]` une police sans fenêtre d'ewol ne demande pas de redessin à un contexte absent ; `c188a2b` `[FEAT]` les textes par l'API ; `406900e` `[TEST]` textes, effets et étiquette en perspective dans le contrôle des formes |
+| gale | `e0016c8` `[DOC]` qui rebranche et qui ferme dans la passe où un invité dessine (`CommandEncoder.openPass`) ; ce commit `[DOC]` (ce paragraphe, ligne de R4.2d, `SHADER_LINT.md` régénéré) |
+
+**Ce qui dessine.** `CompositingText` (`drawDepth:158`, `drawMatrix:185/197`, `flush`) et `TextBase` n'ont plus de `ResourceProgram`, de VAO ni d'`OpenGL.` de dessin : `UiText.instance().draw/drawEffects(sommets, atlas,
+échantillonneur, matrice, opacité)` (`CompositingText.java:169-213`). `UiText` (`render/UiText.java`, deux `Drawer`, `:210-211`) écrit les mêmes blocs que `UiShapes` et `UiImages` (Draw : projection en [0, 1] et caméra de la
+portée ; constantes : transformation, opacité).
+- Programmes natifs `textNative` et `textEffectNative` (`src/resources/resources/ewol/data/*Native.vert/.frag`, construits par le `shader-build` d'ewol) ; `text.*` et `textEffect.*` hérités supprimés dans le même commit : pas de
+  repli sur la façade. Le canal de style est choisi dans le vertex comme avant (`mod(in_textureCoords, 1.0)` et la partie entière), mêmes coordonnées, même échantillonneur. Le fragment des effets échantillonne en `textureLod(…, 0)`
+  (l'atlas n'a pas de mipmaps, même filtre, hors des dérivées des boucles) et sort par `terminateInvocation` (`GL_EXT_terminate_invocation`) : `spirv-cross` refuse `discard` en GLSL Vulkan (`demote_to_helper_invocation`).
+- Pipelines (`UiText.java:173-176`) : `ewol.text`, `ewol.textEffect` (mélange de la fenêtre, `WINDOW_BLEND`, pas de profondeur), `…offscreen` (`ALPHA`), `…depth` (`DepthState.LESS_WRITE`, `drawMatrix(.., true)` et `drawDepth`) ;
+  triangles, pas de culling, disposition de `UiImages` (positions 0, coordonnées de texture 1, couleurs 3 ; patern et place pour les effets).
+- Atlas : un `ResourceSet` par (texture, échantillonneur) par `UiTextureSets` ; l'échantillonneur est le `samplerDesc()` de la police (linéaire, bouclage fixé). Quand l'atlas grandit (hauteur doublée) `ResourceTexture2` refait une
+  texture : un autre jeu est fait au dessin suivant, l'ancien repart par `destroyLater` (`UiTextTest.theAtlasThatGrowsMakesAnotherTextureAndAnotherSetAndTheOldOnesGoBack`).
+- **Éditeurs.** `drawMatrix(Matrix4f, boolean)` (eMapFactory, `BillboardText3D`) lit toujours la projection et la caméra posées par l'éditeur sur la façade (`CompositingText.java:186`, 2 `OpenGL.`, seuls restants dans ce fichier) et dessine
+  dans la passe étrangère ouverte (`UiFrame.anyPass()`, pipeline `ewol.text.depth`) ; les éditeurs ne sont pas modifiés. `eMapFactory` et `eMapFactoryZeroK` compilent contre l'ewol de ce lot (`mvn compile`, rc 0) ;
+  la scène `billboard_text` garde le chemin : 0 px.
+- **Le tampon et son budget d'envoi** (découverte). Un widget qui reconstruit son texte à chaque frame (`billboard_text`) réécrivait le tampon de sommets à chaque frame ; gale n'autorise qu'un envoi d'un tampon DYNAMIC par
+  frame et compte pour la suivante celui d'entre deux frames (`UploadTracker`) : « at most one upload per frame », scène non dessinée. `UiVertices` ne renvoie plus un flux dont les valeurs sont celles déjà envoyées
+  (`UiVertices.java:203-227`, `Arrays.equals`, test `UiShapesTest.aCompositingFlushedAgainWithTheSameValuesIsNotUploadedAgainButOneThatChangedIs`).
+- Les polices sans fenêtre d'ewol (`UiShapesRun`) : `addGlyph` appelait `Ewol.getContext().forceRedrawAllAsync()` sans contexte (NPE) ; gardé.
+
+**Corrections de la revue de R4.2d** (commits séparés).
+1. *`UiTextureSets` s'effondrait* au-delà de 256 paires dans une même frame (le moins récemment utilisé partait, donc chaque dessin ratait, faisait un jeu, en rendait un autre). Un tampon d'image
+   (`UiFrame.frameNumber()`) : jamais une entrée de la frame courante ni de la précédente n'est évincée, la capacité est une borne molle revenue à `CAPACITY` à la frame suivante ; test à `CAPACITY + 1` paires en cycle (`UiTextureSetsTest`).
+2. *`UiFrame.pass()`* : nul dans le code, la javadoc disait autre chose. Elle **lève** `IllegalStateException` quand une passe d'un autre propriétaire que rien n'interrompt est ouverte ; la javadoc le dit ; test.
+3. *`CommandEncoder.openPass()`* (gale `e0016c8`) : la javadoc dit que le propriétaire rebranche pipeline, jeux et bloc Draw après un dessin d'invité et qu'un invité n'appelle jamais `close()`. Le mélange d'une passe étrangère ne peut
+   pas se choisir sur sa cible (l'encodeur ne l'expose pas) : `WINDOW_BLEND` documenté dans `UiFrame.anyPass`. `openPass()` n'est pas devenu `default` (consigne).
+4. *Compteur de sauts* : `UiFrame.skippedDrawCount()` compte les dessins à portée de widget sautés dans une passe étrangère (avertissement une fois pour le processus) ; lisible des tests et des sondes (`UiImagesTest`, `UiFrameTest`).
+5. *Détails.* javadoc du plafond caché de `FacadeRatchetTest` : tous les fichiers comptés ; `ewol/doc/PITFALLS.md` : les images (R4.2d) et les textes (R4.2e) suivent la règle de la portée et le saut ;
+   `CompositingImage.draw(projection, caméra)` supprimé (personne ne l'appelait, le test de passe étrangère passe par `UiImages`) ; la ligne de R4.2d cite le translucide texturé : le SVG (opacité 0,85) et les bandes
+   (alpha de texel 0x50) tiennent 0 px contre GL, la tuile à 0,9 tombait sur 229,5 (255 × 0,9), le milieu d'un arrondi.
+
+**Filets.** Sous GL : ewol `ui-reference.sh compare` **24 images à 0 px** (strict, `UI_TEXT_EDGES` non posé, `text`, `glyph` et `billboard_text` compris : le plan prévoyait une tolérance sur les bords du texte, elle n'a pas
+servi) ; ege `scene-check.sh compare` **5 scènes à 0 px** ; dementia `reference-images.sh compare`, `REF_FUZZ=0 REF_MAX_PIXELS=0`, **9 scènes à 0 px**, et `REF_WINDOW=sdl` sur `menu` : 0 px ; gale `render-api-check.sh` PASS.
+
+**Vulkan (sonde bon marché, lavapipe seul).** `UiShapesRun` dessine maintenant un texte (accents, grec, cyrillique : l'atlas grandit à la deuxième frame), un texte à ombres, flou et contour (les passes d'effets), le tout aussi dans la
+cible hors écran, et une étiquette sous une perspective avec le test de profondeur (le chemin `drawMatrix` des éditeurs). Validation + synchronisation **0 message** (1 et 4 échantillons) ; débogage ou non, **0 px** ; alpha de
+la fenêtre **255 partout** ; 1 échantillon contre GL : **0 px, 0 niveau hors de l'étiquette** ; 4 contre 1 hors de l'étiquette : 321 px, 12 niveaux (bornes 500 / 20). **L'étiquette en perspective** (boîte `120x100+200+0`)
+diffère entre lavapipe et llvmpipe : 280 px, 68 niveaux au plus contre GL, 366 px et 51 niveaux entre 4 échantillons et 1 : le bord d'un glyphe minifié et incliné, dont les coordonnées de texture sont interpolées autrement ;
+bornes séparées dans `tools/ui-shapes-check.sh` (`VK_LABEL_PIXELS` 320 / `VK_LABEL_LEVELS` 75, 4 échantillons 420 / 60), tout le reste restant à 0.
+
+**Cliquets (`FacadeRatchetTest`).** ewol `OpenGL.` 60 → **33**, `GlInterop` 0 → **0**, cachés 69 → **5** (seulement des imports de `gale.backend3d`, quatre fichiers), appels de dessin 12 → **0** (comptes exacts) ;
+`Compositing.applyOpacity`, devenue sans appelant, supprimée. Les 33 : `Window` 22 (les drapeaux et le mélange), `UiFrame` 9 (le pont), `CompositingText` 2 (les lectures de `drawMatrix`). ege et dementia inchangés.
+
+**Segments et restitutions par frame** (même sonde que R4.2d, comptée à la fin de chaque frame d'ewol, frames de régime). Segments inchangés : `village_day` 2, `night_fog` 2, `range` 3, `menu` 1, `pause` 2.
+Restitutions : `village_day` 5 → 5, `night_fog` 6 → 6, `range` 11 → 11, mais `menu` 8 → **17** et `pause` 13 → **22**. **Elles ne tombent pas à 0, elles montent là où l'interface est faite de texte** : une restitution est
+comptée quand la façade parle après que l'API a écrit ; le pont de `UiFrame` (`OpenGL.setViewPort`, `push`, `setMatrix`, `setCameraMatrix`, `UiFrame.java:233,495,571-627`) et `Window` écrivent encore dans la façade à chaque
+changement de portée, et chaque portée dessine maintenant par l'API (le texte comme le reste) : une alternance de plus par widget qui a du texte. Elles tombent avec le pont et les drapeaux de `Window` (lot R4.2f), pas avant.
+Coût : quelques appels GL de remise par restitution (le contexte est partagé, rien d'autre ne bouge) ; aucun pixel.
+
+**Suites.** ewol 2066 tests, 0 échec, 1 ignoré ; dementia 3541 tests, 0 échec ; gale non rejouée (javadoc seule depuis la dernière suite : 828 tests, 0 échec). Nouveaux : `UiTextTest` (11 : pipelines, jeux, passes d'effets,
+atlas qui grandit, profondeur, passe étrangère, flux identique, rien sans frame), `UiTextureSetsTest` (3), `UiShapesTest` (flux identique), compteur de sauts et numéro de frame (`UiFrameTest`, `UiImagesTest`).
+
+**Installations.** voir la fin du rapport du lot : ewol installé dans `~/.m2` avec `clean install -DskipTests` depuis un arbre égal à `origin/develop` après la poussée.
