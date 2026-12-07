@@ -12,6 +12,8 @@ public interface CommandEncoder {
 	/**
 	 * The pass that is open now, whoever opened it: for a drawer that must record into the pass of another owner (an ordinary pass
 	 * cannot be interrupted, and none can be nested). The owner of the pass stays responsible for it: its viewport, its scissor, its end.
+	 * A guest draws into it as it finds it, and leaves it to its owner: the owner rebinds its pipeline, its sets and its Draw block after a
+	 * guest draw (the guest changed them), and a guest never calls {@code close()} on the encoder.
 	 * @return the encoder of the open pass, null when no pass is open (a pass ended by an interruption included)
 	 */
 	RenderPassEncoder openPass();
