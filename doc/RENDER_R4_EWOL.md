@@ -915,7 +915,7 @@ portée ; constantes : transformation, opacité).
 - Programmes natifs `textNative` et `textEffectNative` (`src/resources/resources/ewol/data/*Native.vert/.frag`, construits par le `shader-build` d'ewol) ; `text.*` et `textEffect.*` hérités supprimés dans le même commit : pas de
   repli sur la façade. Le canal de style est choisi dans le vertex comme avant (`mod(in_textureCoords, 1.0)` et la partie entière), mêmes coordonnées, même échantillonneur. Le fragment des effets échantillonne en `textureLod(…, 0)`
   (l'atlas n'a pas de mipmaps, même filtre, hors des dérivées des boucles) et sort par `terminateInvocation` (`GL_EXT_terminate_invocation`) : `spirv-cross` refuse `discard` en GLSL Vulkan (`demote_to_helper_invocation`).
-- Pipelines (`UiText.java:173-176`) : `ewol.text`, `ewol.textEffect` (mélange de la fenêtre, `WINDOW_BLEND`, pas de profondeur), `…offscreen` (`ALPHA`), `…depth` (`DepthState.LESS_WRITE`, `drawMatrix(.., true)` et `drawDepth`) ;
+- Pipelines (`UiText.java:173-176`) : `ewol.text`, `ewol.textEffect` (mélange de la fenêtre, `WINDOW_BLEND`, pas de profondeur), `…offscreen` (`ALPHA`), `…depth` (`DepthState.LESS_WRITE`, le seul `drawMatrix(.., true)` : `drawDepth` appelle `UiText.draw` sans profondeur, donc `ewol.text`, son drapeau ne touche que le fond) ;
   triangles, pas de culling, disposition de `UiImages` (positions 0, coordonnées de texture 1, couleurs 3 ; patern et place pour les effets).
 - Atlas : un `ResourceSet` par (texture, échantillonneur) par `UiTextureSets` ; l'échantillonneur est le `samplerDesc()` de la police (linéaire, bouclage fixé). Quand l'atlas grandit (hauteur doublée) `ResourceTexture2` refait une
   texture : un autre jeu est fait au dessin suivant, l'ancien repart par `destroyLater` (`UiTextTest.theAtlasThatGrowsMakesAnotherTextureAndAnotherSetAndTheOldOnesGoBack`).
@@ -944,8 +944,9 @@ servi) ; ege `scene-check.sh compare` **5 scènes à 0 px** ; dementia `referenc
 **Vulkan (sonde bon marché, lavapipe seul).** `UiShapesRun` dessine maintenant un texte (accents, grec, cyrillique : l'atlas grandit à la deuxième frame), un texte à ombres, flou et contour (les passes d'effets), le tout aussi dans la
 cible hors écran, et une étiquette sous une perspective avec le test de profondeur (le chemin `drawMatrix` des éditeurs). Validation + synchronisation **0 message** (1 et 4 échantillons) ; débogage ou non, **0 px** ; alpha de
 la fenêtre **255 partout** ; 1 échantillon contre GL : **0 px, 0 niveau hors de l'étiquette** ; 4 contre 1 hors de l'étiquette : 321 px, 12 niveaux (bornes 500 / 20). **L'étiquette en perspective** (boîte `120x100+200+0`)
-diffère entre lavapipe et llvmpipe : 280 px, 68 niveaux au plus contre GL, 366 px et 51 niveaux entre 4 échantillons et 1 : le bord d'un glyphe minifié et incliné, dont les coordonnées de texture sont interpolées autrement ;
-bornes séparées dans `tools/ui-shapes-check.sh` (`VK_LABEL_PIXELS` 320 / `VK_LABEL_LEVELS` 75, 4 échantillons 420 / 60), tout le reste restant à 0.
+diffère entre lavapipe et llvmpipe : 280 px, 68 niveaux au plus contre GL, 366 px et 51 niveaux entre 4 échantillons et 1 : **cause corrigée au lot R4.2f** : ce n'est ni une interpolation des coordonnées de texture ni une minification (l'étiquette est agrandie d'environ deux fois), c'est
+l'auto-occultation par la profondeur aux jointures des glyphes (LESS avec écriture : le second quad d'un joint est refusé) ; sans profondeur la même étiquette ne diffère plus que de 2 niveaux (voir R4.2f) ;
+bornes séparées dans `tools/ui-shapes-check.sh` (`VK_LABEL_PIXELS` 320 / `VK_LABEL_LEVELS` 75, 4 échantillons 420 / 60, resserrées en R4.2f), tout le reste restant à 0.
 
 **Cliquets (`FacadeRatchetTest`).** ewol `OpenGL.` 60 → **33**, `GlInterop` 0 → **0**, cachés 69 → **5** (seulement des imports de `gale.backend3d`, quatre fichiers), appels de dessin 12 → **0** (comptes exacts) ;
 `Compositing.applyOpacity`, devenue sans appelant, supprimée. Les 33 : `Window` 22 (les drapeaux et le mélange), `UiFrame` 9 (le pont), `CompositingText` 2 (les lectures de `drawMatrix`). ege et dementia inchangés.
@@ -959,4 +960,64 @@ Coût : quelques appels GL de remise par restitution (le contexte est partagé, 
 **Suites.** ewol 2066 tests, 0 échec, 1 ignoré ; dementia 3541 tests, 0 échec ; gale non rejouée (javadoc seule depuis la dernière suite : 828 tests, 0 échec). Nouveaux : `UiTextTest` (11 : pipelines, jeux, passes d'effets,
 atlas qui grandit, profondeur, passe étrangère, flux identique, rien sans frame), `UiTextureSetsTest` (3), `UiShapesTest` (flux identique), compteur de sauts et numéro de frame (`UiFrameTest`, `UiImagesTest`).
 
-**Installations.** voir la fin du rapport du lot : ewol installé dans `~/.m2` avec `clean install -DskipTests` depuis un arbre égal à `origin/develop` après la poussée.
+**Installations.** ewol installé dans `~/.m2` avec `clean install -DskipTests` depuis un arbre égal à `origin/develop` (`406900e`, le dernier commit poussé du lot R4.2e) ; gale non touché, pas réinstallé.
+
+### R4.2f : le pont de `UiFrame`, les écritures de `Window` et le voile sans la façade (2026-12-07)
+
+| Dépôt | Commits |
+|---|---|
+| ewol | `9a49aec` `[FEAT]` plus d'écriture de la façade par les fenêtres et les widgets d'ewol ; `5a20b37` `[FEAT]` le voile flou sur tous les backends, image d'une relecture tardive prise à une frame suivante ; `8bf8bd2` `[FIX]` ombre et contour sans couleur ; `8910b53` `[CLEAN]` des types à la place de `var` ; `cec3ffa` `[FIX]` un flux de sommets renvoyé à la mise à jour suivante ; `e801f72` `[TEST]` la profondeur de l'étiquette en perspective et les bornes resserrées ; `[DOC]` les docs d'ewol |
+| gale | `74668ff` `[FIX]` rebrancher les jeux qu'un dessin d'une autre disposition de pipeline a dérangés (trouvé en jouant toute la fenêtre d'ewol sous Vulkan) ; ce commit `[DOC]` |
+
+**Ce qui est retiré.** Le pont de `UiFrame` : plus d'`OpenGL.setViewPort`, `push`, `pop`, `setMatrix`, `setCameraMatrix` dans `viewport/push/pop/projection/camera/resetMatrices`, `openSegment` et `interrupted`, plus de `bridged()`,
+`facadeViewport()` ni `checkFacadeMatrices()` (ni les appels de `UiText`, `UiShapes`, `UiImages`). `Window` n'écrit plus la façade (`Window.java:1005-1030` : plus de `disable` des 6 drapeaux, de `enable(blend)`, de `blendFuncAuto`,
+plus de bloc de remise dans `drawLayers`). Le voile ne teste plus le mode de la façade (`BackdropRenderer.capture`, plus de `FacadeMode.api() != OPENGL`) : il dessine par l'API sur tous les backends.
+
+**Ce qui reste pour les éditeurs et les vues 3D (R4.2g, R4.2h, R4.6).** (1) `widget/FacadeHandOff.java` (`wanted:55`, `give:83`, appelé par `Widget.drawInClip:3240`) : seul un widget dont le premier `onDraw` déclaré dans la
+hiérarchie est hors de `org.atriasoft.ewol.` et `org.atriasoft.ewolmaterialdesign.` (les vues 3D d'ege et de dementia, les widgets des éditeurs) reçoit sur la façade son viewport, sa projection, sa caméra, le mélange allumé et la
+profondeur coupée, avant son dessin ; un widget d'ewol ne la voit jamais. C'est ce dont ege (`Ege3DSceneWidget`, `LabView`) et dementia (`GameSceneWidget.ewolViewport()` lit `OpenGL.getViewport()`, `LabView` lit
+`OpenGL.getCameraMatrix()`) ont encore besoin ; il part avec R4.2g et R4.2h. 8 `OpenGL.`. (2) `CompositingText.drawMatrix(Matrix4f, boolean)` (`CompositingText.java:188`, marqué « jusqu'à R4.6 », Q-R4-11) lit la projection et la caméra de la
+façade, comme `BillboardText3D` d'eMapFactory (`:77,104`) : 2 `OpenGL.`. Les éditeurs ne sont pas touchés (`ToolMapHeight` appelle encore `OpenGL.blendFuncAuto()`).
+
+**Le voile sous Vulkan.** La capture rend un `ReadbackTicket` : prêt tout de suite sous GL, à la fin de la frame sous Vulkan. `BackdropRenderer.Gpu` garde le ticket et le flou demandé (`isPending()`, `poll()`), `Backdrop` note
+`awaiting` et prend l'image tardive à la frame suivante (`takeLateImage`), pour la pop-up visée seulement (une pop-up fermée avant l'arrivée de l'image la jette). Le voile est uni jusque-là. Tests : `DialogBackdropTest`
+(deux cas, l'image tardive et la pop-up fermée).
+
+**Le défaut trouvé sous Vulkan (gale).** En jouant la fenêtre entière d'ewol sous Vulkan, la couche de validation a signalé `VUID-vkCmdDraw-None-08600` : un texte dessiné après une forme n'avait plus son jeu 1 (l'atlas).
+`VkPass.applySets` ne reliait que les jeux au-dessus du plus bas changé ; un dessin de forme (jeu 1 vide) lie le jeu 2 avec une disposition dont le jeu 1 diffère, ce qui dérange le jeu 1 lié pour le texte, et le texte suivant le
+croyait encore lié (même poignée). `VkPass.forgetDisturbed` oublie les jeux dont la disposition n'est plus compatible avec la liaison qui vient d'être faite (`VkPassSetsTest`, 2 cas). Sous GL rien ne bouge.
+
+**Corrections de la revue de R4.2e.**
+1. `CompositingText.effectPasses` passait une couleur nulle à l'ombre ou au contour d'un CSS sans couleur (`text-shadow: 0 0 2px`) : NPE à `UiText.java:363`. `colorOrText(color)` reprend la couleur du texte, comme l'ancien code
+   (`UiTextTest.aShadowAndAnOutlineWithoutAColourTakeTheColourOfTheText`, les deux effets sans couleur).
+2. La profondeur de `ewol.text.depth` **reste celle d'avant** : `LESS` avec écriture, le comportement GL des éditeurs, dont la référence est à 0 px. La différence de 68 niveaux de l'étiquette en perspective entre lavapipe et llvmpipe
+   vient de l'auto-occultation par la profondeur aux jointures des glyphes (avec et sans profondeur, 14 px diffèrent sous Vulkan et 11 sous GL), et non d'une interpolation des coordonnées de texture ; l'étiquette est agrandie
+   d'environ deux fois, pas minifiée (le §10 de R4.2e le disait faux). Mesures sous lavapipe contre GL : avec profondeur 280 px, 68 niveaux au plus (4 échantillons contre 1 : 366 px, 51) ; **sans profondeur** (`-Dui.shapes.labelDepth=false`,
+   même exécution) 269 px, 2 niveaux (329 px, 12 niveaux). Bornes de `tools/ui-shapes-check.sh` resserrées entre les deux : 300 px / 70 niveaux (385 / 55 à 4 échantillons) ; une nouvelle vérification sous GL exige que la profondeur agisse
+   sur l'étiquette (11 px, 38 niveaux sans elle, bornes 3 à 40 px et 20 niveaux au moins) et ne change rien hors de la boîte. **À R4.6** : considérer `LEQUAL` sans écriture pour `ewol.text.depth` ; avec des effets et la profondeur, la
+   passe de l'ombre écrit la profondeur et le contour puis le texte, tracés après elle, échouent `LESS`.
+3. `UiVertices` ne cache plus la cause d'ordonnancement : quand le tampon avait déjà un envoi (ou un dessin) dans la frame, le flux reste `changed`, `updateContext()` rend `false` (le gestionnaire redemande) et l'envoi se fait à la mise
+   à jour suivante ; les dessins de la frame gardent ce que les tampons tiennent (`UiShapesTest.aBufferDrawnInTheFrameIsWrittenAtTheNextUpdate` et `anAnimatedCompositingFlushedTwiceInAFrameWithOtherValuesIsSentAtTheNextUpdate`).
+4. Petites choses : la ligne « `drawDepth` utilise `…depth` » de R4.2e est corrigée (`drawDepth` n'appelle pas la profondeur, seul `drawMatrix(.., true)` le fait) ; « Installations : voir la fin du rapport » dit maintenant les faits ;
+   `UiTextTest` n'a plus de `var`.
+
+**Filets sous GL (tous à 0 px, rien de réenregistré).** ewol `ui-reference.sh compare` **24 scènes à 0 px** (strict) ; ege `scene-check.sh compare` **5 scènes à 0 px** ; dementia `reference-images.sh compare`, `REF_FUZZ=0 REF_MAX_PIXELS=0`,
+**9 scènes à 0 px**, et `REF_WINDOW=sdl` sur `menu` : 0 px ; gale `render-api-check.sh` PASS (46 vérifications) ; `vk-device-check.sh` PASS. eMapFactory et eMapFactoryZeroK compilent contre l'ewol de ce lot (`mvn compile`, rc 0) ; lancés
+tels quels sous Xvfb (llvmpipe) pendant 25 s : la fenêtre et la vue 3D se dessinent. Un avertissement de BackdropRenderer revient environ toutes les 300 ms sous la pop-up d'accueil (« A widget under a pop-up threw… `beginPass: pass
+'ewol.backdrop' is open` ») : la vue 3D d'ege ouvre sa passe dans la passe hors écran du voile, le voile reste uni ; **même code qu'à R4.2e** (la capture est redemandée à chaque changement), à régler avec la vue 3D (R4.2g).
+
+**Vulkan, fenêtre d'ewol entière sous lavapipe** : `tools/ui-reference-vulkan.sh` (nouveau : les scènes de `UiReferenceApplication` jouées sans fenêtre sous `-Dgale.backend=vulkan -Dgale.window=headless -Dgale.debug=true`, validation et
+synchronisation, 1 échantillon, lavapipe seul, jamais un GPU). **23 scènes sur 24** : **0 message de validation, alpha 255 partout**, et contre les références GL 12 scènes à 0 px, 8 à 9 px au plus (1 niveau : les bords du texte), et trois
+à plus, avec leurs bornes par scène dans l'outil : `buttons_medieval` 138 px (19 niveaux), `drag_ghost` 126 px (5 niveaux), `theme_images` 256 px dont des traits d'un pixel à la jointure des textures à échantillonnage `NEAREST` (jusqu'à
+168 niveaux ; la jointure tombe d'un texel autrement sur lavapipe). PASS partout. `billboard_text` n'est pas jouée : c'est la scène du chemin de la façade des éditeurs (`OpenGL.push`), refusée sous Vulkan par `FacadeMode` : voulu, jusqu'à R4.6.
+`tools/ui-shapes-check.sh` reste la vérification des cas qu'une fenêtre ne voit pas (PASS partout : 0 message, alpha 255, 0 px hors de l'étiquette).
+
+**Cliquets (`FacadeRatchetTest`).** ewol `OpenGL.` 33 → **10**, `GlInterop` **0**, cachés 5 → **3**, appels de dessin **0** (comptes exacts, non pas 0/0/0/0 : le reste est écrit plus haut : `FacadeHandOff` 8 `OpenGL.` et 2 cachés, `CompositingText` 2 `OpenGL.` et
+1 caché). ege et dementia inchangés.
+
+**Segments et restitutions par frame** (la sonde de R4.2e, comptée à la fin de chaque frame d'ewol, frames de régime). Segments inchangés : `village_day` 2, `night_fog` 2, `range` 3, `menu` 1, `pause` 2. Restitutions : `menu` 17 → **1**, `pause` 22 → **6**
+(le pont et les écritures de `Window` en étaient la cause, comme prévu), `village_day` 5 → 5, `night_fog` 6 → 6, `range` 11 → 11 (la vue 3D et le HUD de dementia écrivent la façade eux-mêmes : R4.2h). Baselines de départ : 4 / 5 / 9.
+
+**Suites.** ewol 2074 tests, 0 échec, 1 ignoré ; dementia 3541 tests, 0 échec ; ege 337 tests, 0 échec ; gale 830 tests, 0 échec (touché : `VkPass`). Nouveaux dans ewol : `FacadeHandOffTest` (4), `UiFrameTest.theScopeNeverWritesTheFacade`, deux cas du voile tardif, deux de `UiShapesTest`, un de `UiTextTest` ; dans gale : deux de `VkPassSetsTest`.
+
+**Installations.** gale et ewol installés dans `~/.m2` avec `clean install -DskipTests` depuis des arbres égaux à `origin/develop` après la poussée (gale `74668ff`, ewol `26a0f35`) ; les dépôts des éditeurs ne sont pas touchés.
