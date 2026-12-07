@@ -247,19 +247,52 @@ public final class PassRules {
 		return this.desc.interruptible();
 	}
 
-	/** End the pass because a foreign pass or a copy is asked: the backend closes it, then its owner is told. */
+	/**
+	 * End the pass because a foreign pass, a copy, an upload that follows a copy or a debug group is asked: the backend closes it,
+	 * then its owner is told. Nothing is lost when one of the two throws: the pass is ended whatever happens, the owner is told
+	 * even when the backend's close failed, and when both throw the exception of the owner is attached to the first as suppressed.
+	 * While the owner is told, the frame refuses a pass ({@link FrameRules#beginPass}): the owner reopens its pass at its next draw.
+	 */
 	void interrupt() {
 		if (this.closed) {
 			return;
 		}
+		Throwable failure = null;
 		try {
 			if (this.closer != null) {
 				this.closer.run();
 			}
-		} finally {
-			end();
-			this.desc.onInterrupt().run();
+		} catch (final RuntimeException | Error e) {
+			failure = e;
 		}
+		try {
+			end();
+		} catch (final RuntimeException | Error e) {
+			failure = PassRules.keep(failure, e);
+		}
+		this.frame.interruptNotifying(this);
+		try {
+			this.desc.onInterrupt().run();
+		} catch (final RuntimeException | Error e) {
+			failure = PassRules.keep(failure, e);
+		} finally {
+			this.frame.interruptNotified();
+		}
+		if (failure instanceof final RuntimeException runtime) {
+			throw runtime;
+		}
+		if (failure instanceof final Error error) {
+			throw error;
+		}
+	}
+
+	/** The first failure is the one thrown; a later one is attached to it. */
+	private static Throwable keep(final Throwable first, final Throwable later) {
+		if (first == null) {
+			return later;
+		}
+		first.addSuppressed(later);
+		return first;
 	}
 
 	/**

@@ -18,6 +18,7 @@ public final class FrameRules {
 	private final UploadTracker uploads;
 	private final RenderThreadGuard guard;
 	private PassRules pass;
+	private PassRules notifying;
 	private int debugDepth;
 	private boolean closed;
 
@@ -96,12 +97,29 @@ public final class FrameRules {
 		requireNoPass(operation);
 	}
 
+	/** The pass whose owner is being told it was interrupted ({@link RenderPassDesc#onInterrupt()}), null when none. */
+	void interruptNotifying(final PassRules interrupted) {
+		this.notifying = interrupted;
+	}
+
+	/** The owner of the interrupted pass has been told. */
+	void interruptNotified() {
+		this.notifying = null;
+	}
+
 	/**
 	 * Start a pass. An interruptible pass that is open is ended first.
 	 * @param desc the pass
 	 * @return the rules of the pass, to call before each draw command
+	 * @throws IllegalStateException while the owner of an interrupted pass is being told ({@link RenderPassDesc#onInterrupt()}): the
+	 *         callback only notes the interruption, the owner reopens its pass at its next draw
 	 */
 	public PassRules beginPass(final RenderPassDesc desc) {
+		requireOpen("beginPass");
+		if (this.notifying != null) {
+			throw new IllegalStateException("beginPass: called from the interrupt callback of pass '" + this.notifying.label()
+					+ "': the callback only notes that the pass was ended, reopen it at the next draw");
+		}
 		requireNoPassInterrupting("beginPass");
 		Objects.requireNonNull(desc, "desc");
 		final PassRules rules = new PassRules(this, desc);
