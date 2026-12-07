@@ -18,6 +18,7 @@ import javax.swing.SwingUtilities;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
+import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.backend3d.GlState;
 import org.atriasoft.gale.backend3d.OpenGL;
@@ -963,6 +964,42 @@ public final class GlDeviceSmoke {
 		});
 		check("interruptible pass: interrupted by a copy, a blit and a readback of an off-screen target (the Vulkan check runs the same)", () -> {
 			InterruptScenarios.copiesInterrupt(device, System.out::println);
+		});
+		check("interruptible pass: an upload after a copy and a debug group end it, the upload lands after the copy (the Vulkan check runs the same)", () -> {
+			InterruptScenarios.uploadsAndGroupsInterrupt(device, System.out::println);
+		});
+		check("interruptible pass: a depth stored and loaded across segments, off screen and in the window (the Vulkan check runs the same)", () -> {
+			InterruptScenarios.depthAcrossSegments(device, System.out::println);
+		});
+		check("interruptible pass: a multisample target resolved at each segment (the Vulkan check runs the same)", () -> {
+			InterruptScenarios.multisampleResolvesAcrossSegments(device, System.out::println);
+		});
+		check("interruptible pass: the facade gets back the viewport the pass had when it opened, and takes the scope's again (what ewol's UiFrame does at an interruption)", () -> {
+			// the facade works on the shared cache: a device that takes it is the one whose tracker the facade writes
+			try (GlDevice shared = new GlDevice()) {
+				final GpuTexture side = shared.createTexture(new TextureDesc("viewport side", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 64, 64, 1, 1, 1,
+						EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC)));
+				final int[] box = new int[4];
+				final AtomicInteger interruptions = new AtomicInteger();
+				try (Frame frame = shared.beginFrame()) {
+					OpenGL.setViewPort(new Vector2i(0, 0), new Vector2i(50, 40));
+					frame.encoder().beginPass(new RenderPassDesc("ui", List.of(new ColorAttachment(TextureView.of(side), LoadOp.CLEAR, StoreOp.STORE,
+							new Color(0f, 0f, 0f, 1f), null)), null, null, interruptions::incrementAndGet));
+					// the scope of a widget, in the facade (the bridge of ewol)
+					OpenGL.setViewPort(new Vector2i(10, 12), new Vector2i(20, 24));
+					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					require(Arrays.equals(box, new int[] { 10, 12, 20, 24 }), "the facade's viewport inside the pass: " + Arrays.toString(box));
+					frame.encoder().readback(TextureView.of(side), new PixelRect(0, 0, 4, 4));
+					require(interruptions.get() == 1, "the readback did not interrupt");
+					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					require(Arrays.equals(box, new int[] { 0, 0, 50, 40 }), "the close of the pass gives the facade the viewport it had at the opening: " + Arrays.toString(box));
+					OpenGL.setViewPort(new Vector2i(10, 12), new Vector2i(20, 24));
+					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					require(Arrays.equals(box, new int[] { 10, 12, 20, 24 }), "the facade takes the scope's viewport again: " + Arrays.toString(box));
+					require(shared.cache().tracker().isViewport(10, 12, 20, 24), "and its tracker follows");
+				}
+				shared.destroyLater(side);
+			}
 		});
 		check("dither: off on the context the device was made for", () -> {
 			require(!GL11C.glIsEnabled(GL11C.GL_DITHER), "GL_DITHER is on: the device switches it off once, the interface no longer does it every frame");

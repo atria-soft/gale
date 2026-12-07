@@ -1,5 +1,7 @@
 package org.atriasoft.gale.render;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -7,6 +9,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.atriasoft.etk.Color;
+import org.atriasoft.etk.Uri;
 
 /**
  * The checks of lot R4.2b that only use the render API: the same code runs on the GL device ({@code GlDeviceSmoke}, under Xvfb) and on
@@ -207,5 +210,239 @@ public final class InterruptScenarios {
 		device.destroyLater(copy);
 		device.destroyLater(scaled);
 		out.accept("interruptible pass: a copy, a blit and a readback each saw what the earlier segments stored");
+	}
+
+	/**
+	 * An upload that follows a copy of the same texels ends an interruptible pass as the copy did, and the upload lands after the copy
+	 * (the copy holds the old texels, the texture the new ones); a debug group, which stays outside the passes, ends it too, and the owner
+	 * reopens its pass inside the group.
+	 * @param device the device
+	 * @param out where the result is written
+	 */
+	public static void uploadsAndGroupsInterrupt(final RenderDevice device, final Consumer<String> out) {
+		final Owner owner = new Owner();
+		final GpuTexture ui = InterruptScenarios.target(device, "interrupt ui", 16, 16);
+		final GpuTexture source = InterruptScenarios.target(device, "interrupt source", 16, 16);
+		final GpuTexture copy = InterruptScenarios.target(device, "interrupt copied", 16, 16);
+		final byte[] before = InterruptScenarios.model(16, 16, InterruptScenarios.YELLOW);
+		final byte[] after = InterruptScenarios.model(16, 16, InterruptScenarios.WHITE);
+		InterruptScenarios.fill(after, 16, new PixelRect(0, 0, 4, 16), InterruptScenarios.RED);
+		try (Frame initial = device.beginFrame()) {
+			// the texels the copy will read: made in a frame of their own (an upload counts for the frame it is made in)
+			device.upload(source, new TextureRegion(0, 0, 16, 16, 0, 0), MemorySegment.ofArray(before));
+		}
+		final ReadbackTicket sourceTicket;
+		final ReadbackTicket copyTicket;
+		final ReadbackTicket uiTicket;
+		try (Frame frame = device.beginFrame()) {
+			frame.encoder().copyTexture(TextureView.of(source), new PixelRect(0, 0, 16, 16), TextureView.of(copy), 0, 0);
+			RenderPassEncoder segment = frame.encoder().beginPass(owner.desc("ui #1", TextureView.of(ui), LoadOp.CLEAR));
+			segment.clearColor(new PixelRect(0, 0, 8, 8), 0, InterruptScenarios.RED);
+			// the upload follows the copy of the same texels: the pass is ended, as the copy ended it
+			device.upload(source, new TextureRegion(0, 0, 16, 16, 0, 0), MemorySegment.ofArray(after));
+			InterruptScenarios.require(owner.interruptions == 1, "the upload after a copy did not interrupt (" + owner.interruptions + ")");
+			segment = frame.encoder().beginPass(owner.desc("ui #2", TextureView.of(ui), LoadOp.LOAD));
+			segment.clearColor(new PixelRect(8, 8, 8, 8), 0, InterruptScenarios.GREEN);
+			// a debug group is outside the passes: it ends the pass, the next one opens inside the group and the end of the group ends it
+			frame.encoder().pushDebugGroup("interrupt group");
+			InterruptScenarios.require(owner.interruptions == 2, "the debug group did not interrupt (" + owner.interruptions + ")");
+			segment = frame.encoder().beginPass(owner.desc("ui #3", TextureView.of(ui), LoadOp.LOAD));
+			segment.clearColor(new PixelRect(0, 8, 4, 4), 0, InterruptScenarios.WHITE);
+			frame.encoder().popDebugGroup();
+			InterruptScenarios.require(owner.interruptions == 3, "the end of the debug group did not interrupt (" + owner.interruptions + ")");
+			segment = frame.encoder().beginPass(owner.desc("ui #4", TextureView.of(ui), LoadOp.LOAD));
+			segment.clearColor(new PixelRect(12, 0, 4, 4), 0, InterruptScenarios.YELLOW);
+			segment.close();
+			sourceTicket = frame.encoder().readback(TextureView.of(source), new PixelRect(0, 0, 16, 16));
+			copyTicket = frame.encoder().readback(TextureView.of(copy), new PixelRect(0, 0, 16, 16));
+			uiTicket = frame.encoder().readback(TextureView.of(ui), new PixelRect(0, 0, 16, 16));
+		}
+		InterruptScenarios.same("the texture after the upload", sourceTicket.await().data(), after, 16, 16);
+		InterruptScenarios.same("the copy made before the upload", copyTicket.await().data(), before, 16, 16);
+		final byte[] segments = InterruptScenarios.model(16, 16, InterruptScenarios.BLUE);
+		InterruptScenarios.fill(segments, 16, new PixelRect(0, 0, 8, 8), InterruptScenarios.RED);
+		InterruptScenarios.fill(segments, 16, new PixelRect(8, 8, 8, 8), InterruptScenarios.GREEN);
+		InterruptScenarios.fill(segments, 16, new PixelRect(0, 8, 4, 4), InterruptScenarios.WHITE);
+		InterruptScenarios.fill(segments, 16, new PixelRect(12, 0, 4, 4), InterruptScenarios.YELLOW);
+		InterruptScenarios.same("the target after the four segments", uiTicket.await().data(), segments, 16, 16);
+		device.destroyLater(ui);
+		device.destroyLater(source);
+		device.destroyLater(copy);
+		out.accept("interruptible pass: an upload after a copy and a debug group each ended it, the upload landed after the copy");
+	}
+
+	/**
+	 * An MSAA target resolved into a single-sample texture at the end of each segment (the window of Vulkan, with 4 samples, is such a
+	 * pass): each segment stores the samples and resolves, the next one loads them, so what the resolved image holds after each
+	 * interruption is what the segments before it drew. Clears only, so the resolved colours are exact.
+	 * @param device the device
+	 * @param out where the result is written
+	 */
+	public static void multisampleResolvesAcrossSegments(final RenderDevice device, final Consumer<String> out) {
+		final Owner owner = new Owner();
+		final GpuTexture samples = device.createTexture(new TextureDesc("interrupt samples", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 1, 4,
+				EnumSet.of(TextureUsage.COLOR_TARGET)));
+		final GpuTexture resolved = InterruptScenarios.target(device, "interrupt resolved", 16, 16);
+		final ReadbackTicket first;
+		final ReadbackTicket second;
+		final ReadbackTicket third;
+		try (Frame frame = device.beginFrame()) {
+			RenderPassEncoder segment = frame.encoder().beginPass(InterruptScenarios.resolving(owner, "msaa #1", samples, resolved, LoadOp.CLEAR));
+			segment.clearColor(new PixelRect(0, 0, 8, 8), 0, InterruptScenarios.RED);
+			first = frame.encoder().readback(TextureView.of(resolved), new PixelRect(0, 0, 16, 16));
+			InterruptScenarios.require(owner.interruptions == 1, "the readback did not interrupt the multisample pass (" + owner.interruptions + ")");
+			segment = frame.encoder().beginPass(InterruptScenarios.resolving(owner, "msaa #2", samples, resolved, LoadOp.LOAD));
+			segment.clearColor(new PixelRect(8, 8, 8, 8), 0, InterruptScenarios.GREEN);
+			second = frame.encoder().readback(TextureView.of(resolved), new PixelRect(0, 0, 16, 16));
+			InterruptScenarios.require(owner.interruptions == 2, "the second readback did not interrupt (" + owner.interruptions + ")");
+			segment = frame.encoder().beginPass(InterruptScenarios.resolving(owner, "msaa #3", samples, resolved, LoadOp.LOAD));
+			segment.clearColor(new PixelRect(0, 8, 4, 4), 0, InterruptScenarios.WHITE);
+			segment.close();
+			third = frame.encoder().readback(TextureView.of(resolved), new PixelRect(0, 0, 16, 16));
+		}
+		final byte[] one = InterruptScenarios.model(16, 16, InterruptScenarios.BLUE);
+		InterruptScenarios.fill(one, 16, new PixelRect(0, 0, 8, 8), InterruptScenarios.RED);
+		final byte[] two = one.clone();
+		InterruptScenarios.fill(two, 16, new PixelRect(8, 8, 8, 8), InterruptScenarios.GREEN);
+		final byte[] three = two.clone();
+		InterruptScenarios.fill(three, 16, new PixelRect(0, 8, 4, 4), InterruptScenarios.WHITE);
+		InterruptScenarios.same("resolved after the first segment", first.await().data(), one, 16, 16);
+		InterruptScenarios.same("resolved after the second segment", second.await().data(), two, 16, 16);
+		InterruptScenarios.same("resolved after the third segment", third.await().data(), three, 16, 16);
+		device.destroyLater(samples);
+		device.destroyLater(resolved);
+		out.accept("interruptible pass: a multisample target resolved at each of three segments, the samples loaded back each time");
+	}
+
+	private static RenderPassDesc resolving(final Owner owner, final String label, final GpuTexture samples, final GpuTexture resolved, final LoadOp load) {
+		return new RenderPassDesc(label, List.of(new ColorAttachment(TextureView.of(samples), load, StoreOp.STORE, InterruptScenarios.BLUE,
+				TextureView.of(resolved))), null, null, () -> owner.interruptions++);
+	}
+
+	/** The draws of the depth scenario: flat colour quads at a depth, tested LESS and written. */
+	private record Draws(ShaderProgram program, Pipeline pipeline, UniformData push) {
+	}
+
+	private static Draws draws(final RenderDevice device) {
+		final ShaderProgram program = device.loadProgram(new Uri("DATA", "apicheck/native/color.vert", "gale"),
+				new Uri("DATA", "apicheck/native/color.frag", "gale"));
+		final VertexLayout layout = new VertexLayout(List.of(new VertexBinding(0, 12, false), new VertexBinding(1, 4, true)),
+				List.of(new VertexAttribute(0, 0, VertexFormat.FLOAT3, 0), new VertexAttribute(3, 1, VertexFormat.UNORM8X4, 0)));
+		final Pipeline pipeline = device.pipeline(new PipelineState(program, layout, Topology.TRIANGLES,
+				new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.LESS_WRITE, BlendState.OPAQUE),
+				"interrupt depth");
+		final UniformData push = UniformData.forPushConstants(program.reflection().pushConstants());
+		push.set(program.uniform("in_depthMap"), 1f, 0f);
+		return new Draws(program, pipeline, push);
+	}
+
+	/** A quad of two triangles from (x0, y0) to (x1, y1) in normalised coordinates, at depth z, of one colour. */
+	private static void quad(final Frame frame, final RenderPassEncoder pass, final Draws draws, final float x0, final float y0, final float x1,
+			final float y1, final float z, final Color color) {
+		pass.setPipeline(draws.pipeline());
+		final UniformData tint = UniformData.forBinding(2, draws.program().reflection().set(2).binding(0));
+		tint.set(draws.program().uniform("in_tint"), 1f, 1f, 1f, 1f);
+		pass.setDrawUniforms(tint);
+		pass.pushConstants(draws.push());
+		final float[] positions = { x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z };
+		final TransientSlice vertices = frame.transientVertices((long) positions.length * Float.BYTES);
+		for (int i = 0; i < positions.length; i++) {
+			vertices.memory().setAtIndex(ValueLayout.JAVA_FLOAT, i, positions[i]);
+		}
+		final TransientSlice colour = frame.transientVertices(4);
+		final byte[] texel = InterruptScenarios.rgba(color);
+		for (int i = 0; i < 4; i++) {
+			colour.memory().set(ValueLayout.JAVA_BYTE, i, texel[i]);
+		}
+		pass.setVertexBuffer(0, vertices);
+		pass.setVertexBuffer(1, colour);
+		pass.draw(6, 0);
+	}
+
+	private static RenderPassDesc withDepth(final Owner owner, final String label, final TextureView color, final TextureView depth, final LoadOp load) {
+		return new RenderPassDesc(label, List.of(new ColorAttachment(color, load, StoreOp.STORE, InterruptScenarios.BLACK, null)),
+				new DepthAttachment(depth, load, StoreOp.STORE, 1f, null, null), null, () -> owner.interruptions++);
+	}
+
+	/**
+	 * Three segments of a pass with a depth, interrupted by a readback and by a foreign pass: the first draws the left half at depth
+	 * 0.5, the second a full quad at 0.75, the third the top half at 0.6, all tested LESS against what the segments before stored. A depth
+	 * that was not stored and loaded back would let the second quad cover the left half and the third the top left.
+	 */
+	private static void depthSegments(final Frame frame, final Owner owner, final Draws draws, final TextureView color, final TextureView depth,
+			final GpuTexture side) {
+		final PixelRect area = new PixelRect(0, 0, 16, 16);
+		RenderPassEncoder segment = frame.encoder().beginPass(InterruptScenarios.withDepth(owner, "depth #1", color, depth, LoadOp.CLEAR));
+		segment.setViewport(area);
+		segment.setScissor(area);
+		InterruptScenarios.quad(frame, segment, draws, -1f, -1f, 0f, 1f, 0.5f, InterruptScenarios.RED);
+		frame.encoder().readback(TextureView.of(side), new PixelRect(0, 0, 4, 4));
+		InterruptScenarios.require(owner.interruptions == 1, "the readback did not interrupt the pass with a depth (" + owner.interruptions + ")");
+		segment = frame.encoder().beginPass(InterruptScenarios.withDepth(owner, "depth #2", color, depth, LoadOp.LOAD));
+		segment.setViewport(area);
+		segment.setScissor(area);
+		InterruptScenarios.quad(frame, segment, draws, -1f, -1f, 1f, 1f, 0.75f, InterruptScenarios.GREEN);
+		try (RenderPassEncoder foreign = frame.encoder().beginPass(new RenderPassDesc("foreign",
+				List.of(new ColorAttachment(TextureView.of(side), LoadOp.CLEAR, StoreOp.STORE, InterruptScenarios.GREEN, null)), null, null))) {
+			InterruptScenarios.require(owner.interruptions == 2, "the foreign pass did not interrupt the pass with a depth (" + owner.interruptions + ")");
+		}
+		segment = frame.encoder().beginPass(InterruptScenarios.withDepth(owner, "depth #3", color, depth, LoadOp.LOAD));
+		segment.setViewport(area);
+		segment.setScissor(area);
+		InterruptScenarios.quad(frame, segment, draws, -1f, 0f, 1f, 1f, 0.6f, InterruptScenarios.BLUE);
+		segment.close();
+	}
+
+	/** What {@link #depthSegments} draws, 16 x 16, the rows from the bottom. */
+	private static byte[] depthModel() {
+		final byte[] model = InterruptScenarios.model(16, 16, InterruptScenarios.BLACK);
+		InterruptScenarios.fill(model, 16, new PixelRect(0, 0, 8, 16), InterruptScenarios.RED);
+		InterruptScenarios.fill(model, 16, new PixelRect(8, 0, 8, 8), InterruptScenarios.GREEN);
+		InterruptScenarios.fill(model, 16, new PixelRect(8, 8, 8, 8), InterruptScenarios.BLUE);
+		return model;
+	}
+
+	/**
+	 * A depth attachment kept across interruptions (stored at the end of a segment, loaded by the next), on an off-screen target and on
+	 * the window (the 16 x 16 pixels at its bottom left are compared; the window of Vulkan has several samples).
+	 * @param device the device, its window at least 48 x 32
+	 * @param out where the result is written
+	 */
+	public static void depthAcrossSegments(final RenderDevice device, final Consumer<String> out) {
+		final Draws draws = InterruptScenarios.draws(device);
+		final GpuTexture side = InterruptScenarios.target(device, "interrupt depth side", 16, 16);
+		final GpuTexture color = InterruptScenarios.target(device, "interrupt depth color", 16, 16);
+		final GpuTexture depth = device.createTexture(new TextureDesc("interrupt depth", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 16, 16, 1, 1, 1,
+				EnumSet.of(TextureUsage.DEPTH_TARGET)));
+		final Owner owner = new Owner();
+		final ReadbackTicket ticket;
+		try (Frame frame = device.beginFrame()) {
+			InterruptScenarios.depthSegments(frame, owner, draws, TextureView.of(color), TextureView.of(depth), side);
+			ticket = frame.encoder().readback(TextureView.of(color), new PixelRect(0, 0, 16, 16));
+		}
+		InterruptScenarios.require(owner.interruptions == 2, "off screen: " + owner.interruptions + " interruptions");
+		InterruptScenarios.same("depth kept across segments, off screen", ticket.await().data(), InterruptScenarios.depthModel(), 16, 16);
+		device.destroyLater(color);
+		device.destroyLater(depth);
+		final Owner windowOwner = new Owner();
+		final List<PixelData> captured = new ArrayList<>();
+		int height;
+		try (Frame frame = device.beginFrame()) {
+			final WindowTarget window = frame.window();
+			height = window.height();
+			InterruptScenarios.depthSegments(frame, windowOwner, draws, window.color(), window.depth(), side);
+			frame.captureWindow(captured::add);
+		}
+		device.flushCaptures();
+		InterruptScenarios.require(windowOwner.interruptions == 2, "window: " + windowOwner.interruptions + " interruptions");
+		InterruptScenarios.require(captured.size() == 1, captured.size() + " captures");
+		final PixelData data = captured.get(0);
+		final byte[] corner = new byte[16 * 16 * 4];
+		for (int row = 0; row < 16; row++) {
+			System.arraycopy(data.data(), ((height - 16 + row) * data.width()) * 4, corner, row * 16 * 4, 16 * 4);
+		}
+		InterruptScenarios.same("depth kept across segments, window", corner, InterruptScenarios.depthModel(), 16, 16);
+		device.destroyLater(side);
+		out.accept("interruptible pass: a depth stored and loaded across three segments, off screen and in the window, as the model says");
 	}
 }

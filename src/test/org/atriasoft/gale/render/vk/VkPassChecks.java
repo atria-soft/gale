@@ -139,6 +139,12 @@ final class VkPassChecks {
 				() -> VkPassChecks.onDevice(instance, gpu, critical, render -> InterruptScenarios.windowInSegments(render, System.out::println)));
 		VkDeviceSmoke.check("R4.2b the interruptible pass: interrupted by a copy, a blit and a readback of an off-screen target (the GL check runs the same)",
 				() -> VkPassChecks.onDevice(instance, gpu, critical, render -> InterruptScenarios.copiesInterrupt(render, System.out::println)));
+		VkDeviceSmoke.check("R4.2b the interruptible pass: an upload after a copy and a debug group end it, the upload lands after the copy (the GL check runs the same)",
+				() -> VkPassChecks.onDevice(instance, gpu, critical, render -> InterruptScenarios.uploadsAndGroupsInterrupt(render, System.out::println)));
+		VkDeviceSmoke.check("R4.2b the interruptible pass: a depth stored and loaded across segments, off screen and in the window (the GL check runs the same)",
+				() -> VkPassChecks.onDevice(instance, gpu, critical, render -> InterruptScenarios.depthAcrossSegments(render, System.out::println)));
+		VkDeviceSmoke.check("R4.2b the interruptible pass: a multisample target resolved at each segment (the GL check runs the same)",
+				() -> VkPassChecks.onDevice(instance, gpu, critical, render -> InterruptScenarios.multisampleResolvesAcrossSegments(render, System.out::println)));
 		if (messenger == null) {
 			VkDeviceSmoke.check("R6.5 the cost of a draw, the vkCmd* functions critical then normal", () -> VkPassChecks.drawCost(instance, gpu));
 		} else {
