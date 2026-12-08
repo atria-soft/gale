@@ -511,20 +511,22 @@ Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repl
   avec et sans debug) ; côté GL `gl-device-check.sh` et les scènes de dementia (0 px) ; `mvn test` ne charge ni `libvulkan` ni SDL3.
 - **R6.10, la moitié « images » faite (2026-12-08, lot R4.2i de `RENDER_R4_EWOL.md`, §10)** : dementia entier (3D, insets, HUD et menus
   d'ewol) sous Vulkan sans écran, lavapipe seule, validation et synchronisation, 0 message : `reference-images.sh compare --backend
-  vulkan`, **8 des 9 scènes** contre les références GL, des bornes **par région** mesurées (HUD, texte, barres de glyphe, insets, arme,
+  vulkan`, **les 9 scènes** contre les références GL (8 avant le contournement de `selectCascade` : `night_fog_msaa` se dessine depuis le 2026-12-08), des bornes **par région** mesurées (HUD, texte, barres de glyphe, insets, arme,
   arêtes de la 3D ; aucun seau ouvert : un pixel à 255 échoue), quatre tirages égaux à l'octet par scène, chaque différence expliquée
   (ewol et le HUD à 0 ou 1 pixel près, sauf le connecteur des armes d'une même touche, décalé d'une rangée (comparé une rangée plus bas) ; la 3D : arêtes, arrondis de
-  dégradés et de mélange) ; `night_fog_msaa` ne tourne pas (plantage de Mesa, comme le banc). **`smoke-vulkan.sh`** joue le terrain
+  dégradés et de mélange) ; `night_fog_msaa` ne tournait pas (plantage de Mesa, comme le banc), elle tourne avec le contournement. **`smoke-vulkan.sh`** joue le terrain
   d'entraînement 600 images sous Vulkan sans écran, le joueur piloté par l'API de débogage : état 0, 0 message. **Ce qui reste pour clore
   R6.10** : le jeu **fenêtré** SDL3 + Vulkan (`smoke.sh` avec `-Dgale.backend=vulkan -Dgale.window=sdl` : clavier, souris, menus ouverts
   par les événements d'une vraie fenêtre, swapchain, redimensionnement ; dépend de S1.7) ; **l'essai à la main de l'utilisateur** sur son
-  GPU (jamais lancé ici : seule lavapipe a tourné) ; `night_fog_msaa` et le jeu joué avec les ombres du soleil sous
-  lavapipe, où le JVM meurt (SIGSEGV à l'adresse 8) : **un défaut du JIT de lavapipe (Mesa 26.3.1), pas de notre code** (cause trouvée
+  GPU (jamais lancé ici : seule lavapipe a tourné) ; `night_fog_msaa` et le jeu joué avec les ombres du soleil faisaient mourir le JVM sous
+  lavapipe (SIGSEGV à l'adresse 8) : **un défaut du JIT de lavapipe (Mesa 26.3.1), pas de notre code** (cause trouvée
   le 2026-12-08, `RENDER_R4_GAME.md` §9). Une lecture du bloc `View` dans une branche qu'aucun pixel ne prend (`in_cascadeSplits[i - 1]`
   de `selectCascade` à `i == 0`) passe par le pointeur de descripteur du pixel 0, nul quand ce pixel n'est pas entré dans la boucle ;
   cela dépend des pixels qui prennent la branche des ombres (d'où le chemin), ni de la carte d'ombre ni du nombre d'échantillons, et un
-  vrai GPU n'exécute pas cette lecture. Un contournement de shader a été essayé, non appliqué (avec lui, `smoke-vulkan.sh` avec les
-  ombres et `night_fog_msaa` passent sur lavapipe) ; sans lui, `smoke-vulkan.sh` tourne sans ombres par défaut.
+  vrai GPU n'exécute pas cette lecture. **Contournement de shader appliqué le 2026-12-08** (ege `csm_view.glsl` et `csm.glsl` : la borne
+  proche portée d'une itération à l'autre, mêmes valeurs ; filets GL à 0 px, `RENDER_R4_GAME.md` §9) : `night_fog_msaa` se dessine (bornes
+  mesurées, scène activée dans les deux scripts), `smoke-vulkan.sh` passe avec les ombres `low` et `high` (600 images, 0 message), et son
+  défaut est de nouveau les ombres du jeu. Le programme de reproduction reste pour un rapport en amont (Mesa, lavapipe / gallivm).
 - **À faire sur le GPU de l'utilisateur** (rien n'en a été lancé ici) : l'essai de `VkWindowDemo` (la commande est dans les faits de
   R6.7 : orientation, redimensionnement, réduction, `MAILBOX` / `FIFO`, fermeture à 0) ; le coût d'un dessin (§1.4, mesuré sur
   lavapipe seulement) ; le choix des types de mémoire (lavapipe n'en a qu'un pour tous les usages) ; les réussites du cache de

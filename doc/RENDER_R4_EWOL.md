@@ -386,8 +386,8 @@ hors écran (le voile) gardent `ALPHA`, à l'identique.
 
 - R4.2 entier (ewol, ege, dementia) ; le banc 3D de R4.5f donne déjà la 3D sous Vulkan, ses tolérances sont la base.
 - `reference-images.sh compare --backend vulkan` (R4.2i) : `-Dgale.backend=vulkan -Dgale.window=headless -Dgale.vk.device=cpu
-  -Dgale.vk.windowSamples=1 -Dgale.vk.pipelineCache=off`, lavapipe seul, comme `scene-bench.sh` ; 8 scènes sur 9 (`night_fog_msaa` ignorée
-  tant que lavapipe plante, `RENDER_R4_GAME.md` R4.5f) ; tolérances par région écrites dans le script avec leur cause : celles du banc
+  -Dgale.vk.windowSamples=1 -Dgale.vk.pipelineCache=off`, lavapipe seul, comme `scene-bench.sh` ; 9 scènes sur 9 (`night_fog_msaa` ignorée
+  tant que lavapipe plantait ; contournement de `selectCascade` du 2026-12-08, `RENDER_R4_GAME.md` §9) ; tolérances par région écrites dans le script avec leur cause : celles du banc
   pour la 3D, plus les classes de l'interface (§4.3), mesurées (**fait en R4.2i**, §10 ; la partie jouée : `smoke-vulkan.sh`).
 - C'est la moitié de R6.10 ; l'autre, la partie complète à l'écran, attend S1.7 (fenêtre SDL) et R6bis (Vulkan par défaut).
 
@@ -1176,3 +1176,5 @@ ewol n'a rien à ajouter : ses images sous Vulkan (`ui-reference-vulkan.sh`, 23 
 **Suite.** dementia **3541 tests**, 0 échec, 0 erreur (3540 avant le rebase sur `e4e090c8`, qui ajoute un test, la sonde de `CaptureRun` ; le lot n'ajoute aucun test Java, c'est de l'outillage), une fois, en arrière-plan, par `lourd`. `reference-images.sh selftest` : « every count is right ». Après le rebase sur `origin/develop` (CaptureRun, sonde des replis d'ege), la comparaison Vulkan refaite : 40 PASS, exit 0, octets égaux à ceux d'avant.
 
 **Installations.** dementia installé dans `~/.m2` avec `clean install -DskipTests` depuis un arbre égal à `origin/develop` après la poussée ; le reste n'a pas changé (gale : documentation seule).
+
+**Reprise du 2026-12-08 : le contournement de `selectCascade` est en place.** ege `csm_view.glsl` et `csm.glsl` portent la borne proche d'une cascade d'une itération à l'autre (`RENDER_R4_GAME.md` §9) ; les filets GL restent à 0 px. Ce qui change dans R4.2i : **`night_fog_msaa` est dessinée sous Vulkan** par `reference-images.sh compare --backend vulkan` (9 scènes sur 9 ; bornes mesurées : 239 px à 1 niveau ou plus, 67 à 2, 44 à 3, 17 à 6, 2 à 11, aucun à 100, dont une région `hud` de 6 px à 2 niveaux au plus, et 941 px d'alpha sous 255 ; des pixels d'arête isolés, comme les autres scènes) ; `smoke-vulkan.sh` joue le terrain avec les ombres (`low` et `high`, 600 images, 0 message) et ses ombres sont de nouveau le défaut ; le `SKIP`, le `SKIPPED:` et l'état 3 sont retirés des deux scripts. Le programme de reproduction reste pour un rapport en amont.
