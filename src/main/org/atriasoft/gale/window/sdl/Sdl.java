@@ -170,6 +170,8 @@ final class Sdl {
 	private final MethodHandle getTicksNs;
 	private final MethodHandle getKeyFromScancode;
 	private final MethodHandle getModState;
+	private final MethodHandle getMouseFocus;
+	private final MethodHandle getMouseState;
 	private final MethodHandle startTextInput;
 	private final MethodHandle stopTextInput;
 	private final MethodHandle setWindowRelativeMouseMode;
@@ -217,6 +219,8 @@ final class Sdl {
 		this.getTicksNs = Sdl.link(library, "SDL_GetTicksNS", FunctionDescriptor.of(int64));
 		this.getKeyFromScancode = Sdl.link(library, "SDL_GetKeyFromScancode", FunctionDescriptor.of(int32, int32, ValueLayout.JAVA_SHORT, bool));
 		this.getModState = Sdl.link(library, "SDL_GetModState", FunctionDescriptor.of(ValueLayout.JAVA_SHORT));
+		this.getMouseFocus = Sdl.link(library, "SDL_GetMouseFocus", FunctionDescriptor.of(pointer));
+		this.getMouseState = Sdl.link(library, "SDL_GetMouseState", FunctionDescriptor.of(int32, pointer, pointer));
 		this.startTextInput = Sdl.link(library, "SDL_StartTextInput", FunctionDescriptor.of(bool, pointer));
 		this.stopTextInput = Sdl.link(library, "SDL_StopTextInput", FunctionDescriptor.of(bool, pointer));
 		this.setWindowRelativeMouseMode = Sdl.link(library, "SDL_SetWindowRelativeMouseMode", FunctionDescriptor.of(bool, pointer, bool));
@@ -663,6 +667,28 @@ final class Sdl {
 	int modState() {
 		try {
 			return (short) this.getModState.invokeExact() & 0xFFFF;
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * Where the pointer is in a window, as {@code SDL_GetMouseState} says it, when SDL gives that window the mouse focus
+	 * ({@code SDL_GetMouseFocus}): the position SDL keeps for the pointer, which is the real one once the pointer has entered.
+	 * @param window the window
+	 * @return x and y in coordinates of the window, origin at the top, null when the window does not have the mouse focus
+	 */
+	float[] mousePosition(final MemorySegment window) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment focus = (MemorySegment) this.getMouseFocus.invokeExact();
+			if (focus.equals(MemorySegment.NULL) || focus.address() != window.address()) {
+				return null;
+			}
+			final MemorySegment x = call.allocate(ValueLayout.JAVA_FLOAT);
+			final MemorySegment y = call.allocate(ValueLayout.JAVA_FLOAT);
+			// the buttons it returns are not needed
+			final int ignored = (int) this.getMouseState.invokeExact(x, y);
+			return new float[] { x.get(ValueLayout.JAVA_FLOAT, 0), y.get(ValueLayout.JAVA_FLOAT, 0) };
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

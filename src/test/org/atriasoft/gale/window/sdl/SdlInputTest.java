@@ -539,6 +539,34 @@ class SdlInputTest {
 	}
 
 	@Test
+	void theEnterEventIsAtThePositionSdlGivesNotAtTheOriginBeforeAnyMotion() {
+		this.input.enter(120, 90);
+		assertEquals(List.of("enter 0 120.0,510.0"), this.recorder.pointers, "the real position, converted as a motion is");
+		this.recorder.clear();
+		this.input.leave();
+		assertEquals(List.of("leave 0 120.0,510.0"), this.recorder.pointers, "and the leave starts from it");
+	}
+
+	@Test
+	void theEnterEventSaysNothingWhenSdlDoesNotKnowWhereTheFirstMotionPlacesThePointer() {
+		this.input.enter();
+		this.input.leave();
+		assertEquals(List.of(), this.recorder.pointers, "no zero position: the pointer was never seen");
+		this.input.motion(40, 60, 1, 1);
+		assertEquals(List.of("move 0 40.0,540.0"), this.recorder.pointers);
+		this.recorder.clear();
+		this.input.enter();
+		assertEquals(List.of("enter 0 40.0,540.0"), this.recorder.pointers, "once seen, the last position is sent");
+	}
+
+	@Test
+	void theEnterEventAtARealPositionSendsNothingUnderTheGrab() {
+		this.input.grab(true);
+		this.input.enter(120, 90);
+		assertEquals(List.of(), this.recorder.pointers);
+	}
+
+	@Test
 	void underTheGrabTheEnterAndLeaveEventsSendNoPositionSoTheAimDoesNotJump() {
 		this.input.motion(1300, 400, 1, 1);
 		this.input.grab(true);

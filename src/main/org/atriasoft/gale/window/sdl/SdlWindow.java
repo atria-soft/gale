@@ -357,6 +357,20 @@ public final class SdlWindow implements WindowBackend {
 		return this.sdl().glSetSwapInterval(interval);
 	}
 
+	/**
+	 * The pointer entered the window: SDL's event does not carry where. The position SDL keeps for the pointer is read, as AWT's
+	 * {@code mouseEntered} reports the real one; when the window has not the mouse focus (nothing is known), the translator sends
+	 * the last position it saw, or nothing before the first motion.
+	 */
+	private void enterPointer() {
+		final float[] position = this.sdl().mousePosition(this.requireWindow());
+		if (position == null) {
+			this.input.enter();
+		} else {
+			this.input.enter(position[0], position[1]);
+		}
+	}
+
 	/** The pixels of the surface for one coordinate of the window (1 when SDL does not say). */
 	private float density() {
 		final float density = this.sdl().windowPixelDensity(this.requireWindow());
@@ -558,7 +572,7 @@ public final class SdlWindow implements WindowBackend {
 					this.listener.resized(new Vector2f(data1, data2));
 				}
 			}
-			case Sdl.EVENT_WINDOW_MOUSE_ENTER -> this.input.enter();
+			case Sdl.EVENT_WINDOW_MOUSE_ENTER -> this.enterPointer();
 			case Sdl.EVENT_WINDOW_MOUSE_LEAVE -> this.input.leave();
 			case Sdl.EVENT_WINDOW_FOCUS_GAINED -> this.input.focus(true);
 			case Sdl.EVENT_WINDOW_FOCUS_LOST -> this.input.focus(false);

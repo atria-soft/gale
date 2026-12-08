@@ -91,6 +91,7 @@ public final class SdlInputRun {
 		private final MethodHandle free;
 		private final MethodHandle getWindowFlags;
 		private final MethodHandle strdup;
+		private final MethodHandle warpMouse;
 		private MemorySegment window;
 		private int windowId;
 
@@ -102,6 +103,8 @@ public final class SdlInputRun {
 			this.pushEvent = linker.downcallHandle(sdl.find("SDL_PushEvent").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN, ValueLayout.ADDRESS));
 			this.free = linker.downcallHandle(sdl.find("SDL_free").orElseThrow(), FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
 			this.strdup = linker.downcallHandle(sdl.find("SDL_strdup").orElseThrow(), FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+			this.warpMouse = linker.downcallHandle(sdl.find("SDL_WarpMouseInWindow").orElseThrow(),
+					FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
 			this.getWindowFlags = linker.downcallHandle(sdl.find("SDL_GetWindowFlags").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
 		}
 
@@ -137,6 +140,15 @@ public final class SdlInputRun {
 			if (!(boolean) this.pushEvent.invokeExact(event)) {
 				throw new IllegalStateException("SDL_PushEvent failed");
 			}
+		}
+
+		/**
+		 * Puts the pointer of SDL at a position of the window ({@code SDL_WarpMouseInWindow}): SDL's state is that position at once,
+		 * and a motion event to it is queued behind the events already pushed.
+		 */
+		void warp(final float x, final float y) throws Throwable {
+			windowId();
+			this.warpMouse.invokeExact(this.window, x, y);
 		}
 
 		void window(final int type) throws Throwable {
@@ -467,9 +479,16 @@ public final class SdlInputRun {
 			}, "P down 5 " + at(30, 40) + " -", "P up 5 " + at(30, 40) + " -", "P down 4 " + at(30, 40) + " -", "P up 4 " + at(30, 40) + " -", "P down 4 " + at(30, 40) + " -",
 					"P up 4 " + at(30, 40) + " -", "P down 5 " + at(30, 40) + " -", "P up 5 " + at(30, 40) + " -");
 			add("the pointer leaves and enters", () -> {
+				this.pusher.warp(30, 40);
 				this.pusher.window(Sdl.EVENT_WINDOW_MOUSE_LEAVE);
 				this.pusher.window(Sdl.EVENT_WINDOW_MOUSE_ENTER);
-			}, "P leave 0 " + at(30, 40) + " -", "P enter 0 " + at(30, 40) + " -");
+			}, "P move 0 " + at(30, 40) + " -", "P leave 0 " + at(30, 40) + " -", "P enter 0 " + at(30, 40) + " -");
+			// the enter is handled before the motion that follows the warp: the position it reports is the one SDL keeps for the pointer
+			// (SDL_GetMouseState), not the last motion the application has seen
+			add("the pointer enters where SDL says it is, not where it was last seen", () -> {
+				this.pusher.window(Sdl.EVENT_WINDOW_MOUSE_ENTER);
+				this.pusher.warp(70, 100);
+			}, "P enter 0 " + at(70, 100) + " -", "P move 0 " + at(70, 100) + " -");
 			add("a key held is released when the focus goes", () -> {
 				this.pusher.key(SdlInputRun.SC_A, NONE, true, false);
 				this.pusher.window(Sdl.EVENT_WINDOW_FOCUS_LOST);

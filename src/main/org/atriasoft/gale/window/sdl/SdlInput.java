@@ -64,6 +64,8 @@ public final class SdlInput {
 	private float density = 1.0f;
 	/** The last position of the pointer in the surface (not the relative moves), origin at the bottom-left. */
 	private Vector2f cursor = Vector2f.ZERO;
+	/** The pointer has been seen in the window: {@link #cursor} is its position, not the zero it starts with. */
+	private boolean cursorKnown = false;
 	private boolean focused = true;
 	private boolean textMode = false;
 	private boolean grabbed = false;
@@ -300,6 +302,7 @@ public final class SdlInput {
 		} else {
 			position = at(x, y);
 			this.cursor = position;
+			this.cursorKnown = true;
 			if (this.releaseWarp) {
 				this.releaseWarp = false;
 				if (xrel == 0.0f && yrel == 0.0f) {
@@ -337,6 +340,7 @@ public final class SdlInput {
 			return;
 		}
 		this.cursor = at(x, y);
+		this.cursorKnown = true;
 		this.buttonDown[number] = down;
 		this.listener.pointer(this.special, KeyType.mouse, down ? KeyStatus.down : KeyStatus.up, number, this.cursor);
 	}
@@ -356,6 +360,7 @@ public final class SdlInput {
 			return;
 		}
 		this.cursor = at(mouseX, mouseY);
+		this.cursorKnown = true;
 		final int number = notches > 0 ? SdlInput.WHEEL_AWAY : SdlInput.WHEEL_TOWARD;
 		for (int count = Math.abs(notches); count > 0; count--) {
 			this.listener.pointer(this.special, KeyType.mouse, KeyStatus.down, number, this.cursor);
@@ -364,19 +369,37 @@ public final class SdlInput {
 	}
 
 	/**
-	 * The pointer entered the window ({@code SDL_EVENT_WINDOW_MOUSE_ENTER}), at its last known position. Nothing is sent
-	 * while grabbed: that position is absolute, the aim would read it as a delta (as AWT's {@code GrabbedMotion.crossing}).
+	 * The pointer entered the window ({@code SDL_EVENT_WINDOW_MOUSE_ENTER}) at a position SDL gave. Nothing is sent while
+	 * grabbed: that position is absolute, the aim would read it as a delta (as AWT's {@code GrabbedMotion.crossing}).
+	 * @param x the position in the window, in coordinates of the window
+	 * @param y the position in the window, origin at the top
+	 */
+	public void enter(final float x, final float y) {
+		if (this.grabbed) {
+			return;
+		}
+		this.cursor = at(x, y);
+		this.cursorKnown = true;
+		this.listener.pointer(this.special, KeyType.mouse, KeyStatus.enter, 0, this.cursor);
+	}
+
+	/**
+	 * The pointer entered the window and SDL does not say where. It is reported at the last position seen; before any, nothing
+	 * is sent (the cursor is not the origin of the window): the pointer is placed by its first motion. Nothing while grabbed.
 	 */
 	public void enter() {
-		if (this.grabbed) {
+		if (this.grabbed || !this.cursorKnown) {
 			return;
 		}
 		this.listener.pointer(this.special, KeyType.mouse, KeyStatus.enter, 0, this.cursor);
 	}
 
-	/** The pointer left the window ({@code SDL_EVENT_WINDOW_MOUSE_LEAVE}), from its last known position; nothing while grabbed, as {@link #enter}. */
+	/**
+	 * The pointer left the window ({@code SDL_EVENT_WINDOW_MOUSE_LEAVE}), from its last known position; nothing while grabbed, as
+	 * {@link #enter()}, and nothing when it was never seen in the window.
+	 */
 	public void leave() {
-		if (this.grabbed) {
+		if (this.grabbed || !this.cursorKnown) {
 			return;
 		}
 		this.listener.pointer(this.special, KeyType.mouse, KeyStatus.leave, 0, this.cursor);
