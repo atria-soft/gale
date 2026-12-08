@@ -4,6 +4,11 @@ Date : 2026-12-02. Document de conception, à relire **avant tout code**. Il pro
 décisions en §4) : ce qui y est décidé n'est pas rediscuté. Les chemins `module/…:ligne` renvoient au code qui fonde
 un choix.
 
+> **Historique (2026-12-08, R4.6h)** : la façade `OpenGL`, `GlInterop`, `FacadeMode`, la restitution de l'état (`handBack`,
+> `restoreForFacade`) et les ressources héritées dont ce document parle au présent (§4 en entier, les faits de R2.4 à R2.10 et des
+> pilotes de R4) sont **supprimés** (`RENDER_R4_EDITORS.md` §7, « R4.6h »). L'API, ses backends et la chaîne de shaders sont inchangés.
+> Le suivi d'état de GL (`GlState`, les énumérations `GlFlag`...) est devenu privé à `render.gl` ; chaque `GlDevice` a son `GlStateCache`.
+
 ## 0. En bref
 
 - L'API (`org.atriasoft.gale.render`) est **le modèle de Vulkan en Java** : pipelines immuables, sets de ressources

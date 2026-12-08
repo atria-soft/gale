@@ -98,7 +98,7 @@ nothing to probe.
 samples by default), read by `Frame.captureWindow`; the SDL3 window presents it at each frame close. The provider makes an instance
 and a device of its own (`-Dgale.debug`, `-Dgale.vk.device`). Programs are native only (`#version 450`; a legacy program throws a
 `RenderException` that points to `doc/SHADER_LINT.md`). A pass draws, copies and blits, and the textures are read back; the
-`OpenGL` facade throws under Vulkan, so an application must draw through the render API (the images of dementia wait for lot R4).
+application draws through the render API on every backend (the OpenGL facade is deleted, lot R4.6h).
 Captures are delivered late (once the GPU ran the frame): by the next `beginFrame`, and before `onDestroy` at the latest
 (`RenderDevice.flushCaptures`). The window as the target of a blit needs 1 sample (`-Dgale.vk.windowSamples=1`; the default window
 has 4: draw a full-window pass instead).
@@ -214,14 +214,11 @@ code 1 and draws nothing in the meantime. A context that is lost (a canvas remov
 (no OpenGL call) before a new one is made.
 
 **OpenGL checks.** `-Dgale.debug=true` (alias `-Dgale.glDebug=true`, or a debug context) turns on the checks of the OpenGL device that cost a synchronisation
-of the driver: the OpenGL errors left by the facade are drained before each creation and the creation is checked, objects get a
-label (`glObjectLabel`), and the facade's framebuffer views are read again at each `GlInterop.currentTarget` and compared with the
-kept ones. A release run does none of it.
+of the driver: the OpenGL errors left before each creation are drained and the creation is checked, and objects get a
+label (`glObjectLabel`). A release run does none of it.
 
-The backend also sets the mode of the deprecated facade (`backend3d.FacadeMode`): under `gl` the facade calls OpenGL, under `null`
-it calls nothing but tracks what it is told, under any other API it throws (`doc/API.md#opengl-wrapper`). A test that drives a
-`GaleContext` or a `WindowContext` by hand and sets the mode puts it back at the end: `@ExtendWith(FacadeModeGuard.class)`
-(`org.atriasoft.gale.test`).
+There is no mode to set: the facade (`backend3d.FacadeMode`) is deleted with the rest of it (lot R4.6h of
+`doc/RENDER_R4_EDITORS.md`). A test that drives a `GaleContext` or a `WindowContext` by hand needs no guard.
 
 ### Render Loop
 
@@ -237,22 +234,21 @@ the exit code at the end):
 The headless window runs the same steps on the thread that called `Gale.run` (no pacing while the application asks a
 redraw, a wait of one frame time otherwise) until the application stops; then `Gale.run` returns its exit code without
 ending the process (the thread gets its name back and the static context is cleared; an error while closing gives -1 and goes to
-the uncaught exception handler). With `-Dgale.backend=null` an application runs in `mvn test` (`HeadlessApiCheckTest`), as long as it
-makes no call to the facade (`OpenGL`): gale itself makes none under a render API other than OpenGL.
+the uncaught exception handler). With `-Dgale.backend=null` an application runs in `mvn test` (`HeadlessApiCheckTest`), .
 
 The `operatingSystemDraw()` call internally:
 1. Processes async message queue
-2. Locks OpenGL context
+2. Marks the render thread (`ResourceManager.enterRenderThread`)
 3. When something must be redrawn, begins a frame of the render device (`GaleContext.getFrame()`; the window size first
    when it changed): the clean-ups of the resources released two frames before run there
 4. Updates resources via `ResourceManager.updateContext()`
 5. Calls `application.onDraw()`
 6. Flushes OpenGL, asks the frame for a capture if one is pending (`FrameCapture`), closes the frame (after every draw)
 7. Cleans removed resources
-8. Unlocks OpenGL context
+8. Leaves the render thread (`leaveRenderThread`)
 
-The frame of the device (`GaleContext.getFrame()`) is closed after every draw, the facade's included (try-with-resources): an exception
-of `onDraw` still gives the facade its state back and sets the fence. `beginFrame` waits for the frame two before it (fence); it
+The frame of the device (`GaleContext.getFrame()`) is closed after every draw (try-with-resources): an exception
+of `onDraw` still sets the fence. `beginFrame` waits for the frame two before it (fence); it
 runs under the message lock like `updateContext` did. The deferred destruction (`RenderDevice.destroyLater`, `deferDestruction`)
 advances with the frames begun, never with the time.
 
@@ -342,11 +338,11 @@ chosen, the pipeline cache hits) is checked by hand (`VkWindowDemo`).
 
 | What | Where | Needs |
 |---|---|---|
-| `tools/gl-device-check.sh` | one object of each kind on a real `GlDevice`, the facade hand-back, `GlInterop`, the passes, the mip chains, copies and blits of `TransferScenarios` (`GlDeviceSmoke`), under `-Dgale.debug=true`; software OpenGL only | `mvn -o test-compile`, Xvfb + Mesa llvmpipe, `glslc`, `spirv-cross` |
-| `tools/render-api-check.sh [--backend vulkan] [--window sdl]` | a grid of draws through the facade and through the API on OpenGL: 0 px of difference, twice; then the API mode (`Gale.run`, native twins of the programs, the window read by `captureWindow`), equal to the pixel to the API grid outside cell 7. `--backend vulkan` runs that API mode on lavapipe, headless, with 1 then 4 samples, with and without debug: compared cell by cell to the GL one, 0 validation message. `--window sdl` (lot S1.4) runs the API mode of OpenGL in the SDL window (x11 driver on the same Xvfb, 1 sample unless `GALE_GL_SAMPLES`), required equal to the pixel to the AWT run's picture | the same, plus `vulkan-swrast` and `vulkan-validation-layers` for Vulkan |
-| `HeadlessApiCheckTest`, `HeadlessFacadeTest` | an application on the API, or on the facade, under `null` + `headless`, in `mvn test` | nothing |
-| `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none in `render` (outside `render.gl`), `window` or `context` | nothing |
-| `FacadeRatchetTest` (one per module) | the uses of `OpenGL.` and `GlInterop.` in `src/main` may only go down; a count below the ceiling asks to lower it; a static import of either class fails | nothing |
+| `tools/gl-device-check.sh` | one object of each kind on a real `GlDevice`, the passes, the mip chains, copies and blits of `TransferScenarios` (`GlDeviceSmoke`), under `-Dgale.debug=true`; software OpenGL only | `mvn -o test-compile`, Xvfb + Mesa llvmpipe, `glslc`, `spirv-cross` |
+| `tools/render-api-check.sh [--backend vulkan] [--window sdl]` | a grid of draws through the API on OpenGL: six frames equal to the pixel, twice; then the API mode (`Gale.run`, native twins of the programs, the window read by `captureWindow`), equal to the pixel to the API grid. `--backend vulkan` runs that API mode on lavapipe, headless, with 1 then 4 samples, with and without debug: compared cell by cell to the GL one, 0 validation message. `--window sdl` (lot S1.4) runs the API mode of OpenGL in the SDL window (x11 driver on the same Xvfb, 1 sample unless `GALE_GL_SAMPLES`), required equal to the pixel to the AWT run's picture | the same, plus `vulkan-swrast` and `vulkan-validation-layers` for Vulkan |
+| `HeadlessApiCheckTest` | an application on the API under `null` + `headless`, in `mvn test` | nothing |
+| `LwjglImportRatchetTest`, `RenderApiLwjglRatchetTest` | no `org.lwjgl` outside gale (one test per module); in gale none outside `render.gl` (sources and compiled classes) | nothing |
+| `FacadeBanTest` (one per module) | no source of the module, main or test, names the deleted facade (`backend3d.`, `OpenGL.`, `GlInterop`, the legacy resources and their draw methods) | nothing |
 | `tools/vk-fallback-check.sh` | the choice and the fallback of the render backend with the real Vulkan probe (`VkFallbackRun`): Vulkan preferred and available (in the headless window, then in its default `sdl` window when SDL3 loads and initialises its video on SDL's `offscreen` driver, then with SDL's `x11` driver and no `DISPLAY`: GL and the reason of the window), `VK_DRIVER_FILES` on a missing file or `-Dgale.vk.device` that matches none: the named refusal when Vulkan is asked for, GL and one announcement otherwise; lavapipe or no driver, never the NVIDIA one, without X | `mvn -o test-compile`, `vulkan-swrast` |
 | `tools/vk-device-check.sh` | a Vulkan instance, the choice of the device, a raw `VulkanDevice`, an image cleared and read back to the byte, 0 validation message (synchronization included) and a control the layer reports (`VkDeviceSmoke`); then a `VkRenderDevice`: buffers and textures uploaded and read back to the byte, 1000 objects made and destroyed with the allocator back to 0 (`VkRenderDeviceChecks`); its frames: the timeline, the destruction at n + 2, the frame ring that grows, the window cleared and captured to the byte, uploads inside a frame read back, abandon from another thread (`VkFrameChecks`); its programs and pipelines: `litShadow` and the native programs of `apicheck` (built into `$OUT/shaders`) loaded, their layouts interned, their `VkPipeline`s made in two pass layouts, a legacy program refused, the pipeline cache written, read back, written every 64 pipelines, off when asked (`VkPipelineChecks`; every run under `-Dgale.vk.pipelineCache=off`, the cache checks use a temporary folder); an application cleared through `Gale.run` headless under `-Dgale.backend=vulkan`, captured to the byte before `onDestroy` (`VkClearRun`); on lavapipe, without X, with and without debug | `mvn -o test-compile`, `vulkan-swrast`, `vulkan-validation-layers`, `glslc`, `spirv-cross` |
 | `VkBindingsFreshTest` | the committed bindings `render.vk.ffi` are those `tools/vk-subset.txt` and `VkBindgen` give (fingerprint; full regeneration when `vk.xml` of the same version is installed) | nothing (`vulkan-headers` for the second test) |

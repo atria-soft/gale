@@ -6,6 +6,8 @@ n'est pas rediscuté : façade à côté de l'API, set 2 par dessin, profondeur 
 avant ses shaders (Q1 à Q5 de `RENDER_API.md` §9). Les chemins `module/…:ligne` renvoient à `develop` au 2026-12-04 (gale
 `c59324e`, ege `deb4402`, loader3d `45021fe`, dementia `ac87b768`).
 
+> **Historique (R4.6h, 2026-12-08)** : la façade `OpenGL`, `GlInterop` et les ressources héritées dont ce document parle sont supprimées (`RENDER_R4_EDITORS.md` §7).
+
 **Pourquoi un fichier à part.** `RENDER_API.md` est la conception de R2 et le journal de ses lots (plus de 1600 lignes) ; R4 touche
 sept dépôts et aura les faits de chacun de ses sous-lots, comme R6 dans `RENDER_VULKAN.md`. Les autres parties de R4 (ewol R4.2,
 eMapRender R4.4, dementia R4.5, éditeurs R4.6) pourront y ajouter leur section. R4.4 et R4.5 ont leur propre fichier,

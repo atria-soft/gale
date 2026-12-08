@@ -11,6 +11,8 @@ et GL, GL 4.5 au moins, gale-vk par FFM). Le chantier de refonte d'ewol est fini
 ouvert à ce lot. Les chemins `module/…:ligne` renvoient à `develop` au 2026-12-07 : gale `4d76f36`, ewol `28611b1`, ege `2759667`,
 dementia `01a83ea7`, eMapFactory `01e9052`, eMapFactoryZeroK `4c3163d`, eMapRender `89fa552`.
 
+> **Historique (R4.6h, 2026-12-08)** : la façade `OpenGL`, `GlInterop` et les ressources héritées dont ce document parle sont supprimées (`RENDER_R4_EDITORS.md` §7).
+
 **Pourquoi un fichier à part.** `RENDER_R4.md` (760 lignes) et `RENDER_R4_GAME.md` (889) dépassent ce que l'outil de lecture rend
 d'un coup, et leurs faits grandissent en fin de fichier : deux sessions qui y ajoutent se gênent à chaque rebase. R4.2 touche cinq
 dépôts (gale, ewol, ege, dementia, eMapFactory) et aura ses propres faits (§10). `RENDER_R4_GAME.md` §4.2 dit ce que dementia attend

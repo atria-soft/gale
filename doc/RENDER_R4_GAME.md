@@ -9,6 +9,8 @@ l'API fermée (8.8) ; comptes de pixels exacts (8.7) ; jamais le `cp.txt` partag
 renvoient à `develop` au 2026-12-05 : gale `6ad95cf`, ege `4156447`, eMapRender `994aa6f`, dementia `b1278a63`, eMapFactory
 `01e9052`, eMapFactoryZeroK `4c3163d`.
 
+> **Historique (R4.6h, 2026-12-08)** : la façade `OpenGL`, `GlInterop` et les ressources héritées dont ce document parle sont supprimées (`RENDER_R4_EDITORS.md` §7).
+
 **Pourquoi un fichier à part.** `RENDER_R4.md` a 760 lignes, plus que l'outil de lecture n'en rend d'un coup, et ses faits (§8)
 grandissent encore : R4.3h y écrit pendant que ce texte s'écrit, en fin de fichier, là où un §9 et un §10 iraient ; deux sessions qui
 ajoutent en fin de fichier se gênent à chaque rebase. Ici : la conception de R4.4 et R4.5, puis leurs faits (§9). R4.2 (ewol) et

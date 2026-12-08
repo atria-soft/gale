@@ -192,6 +192,10 @@ Objectif : **zéro `org.lwjgl` hors de gale**, sans changer de modèle.
 
 ### R2 : l'API et le backend GL (gros, le cœur)
 
+> **Fait le 2026-12-08 (R4.6h, `RENDER_R4_EDITORS.md` §7)** : la façade `OpenGL` (`backend3d`), `GlInterop`, `FacadeMode`, la restitution de
+> l'état et les ressources héritées (`ResourceProgram`, `ResourceShader`, `ResourceTexture`, `ResourceVirtualBufferObject`,
+> `ResourceColored3DObject`, `VertexArray`) sont **supprimées** ; `org.lwjgl` n'apparaît plus que dans `render.gl` (cliquet) ; chaque
+> `FacadeRatchetTest` est devenu un `FacadeBanTest`. Ce qui suit décrit la façade au présent : c'est l'état de l'époque, gardé comme historique.
 > **Conception détaillée : `doc/RENDER_API.md`** (2026-12-02, à relire avant tout code ; questions Q1-Q5 en §9).
 
 > **Fait le 2026-12-03** (lots R2.1 à R2.10 de `RENDER_API.md` §8, avec la chaîne de shaders de R3 ; les 5 scènes de référence
