@@ -681,3 +681,84 @@ hauteur) ; `-Dgale.probe=FICHIER` avec les classes de gale corrigées en tête d
   `selectedSpot`, …) : un renommage de R4.6d ou R4.6e le fait échouer avec le nom manquant, il ne fausse pas les images.
 - Les étiquettes (`height_ramp`, `height_path`) sont couvertes par les images, mais leur profondeur (Q-R4-20) est jugée par
   `billboard_text` d'ewol, comme au plan.
+
+### R4.6b : les formes de la vue, `ViewShapes` (2026-12-08)
+
+Sur `develop` (gale `54f4c97`, ewol `4031ba0`, ege `ef5777d` avant le lot, eMapRender `89fa552`, dementia `e5819954`, eMapFactory `7b55fae`,
+eMapFactoryZeroK `e29ee8f`), dans des clones de scratch et un dépôt Maven privé. Aucun éditeur touché : rien n'utilise encore `ViewShapes`.
+
+**Commits (ege).**
+
+| Commit | Contenu |
+|---|---|
+| `d161b1b` `[FEAT] Add ShapeGeometry…` | `render/ShapeGeometry` (la géométrie de `ResourceColored3DObject`, copiée telle quelle), `ShapeGeometryTest` (sommets bit pour bit contre l'objet de la façade, 8 tests), `Colored3DObjectCapture` (l'objet sans contexte de gale : ses trois méthodes de dessin remplacées par un journal) |
+| `975a1de` `[FEAT] Add ViewShapes…` | `render/ViewShapes`, la portée ouverte par `Ege3DSceneWidget.onDraw` autour d'`onDrawScene()`, `ViewShapesTest` (7 tests, périphérique nul) |
+| `f08f349` `[TEST] Add the pixel check…` | `tools/view-shapes-check.sh` et son application (`scenecheck/ViewShapesCheck*`, `ShapePort`, `DepthGap`) |
+| `2e7f1d7` `[DOC] Describe ViewShapes…` | `CLAUDE.md` d'ege |
+
+**L'API** (`org.atriasoft.ege.render.ViewShapes`) : `create()`, `draw` (4 et 5 arguments), `drawLine`, `drawSphere`, `drawCapsule`, `drawCone`,
+`drawCubeLine`, `drawCylinder` (6 et 8 arguments), `drawSquare`, `drawTriangle`, `drawTriangles` (4 et 5 arguments) : les signatures de
+`ResourceColored3DObject`. La portée : `ViewShapes.open(ShapeRenderer, ViewPass, SceneView)` rend un `ViewShapes.Scope` (`AutoCloseable`) ;
+`ViewShapes.view()` donne la vue de la portée ouverte (null dehors). Un écart au plan : `open` prend le `ShapeRenderer` du propriétaire de la vue
+(le widget en garde un, libéré par `dispose`) au lieu de le chercher ailleurs ; une instance de `ViewShapes` ne tient toujours rien. Hors portée :
+rien n'est dessiné, un avertissement (un de plus après une portée). Le projet de §2.1 est suivi : projection de la vue convertie une fois par
+`ShapeRenderer.begin`, caméra `view.camera().getConvertionMatrix()` (celle de `bridgeToFacade`), `LESS`, écriture si `updateDepthBuffer`, mélange
+`ALPHA` si l'alpha est sous 1, sans culling, plein, traits de 1 px. `depthtest` faux ne teste ni n'écrit (aucun appel des éditeurs).
+
+**Preuve des pixels** (`tools/view-shapes-check.sh`, sous llvmpipe, Xvfb à soi par `-displayfd`). 24 cas, un par forme et par façon dont les
+éditeurs l'appellent (paramètres de leurs appels : cylindre debout du pinceau, cône pointe en l'air, plan d'eau à 0,3 sur le flanc d'une colline,
+damier sur les hauteurs du terrain avec le relèvement de 0,05, traits au sol), dessinés par-dessus un terrain que l'API dessine (colline et mare de
+support compact, le reste plat à 0 exactement), chaque cas par la façade et par `ViewShapes` à la manière d'`Ege3DSceneWidget.onDraw`, en quatre
+variantes : *full* (terrain et formes), *nodepth* (les formes sans test de profondeur, même ordre), *only* (sans terrain), *lifted* (formes
+rapprochées de la caméra de 0,01). Chaque variante est dessinée deux fois et les deux images sont égales.
+
+- **nodepth : 0 px dans les 24 cas** (et dans les 24 de *only* sauf 3, ci-dessous) : couverture, couleur, mélange et ordre sont les mêmes ; la
+  seule différence entre les deux chemins est le résultat du test de profondeur.
+- **full : 14 cas à 0 px** : `lines`, `lines_translucent`, `water` (la ligne d'eau sur la colline), `water_placed`,
+  `draw_unwritten_over_written`, `sphere`, `cylinder_brush`, `cylinder`, `cone`, `triangle`, `triangles_checker`, `triangles_checker_opaque`,
+  `triangles_offset`, `draw4`. Les dessins réalistes des éditeurs (damier relevé de 0,05, cylindres du pinceau qui traversent la colline, plan
+  d'eau qui coupe le relief) sont à 0 px.
+- **full : 10 cas dans la classe *contact***, tous des appuis exacts ou des recouvrements de surfaces, **mesurés** : `lines_on_ground` 2 px (traits
+  à y = 0 sur le sol plat), `cube_line` 9 (arêtes d'une boîte posée), `draw_written` 4, `sphere_buried` 6 (sphères translucides à demi dans le sol et
+  sur la colline), `capsule` 1, `square` 6 (boîte dont la face de dessous est le sol), `triangles_coplanar` 195 (damier exactement sur les hauteurs, sans
+  relèvement), `disc_coplanar` 497 (disque de hauteur nulle au niveau du sol plat), `session` 7 (le mélange de tout), `water_flat` 21 606 (un plan d'eau
+  **exactement** au niveau du sol plat : la surface entière est à égalité). Écart maximal d'un canal : 179 niveaux (un pixel qui prend l'autre côté
+  est une couleur entière à côté), 46 pour l'eau.
+- **Preuve que c'est la profondeur** : pour chaque pixel qui diffère, `DepthGap` calcule sur le CPU, en double précision, les profondeurs de toutes les
+  surfaces qui le couvrent (triangles du terrain et des formes, segments des traits) et l'écart le plus petit de deux d'entre elles : au plus **20,5
+  niveaux** du tampon de 24 bits (les angles de la boîte en traits, où deux arêtes et le sol se rejoignent), 0 à 4,6 ailleurs, **aucun pixel sans
+  deux surfaces** (`alone=0`). Le script exige 32 niveaux au plus et `nodepth` à 0. L'écart n'est pas toujours avec le terrain : les trois cas de
+  *only* qui diffèrent (`sphere_buried` 12 px, `capsule` 1, `session` 1) sont la **bande de la sphère dessinée deux fois** (la première, de
+  `lat0` sous le pôle, est le miroir de la suivante : deux triangles superposés à l'arrondi près, qui se départagent autrement dans les deux
+  chemins, et la translucidité les rend visibles, 26 niveaux pour un alpha de 0,9). Bizarrerie de `ResourceColored3DObject`, gardée (Q-R4-23) et à
+  signaler aux éditeurs.
+- **L'ablation** (formes rapprochées de la caméra de 0,01, 55 niveaux de profondeur à 15 unités) : 0 px pour `cube_line`, `draw_written`, `square`,
+  `triangles_coplanar`, `capsule` ; elle ne suffit pas pour les croisements du terrain (`water` 4 px, `sphere_buried` 2, `water_flat` 14, `session`
+  4 : la ligne où la forme coupe le sol, dont les égalités changent de pixels avec le relèvement), ni pour les traits à angle rasant (`lines_on_ground`
+  3), ni pour `disc_coplanar` (1). Ces restes sont les mêmes égalités, mesurées pixel par pixel par `DepthGap` plutôt que supprimées. Les crops
+  (facade | `ViewShapes` | différences, 8 fois, autour des pixels) sont dans `~/.cache/claude-r46b-crops/` (une image par cas, plus les images de différence
+  en taille réelle).
+- **Aucune image à réenregistrer** : le lot ne touche aucun pixel des éditeurs. La classe *contact* est prouvée ici pour les dessins ; elle se
+  reclassera sur les images des éditeurs en R4.6c à R4.6e.
+
+**Vulkan** (lavapipe seule, sans fenêtre ni X, `-Dgale.debug=true` : couche de validation et sa synchronisation) : `tools/view-shapes-check.sh
+vulkan` dessine les 24 cas par `ViewShapes`, **0 message de validation** de l'instance à sa destruction (`VkLayer_khronos_validation`).
+
+**Filets inchangés à 0 px**, sur ege `2e7f1d7` installé dans le dépôt privé : eMapFactory `editor-reference.sh compare` **12 / 12**, eMapFactoryZeroK
+**14 / 14** (vue et interface à 0), ewol `ui-reference.sh compare` **24 / 24**, ege `scene-check.sh compare` **6 / 6** (plus le contrôle
+« widgetoff contre widget » : 137 px pour 150 permis, comme avant), dementia `reference-images.sh compare` avec `REF_FUZZ=0 REF_MAX_PIXELS=0` **9 / 9**.
+
+**Cliquets** (`FacadeRatchetTest`, exacts) : ege **32 / 1 / 72** (`ViewShapes`, `ShapeGeometry` et la portée du widget ne nomment ni `OpenGL.`, ni
+`GlInterop.`, ni `ResourceColored3DObject` dans `src/main` ; les tests, qui nomment l'objet pour le comparer, ne sont pas comptés) ; eMapFactory
+2 / 0 / 25 / 0, eMapFactoryZeroK 2 / 0 / 35 / 0, ewol inchangés (7 tests chacun). Le cliquet d'ege n'a pas bougé.
+
+**Suites** (une fois chacune, `lourd`, en arrière-plan) : ege **357 tests, 0 échec** (342 + 15 : `ShapeGeometryTest` 8, `ViewShapesTest` 7) ;
+dementia **3 541 tests, 0 échec** (la première fois depuis le correctif de Mesa `5905da56` qui a mis à jour `ShaderResourcesTest`).
+
+**Écarts et limites.**
+- La portée est ouverte par le widget dès maintenant (sans effet : `ShapeRenderer.begin` ne fait que retenir la vue) ; sous Vulkan la passe n'a pas
+  besoin de `pass.begin()` : le premier `encoder()` la commence (R4.6f le rendra explicite).
+- `Colored3DObjectCapture` crée l'objet de la façade par `sun.reflect.ReflectionFactory` (le constructeur charge un programme par les ressources de gale,
+  donc a besoin d'un contexte) : avertissement de compilation sur une API propriétaire, test seulement, supprimé avec `ResourceColored3DObject` (R4.6h).
+- La caméra de la portée est lue à l'ouverture, après `env.render` (ce que `bridgeToFacade` posait au début du rendu) : même matrice tant qu'aucune
+  portion de `onDrawScene` ne déplace la caméra.
