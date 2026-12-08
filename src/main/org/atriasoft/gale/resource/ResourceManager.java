@@ -7,8 +7,6 @@ import java.util.List;
 import java.util.Set;
 
 import org.atriasoft.etk.Uri;
-import org.atriasoft.gale.backend3d.FacadeMode;
-import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.render.RenderDevice;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +53,8 @@ public class ResourceManager {
 	private volatile RenderDevice device = null;
 	/** OpenGL work asked off the OpenGL thread, run at the next {@link #updateContext()}. */
 	private final List<Runnable> glTasks = new ArrayList<>();
+	/** The thread that draws, null outside a draw and a close ({@link #enterRenderThread()}). */
+	private volatile Thread renderThread;
 	private volatile boolean contextHasBeenRemoved = true;
 	private volatile boolean exiting = false;
 	private int lastLoggedCount = -1;
@@ -130,7 +130,7 @@ public class ResourceManager {
 			if (!this.retired.remove(object)) {
 				return; // cleaned up already
 			}
-			now = ResourceManager.onRenderThread();
+			now = isOnRenderThread();
 			if (!now) {
 				this.resourceListToDestroy.add(object);
 			}
@@ -310,7 +310,7 @@ public class ResourceManager {
 			frames = this.device;
 			if (frames != null) {
 				this.retired.add(object);
-			} else if (!ResourceManager.onRenderThread()) {
+			} else if (!isOnRenderThread()) {
 				this.resourceListToDestroy.add(object);
 				return;
 			}
@@ -358,12 +358,26 @@ public class ResourceManager {
 	}
 
 	/**
-	 * Tell if the caller is the render thread, as gale marks it in the facade while it draws ({@code OpenGL.threadHasContext}).
-	 * Under an API the facade cannot run on (Vulkan) gale marks nothing: never, the work waits for the next update.
+	 * Tell if the caller is the render thread, as the context marks it while it draws and closes ({@link #enterRenderThread()}).
 	 * @return true on the render thread while gale draws or closes
 	 */
-	private static boolean onRenderThread() {
-		return FacadeMode.isUsable() && OpenGL.hasContext();
+	public boolean isOnRenderThread() {
+		return Thread.currentThread() == this.renderThread;
+	}
+
+	/**
+	 * The caller is the render thread from now on, until {@link #leaveRenderThread()}: the context calls it when it draws and when
+	 * it closes, on the thread that owns the graphic context.
+	 */
+	public void enterRenderThread() {
+		this.renderThread = Thread.currentThread();
+	}
+
+	/** The caller is no longer the render thread ({@link #enterRenderThread()}). */
+	public void leaveRenderThread() {
+		if (this.renderThread == Thread.currentThread()) {
+			this.renderThread = null;
+		}
 	}
 
 	/**
@@ -373,7 +387,7 @@ public class ResourceManager {
 	 * @param task The work to run; its exceptions are journaled.
 	 */
 	public void runOnGlThread(final Runnable task) {
-		if (ResourceManager.onRenderThread()) {
+		if (isOnRenderThread()) {
 			runTask(task);
 			return;
 		}

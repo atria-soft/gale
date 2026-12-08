@@ -21,7 +21,6 @@ import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector3f;
 import org.atriasoft.gale.TextureFilter;
-import org.atriasoft.gale.backend3d.FacadeMode;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.GaleContextTest;
 import org.atriasoft.gale.render.BufferUpdate;
@@ -144,7 +143,6 @@ class ResourceDeviceObjectsTest {
 		frames(device, 2);
 		assertTrue(texture.isDestroyed(), "cleaned up: given back to the device");
 		assertNull(resource.getTexture());
-		assertEquals(-1, resource.getRendererId());
 		assertEquals(1, resource.get().getWidth(), "the image is dropped");
 		frames(device, 2);
 		assertTrue(device.isReleased(texture));
@@ -196,7 +194,7 @@ class ResourceDeviceObjectsTest {
 	}
 
 	@Test
-	void aCubeMapIsMadeWhereTheFacadeCannotRun() throws IOException {
+	void aCubeMapIsMadeAtTheNextUpdateOffTheRenderThread() throws IOException {
 		final NullDevice device = withDevice();
 		final Uri[] faces = new Uri[6];
 		for (int i = 0; i < faces.length; i++) {
@@ -204,9 +202,8 @@ class ResourceDeviceObjectsTest {
 			ImageIO.write(image(8, 8, BufferedImage.TYPE_INT_RGB), "png", file.toFile());
 			faces[i] = new Uri("FILE", file.toString());
 		}
-		// under Vulkan every entry of the facade throws: the cube is made without asking it, at the next update of the manager
-		FacadeMode.set(RenderApi.VULKAN);
-		try {
+		// off the render thread the cube is made at the next update of the manager, through the device
+		{
 			final ResourceTextureCubeMap cube = ResourceTextureCubeMap.create(faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]);
 			assertNull(cube.getTexture(), "not sent at its creation");
 			this.manager.updateContext();
@@ -216,13 +213,33 @@ class ResourceDeviceObjectsTest {
 			assertEquals(6, texture.desc().layers());
 			assertEquals(8, texture.desc().width());
 			assertEquals(6 * 8 * 8 * 4, device.uploadedBytes(), "the six faces, through the device");
-			assertEquals(-1, cube.getRendererId(), "no OpenGL name on a device without OpenGL");
 			cube.release();
 			frames(device, 4);
 			assertTrue(device.isReleased(texture));
-		} finally {
-			FacadeMode.set(RenderApi.OPENGL);
 		}
+	}
+
+	@Test
+	void aCubeMapMadeOnTheRenderThreadIsSentAtOnce() throws IOException {
+		final NullDevice device = withDevice();
+		final Uri[] faces = new Uri[6];
+		for (int i = 0; i < faces.length; i++) {
+			final Path file = this.folder.resolve("rtface" + i + ".png");
+			ImageIO.write(image(8, 8, BufferedImage.TYPE_INT_RGB), "png", file.toFile());
+			faces[i] = new Uri("FILE", file.toString());
+		}
+		assertFalse(this.manager.isOnRenderThread());
+		this.manager.enterRenderThread();
+		try {
+			assertTrue(this.manager.isOnRenderThread());
+			final ResourceTextureCubeMap cube = ResourceTextureCubeMap.create(faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]);
+			assertNotNull(cube.getTexture(), "sent when it was made, on the render thread");
+			assertEquals(6 * 8 * 8 * 4, device.uploadedBytes());
+			cube.release();
+		} finally {
+			this.manager.leaveRenderThread();
+		}
+		assertFalse(this.manager.isOnRenderThread());
 	}
 
 	@Test
@@ -242,7 +259,6 @@ class ResourceDeviceObjectsTest {
 		final GpuBuffer indices = vao.getIndexBuffer();
 		assertEquals(3 * Integer.BYTES, indices.desc().size());
 		assertTrue(indices.desc().usage().contains(BufferUsage.INDEX));
-		assertEquals(-1, vao.getGLID(), "no facade vertex array without OpenGL");
 		vao.release();
 		frames(device, 2);
 		assertTrue(positions.isDestroyed());

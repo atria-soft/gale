@@ -10,11 +10,8 @@ import java.util.EnumSet;
 import javax.imageio.ImageIO;
 
 import org.atriasoft.etk.Uri;
-import org.atriasoft.gale.backend3d.FacadeMode;
-import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.RenderDevice;
-import org.atriasoft.gale.render.SamplerDesc;
 import org.atriasoft.gale.render.TextureDesc;
 import org.atriasoft.gale.render.TextureFormat;
 import org.atriasoft.gale.render.TextureKind;
@@ -61,7 +58,6 @@ public class ResourceTextureCubeMap extends Resource {
 
 	private final Uri[] faceUris = new Uri[6];
 	private final BufferedImage[] faceImages = new BufferedImage[6];
-	private int texId = -1;
 	private boolean loaded = false;
 	/** The cube of the device, null until the faces were sent (or after the context was lost). */
 	private volatile GpuTexture texture = null;
@@ -107,10 +103,9 @@ public class ResourceTextureCubeMap extends Resource {
 				LOGGER.error("Failed to load cubemap face: {}", this.faceUris[i], ex);
 			}
 		}
-		// Sent at once on the render thread of a facade that runs (OpenGL, null), else at the next update of the manager: where
-		// the facade cannot run (Vulkan) it is never asked, the cube is made through the render device there
+		// Sent at once on the render thread (the manager knows it) once there is a device, else at the next update of the manager
 		boolean sent = false;
-		if (FacadeMode.isUsable() && OpenGL.hasContext()) {
+		if (Resource.getManager().isOnRenderThread()) {
 			try {
 				sent = updateContext();
 			} catch (final RuntimeException ex) {
@@ -125,37 +120,6 @@ public class ResourceTextureCubeMap extends Resource {
 	}
 
 	/**
-	 * Bind this cubemap texture to the given texture unit for rendering.
-	 * @param textureUnit Texture unit index (0, 1, 2, ...)
-	 */
-	public void bindForRendering(final int textureUnit) {
-		if (!this.loaded) {
-			LOGGER.warn("CubeMap: bindForRendering called but not loaded: [{}]", getId());
-			return;
-		}
-		OpenGL.activeTexture(textureUnit);
-		OpenGL.bindTextureCubeMap(this.texId);
-	}
-
-	/**
-	 * Unbind the cubemap texture.
-	 */
-	public void unBindForRendering() {
-		// Nothing specific needed
-	}
-
-	/**
-	 * Get the OpenGL texture ID.
-	 * @return OpenGL texture name, -1 until the faces were sent
-	 * @deprecated the cube is an object of the render API ({@link #getTexture()}); code that still needs its OpenGL name
-	 *             takes it from {@code GlInterop.glName(GpuTexture)}, which goes with the facade at the end of R4.
-	 */
-	@Deprecated
-	public int getRendererId() {
-		return this.texId;
-	}
-
-	/**
 	 * The cube texture of the render device.
 	 * @return the texture, null until the faces were sent (or after the context was lost, until they are sent again)
 	 */
@@ -165,8 +129,7 @@ public class ResourceTextureCubeMap extends Resource {
 
 	/**
 	 * Send the faces to a cube of the device, made again each time (the size of the first face that loaded). Without a
-	 * device the faces wait for one. On OpenGL the state the facade's upload used to leave stays: unit 0 active, the cube
-	 * bound on it.
+	 * device the faces wait for one.
 	 * @return false when there is no device yet: sent at a later update
 	 */
 	@Override
@@ -196,7 +159,6 @@ public class ResourceTextureCubeMap extends Resource {
 				EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST)));
 		this.texture = made;
 		this.textureDevice = device;
-		this.texId = DeviceObjects.glName(device, made, SamplerDesc.LINEAR_CLAMP);
 		for (int i = 0; i < 6; i++) {
 			final BufferedImage img = this.faceImages[i];
 			if (img == null) {
@@ -210,12 +172,8 @@ public class ResourceTextureCubeMap extends Resource {
 			DeviceObjects.upload(device, made, new TextureRegion(0, 0, size, size, 0, i),
 					MemorySegment.ofArray(ResourceTexture2.extractRawBytesRGBA(img)));
 		}
-		if (DeviceObjects.isGl(device)) {
-			OpenGL.forceActiveTexture(0);
-			OpenGL.bindTextureCubeMap(this.texId);
-		}
 		this.loaded = true;
-		LOGGER.debug("CubeMap loaded: texId={}", this.texId);
+		LOGGER.debug("CubeMap loaded: [{}]", getId());
 		return true;
 	}
 
@@ -223,7 +181,7 @@ public class ResourceTextureCubeMap extends Resource {
 	@Override
 	public synchronized void removeContext() {
 		if (this.texture != null) {
-			LOGGER.debug("CubeMap: Rm [{}] texId={}", getId(), this.texId);
+			LOGGER.debug("CubeMap: Rm [{}]", getId());
 			DeviceObjects.destroy(this.textureDevice, this.texture);
 		}
 		forgetTexture();
@@ -239,7 +197,6 @@ public class ResourceTextureCubeMap extends Resource {
 		this.texture = null;
 		this.textureDevice = null;
 		this.loaded = false;
-		this.texId = -1;
 	}
 
 	/**

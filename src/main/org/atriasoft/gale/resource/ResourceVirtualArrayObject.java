@@ -1,8 +1,6 @@
 package org.atriasoft.gale.resource;
 
 import java.lang.foreign.MemorySegment;
-import java.nio.FloatBuffer;
-import java.nio.IntBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
@@ -11,28 +9,20 @@ import java.util.List;
 import org.atriasoft.etk.Color;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector3f;
-import org.atriasoft.gale.backend3d.OpenGL;
-import org.atriasoft.gale.backend3d.OpenGL.RenderMode;
 import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.RenderDevice;
-import org.atriasoft.gale.render.VertexLayout;
-import org.atriasoft.gale.render.gl.GlInterop;
-import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL20;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A mesh of up to four separate streams (position, texture coordinate, normal, colour: {@link VertexLayout#SEPARATE_STREAMS})
- * and indices, in buffers of the render device of the context, drawn through the facade with a vertex array of the OpenGL
- * device ({@code GlInterop.vertexArray}). The first update sends STATIC buffers of the size of the data; the next ones (and
- * every one of a dynamic array) make DYNAMIC buffers with headroom (the next power of two), which an update that fits is
- * written into in place ({@code glBufferSubData}, the driver keeps what a submitted draw still reads) rather than
- * made again; one that does not fit makes a new buffer. The buffers an update replaces, and everything when the resource
+ * A mesh of up to four separate streams (position, texture coordinate, normal, colour: {@code VertexLayout.SEPARATE_STREAMS})
+ * and indices, in buffers of the render device of the context, drawn through the render API ({@link #drawInfo()}). The first
+ * update sends STATIC buffers of the size of the data; the next ones (and every one of a dynamic array) make DYNAMIC buffers
+ * with headroom (the next power of two), which an update that fits is written into in place (on OpenGL,
+ * {@code glBufferSubData}: the driver keeps what a submitted draw still reads) rather than made again; one that does not fit makes a new buffer. The buffers an update replaces, and everything when the resource
  * is released, go back to the device once the frames in flight are over.
  */
-@SuppressWarnings("deprecation")
 public class ResourceVirtualArrayObject extends Resource {
 	static final Logger LOGGER = LoggerFactory.getLogger(ResourceVirtualArrayObject.class);
 	public static final int INDICE_VBO_POSITIONS = 0;
@@ -85,35 +75,17 @@ public class ResourceVirtualArrayObject extends Resource {
 		return new ResourceVirtualArrayObject();
 	}
 
-	public static FloatBuffer storeDataInFloatBuffer(final float[] data) {
-		final FloatBuffer buffer = BufferUtils.createFloatBuffer(data.length);
-		buffer.put(data);
-		buffer.flip();
-		return buffer;
-	}
-
-	public static IntBuffer storeDataInIntBuffer(final int[] data) {
-		final IntBuffer buffer = BufferUtils.createIntBuffer(data.length);
-		buffer.put(data);
-		buffer.flip();
-		return buffer;
-	}
-
 	/** The labels of the streams, by attribute location. */
 	private static final String[] STREAM_NAMES = { "position", "textureCoordinate", "normal", "colour" };
 
 	private boolean dynamic = false;
-	/** The OpenGL name of {@link #vertexArray}, -1 without one. */
-	private int vaoID = -1;
 	private boolean exist = false; //!< This data is availlable in the Graphic card
 	/** The buffers of the streams, by attribute location; null for a stream without data. */
 	private final GpuBuffer[] streams = new GpuBuffer[4];
 	private GpuBuffer indexBuffer = null;
 	/** The indices (or the vertices without indices) the buffers hold, as of the last update. */
 	private int sentCount = 0;
-	/** The vertex array the facade binds (OpenGL device only). */
-	private GlInterop.FacadeVertexArray vertexArray = null;
-	/** The device that made the buffers and the vertex array, the one they go back to. */
+	/** The device that made the buffers, the one they go back to. */
 	private RenderDevice objectsDevice = null;
 
 	Object positions = null;
@@ -146,29 +118,8 @@ public class ResourceVirtualArrayObject extends Resource {
 		LOGGER.debug("OGL: load VBO count");
 	}
 
-	public void bindForRendering() {
-		if (!this.exist || this.vertexArray == null) {
-			// no vertex array of the facade on a device other than OpenGL (null backend): nothing to bind, the draws do nothing
-			return;
-		}
-		OpenGL.bindVertexArray(this.vaoID);
-		if (this.positions != null) {
-			GL20.glEnableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS);
-			//LOGGER.info("unbind POSITION");
-		}
-		if (this.textureCoordinates != null) {
-			GL20.glEnableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_TEXTURE_COORDINATES);
-		}
-		if (this.normals != null) {
-			GL20.glEnableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_NORMALS);
-		}
-		if (this.colors != null) {
-			GL20.glEnableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_COLORS);
-		}
-	}
-
 	/**
-	 * Give the vertex array and its buffers back to the device (called when the resource is released, see
+	 * Give the buffers back to the device (called when the resource is released, see
 	 * {@link Resource#release()}); deleted once the frames in flight are over.
 	 */
 	@Override
@@ -196,17 +147,6 @@ public class ResourceVirtualArrayObject extends Resource {
 		// request to the manager to be call at the next update ...
 		Resource.getManager().update(this);
 		LOGGER.trace("Request flush of VAO: [{}] '{}'", getId(), getName());
-	}
-
-	/**
-	 * get the real openGL ID.
-	 * @return the OpenGL name of the vertex array the facade binds, -1 until the data was sent
-	 * @deprecated an OpenGL name, for the facade: it goes with {@code GlInterop} at the end of R4; the data is in the
-	 *             buffers of the render API ({@link #getStreamBuffer(int)}, {@link #getIndexBuffer()}).
-	 */
-	@Deprecated
-	public int getGLID() {
-		return this.vaoID;
 	}
 
 	/**
@@ -276,10 +216,9 @@ public class ResourceVirtualArrayObject extends Resource {
 	}
 
 	/**
-	 * Send the streams and the indices to new buffers of {@code device}, bind them into the vertex array of the facade
-	 * (made the first time), then give the buffers they replace back. The replacement is all or nothing: if a buffer cannot
-	 * be made, those already made go back to the device and the resource keeps the buffers it had. On OpenGL the state the facade's upload used to leave
-	 * stays: no vertex array and no array buffer bound.
+	 * Send the streams and the indices to new buffers of {@code device} (or into the buffers that fit, in place), then give the
+	 * buffers they replace back. The replacement is all or nothing: if a buffer cannot be made, those already made go back to
+	 * the device and the resource keeps the buffers it had.
 	 */
 	private void sendTo(final RenderDevice device) {
 		LOGGER.trace("push VAO: [{}] '{}'", getId(), getName());
@@ -293,7 +232,6 @@ public class ResourceVirtualArrayObject extends Resource {
 		final GpuBuffer[] next = new GpuBuffer[held.length];
 		final boolean[] inPlace = new boolean[held.length];
 		// every new buffer is made before anything is replaced: a failure gives the new ones back and keeps the old ones
-		GlInterop.FacadeVertexArray nextVertexArray = this.vertexArray;
 		try {
 			for (int slot = 0; slot < held.length; slot++) {
 				if (DeviceObjects.fitsInPlace(device, held[slot], content[slot])) {
@@ -304,9 +242,6 @@ public class ResourceVirtualArrayObject extends Resource {
 					next[slot] = DeviceObjects.buffer(device, getName() + "." + (slot < STREAM_NAMES.length ? STREAM_NAMES[slot] : "indices"),
 							content[slot], slot < STREAM_NAMES.length ? BufferUsage.VERTEX : BufferUsage.INDEX, this.dynamic || held[slot] != null);
 				}
-			}
-			if (DeviceObjects.isGl(device) && nextVertexArray == null) {
-				nextVertexArray = DeviceObjects.vertexArray(device, VertexLayout.SEPARATE_STREAMS, false, getName());
 			}
 			for (int slot = 0; slot < held.length; slot++) {
 				if (inPlace[slot]) {
@@ -319,35 +254,16 @@ public class ResourceVirtualArrayObject extends Resource {
 					DeviceObjects.destroy(device, next[slot]);
 				}
 			}
-			if (nextVertexArray != this.vertexArray) {
-				DeviceObjects.destroy(device, nextVertexArray);
-			}
 			throw e;
 		}
 		this.objectsDevice = device;
 		this.sentCount = next[STREAM_NAMES.length] != null ? this.indices.length : Math.max(this.vertexCount, 0);
 		System.arraycopy(next, 0, this.streams, 0, this.streams.length);
 		this.indexBuffer = next[STREAM_NAMES.length];
-		if (nextVertexArray != null) {
-			this.vertexArray = nextVertexArray;
-			this.vaoID = nextVertexArray.glName();
-			for (int location = 0; location < this.streams.length; location++) {
-				if (!inPlace[location]) {
-					this.vertexArray.vertexBuffer(location, this.streams[location]);
-				}
-			}
-			if (!inPlace[STREAM_NAMES.length]) {
-				this.vertexArray.indexBuffer(this.indexBuffer);
-			}
-		}
 		for (int slot = 0; slot < held.length; slot++) {
 			if (!inPlace[slot]) {
 				DeviceObjects.destroy(device, held[slot]);
 			}
-		}
-		if (DeviceObjects.isGl(device)) {
-			OpenGL.bindVertexArray(0);
-			OpenGL.unbindBuffer();
 		}
 	}
 
@@ -362,7 +278,7 @@ public class ResourceVirtualArrayObject extends Resource {
 	}
 
 	/**
-	 * Remove the data from the graphic card: the buffers and the vertex array go back to the device (deleted once the
+	 * Remove the data from the graphic card: the buffers go back to the device (deleted once the
 	 * frames in flight are over, whatever the thread) and the resource forgets them.
 	 */
 	@Override
@@ -372,7 +288,6 @@ public class ResourceVirtualArrayObject extends Resource {
 			DeviceObjects.destroy(device, buffer);
 		}
 		DeviceObjects.destroy(device, this.indexBuffer);
-		DeviceObjects.destroy(device, this.vertexArray);
 		forgetObjects();
 	}
 
@@ -387,25 +302,9 @@ public class ResourceVirtualArrayObject extends Resource {
 	private void forgetObjects() {
 		Arrays.fill(this.streams, null);
 		this.indexBuffer = null;
-		this.vertexArray = null;
 		this.objectsDevice = null;
 		this.sentCount = 0;
-		this.vaoID = -1;
 		this.exist = false;
-	}
-
-	public void render(final RenderMode mode) {
-		LOGGER.trace("request rendering indices: {}", this.vertexCount);
-		OpenGL.drawElements(mode, this.vertexCount);
-	}
-
-	public void render(final RenderMode mode, final int start, final int stop) {
-		OpenGL.drawArrays(mode, start, stop);
-	}
-
-	public void renderArrays(final RenderMode mode) {
-		LOGGER.trace("request rendering direct: {}", this.vertexCount);
-		OpenGL.drawArrays(mode, 0, this.vertexCount);
 	}
 
 	public void setColors(final Color[] colors) {
@@ -469,25 +368,6 @@ public class ResourceVirtualArrayObject extends Resource {
 
 	public void setVertexCount(final int vertexCount) {
 		this.vertexCount = vertexCount;
-	}
-
-	public void unBindForRendering() {
-		if (!this.exist || this.vertexArray == null) {
-			return;
-		}
-		if (this.positions != null) {
-			GL20.glDisableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_POSITIONS);
-		}
-		if (this.textureCoordinates != null) {
-			GL20.glDisableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_TEXTURE_COORDINATES);
-		}
-		if (this.normals != null) {
-			GL20.glDisableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_NORMALS);
-		}
-		if (this.colors != null) {
-			GL20.glDisableVertexAttribArray(ResourceVirtualArrayObject.INDICE_VBO_COLORS);
-		}
-		OpenGL.bindVertexArray(0);
 	}
 
 	/**

@@ -13,7 +13,6 @@ import org.atriasoft.etk.Tools;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.gale.TextureFilter;
-import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.render.BorderColor;
 import org.atriasoft.gale.render.Filter;
 import org.atriasoft.gale.render.GpuTexture;
@@ -32,15 +31,10 @@ import org.slf4j.LoggerFactory;
 /**
  * A 2D texture made from an image: an RGBA8 {@link GpuTexture} of the render device of the context (an image without alpha
  * is widened, alpha 1), sent at the next update after {@link #flush()} and given back through the deferred destruction of
- * the device. Its callers draw through the facade: {@link #bindForRendering(int)} binds it by its OpenGL name.
+ * the device. Its callers draw through the render API with {@link #getTexture()} and {@link #samplerDesc()}.
  */
 public class ResourceTexture2 extends Resource {
 	static final Logger LOGGER = LoggerFactory.getLogger(ResourceTexture2.class);
-
-	public enum TextureColorMode {
-		rgb, // !< red/green/blue data
-		rgba // !< red/green/blue/alpha data
-	}
 
 	public static ResourceTexture2 create() {
 		LOGGER.trace("KEEP: Resource Texture Dynamic: ");
@@ -147,8 +141,6 @@ public class ResourceTexture2 extends Resource {
 
 	// openGl Context properties :
 	protected BufferedImage data = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
-	// !< Color space of the image.
-	private final TextureColorMode dataColorSpace = TextureColorMode.rgba;
 	// Filter apply at the image when rendering it
 	protected TextureFilter filter = TextureFilter.LINEAR;
 	// the image was sent to the texture of the device
@@ -160,8 +152,6 @@ public class ResourceTexture2 extends Resource {
 	// repeat mode of the image (repeat the image if out of range [0..1])
 	protected boolean repeat = false;
 
-	/** The OpenGL name of {@link #texture}, for the facade; -1 without one. */
-	protected int texId = -1;
 	/** The texture of the device, null until the first update (or after the context was lost). */
 	private volatile GpuTexture texture = null;
 	/** The device that made {@link #texture}, the one it goes back to. */
@@ -175,18 +165,6 @@ public class ResourceTexture2 extends Resource {
 
 	public ResourceTexture2(final Uri filename) {
 		super(filename);
-	}
-
-	public void bindForRendering(final int idTexture) {
-		if (!this.loaded) {
-			LOGGER.warn("TEXTURE: bindForRendering called but texture not loaded: [{}]", getId());
-			return;
-		}
-		OpenGL.activeTexture(idTexture);
-		OpenGL.bindTexture2D(this.texId);
-		if (this.dataColorSpace == TextureColorMode.rgb) {
-			OpenGL.enable(OpenGL.Flag.flag_cullFace);
-		}
 	}
 
 	/**
@@ -218,17 +196,6 @@ public class ResourceTexture2 extends Resource {
 	}
 
 	/**
-	 * The OpenGL name of the texture, for the facade.
-	 * @return the name, -1 until the image was sent
-	 * @deprecated the texture is an object of the render API ({@link #getTexture()}); code that still needs its OpenGL
-	 *             name takes it from {@code GlInterop.glName(GpuTexture)}, which goes with the facade at the end of R4.
-	 */
-	@Deprecated
-	public int getRendererId() {
-		return this.texId;
-	}
-
-	/**
 	 * The texture of the render device that holds the image.
 	 * @return the texture, null until the image was sent (or after the context was lost, until it is sent again)
 	 */
@@ -244,7 +211,7 @@ public class ResourceTexture2 extends Resource {
 	@Override
 	public synchronized void removeContext() {
 		if (this.texture != null) {
-			LOGGER.debug("TEXTURE: Rm [{}] texId={}", getId(), this.texId);
+			LOGGER.debug("TEXTURE: Rm [{}]", getId());
 			DeviceObjects.destroy(this.textureDevice, this.texture);
 		}
 		forgetTexture();
@@ -260,12 +227,11 @@ public class ResourceTexture2 extends Resource {
 		this.texture = null;
 		this.textureDevice = null;
 		this.loaded = false;
-		this.texId = -1;
 	}
 
 	/**
 	 * How the texture is sampled: {@link #setFilterMode} and {@link #setRepeat}, no mipmaps. A set of the render API that binds this
-	 * texture takes its sampler from {@code device.sampler(samplerDesc())}, or the pixels differ from the facade's.
+	 * texture takes its sampler from {@code device.sampler(samplerDesc())}.
 	 * @return the description (a new value each call; the device caches the samplers by description)
 	 */
 	public SamplerDesc samplerDesc() {
@@ -310,19 +276,9 @@ public class ResourceTexture2 extends Resource {
 		this.repeat = value;
 	}
 
-	public void unBindForRendering() {
-		if (!this.loaded) {
-			return;
-		}
-		if (this.dataColorSpace == TextureColorMode.rgb) {
-			OpenGL.disable(OpenGL.Flag.flag_cullFace);
-		}
-	}
-
 	/**
 	 * Send the image to the texture of the device, made (again) when there is none, when its size changed or when the
 	 * device changed; the filter and the repeat mode are taken when it is made. Without a device the image waits for one.
-	 * On OpenGL the state the facade's upload used to leave stays: unit 0 active, this texture bound on it.
 	 * @return false when there is no device yet: sent at a later update
 	 */
 	@Override
@@ -347,17 +303,12 @@ public class ResourceTexture2 extends Resource {
 					height, 1, 1, 1, EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_DST)));
 			this.texture = made;
 			this.textureDevice = device;
-			this.texId = DeviceObjects.glName(device, made, samplerDesc());
-			LOGGER.trace("TEXTURE: add [{}]={}x{} OGlId={}", getId(), width, height, this.texId);
+			LOGGER.trace("TEXTURE: add [{}]={}x{}", getId(), width, height);
 		} else {
-			LOGGER.trace("TEXTURE: update [{}]={}x{} OGlId={}", getId(), width, height, this.texId);
+			LOGGER.trace("TEXTURE: update [{}]={}x{}", getId(), width, height);
 		}
 		DeviceObjects.upload(device, this.texture, new TextureRegion(0, 0, width, height, 0, 0),
 				MemorySegment.ofArray(extractRawBytesRGBA(this.data)));
-		if (DeviceObjects.isGl(device)) {
-			OpenGL.forceActiveTexture(0);
-			OpenGL.bindTexture2D(this.texId);
-		}
 		this.loaded = true;
 		return true;
 	}

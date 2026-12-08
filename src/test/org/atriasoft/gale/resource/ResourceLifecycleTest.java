@@ -536,7 +536,7 @@ class ResourceLifecycleTest {
 		// Never sent to the graphic card: nothing to delete, and a released array is not sent any more.
 		this.manager.updateContext();
 		assertTrue(vao.updateContext());
-		assertEquals(-1, vao.getGLID());
+		assertNull(vao.getIndexBuffer());
 	}
 
 	@Test

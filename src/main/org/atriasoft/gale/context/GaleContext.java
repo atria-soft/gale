@@ -571,9 +571,11 @@ public abstract class GaleContext {
 		if (facade) {
 			OpenGL.threadHasContext();
 		}
+		this.resourceManager.enterRenderThread();
 		try {
 			return drawWithContext(displayEveryTime, facade);
 		} finally {
+			this.resourceManager.leaveRenderThread();
 			if (facade) {
 				OpenGL.threadHasNoMoreContext();
 			}
@@ -1024,6 +1026,9 @@ public abstract class GaleContext {
 		if (facadeContext) {
 			OpenGL.threadHasContext();
 		}
+		if (hasGlContext) {
+			this.resourceManager.enterRenderThread();
+		}
 		try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
 			final boolean wasRunning = this.applicationState == ApplicationState.RUNNING;
 			this.applicationState = ApplicationState.DIED;
@@ -1078,6 +1083,7 @@ public abstract class GaleContext {
 			LOGGER.info("{} resources still alive at the end", this.resourceManager.getResourceCount());
 			this.resourceManager.applicationExiting();
 		} finally {
+			this.resourceManager.leaveRenderThread();
 			if (facadeContext) {
 				OpenGL.threadHasNoMoreContext();
 			}

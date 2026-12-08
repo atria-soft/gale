@@ -13,22 +13,16 @@ import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.RenderDevice;
-import org.atriasoft.gale.render.SamplerDesc;
-import org.atriasoft.gale.render.ShaderProgram;
 import org.atriasoft.gale.render.TextureRegion;
-import org.atriasoft.gale.render.VertexLayout;
 import org.atriasoft.gale.render.gl.GlDevice;
-import org.atriasoft.gale.render.gl.GlInterop;
 import org.atriasoft.gale.render.gl.GlUploads;
 
 /**
  * What the resources of gale need from the render device, in one place (RENDER_API.md section 8, lot R2.6): they make
- * their objects with the device of the context and give them back through its deferred destruction. Their callers still
- * draw through the facade (until R4): on the OpenGL device the facade gets the names of these objects and changes them its
- * own way ({@link GlInterop}); a device of another backend (the null one of the tests) makes the same objects, and nothing
- * is asked of the facade.
+ * their objects with the device of the context and give them back through its deferred destruction. On the OpenGL device
+ * their uploads are immediate ({@link GlUploads}, lot R4.6h); a device of another backend (Vulkan, the null one of the
+ * tests) takes them through its own {@code upload}.
  */
-@SuppressWarnings("deprecation")
 final class DeviceObjects {
 	private DeviceObjects() {
 	}
@@ -42,7 +36,7 @@ final class DeviceObjects {
 	}
 
 	/**
-	 * Tell if the facade draws with the objects of the device: the OpenGL device.
+	 * Tell if the device is the OpenGL one, whose uploads of the resources are immediate.
 	 * @param device the device
 	 * @return true for the OpenGL device
 	 */
@@ -51,21 +45,7 @@ final class DeviceObjects {
 	}
 
 	/**
-	 * The OpenGL name of a texture the facade samples, which gets the parameters of {@code sampler} (the facade has no sampler).
-	 * @param device the device that made the texture
-	 * @param texture the texture
-	 * @param sampler how the facade samples it
-	 * @return the name, -1 on a device without OpenGL (no facade there)
-	 */
-	static int glName(final RenderDevice device, final GpuTexture texture, final SamplerDesc sampler) {
-		if (device instanceof GlDevice) {
-			return GlInterop.glName(texture, sampler);
-		}
-		return -1;
-	}
-
-	/**
-	 * Replace a region of a texture: on OpenGL the facade's way (at once, any number of times in a frame:
+	 * Replace a region of a texture: on OpenGL at once, any number of times in a frame (
 	 * {@link GlUploads#uploadTexture}), elsewhere through the device.
 	 * @param device the device that made the texture
 	 * @param texture the texture
@@ -81,36 +61,7 @@ final class DeviceObjects {
 	}
 
 	/**
-	 * The OpenGL name of a buffer, for the facade.
-	 * @param device the device that made the buffer
-	 * @param buffer the buffer, null for none
-	 * @return the name, 0 for none or on a device without OpenGL
-	 */
-	static int glName(final RenderDevice device, final GpuBuffer buffer) {
-		if (buffer != null && device instanceof GlDevice) {
-			return GlInterop.glName(buffer);
-		}
-		return 0;
-	}
-
-	/**
-	 * A vertex array the facade binds, on the OpenGL device.
-	 * @param device the device
-	 * @param layout the attributes and their bindings
-	 * @param enableAttributes true to enable the attributes now, false to leave it to the facade
-	 * @param label name for the debug tools
-	 * @return the vertex array, null on a device without OpenGL (no facade there)
-	 */
-	static GlInterop.FacadeVertexArray vertexArray(final RenderDevice device, final VertexLayout layout, final boolean enableAttributes,
-			final String label) {
-		if (device instanceof final GlDevice glDevice) {
-			return GlInterop.vertexArray(glDevice, layout, enableAttributes, label);
-		}
-		return null;
-	}
-
-	/**
-	 * A buffer of the device holding the data of a facade resource, as {@code OpenGL.bufferData} sent it: floats (a
+	 * A buffer of the device holding the data of a resource: floats (a
 	 * {@code Vector2f} gives x, y; a {@code Vector3f} x, y, z; a {@code Color} r, g, b, a) or the bits of integers. STATIC,
 	 * of the size of the data; on the OpenGL device with {@code updatable}, a DYNAMIC buffer with headroom that
 	 * {@link #update} fills again in place.
@@ -210,17 +161,6 @@ final class DeviceObjects {
 			Resource.LOGGER.error("Not managed VBO model: {}", data.getClass().getCanonicalName());
 		}
 		return null;
-	}
-
-	/**
-	 * A program the facade linked, as a program of the OpenGL device, which deletes it from now on.
-	 * @param device the device
-	 * @param program the linked OpenGL program
-	 * @param label name for the debug tools
-	 * @return the program of the device
-	 */
-	static ShaderProgram adoptProgram(final GlDevice device, final int program, final String label) {
-		return GlInterop.adoptProgram(device, program, label);
 	}
 
 	/**
