@@ -1190,3 +1190,29 @@ et le bloc de la façade d'`Ege3DSceneWidget` (R4.6f), et 3 restitutions par ima
 `reference-images.sh compare` avec `REF_FUZZ=0 REF_MAX_PIXELS=0` **9 / 9**, eMapFactory `editor-reference.sh compare` **12 / 12** (non touché). ZK : **15 / 15** à 0 px.
 
 **Cliquet** de ZK : **0 / 0 / 0 / 0** (`FacadeRatchetTest`, 8 tests, plafonds à 0 : il compte tout retour de la façade). Aucun changement dans un module partagé (gale, ege, eMapRender, ewol).
+
+### R4.6f : ewol sans la façade, le bloc d'ege parti (2026-12-08)
+
+Sur `develop` : gale `b35eba0`, etk `44ba6d9`, ewol `4031ba0`, ege `9c98a55`, loader3d `b1ee10d`, eFlora `81aa534`, eMapRender `8b54aae`, dementia `e5819954`,
+eMapFactory `7071ed1`, eMapFactoryZeroK `1272c11` avant le lot, dans des clones de scratch et un dépôt Maven privé. **La profondeur du texte (Q-R4-20) n'est pas dans ces
+commits** : elle est sur une branche locale, montrée avant d'être enregistrée (voir la fin).
+
+**Commits poussés.**
+
+| Dépôt | Commits |
+|---|---|
+| ege | `ed880de` `[FEAT]` `Ege3DSceneWidget` ne touche plus la façade (ni `push`, `setMatrix`, `setViewPort`, test de profondeur, ni `DrawsThroughFacade`) et `pass.begin()` sous tous les backends ; cliquet 32 / 1 / 72 → **26 / 1 / 70** ; `f0a1b34` `[TEST]` `SceneCheckApplication` sans la façade (la passe efface elle-même, comme sous Vulkan) |
+| ewol | `f3f86fa` `[CLEAN]` `FacadeHandOff`, `DrawsThroughFacade`, `FacadeHandOffTest`, `ForeignDrawWidget`, le paramètre `facade` de `Widget.drawInClip` et ses appels de `ScrollableWidget`, `CompositingText.drawMatrix(Matrix4f, boolean)` et son abstrait (et l'alias `TextBase.draw(Matrix4f, boolean)`) ; la scène `billboard_text` passe à `drawMatrix(P, V, modèle, profondeur)` ; cliquet 10 / 0 / 3 / 0 → **0 / 0 / 0 / 0** ; `f41dd02` `[TEST]` `ui-reference-vulkan.sh` joue aussi `billboard_text` |
+| gale | ce texte |
+
+**Pixels sous GL, tous à 0 px** (`compare`, `REF_FUZZ=0 REF_MAX_PIXELS=0`, libs d'ewol et d'ege de ce lot installées dans le dépôt privé) : ewol `ui-reference.sh` **24 / 24**, ege `scene-check.sh` **6 / 6** (`widget` et `widgetoff` compris ; « widgetoff contre widget » 137 px pour 150, comme avant), dementia `reference-images.sh` **9 / 9**, eMapFactory `editor-reference.sh` **15 / 15**, eMapFactoryZeroK **15 / 15** (vue et interface). Aucun écart hors de la classe *profondeur du texte*.
+
+**La sonde** (celle de R4.6a, jouée sur le code d'après, toutes les scènes des deux éditeurs, 597 images chacun) : **0 dessin de la façade, 0 dessin de repli** ; **entrées de la façade par image : 12 en régime établi** (avant : 26 ; 14 de moins : le bloc du widget), première image **183 à 269** (eMF) et **204 à 304** (ZK), avant 190 à 297 ; restitutions 3 par image. Les 12 qui restent ne viennent ni d'ewol ni du widget : un site de la sonde (pile de l'appelant) les donne : `Environement.bridgeToFacade` (2 : `setMatrix`, `setCameraMatrix`, R4.6g), les restitutions de gale (`GaleContext.flushFacade`, `lock`, `resetFlagState`, `unLock`, `threadHasContext` : R4.6h), `ResourceTexture2.updateContext` et `ResourceVirtualArrayObject.sendTo` (R4.6h). Pas d'entrée d'ewol ni d'ege-widget.
+
+**Vulkan sur lavapipe.** ewol `ui-reference-vulkan.sh` : **24 scènes**, 0 message de validation, alpha 255, dans leurs bornes ; **`billboard_text` est jouable** (le chemin de la façade qui la refusait a disparu) : **13 px, 1 niveau** contre OpenGL, 0 message (borne `REST_billboard_text="13 1"`, mesurée) ; ege `scene-check.sh compare --backend vulkan` : **36 PASS, 0 FAIL** (`widget` et `widgetoff` compris : `pass.begin()` sous Vulkan ne les change pas).
+
+**Suites** (chacune une fois, `lourd`, en arrière-plan) : ewol **2 081 tests**, 0 échec, 1 ignoré (2 086 − les 5 de `FacadeHandOffTest`) ; ege **363**, 0 échec ; eMapFactory **52** ; eMapFactoryZeroK **43**.
+
+**Installations** dans `~/.m2` (`clean install -DskipTests`, arbres égaux à `origin/develop`) : ewol, ege.
+
+**Écarts et limites.** `SceneCheckApplication` n'avait plus besoin de la façade : ses six scènes restent à 0 px sans elle. `ViewPass.begin()` est inchangé (sa javadoc ne dit plus « façade »). Les replis d'ege et leur `FacadeDepth` restent à R4.6g.
