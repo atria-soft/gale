@@ -518,9 +518,13 @@ Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repl
   d'entraînement 600 images sous Vulkan sans écran, le joueur piloté par l'API de débogage : état 0, 0 message. **Ce qui reste pour clore
   R6.10** : le jeu **fenêtré** SDL3 + Vulkan (`smoke.sh` avec `-Dgale.backend=vulkan -Dgale.window=sdl` : clavier, souris, menus ouverts
   par les événements d'une vraie fenêtre, swapchain, redimensionnement ; dépend de S1.7) ; **l'essai à la main de l'utilisateur** sur son
-  GPU (jamais lancé ici : seule lavapipe a tourné) ; `night_fog_msaa` et, plus largement, **toute vue qui lit une vraie carte d'ombre
-  sous lavapipe** : le jeu joué avec les ombres du soleil fait mourir le JVM (même signature que `night_fog_msaa`, mais à 1
-  échantillon ; `smoke-vulkan.sh` tourne sans ombres par défaut), à reprendre avec une Mesa plus récente ou sur un GPU avec accord.
+  GPU (jamais lancé ici : seule lavapipe a tourné) ; `night_fog_msaa` et le jeu joué avec les ombres du soleil sous
+  lavapipe, où le JVM meurt (SIGSEGV à l'adresse 8) : **un défaut du JIT de lavapipe (Mesa 26.3.1), pas de notre code** (cause trouvée
+  le 2026-12-08, `RENDER_R4_GAME.md` §9). Une lecture du bloc `View` dans une branche qu'aucun pixel ne prend (`in_cascadeSplits[i - 1]`
+  de `selectCascade` à `i == 0`) passe par le pointeur de descripteur du pixel 0, nul quand ce pixel n'est pas entré dans la boucle ;
+  cela dépend des pixels qui prennent la branche des ombres (d'où le chemin), ni de la carte d'ombre ni du nombre d'échantillons, et un
+  vrai GPU n'exécute pas cette lecture. Un contournement de shader a été essayé, non appliqué (avec lui, `smoke-vulkan.sh` avec les
+  ombres et `night_fog_msaa` passent sur lavapipe) ; sans lui, `smoke-vulkan.sh` tourne sans ombres par défaut.
 - **À faire sur le GPU de l'utilisateur** (rien n'en a été lancé ici) : l'essai de `VkWindowDemo` (la commande est dans les faits de
   R6.7 : orientation, redimensionnement, réduction, `MAILBOX` / `FIFO`, fermeture à 0) ; le coût d'un dessin (§1.4, mesuré sur
   lavapipe seulement) ; le choix des types de mémoire (lavapipe n'en a qu'un pour tous les usages) ; les réussites du cache de

@@ -861,6 +861,44 @@ Hors régions, les pixels à 2 niveaux ou plus ressemblent (sur les échantillon
 - **Vulkan** : 4 scènes sur 5 dans les tolérances, **0 message de validation** (synchronisation comprise) avec debug, et les trois images égales au pixel (debug / sans / encore) ; **deux exécutions du script**, images identiques d'une exécution à l'autre (`cmp`). Dessin : environ 5 s par scène sous GL, 10 s sous Vulkan (lavapipe, 3 dessins).
 - **`night_fog_msaa` sous Vulkan : le JVM meurt** (SIGSEGV, adresse 8, dans le code JIT des shaders de fragment, un fil de travail de `libvulkan_lvp`, Mesa 26.3.1, aucun message de validation avant, debug ou non, `LP_NUM_THREADS` 0, 1 ou 4 pareil). Bissecté (une scène, passes coupées une à une, shaders réduits) : **seuls les shaders des formes éclairées (`surface.frag`) plantent, et seulement quand le pipeline est à 4 échantillons ET lit une vraie carte d'ombre** : la même scène avec la vue sans ombres (cartes factices 1 × 1), `night_fog` à 1 échantillon, le terrain et le ciel de la même scène à 4 échantillons dessinent sans erreur ; lire `in_cascadeCount` seul passe, un seul `textureLod(in_shadowMap[0], ...)` plante. Ce n'est ni le `switch`, ni le PCF, ni la taille de la carte. Aucune scène d'ege n'échantillonne une ombre à 4 échantillons (`scene-check` : `materials skybox postprocess debug`), le défaut n'était donc pas vu. **Non résolu, laissé à Mesa ou à une enquête plus tard** : la scène est ignorée sous Vulkan par le script (`SKIP`, puis `SKIPPED:` à la fin, état 3 quand elle est nommée sur la ligne de commande, 0 dans le tir de toutes ; `BENCH_VK_ALL=1` pour la tenter), sa référence GL est enregistrée. Un vrai GPU n'a pas été essayé (règle : lavapipe seul). **À reprendre** avec une version plus récente de Mesa, ou un équivalent sur un GPU avec l'accord de l'utilisatrice.
 - **Expérience B (2026-12-07), Mesa 26.3.1, LLVM 23.1.5, lavapipe seul : le plantage n'est pas un défaut de génération de code vectoriel ni d'optimisation de LLVM.** Toujours le SIGSEGV (code JIT, adresse 8) avec : `LP_NATIVE_VECTOR_WIDTH=128` (donc pas le code 256 bits), `GALLIVM_PERF=nopt` (aucune passe d'optimisation de LLVM), `LP_PERF=no_earlyz`, `no_tex` et `no_blend` ; avec, dans dementia, le culling des faces arrière (`CullMode.BACK` au lieu de `NONE`) et un test de profondeur qui n'écrit pas (`LEQUAL_READ`). **Seul `LP_PERF=no_depth` (aucun test de profondeur dans le shader de fragment) supprime le plantage** (la scène se dessine alors, sans profondeur, donc fausse : rien à mesurer). Le défaut est donc dans la variante JIT d'un shader de fragment qui échantillonne une carte de profondeur avec comparaison **et** teste la profondeur d'une cible à 4 échantillons. Échanger les shaders de fragment des pipelines des obstacles et du terrain n'a pas été possible tel quel (les interfaces de `surface.frag` et de `terrain.frag` diffèrent : la construction des shaders échoue), et le terrain, qui échantillonne la même carte avec le même code à 4 échantillons, ne plante pas : ce n'est pas le code GLSL de l'échantillonnage seul. Dépôt Mesa non déposé. Pour un rapport en amont, ce qu'on sait : Vulkan 1.3, lavapipe, une cible couleur + profondeur à 4 échantillons, un pipeline à test de profondeur `LESS`, un shader de fragment qui fait `textureLod` d'un `sampler2DShadow[12]` (un `switch` à indice constant, un échantillonneur à comparaison) sur une vraie carte de profondeur ; un seul `textureLod` suffit. Un réducteur autonome (un programme C de quelques dizaines de lignes avec ce pipeline) reste à écrire.
+- **Cause trouvée (2026-12-08) : un défaut du JIT de lavapipe (Mesa 26.3.1, LLVM 23.1.5), pas de notre code ; un vrai GPU n'est pas concerné.** Le code JIT désassemblé au point de la faute (le `hs_err`, puis le jeu sous gdb, la pile et le bloc `View` relus) : l'instruction fautive est la vérification de bornes d'une lecture du bloc uniforme `View` (`cmp idx, 8(ptr)` : le `num_elements` d'un `struct lp_jit_buffer` dont le pointeur est nul), celle de `in_cascadeSplits[i - 1]` dans `selectCascade` (ege `shadow/csm_view.glsl`), à l'itération `i == 0`, dans la branche qu'aucun pixel ne prend. llvmpipe garde le pointeur du descripteur du bloc dans un vecteur par pixel, écrit à l'entrée de la boucle pour les seuls pixels actifs (les autres gardent leur 0 initial) ; une lecture uniforme prend le pointeur du premier pixel actif, **ou du pixel 0 quand aucun ne l'est** : si le pixel 0 du groupe de 8 n'est pas entré dans la boucle (il a sauté la branche des ombres de `surface.frag`, `dot(normal, in_toLight) <= 0`), le pointeur est nul et la lecture faute à l'adresse 8. La frame fautive (le jeu sous gdb) est saine : projection et vue finies (lacet de 40°), 1 lanceur, 2 cascades, coupure à 36,9 m, matrices de lumière finies, aucun NaN ni infini ; le bloc (243 mots) se lit en entier, et le vecteur des pointeurs de descripteur tient son adresse dans le seul pixel actif, 0 dans les 7 autres. D'où la dépendance au chemin : il faut, près de la caméra (cascade 0), une face de `surface.frag` dont un groupe de pixels se partage entre la branche des ombres et l'autre, le pixel 0 dehors. Ni la carte d'ombre ni le nombre d'échantillons n'y sont pour rien : la bissection, les 4 échantillons et `LP_PERF=no_depth` ci-dessus ne faisaient que déplacer ces partages.
+- **Preuves** : `night_fog_msaa` (4 échantillons) et la partie de `smoke-vulkan.sh` (1 échantillon) fautent sur la même instruction (`cmp idx, 8(ptr)`, `ptr` nul : `39 4f 08` dans l'une, `41 39 50 08` dans l'autre), sans message de validation avant (synchronisation comprise) ; l'index de cascade borné et des gardes NaN dans le shader (essai local) n'y changent rien (même faute) ; la validation GPU-AV ne sert pas sur lavapipe (ses shaders instrumentés fautent au chargement du jeu, adresse 4). **Reproduction autonome**, sans le jeu, sans gale et sans texture : un programme C Vulkan (un triangle dans une cible 64 × 64, un bloc uniforme `in_cascadeSplits` 5 / 20 / 60, 1 lanceur, 3 cascades) faute à l'adresse 8 à chaque tirage, bloc statique ou dynamique, 1 ou 4 échantillons, avec ou sans test de profondeur, `LP_NUM_THREADS` 0, 1 ou 4, `LP_NATIVE_VECTOR_WIDTH=128`, `GALLIVM_PERF=nopt`, `LP_PERF=no_depth`, avec ce shader de fragment (l'entrée `io_select` va de -1 à +1 sur le triangle, `io_depth` vaut 1) :
+  ```glsl
+  #version 450
+  // lavapipe (Mesa 26.3.1, LLVM 23.1.5) SIGSEGV at address 8 in the fragment JIT. Reduced from a cascaded-shadow shader.
+  layout(set = 0, binding = 0, std140) uniform View {
+  	float in_cascadeSplits[4];
+  	int in_casterCount;
+  	int in_cascadeCount;
+  };
+  layout(location = 0) in float io_select; // > 0 in some pixels of a group of 8 only
+  layout(location = 1) in float io_depth;  // below in_cascadeSplits[0]
+  layout(location = 0) out vec4 out_Color;
+
+  int selectCascade(float depth) {
+  	for (int i = 0; i < in_cascadeCount - 1; i++) {
+  		if (depth < in_cascadeSplits[i]) {
+  			// no lane takes i != 0 on the first iteration
+  			float cascadeNear = (i == 0) ? 0.0 : in_cascadeSplits[i - 1];
+  			return depth > cascadeNear ? i : -1;
+  		}
+  	}
+  	return in_cascadeCount - 1;
+  }
+
+  void main() {
+  	float result = 0.0;
+  	if (io_select > 0.0) {
+  		int cascade = selectCascade(io_depth);
+  		for (int caster = 0; caster < in_casterCount; caster++) {
+  			result += float(caster * in_cascadeCount + cascade);
+  		}
+  	}
+  	out_Color = vec4(result, 0.0, 0.0, 1.0);
+  }
+  ```
+  Témoins : sans la lecture `in_cascadeSplits[i - 1]`, avec `if (true)` au lieu de `if (io_select > 0.0)` (tous les pixels entrent dans la boucle), ou avec la borne proche portée d'une itération à l'autre, plus de faute. Le rapport en amont (Mesa, lavapipe / gallivm) n'est pas déposé : ce paragraphe et ce shader en sont la matière.
+- **Contournement possible, non appliqué** : `selectCascade` (ege `shadow/csm_view.glsl`, et `csm.glsl` avec) porte la borne proche d'une itération à l'autre (`cascadeNear = cascadeFar` en fin de tour) au lieu de relire `in_cascadeSplits[i - 1]` dans une branche ; mêmes valeurs. Essayé en local : `smoke-vulkan.sh` avec les ombres `low` et `high`, 600 images, PASS, 0 message ; `night_fog_msaa` se dessine sous Vulkan (images et banc, debug et non égaux à l'octet) mais ses bornes restent à mesurer (239 px à 1 niveau ou plus, 2 à 11 ou plus, 941 px d'alpha). Une autre lecture d'un bloc dans une branche qu'aucun pixel ne prend, après une divergence, referait la faute : à décider, et à prouver (filets GL à 0 px, suites).
 - **Les 8 scènes du jeu** (`reference-images.sh compare`, après la remontée de `8a77ed41` et le rebuild de ewol et eFlora) : **0 px**, 8 sur 8, avant le refactor (code non modifié, mêmes dépendances privées) comme après, deux fois.
 - **Suite de dementia** (`lourd mvn test`, une fois, avant la revue puis après elle) : **3 539 tests, 0 échec** les deux fois ; `FacadeRatchetTest` aux plafonds exacts (43, 0, 20).
 
@@ -883,6 +921,6 @@ Du départ à la fin : `OpenGL.` **157 → 43**, `GlInterop.` **0**, caché (imp
 - **R4.2 (rendu d'ewol)** : les 8 `OpenGL.` du widget, les 18 d'`InsetRenderer`, les 10 de `LabView` et les 7 de `GlBridge` ; des passes de fenêtre ; le HUD et le menu sur l'API (§4.2). C'est la seule chose qui sépare le banc des 8 scènes du jeu sous Vulkan.
 - **R4.6 (éditeurs)** : `WaterPlane`, les éditeurs AWT et GL ; non touchés.
 - **R6.10** : `reference-images.sh compare --backend vulkan` d'emblée après R4.2 (les tolérances de ce banc sont la base), puis la partie complète après S1.
-- **`night_fog_msaa` sous Vulkan** : le plantage de lavapipe ci-dessus.
+- **`night_fog_msaa` sous Vulkan** : le plantage de lavapipe ci-dessus, un défaut du JIT de lavapipe (cause trouvée le 2026-12-08 ; contournement de shader essayé, non appliqué).
 
 **Ce que R4.2 doit savoir** : `SceneFrame` est la 3D de la frame ; `GameSceneWidget.onDraw` la sépare de l'état d'ewol par trois appels (`frame.draw`, le HUD, `frame.drawInsets`) : c'est la couture où R4.2 pose ses passes de fenêtre. Le rectangle d'ewol entre par `Supplier<PixelRect> fogViewport`, qu'un widget sous R4.2 remplace par le rectangle de sa passe.
