@@ -411,7 +411,15 @@ et `GlStateTest` suivent `GlState` dans `render.gl`.
 
 **`LegacyReflection` n'est pas la façade** : elle fait dessiner par l'API, sous GL, les programmes en dialecte hérité. Elle reste
 tant qu'un tel programme est dessiné (`terrainFlat`, `wireframeOverlay`, `basicPalette`, `basicTextured` des éditeurs) ; R4.6i
-(Q-R4-21) leur donne des jumeaux natifs, après quoi elle peut partir dans un lot à part.
+(Q-R4-21) leur donne des jumeaux natifs. Elle ne part pas avec eux : des appelants vivants restent (cherchés dans tous les dépôts,
+2026-12-09), **tous des références et des essais, aucune application** :
+- gale `RenderApiCheck.ApiGrid` (les programmes hérités de `data/apicheck`, la référence GL du mode API de `render-api-check.sh`, que
+  les jumeaux natifs doivent égaler au pixel) ;
+- gale `GlDeviceSmoke` (« legacy program », `simple3D` des ressources de test) et `VkPipelineChecks` (le refus d'un programme hérité
+  par Vulkan) ;
+- ege `SceneCheckScene.Program` (le mode hérité de `scene-check.sh` : `sceneCheck/data` des ressources de test et `wireColor` d'ege).
+La supprimer demande donc de supprimer d'abord ces modes hérités (leurs références, `simple3D` et `wireColor` hérités) : un lot à
+part, qui n'est pas celui-ci.
 
 ### 2.9 `org.lwjgl` dans le backend GL seulement
 
@@ -1478,7 +1486,7 @@ Les écarts sont de deux sortes, que les niveaux séparent. **Les lignes fines**
 **7. État final de R4.6 : terminé.**
 - **Façade** : `backend3d`, `GlInterop`, `FacadeMode`, la restitution et les ressources héritées n'existent plus (R4.6h) ; chaque module a un `FacadeBanTest` (gale, ewol, ege et ses exemples, dementia, eMapRender, loader3d, eMapFactory, eMapFactoryZeroK) qui échoue si un nom revient ; **plus aucun cliquet de façade** (tous finis à 0, supprimés avec ce qu'ils comptaient).
 - **LWJGL** : `org.lwjgl` n'est importé que dans `gale/render/gl` (`RenderApiLwjglRatchetTest` balaie tout gale hors de ce paquet) ; aucun autre module n'en importe.
-- **Programmes** : les éditeurs ne chargent plus de programme de dialecte hérité ; `LegacyReflection` reste dans gale pour les programmes hérités d'autres appelants.
+- **Programmes** : les éditeurs ne chargent plus de programme de dialecte hérité ; `LegacyReflection` reste dans gale pour d'autres appelants, nommés au §2.8 (références et essais de gale et d'ege, aucune application).
 - **Éditeurs** : dessinent par l'API de rendu ; prouvés sous AWT + GL (références commises), SDL + GL (0 px) et Vulkan sur lavapipe (bornes exactes, 0 message). **Leur lancement par défaut reste AWT + GL** (Q-R4-21 (a)) : le basculer est une décision de l'utilisatrice après essai à la main, comme S1.6 pour le jeu.
 - **Reste hors R4.6** : S1.7 (basculer le jeu sous SDL, `SDL_S1.md`), R6.10 (attend R4 et S1), AWT + Vulkan (JAWT par FFM, seulement si les éditeurs devaient quitter GL).
 
