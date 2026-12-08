@@ -402,8 +402,8 @@ public final class GlDeviceSmoke {
 						floats(arena, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12));
 				require(buffer.desc().size() == 64, "no headroom: " + buffer.desc().size());
 				require(GlInterop.fitsInPlace(buffer, 64) && !GlInterop.fitsInPlace(buffer, 65), "the fit is wrong");
-				GlInterop.uploadBufferForFacade(buffer, floats(arena, 13, 14, 15, 16));
-				GlInterop.uploadBufferForFacade(buffer, floats(arena, 21, 22, 23));
+				GlUploads.uploadBuffer(buffer, floats(arena, 13, 14, 15, 16));
+				GlUploads.uploadBuffer(buffer, floats(arena, 21, 22, 23));
 				final float[] back = new float[5];
 				GL45C.glGetNamedBufferSubData(GlInterop.glName(buffer), 0L, back);
 				require(back[0] == 21 && back[2] == 23 && back[3] == 16 && back[4] == 5, "the content is not the one written in place");

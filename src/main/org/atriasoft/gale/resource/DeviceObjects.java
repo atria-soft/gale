@@ -19,6 +19,7 @@ import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.VertexLayout;
 import org.atriasoft.gale.render.gl.GlDevice;
 import org.atriasoft.gale.render.gl.GlInterop;
+import org.atriasoft.gale.render.gl.GlUploads;
 
 /**
  * What the resources of gale need from the render device, in one place (RENDER_API.md section 8, lot R2.6): they make
@@ -65,7 +66,7 @@ final class DeviceObjects {
 
 	/**
 	 * Replace a region of a texture: on OpenGL the facade's way (at once, any number of times in a frame:
-	 * {@link GlInterop#uploadForFacade}), elsewhere through the device.
+	 * {@link GlUploads#uploadTexture}), elsewhere through the device.
 	 * @param device the device that made the texture
 	 * @param texture the texture
 	 * @param region the texels written
@@ -73,7 +74,7 @@ final class DeviceObjects {
 	 */
 	static void upload(final RenderDevice device, final GpuTexture texture, final TextureRegion region, final MemorySegment pixels) {
 		if (device instanceof GlDevice) {
-			GlInterop.uploadForFacade(texture, region, pixels);
+			GlUploads.uploadTexture(texture, region, pixels);
 		} else {
 			device.upload(texture, region, pixels);
 		}
@@ -139,7 +140,7 @@ final class DeviceObjects {
 			return null;
 		}
 		if (updatable && isGl(device)) {
-			return device.createBuffer(new BufferDesc(label, GlInterop.capacityFor(content.byteSize()), EnumSet.of(usage), BufferUpdate.DYNAMIC),
+			return device.createBuffer(new BufferDesc(label, GlUploads.capacityFor(content.byteSize()), EnumSet.of(usage), BufferUpdate.DYNAMIC),
 					content);
 		}
 		return device.createBuffer(new BufferDesc(label, content.byteSize(), EnumSet.of(usage), BufferUpdate.STATIC), content);
@@ -154,7 +155,7 @@ final class DeviceObjects {
 	 * @return true when {@link #update} can be used
 	 */
 	static boolean fitsInPlace(final RenderDevice device, final GpuBuffer current, final MemorySegment content) {
-		return content != null && content.byteSize() > 0 && isGl(device) && GlInterop.fitsInPlace(current, content.byteSize());
+		return content != null && content.byteSize() > 0 && isGl(device) && GlUploads.fitsInPlace(current, content.byteSize());
 	}
 
 	/**
@@ -163,7 +164,7 @@ final class DeviceObjects {
 	 * @param content the new content
 	 */
 	static void update(final GpuBuffer buffer, final MemorySegment content) {
-		GlInterop.uploadBufferForFacade(buffer, content);
+		GlUploads.uploadBuffer(buffer, content);
 	}
 
 	/**
