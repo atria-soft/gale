@@ -597,6 +597,7 @@ S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : reb
 - **Transparence héritée, affinée (2026-12-08).** Le damier de la rampe et les remplissages et chemins des outils : 30 % partout (ci-dessus). **Les normales et les marqueurs opaques : opaques sur toutes les cartes** (conçus à l'alpha 1). Le relecteur de R4.6c l'a montré : l'état de mélange de la façade dépendait du contenu de la carte (les dessins translucides de la façade, l'eau, les guides de symétrie à l'alpha 0,6, les spots de ZK, éteignent le mélange en sortant, `FacadeHandOff.give` l'allume avec `SRC_ALPHA`) : tout dessin opaque avant le premier translucide était à 30 %. Avec `ViewShapes`, normales et marqueurs sont opaques ; les références des éditeurs qui les montraient à 30 % changent, sont mesurées, montrées (crops dans `~/.cache/claude-r46d-crops/`) et réenregistrées dans un commit à part qui cite cette décision. Scènes : `normals` sans guides, sans eau et `normals_water` avec eau, en plus de `height_ramp_water`.
 - **Classe *programme* (2026-12-08)** : acceptée : un programme hérité de la façade contre son jumeau natif, chaque occurrence mesurée et montrée (R4.6c : le pixel `(751, 757)` de ZK `textured`). Nommée au §3.4.
 - **Contour, poignées de la rampe et cônes du pinceau (2026-12-08) : 30 %, comme avant.** L'écart entre eMF et ZK est tranché par l'utilisatrice : les trois sont des aides d'outil, à 30 % sur toute carte (alpha 0,99, `InheritedBlend` dans eMF, `BLENDED_ALPHA` dans ZK). Seuls les points d'apparition, les marqueurs opaques et les normales sont opaques.
+- **Aides d'outil sur cartes symétriques et marqueur de rampe au repos (2026-12-08) : 30 %, comme les autres aides (même règle que pour l'eau).** Avant le portage, toute forme d'outil d'une carte symétrique était opaque, par accident : les guides de symétrie (alpha 0,6, `SymmetryHelper`, dessinés les premiers par `onDrawScene`) éteignaient le mélange, comme le plan d'eau. Le « 30 % partout » s'applique donc aux **copies miroir** (arêtes du polygone, contour et poignées de la rampe, cônes du pinceau, dans tous les modes) et au **marqueur vert de la rampe au repos**, dans eMF et dans ZK, aux mêmes sites. Restent opaques : les points d'apparition, les marqueurs opaques, les normales.
 
 ## 7. Faits
 
@@ -1055,9 +1056,9 @@ opaques (`drawHandleSphere` du polygone et du chemin, le segment vivant bleu, le
 (rampe, polygone, chemin), les arêtes et bordures du polygone et du chemin, le contour de la rampe, les poignées de la rampe et les cônes du pinceau ;
 **opaques partout** pour les points d'apparition (décision « marqueurs opaques ») ; les dessins qui suivent un dessin translucide restent à l'alpha 1. Les
 poignées de la rampe, les cônes du pinceau et le contour de la rampe ne sont ni des remplissages ni des chemins ni des marqueurs au sens des décisions :
-ils gardent leur apparence d'avant, dite explicitement (à confirmer ou à passer à l'alpha 1, un commit chacun). Les copies *miroir* (deuxième polygone, deuxième
-rampe) suivent un dessin translucide : opaques, comme avant, sauf leurs damiers (30 %). **Les normales** (`ApplScene.drawNormals`, alpha 1) : **elles ne dessinent
-rien aujourd'hui** (`buildNormalLines` du maillage des chunks ne rend aucune ligne : 0 dessin sur `guides`, `normals`, `normals_water` et la session) ; `normals`
+ils gardent leur apparence d'avant, dite explicitement (confirmés : ils sont à 30 %). **[Corrigé en « R4.6d/e, corrections » : les copies miroir sont à 30 % aussi.]** Les copies *miroir* (deuxième polygone, deuxième
+rampe) suivent un dessin translucide : opaques, comme avant, sauf leurs damiers (30 %). **Les normales** (`ApplScene.drawNormals`, alpha 1) : **elles ne dessinaient
+rien** (corrigé, voir « R4.6d/e, corrections ») (`buildNormalLines` du maillage des chunks ne rend aucune ligne : 0 dessin sur `guides`, `normals`, `normals_water` et la session) ; `normals`
 et `normals_water` sont donc à 0 px avant et après et gardent le jour où elles dessineront, opaques. Défaut ancien, à signaler (hors classes, non touché).
 **La sonde après le lot** : 0 dessin de la façade par frame dans les 16 parties jouées (les 15 scènes et la session de 47 frames), première frame comprise (avant : jusqu'à
 32 dessins par frame, 1 162 sur la scène la plus chargée) ; restitutions 3 par frame (jusqu'à 6) ; replis d'ege 0 ; **entrées de la façade** : 26 par frame en régime établi, 190 à 297 à la première
@@ -1107,7 +1108,7 @@ ce qui confirme le « 30 % partout ». Les références des cartes sans eau n'on
 - Les décisions de transparence ont été prises pendant le lot : les points d'apparition passent d'un état de scène à un autre ; la ligne « 30 % partout » est tenue
   par `InheritedBlend`, pas par un test : un nouveau dessin d'alpha 1 est opaque.
 - `ApplScene.drawNormals` ne dessine rien (voir ci-dessus) ; une refonte des outils (regrouper les dessins, retirer les lancers de rayon dupliqués) reste après R4 (Q-R4-23).
-- Les poignées et cônes à 30 % : à confirmer (ci-dessus).
+- Les poignées et cônes à 30 % : confirmés par l'utilisatrice le 2026-12-08 (la règle s'étend aux copies miroir, voir « R4.6d/e, corrections »).
 - Les entrées de la façade restantes (26 par frame) sont celles d'ege et d'ewol, que R4.6f retire.
 
 ### R4.6e : eMapFactoryZeroK sur les formes de la vue (2026-12-08)
@@ -1155,7 +1156,7 @@ la rampe, du polygone et du chemin, les arêtes du polygone (`outlineColor`, `mi
 | `startbox` | 23 | contact | 23 / 23 à 2,10 |
 | `height_brush` | 1 400 (premier portage, cônes opaques) | état hérité (1 398) + contact (2) | ablation : les cônes à 0,99 (les pixels d'avant) : 2 px, à 0,64 niveau ; **les cônes sont revenus à 30 %** (plus bas) |
 | `height_ramp` | 307 (premier portage, poignées opaques) | état hérité (300) + contact (7) | ablation : les poignées à 0,99 : 7 px, à 1,53 niveau ; **les poignées sont revenues à 30 %** (plus bas) |
-| `markers` | 278 | état hérité (214, le premier point d'apparition, opaque) + contact (64) | ablation : le premier point d'apparition à 0,99 : 64 px, dont 56 à 32 niveaux au plus ; les 8 autres sont l'arbre de la flèche (le code ne lui fait écrire la profondeur que s'il est opaque : un effet de l'ablation) |
+| `markers` | 278 | état hérité (**223**, le premier point d'apparition, opaque) + contact (**55**) | ablation : le premier point d'apparition à 0,99, l'arbre de la flèche écrivant toujours la profondeur : 55 px. **[Corrigé en « R4.6d/e, corrections » : 214 + 64 était un artefact de l'ablation.]** |
 
 *Contact, la preuve.* `DepthGap` d'ege (le commité, `09669b4`, règle stricte : la surface de devant qui écrit la profondeur contre chaque autre, une forme contre
 le terrain), rejoué sur chaque pixel de la vue qui diffère de l'ancienne image, sur les formes de la frame (un crochet de scratch dans `ViewShapes` qui
@@ -1216,3 +1217,52 @@ commits** : elle est sur une branche locale, montrée avant d'être enregistrée
 **Installations** dans `~/.m2` (`clean install -DskipTests`, arbres égaux à `origin/develop`) : ewol, ege.
 
 **Écarts et limites.** `SceneCheckApplication` n'avait plus besoin de la façade : ses six scènes restent à 0 px sans elle. `ViewPass.begin()` est inchangé (sa javadoc ne dit plus « façade »). Les replis d'ege et leur `FacadeDepth` restent à R4.6g.
+
+### R4.6d/e : corrections (2026-12-08)
+
+Relecture de R4.6d et R4.6e. Clones de scratch de `origin/develop` (gale `b35eba0` au départ, loader3d `b1ee10d`, eMapFactory `7071ed1`, eMapFactoryZeroK `1272c11`), dépôt Maven privé.
+Les mesures sont faites avant les commits ; les images sont comptées exactement (`REF_FUZZ=0 REF_MAX_PIXELS=0`).
+
+**Commits.**
+
+| Dépôt | Commits |
+|---|---|
+| eMapFactory | `e70ee35` `[FIX]` toutes les aides à 30 % ; `9ff4be2` `[TEST]` la scène `mirrors` ; `09ca743` `[TEST]` `guides`, `normals`, `normals_water` réenregistrées ; `461bf7b` `[DOC]` les commentaires de `BillboardText3D` |
+| eMapFactoryZeroK | `e971e9e` `[FIX]` (même changement) ; `470191e` `[TEST]` `mirrors` ; `6b84e1d` `[TEST]` les scènes `normals` et `normals_water` (ZK n'en avait pas) ; `25b95c3` `[TEST]` `guides` réenregistrée ; `d660217` `[DOC]` `BillboardText3D` |
+| loader3d | `3aff604` `[FIX]` `buildNormalLines` lit aussi `listFaces` |
+| gale | ce texte |
+
+**1. Les aides d'outil à 30 %, copies miroir et marqueur de rampe au repos** (décision du 2026-12-08, bloc des décisions de §6). Sites, identiques dans eMF et ZK (même classe
+`InheritedBlend`, ZK n'a plus `BLENDED_ALPHA`) ; `ToolMapHeight.java` est le même fichier dans les deux éditeurs hors les noms de types, vérifié par `diff` :
+
+| Site (eMF) | Avant | Après |
+|---|---|---|
+| marqueur vert de la rampe au repos, `drawRamp` (`:823`) | eMF 30 % ; **ZK opaque** | 30 % partout |
+| arêtes de la copie miroir du polygone, `mirrorOutlineColor` (`:883`) | **eMF opaque** ; ZK 30 % | 30 % partout |
+| contour et contour d'atténuation de la rampe, `drawRampOutline` (`:1286`, `:1301`) | **eMF : copie miroir opaque** (drapeau `first`) ; ZK 30 % | 30 % partout, le drapeau est retiré |
+| poignées de la copie miroir de la rampe (`:862`, `:863`, cyan) | opaques dans les deux | 30 % |
+| cônes de la copie miroir du pinceau, `drawBrush` (`:787`) | opaques en montée / descente dans les deux (règle de ZK `40bd0ff`, fondée sur une mauvaise raison : « ils suivent le cylindre translucide ») | 30 % : tous les cônes, primaires et miroirs, dans tous les modes |
+| damiers, arêtes et contours primaires, poignées primaires, cônes primaires, damiers miroirs | 30 % | inchangés |
+
+Restent opaques, comme décidé : points d'apparition, marqueurs opaques, normales ; et ce que la règle ne nomme pas (sphères et cônes verticaux des sommets du polygone et du chemin, segment vivant, lignes de chute).
+Mesure sur les scènes existantes : **aucune ne bouge** (eMF 15 scènes, ZK 15 scènes, 0 px dans la vue et l'interface après le changement de code) : aucune ne montre une copie miroir ni le marqueur au repos, et leurs aides primaires étaient déjà à 30 %. Rien à réenregistrer pour ce point, en particulier ni `height_ramp`, `height_ramp_water`, `height_path` : **les scènes d'étiquettes ne bougent pas**.
+
+**2. La scène `mirrors`** (16 scènes d'eMF, 18 de ZK avec les deux `normals`). Une carte symétrique sur les deux axes (guides de symétrie dessinés les premiers, comme sur toute carte symétrique), le pinceau
+(montée / descente : cônes, cylindre, disques), la rampe qui s'ajuste (damier, contour, poignées, étiquette) et la rampe au repos (son marqueur), le polygone fermé (damier, arêtes épaisses), chacun
+avec ses copies miroir. L'outil de l'éditeur prend la rampe (deux clics) ; trois autres instances de `ToolMapHeight`, mises en état par leurs champs, sont dessinées avec lui (`Together`). **Il n'y a pas d'« avant » fidèle** :
+la façade dessinait ces formes opaques après les guides ; l'image est enregistrée avec la règle, et garde chaque aide miroir. Les deux éditeurs dessinent **la même vue 3D à 0 px**. Pour mémoire, ce que l'alignement change dans cette scène (la scène contre le code d'avant l'alignement) :
+eMF **4 537 px**, ZK **925 px** de la vue (crops avant | après | différence dans `~/.cache/claude-r46de-fix-crops/mirrors_before_after_diff_*.png`). **L'étiquette de pente de la rampe est dans l'image** : le changement de profondeur du texte (R4.6f, Q-R4-20) la déplacera, `mirrors` est à réenregistrer avec `height_ramp`, `height_ramp_water` et `height_path`.
+
+**3. Les marqueurs de ZK : la coupure est 223 + 55, non 214 + 64.** Le code de `ToolSpawnPoint` est **le même** dans eMF et ZK (`arrowColor.a() >= 1.0f`, l'arbre de la flèche n'écrit la profondeur que s'il est opaque) : rien à aligner. Le « 214 + 64 » de ZK
+venait d'une ablation qui mettait la couleur du premier point à 0,99, ce qui retirait aussi l'écriture de profondeur de l'arbre (8 px sans paire dans `DepthGap`, des artefacts de l'ablation) ; eMF avait gardé l'écriture (`>= 0,99`). Refaite à l'identique d'eMF (premier point à 0,99, l'arbre écrit la profondeur) :
+ablation contre les images d'avant le portage (`33de796`) **55 px** (contact), contre les images de ce lot **223 px** (état hérité) ; total 278. C'est la coupure d'eMF (223 + 55) : les vues 3D de `markers` d'avant sont égales à 0 px dans les deux éditeurs, les 55 px sont les mêmes que ceux dont `DepthGap` a prouvé 3,90 niveaux au plus
+en R4.6d. (L'attente « 222 + 56 » était approchée : la mesure donne 223 + 55.) Rien n'est réenregistré : la scène `markers` ne change pas.
+
+**4. Les normales dessinent** (défaut ancien, hors classes). `buildNormalLines` ne lisait que `listPaletteFaces` ; les chunks du terrain sont construits avec des UV, leurs faces vont dans `listFaces`
+(`ResourceMeshHeightMap.java:177` et `:235`) : plus aucune ligne depuis loader3d `6e80205` (2026-04-11). Correction dans loader3d (`[FIX]`) : les deux listes sont lues (le calque virtuel `"palette"` que `generateVBO()` ajoute à `listFaces` ne contient que des indices : aucune face comptée deux fois) ; test ajouté (chemin palette et chemin texturé, modes face et sommet), qui échoue sans la correction (48 lignes attendues, 0 obtenues).
+Seuls utilisateurs : `ApplScene.drawNormals` d'eMF et de ZK. Les normales sont des lignes fines **opaques** (décision). Images de la vue qui changent, interface à 0 : **`normals` 20 346 px, `normals_water` 20 346 px, `guides` 10 707 px**, les mêmes comptes dans les deux éditeurs (ZK n'avait pas de scène `normals` : ajoutée, avec `normals_water`, 18 scènes) ;
+réenregistrées dans des commits à part. Crops (avant | après | différence) dans `~/.cache/claude-r46de-fix-crops/normals_*.png`. Les autres scènes ne bougent pas.
+
+**5. Commentaires** : la javadoc de `BillboardText3D` d'eMF ne doit pas accuser les matrices de l'API de rendu (elles sont celles de la façade : les deux retournements étaient un demi-tour depuis le début) ; celle de ZK disait « +Y vers le bas » (ewol est y-up) ; le commentaire « no depth-write » du texte était faux jusqu'à R4.6f (le texte 3D écrit la profondeur, `LESS`).
+
+**Autres filets** (`REF_FUZZ=0 REF_MAX_PIXELS=0`) : eMF `compare` **16 / 16**, ZK **18 / 18**, ewol `ui-reference.sh compare` **24 / 24**, ege `scene-check.sh compare` **6 / 6**, dementia `reference-images.sh compare` **9 / 9**, tous à 0 px. Suites (une fois chacune, `lourd`, en arrière-plan) : eMF **52 tests**, ZK **43**, loader3d **52**, 0 échec. Les `compare` des éditeurs sont aussi à 16 / 16 et 18 / 18 sur ewol et ege à jour de R4.6f (`964b783`, `f0a1b34`).
