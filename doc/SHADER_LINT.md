@@ -16,65 +16,28 @@ never fails the build.
 
 | Module | Shaders | Mechanical | Care | Vulkan as is | No `#version` |
 |---|---|---|---|---|---|
-| eMapFactory | 2 | 2 | 0 | 2 | 0 |
-| eMapFactoryZeroK | 2 | 2 | 0 | 2 | 0 |
-| eMapRender | 8 | 8 | 0 | 8 | 0 |
-| ege | 15 | 13 | 2 | 15 | 0 |
-| gale | 13 | 13 | 0 | 13 | 0 |
-| **all** | 40 | 38 | 2 | 40 | 0 |
+| ege | 8 | 6 | 2 | 8 | 0 |
+| gale | 9 | 9 | 0 | 9 | 0 |
+| **all** | 17 | 15 | 2 | 17 | 0 |
 
 ## Top issues
 
 | Rule | Impact | Shaders | Occurrences | What to do |
 |---|---|---|---|---|
-| `old-version` | mechanical | 40 | 40 | write #version 450 |
-| `no-location` | mechanical | 35 | 103 | give every in/out a layout(location = N): vertex inputs keep 0 position, 1 uv, 2 normal, 3 colour |
-| `gl-es` | mechanical | 32 | 32 | drop the precision block |
-| `free-uniforms` | mechanical | 24 | 77 | move into View (per view pass), the Draw block (per draw) or the push constants (RENDER_API.md 2.7); the names stay |
-| `samplers` | mechanical | 12 | 14 | declare in set 1 (set 0 binding 1 for in_shadowMap) with layout(set, binding) |
+| `old-version` | mechanical | 17 | 17 | write #version 450 |
+| `no-location` | mechanical | 15 | 49 | give every in/out a layout(location = N): vertex inputs keep 0 position, 1 uv, 2 normal, 3 colour |
+| `free-uniforms` | mechanical | 10 | 39 | move into View (per view pass), the Draw block (per draw) or the push constants (RENDER_API.md 2.7); the names stay |
+| `gl-es` | mechanical | 10 | 10 | drop the precision block |
+| `samplers` | mechanical | 5 | 7 | declare in set 1 (set 0 binding 1 for in_shadowMap) with layout(set, binding) |
 | `sampler-array-dynamic-index` | care | 2 | 4 | index a sampler array by a constant (Vulkan needs shaderSampledImageArrayDynamicIndexing otherwise) |
 | `shadow-depth-remap` | care | 2 | 2 | with a [0, 1] depth only xy is remapped (section 5.5) |
 
 ## By shader
 
-### eMapFactory
-
-| Shader | Version | Port | Vulkan as is | Issues |
-|---|---|---|---|---|
-| eMapFactory/data/basic.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `samplers`; `gl-es` |
-| eMapFactory/data/basic.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x3; `gl-es` |
-
-### eMapFactoryZeroK
-
-| Shader | Version | Port | Vulkan as is | Issues |
-|---|---|---|---|---|
-| eMapFactory/data/basic.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `samplers`; `gl-es` |
-| eMapFactory/data/basic.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x3; `gl-es` |
-
-### eMapRender
-
-| Shader | Version | Port | Vulkan as is | Issues |
-|---|---|---|---|---|
-| emaprender/data/basicPalette.frag | 400 | mechanical | yes | `old-version`; `no-location` x6; `free-uniforms`; `samplers`; `gl-es` |
-| emaprender/data/basicPalette.vert | 400 | mechanical | yes | `old-version`; `no-location` x5; `free-uniforms` x4; `gl-es` |
-| emaprender/data/basicTextured.frag | 400 | mechanical | yes | `old-version`; `no-location` x6; `free-uniforms`; `samplers`; `gl-es` |
-| emaprender/data/basicTextured.vert | 400 | mechanical | yes | `old-version`; `no-location` x5; `free-uniforms` x4; `gl-es` |
-| emaprender/data/terrainFlat.frag | 400 | mechanical | yes | `old-version`; `no-location` x5; `free-uniforms`; `gl-es` |
-| emaprender/data/terrainFlat.vert | 400 | mechanical | yes | `old-version`; `no-location` x4; `free-uniforms` x4; `gl-es` |
-| emaprender/data/wireframeOverlay.frag | 400 | mechanical | yes | `old-version`; `no-location`; `gl-es` |
-| emaprender/data/wireframeOverlay.vert | 400 | mechanical | yes | `old-version`; `free-uniforms` x3; `gl-es` |
-
 ### ege
 
 | Shader | Version | Port | Vulkan as is | Issues |
 |---|---|---|---|---|
-| ege/data/shadow/debugDepth.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `samplers`; `gl-es` |
-| ege/data/shadow/depthPass.frag | 400 | mechanical | yes | `old-version` |
-| ege/data/shadow/depthPass.vert | 400 | mechanical | yes | `old-version`; `free-uniforms` x2; `gl-es` |
-| ege/data/simple3D.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `gl-es` |
-| ege/data/simple3D.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x4; `gl-es` |
-| ege/data/skybox.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `samplers`; `gl-es` |
-| ege/data/skybox.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x2; `gl-es` |
 | ege/data/wireColor.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `gl-es` |
 | ege/data/wireColor.vert | 400 | mechanical | yes | `old-version`; `no-location` x3; `free-uniforms` x3; `gl-es` |
 | src/testResources/resources/sceneCheck/data/basicPalette.frag | 400 | care | yes | `old-version`; `no-location` x8; `free-uniforms` x5; `samplers` x2; `gl-es`; `shadow-depth-remap`; `sampler-array-dynamic-index` x2 |
@@ -88,12 +51,6 @@ never fails the build.
 
 | Shader | Version | Port | Vulkan as is | Issues |
 |---|---|---|---|---|
-| src/main/org/atriasoft/gale/test/sample1/data/basic.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `gl-es` |
-| src/main/org/atriasoft/gale/test/sample1/data/basic.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x3; `gl-es` |
-| src/main/org/atriasoft/gale/test/sample2/data/basic.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `samplers`; `gl-es` |
-| src/main/org/atriasoft/gale/test/sample2/data/basic.vert | 400 | mechanical | yes | `old-version`; `no-location` x3; `free-uniforms` x3; `gl-es` |
-| gale/data/simple3D.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `gl-es` |
-| gale/data/simple3D.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x4; `gl-es` |
 | src/test/resources/resources/gale/data/apicheck/color.frag | 400 | mechanical | yes | `old-version`; `no-location` x2 |
 | src/test/resources/resources/gale/data/apicheck/color.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x2 |
 | src/test/resources/resources/gale/data/apicheck/depth.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `samplers` |
@@ -101,3 +58,5 @@ never fails the build.
 | src/test/resources/resources/gale/data/apicheck/shadow.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `free-uniforms`; `samplers` |
 | src/test/resources/resources/gale/data/apicheck/textured.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `samplers` |
 | src/test/resources/resources/gale/data/apicheck/textured.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` |
+| src/test/resources/resources/gale/data/simple3D.frag | 400 | mechanical | yes | `old-version`; `no-location` x2; `gl-es` |
+| src/test/resources/resources/gale/data/simple3D.vert | 400 | mechanical | yes | `old-version`; `no-location`; `free-uniforms` x4; `gl-es` |

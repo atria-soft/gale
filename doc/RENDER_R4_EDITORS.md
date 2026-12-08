@@ -1469,7 +1469,7 @@ Les écarts sont de deux sortes, que les niveaux séparent. **Les lignes fines**
 | `ViewPass.suspend()` (ege), déprécié « pour un dessinateur de la façade » | ege `c5f9f95` `[CLEAN]` : supprimé avec ses tests, `beginPass` simplifié, `CLAUDE.md` d'ege à jour (le `suspend()` de `RENDER_R4.md` §8.8 est de l'histoire) |
 | capsule à moins de 2 latitudes (sommets NaN, `evenLats` à 0) | ege `8ea73da` `[FIX]` (commit à part) : `ShapeGeometry` lève `IllegalArgumentException` ; `ShapeGeometryTest` n'écarte plus ce cas par une boucle mais le teste (refus) |
 | `foreignFramebuffer` de `GlRenderPass` | gale `024b36b` `[REFACTOR]` : `GlTexture` sait `isWindow()` au lieu de porter un numéro de framebuffer, le framebuffer de la fenêtre est le 0, un autre est celui du périphérique ; `foreignFramebuffer`, `sameFramebuffer` et le contrôle « les vues viennent d'un seul framebuffer » partent ; `gl-device-check.sh`, `render-api-check.sh` (GL, `--window sdl`, `--backend vulkan`) passent |
-| `SHADER_LINT.md` | rapport généré, déjà périmé (il cite des modules disparus) : non régénéré ici, il ne fait rien échouer |
+| `SHADER_LINT.md` | rapport généré, périmé (il citait des modules disparus) : régénéré par `tools/shader-lint.sh` (R4.6i, corrections) ; il ne fait rien échouer |
 
 **5. Filets, tous à 0 px sous GL** (`REF_FUZZ=0 REF_MAX_PIXELS=0`, bibliothèques de ce lot installées dans le dépôt privé, gale `024b36b` compris) : ewol `ui-reference.sh` **24 / 24** ; ege `scene-check.sh` **6 / 6**, avec `widgetoff` (0 px) et « widgetoff contre widget » 137 px pour 150, inchangé ; dementia `reference-images.sh` **9 / 9** ; eMF **16 / 16** ; ZK **18 / 18**. **Rien n'a bougé** : aucun recadrage, aucun réenregistrement ; ce sont les mêmes pixels qu'avant le lot.
 
