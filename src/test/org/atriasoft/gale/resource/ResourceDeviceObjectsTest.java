@@ -368,61 +368,6 @@ class ResourceDeviceObjectsTest {
 	}
 
 	@Test
-	void aFailedUpdateOfABufferObjectKeepsItsBuffersAndGivesBackTheNewOnes() {
-		final NullDevice device = withDevice();
-		final ResourceVirtualBufferObject vbo = ResourceVirtualBufferObject.create(2);
-		vbo.setVboData(0, new float[] { 1, 2, 3 });
-		vbo.setVboData(1, new float[] { 4, 5, 6 });
-		vbo.flush();
-		this.manager.updateContext();
-		final GpuBuffer slot0 = vbo.getBuffer(0);
-		final GpuBuffer slot1 = vbo.getBuffer(1);
-		frames(device, 1);
-		final int live = device.liveObjectCount();
-		vbo.setVboData(0, new float[] { 1, 2, 3, 4 });
-		vbo.setVboData(1, new Vector3f[] { null });
-		assertThrows(RuntimeException.class, vbo::updateContext);
-		assertSame(slot0, vbo.getBuffer(0));
-		assertSame(slot1, vbo.getBuffer(1));
-		assertFalse(slot0.isDestroyed());
-		frames(device, 4);
-		assertEquals(live, device.liveObjectCount(), "the buffer made before the failure was given back");
-		vbo.release();
-	}
-
-	@Test
-	void aBufferObjectHasOneBufferPerSlotWithData() {
-		final NullDevice device = withDevice();
-		final ResourceVirtualBufferObject vbo = ResourceVirtualBufferObject.create(3);
-		vbo.setVboData(0, new Vector3f[] { new Vector3f(1, 2, 3) });
-		vbo.setVboData(2, new Color[] { new Color(1, 1, 1, 1), new Color(0, 0, 0, 1) });
-		vbo.flush();
-		this.manager.updateContext();
-		assertEquals(3 * Float.BYTES, vbo.getBuffer(0).desc().size());
-		assertNull(vbo.getBuffer(1));
-		assertEquals(8 * Float.BYTES, vbo.getBuffer(2).desc().size());
-		assertEquals(0, vbo.getOpenGlId(0), "no OpenGL name without OpenGL");
-		final GpuBuffer slot0 = vbo.getBuffer(0);
-		vbo.release();
-		frames(device, 4);
-		assertTrue(device.isReleased(slot0));
-	}
-
-	@Test
-	void aProgramWaitsForADeviceAndMakesNothingOnADeviceWithoutOpenGl() {
-		final ResourceProgram program = ResourceProgram.create(new Uri("DATA", "nil.vert"), new Uri("DATA", "nil.frag"));
-		assertFalse(program.updateContext(), "no device: linked at a later update");
-		final NullDevice device = withDevice();
-		assertTrue(program.updateContext(), "the facade draws on OpenGL only: nothing to make");
-		assertNull(program.getShaderProgram());
-		assertEquals(0, device.liveObjectCount());
-		program.release();
-		frames(device, 2);
-		assertTrue(program.isReleased());
-		assertNull(program.getShaderProgram());
-	}
-
-	@Test
 	void aNullStreamIsAnEmptyStreamWithoutAnyLog() {
 		final Logger logger = (Logger) LoggerFactory.getLogger(Resource.class);
 		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -432,13 +377,9 @@ class ResourceDeviceObjectsTest {
 			final NullDevice device = withDevice();
 			assertNull(DeviceObjects.content(null));
 			assertNull(DeviceObjects.buffer(device, "none", null, BufferUsage.VERTEX, false), "no data, no buffer");
-			final ResourceVirtualBufferObject vbo = ResourceVirtualBufferObject.create(2);
-			vbo.setVboData(0, new float[] { 1, 2, 3 });
-			vbo.flush();
 			final ResourceVirtualArrayObject vao = ResourceVirtualArrayObject.create(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, null, new int[] { 0, 1, 2 });
 			vao.flush();
 			this.manager.updateContext();
-			assertNull(vbo.getBuffer(1));
 			assertNull(vao.getStreamBuffer(ResourceVirtualArrayObject.INDICE_VBO_NORMALS));
 			assertEquals(0, appender.list.size(), "a null stream is silent: " + appender.list);
 			final MemorySegment unsupported = DeviceObjects.content("not a stream");

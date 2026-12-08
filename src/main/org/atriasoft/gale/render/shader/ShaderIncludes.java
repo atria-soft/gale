@@ -3,15 +3,11 @@ package org.atriasoft.gale.render.shader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.atriasoft.etk.Uri;
-import org.atriasoft.gale.backend3d.OpenGL.ShaderType;
-import org.atriasoft.gale.resource.ResourceProgram;
-import org.atriasoft.gale.resource.ShaderText;
 
 /**
  * Include mechanism for the GLSL sources (gale's shader loader has none).
@@ -25,9 +21,7 @@ import org.atriasoft.gale.resource.ShaderText;
  * {@code #line N+1} directives so that a compile error points at the real line of the real source. The directives
  * carry no file name ({@code #line 1 "file"} needs {@code GL_GOOGLE_cpp_style_line_directive}, which the drivers
  * of the legacy GL path do not all have, and the text must be the same for the build and for the loader). Nothing is written to disk: {@link #assemble(Uri)} gives the assembled text (cached per source Uri
- * and default library until {@link #invalidate()}), {@link #shader(Uri, ShaderType)} a {@link ShaderText} that
- * assembles again at each reload of the resource (live edits of the shader or of an included file show up) and
- * {@link #program(Uri, Uri)} the program. {@link #expand} is the pure part, also used by the build tool of the
+ * and default library until {@link #invalidate()}). {@link #expand} is the pure part, also used by the build tool of the
  * native shaders ({@code ShaderBuild}).
  * <p>
  * Directive: {@code #include} (after blanks) followed by blanks and a quoted name; only the first quoted token
@@ -239,49 +233,5 @@ public final class ShaderIncludes {
 		}
 		CACHE.put(uri + "|" + defaultLibrary, text);
 		return text;
-	}
-
-	/**
-	 * The shader {@code uri} as a {@link ShaderText}: the first text comes from the cache, each reload of the
-	 * resource assembles it again from the files (and refreshes the cache).
-	 *
-	 * @throws IllegalArgumentException as {@link #assemble(Uri)}
-	 */
-	public static ShaderText shader(final Uri uri, final ShaderType type) {
-		return shader(uri, type, uri.getProperty("lib"));
-	}
-
-	/**
-	 * The shader {@code uri} as a {@link ShaderText}, the includes without {@code lib:} read in
-	 * {@code defaultLibrary}.
-	 *
-	 * @throws IllegalArgumentException as {@link #assemble(Uri)}
-	 */
-	public static ShaderText shader(final Uri uri, final ShaderType type, final String defaultLibrary) {
-		final AtomicBoolean first = new AtomicBoolean(true);
-		return ShaderText.of(uri.toString(), type,
-				() -> first.getAndSet(false) ? assemble(uri, defaultLibrary) : assembleFresh(uri, defaultLibrary));
-	}
-
-	/**
-	 * The program of a vertex and a fragment shader, assembled.
-	 *
-	 * @throws IllegalArgumentException when a shader cannot be assembled; the message names its Uri
-	 */
-	public static ResourceProgram program(final Uri vertexShader, final Uri fragmentShader) {
-		return ResourceProgram.create(shader(vertexShader, ShaderType.VERTEX),
-				shader(fragmentShader, ShaderType.FRAGMENT));
-	}
-
-	/**
-	 * The program of a vertex and a fragment shader, assembled, the includes without {@code lib:} read in
-	 * {@code defaultLibrary}.
-	 *
-	 * @throws IllegalArgumentException when a shader cannot be assembled; the message names its Uri
-	 */
-	public static ResourceProgram program(final Uri vertexShader, final Uri fragmentShader,
-			final String defaultLibrary) {
-		return ResourceProgram.create(shader(vertexShader, ShaderType.VERTEX, defaultLibrary),
-				shader(fragmentShader, ShaderType.FRAGMENT, defaultLibrary));
 	}
 }

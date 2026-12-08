@@ -16,7 +16,6 @@ import java.util.Map;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.Gale;
-import org.atriasoft.gale.backend3d.OpenGL.ShaderType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -138,7 +137,6 @@ class ShaderIncludesTest {
 		assertEquals("one", ShaderIncludes.assemble(uri));
 		ShaderIncludes.invalidate();
 		assertEquals("two", ShaderIncludes.assemble(uri));
-		assertEquals("two", ShaderIncludes.shader(uri, ShaderType.FRAGMENT).firstText());
 		Files.delete(file);
 		ShaderIncludes.invalidate();
 		final IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> ShaderIncludes.assemble(uri));
