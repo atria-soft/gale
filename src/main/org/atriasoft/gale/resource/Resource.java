@@ -49,9 +49,10 @@ public abstract class Resource {
 	}
 
 	/**
-	 * Run an OpenGL work (deletion of OpenGL objects) on the OpenGL thread: at
-	 * once when the caller is on it, at the next update of the context otherwise.
-	 * @param task The OpenGL work.
+	 * Run a work on the render thread (the deletion of the objects of the render device): at once when the caller is on it, at
+	 * the next update of the context otherwise. See {@link ResourceManager#runOnGlThread(Runnable)}: on every backend, that
+	 * includes the middle of a frame.
+	 * @param task The work, which only gives objects back to the device.
 	 */
 	protected static void runOnGlThread(final Runnable task) {
 		getManager().runOnGlThread(task);
@@ -139,7 +140,7 @@ public abstract class Resource {
 	/**
 	 * One user less (count of references - 1). At 0 the resource leaves the
 	 * manager and {@link #cleanUp()} deletes its OpenGL objects: at once when the
-	 * caller is on the OpenGL thread, at the next update of the context otherwise.
+	 * caller is on the render thread, at the next update of the context otherwise.
 	 * Call it once per {@code create()} (or {@link #keep()}), from any thread.
 	 */
 	public void release() {

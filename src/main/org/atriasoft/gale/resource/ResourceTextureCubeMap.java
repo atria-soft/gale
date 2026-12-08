@@ -103,7 +103,9 @@ public class ResourceTextureCubeMap extends Resource {
 				LOGGER.error("Failed to load cubemap face: {}", this.faceUris[i], ex);
 			}
 		}
-		// Sent at once on the render thread (the manager knows it) once there is a device, else at the next update of the manager
+		// Sent at once on the render thread (the manager knows it, under Vulkan too, in the middle of a frame) once there is a device,
+		// else at the next update of the manager. Safe inside a frame: the cube is new, so no draw of the frame sampled it, its six
+		// faces are six regions uploaded once each, and the device records the uploads before the passes of the frame.
 		boolean sent = false;
 		if (Resource.getManager().isOnRenderThread()) {
 			try {

@@ -22,7 +22,7 @@ import org.slf4j.LoggerFactory;
  * the render device ({@link #setRenderDevice(RenderDevice)}): on the render
  * thread, when the second frame after the release begins, whichever thread
  * released it. Without a device (none made yet, a test) it runs at once on the
- * OpenGL thread, otherwise at the next {@link #updateContext()}.
+ * render thread, otherwise at the next {@link #updateContext()}.
  * <p>
  * Thread safety: every method may be called from any thread. The lists are
  * guarded by one private lock, never held while a resource runs (upload,
@@ -49,9 +49,9 @@ public class ResourceManager {
 	 * device's deletion, an update once the device is gone, a lost context) cleans it up, once.
 	 */
 	private final Set<Resource> retired = Collections.newSetFromMap(new IdentityHashMap<>());
-	/** The device whose frames time the clean-ups; null: at once on the OpenGL thread, at the next update otherwise. */
+	/** The device whose frames time the clean-ups; null: at once on the render thread, at the next update otherwise. */
 	private volatile RenderDevice device = null;
-	/** OpenGL work asked off the OpenGL thread, run at the next {@link #updateContext()}. */
+	/** The works asked off the render thread, run at the next {@link #updateContext()}. */
 	private final List<Runnable> glTasks = new ArrayList<>();
 	/** The thread that draws, null outside a draw and a close ({@link #enterRenderThread()}). */
 	private volatile Thread renderThread;
@@ -76,7 +76,7 @@ public class ResourceManager {
 	}
 
 	/**
-	 * Called by the context after each drawing: runs the pending OpenGL work and
+	 * Called by the context after each drawing: runs the pending works for the render thread and
 	 * journals (DEBUG) the number of living resources when it changed.
 	 */
 	public void cleanInternalRemoved() {
@@ -358,7 +358,8 @@ public class ResourceManager {
 	}
 
 	/**
-	 * Tell if the caller is the render thread, as the context marks it while it draws and closes ({@link #enterRenderThread()}).
+	 * Tell if the caller is the render thread, as the context marks it while it draws and closes ({@link #enterRenderThread()}),
+	 * under any backend (it is true in the middle of a Vulkan frame too, see {@link #runOnGlThread(Runnable)}).
 	 * @return true on the render thread while gale draws or closes
 	 */
 	public boolean isOnRenderThread() {
@@ -381,10 +382,17 @@ public class ResourceManager {
 	}
 
 	/**
-	 * Run an OpenGL work on the OpenGL thread: at once if the caller is on it,
-	 * at the next {@link #updateContext()} otherwise. Used to delete OpenGL
-	 * objects from a thread that has no context (UI callbacks).
-	 * @param task The work to run; its exceptions are journaled.
+	 * Run a work on the render thread: at once if the caller is on it, at the next {@link #updateContext()} otherwise. Used to
+	 * give the objects of the render device back from a thread that cannot (UI callbacks).
+	 * <p>
+	 * "On the render thread" is true on every backend, OpenGL, Vulkan and null, for as long as the context draws or closes
+	 * ({@link #enterRenderThread()}). Since R4.6h that includes the middle of a Vulkan frame: the work then runs at once, where it
+	 * waited for the next update when the facade that told the thread had a context said no under Vulkan. That is safe because
+	 * what the callers do there ends in {@link org.atriasoft.gale.render.RenderDevice#destroyLater} (or
+	 * {@code deferDestruction}): the device destroys the object once the frames in flight are over, so the open frame is never
+	 * cut from an object it recorded; a draw that used an object after it was given back is refused by the rules of the frame, as
+	 * on OpenGL, where the work always ran at once. Pinned by {@code ResourceDeviceObjectsTest}.
+	 * @param task The work to run, which must only give objects back to the device; its exceptions are journaled.
 	 */
 	public void runOnGlThread(final Runnable task) {
 		if (isOnRenderThread()) {
@@ -484,9 +492,9 @@ public class ResourceManager {
 	}
 
 	/**
-	 * Called by the OpenGL thread: deletes the OpenGL objects of the released
-	 * resources that do not wait for the frames of a device, runs the OpenGL work
-	 * asked from other threads, then sends to the graphic card the resources that
+	 * Called by the render thread: deletes the objects of the render device of the released
+	 * resources that do not wait for the frames of a device, runs the works
+	 * for the render thread asked from other threads, then sends to the graphic card the resources that
 	 * changed (all of them after a context loss).
 	 */
 	public void updateContext() {
@@ -502,7 +510,7 @@ public class ResourceManager {
 				toDestroy = new ArrayList<>(this.resourceListToDestroy);
 				this.resourceListToDestroy.clear();
 				if (this.device == null && !this.retired.isEmpty()) {
-					// the device went before their frames (the application closes): cleaned up now, on the OpenGL thread
+					// the device went before their frames (the application closes): cleaned up now, on the render thread
 					toDestroy.addAll(this.retired);
 					this.retired.clear();
 				}
