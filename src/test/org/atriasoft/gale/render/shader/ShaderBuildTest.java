@@ -69,7 +69,7 @@ class ShaderBuildTest {
 			ShaderBuild.requireToolsForNativeShaders(List.of(legacy));
 			final IllegalStateException failure = assertThrows(IllegalStateException.class, () -> ShaderBuild.requireToolsForNativeShaders(List.of(natives)));
 			assertTrue(failure.getMessage().contains("missing glslc"), failure.getMessage());
-			assertTrue(failure.getMessage().contains("-Dgale.glslc=PATH") && failure.getMessage().contains("-Dexec.skip=true"), failure.getMessage());
+			assertTrue(failure.getMessage().contains("-Dgale.glslc=PATH") && failure.getMessage().contains("ignore -Dexec.skip"), failure.getMessage());
 		} finally {
 			restore("gale.glslc", previous);
 		}
@@ -245,7 +245,7 @@ class ShaderBuildTest {
 					() -> build(List.of(directory.resolve("src/resources")), directory.resolve("out"), directory.resolve("work"), false));
 			assertTrue(error.getMessage().contains("spirv-cross") && error.getMessage().contains("pacman -S"), error.getMessage());
 			assertTrue(error.getMessage().contains("native"), error.getMessage());
-			assertTrue(error.getMessage().contains("-Dgale.spirvcross=") && error.getMessage().contains("-Dexec.skip=true"), error.getMessage());
+			assertTrue(error.getMessage().contains("-Dgale.spirvcross=") && error.getMessage().contains("ignore -Dexec.skip"), error.getMessage());
 		} finally {
 			restore("gale.spirvcross", previous);
 		}

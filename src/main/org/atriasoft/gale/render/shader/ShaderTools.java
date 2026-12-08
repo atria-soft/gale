@@ -43,8 +43,8 @@ public final class ShaderTools {
 		if (!missing.isEmpty()) {
 			throw new IllegalStateException("Cannot build the native shaders (#version 450): missing " + String.join(", ", missing)
 					+ ". Install them (Arch: pacman -S shaderc spirv-cross; Debian/Ubuntu: apt install glslc spirv-cross), or give their path"
-					+ " with mvn -Dgale.glslc=PATH -Dgale.spirvcross=PATH, or skip the shader build with mvn -Dexec.skip=true (the native"
-					+ " shaders then have no build outputs, and their programs do not load). Only a module that has native shaders needs them.");
+					+ " with mvn -Dgale.glslc=PATH -Dgale.spirvcross=PATH. Only a module that has native shaders needs them, and ege, ewol and"
+					+ " eMapRender ignore -Dexec.skip (without their native programs they draw nothing); only dementia's build can skip the step.");
 		}
 		return new ShaderTools(command("gale.glslc", "glslc"), command("gale.spirvcross", "spirv-cross"));
 	}
