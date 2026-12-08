@@ -63,8 +63,7 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.rules = rules;
 		this.desc = rules.desc();
 		this.area = this.desc.area() != null ? this.desc.area() : new PixelRect(0, 0, rules.width(), rules.height());
-		final int foreign = foreignFramebuffer(this.desc);
-		this.framebuffer = foreign >= 0 ? foreign : device.framebuffers().get(GlRenderPass.key(this.desc), this.desc.label());
+		this.framebuffer = isWindow(this.desc) ? 0 : device.framebuffers().get(GlRenderPass.key(this.desc), this.desc.label());
 		final GlWriter writer = GlWriter.INSTANCE;
 		this.cache.bindDrawFramebuffer(this.framebuffer, writer);
 		this.cache.bindReadFramebuffer(this.framebuffer, writer);
@@ -77,26 +76,9 @@ final class GlRenderPass implements RenderPassEncoder {
 		rules.setCloser(this::close);
 	}
 
-	/** The framebuffer the device does not own a pass draws into (the window), -1 for none. */
-	private static int foreignFramebuffer(final RenderPassDesc desc) {
-		final GlTexture first = (GlTexture) (desc.colors().isEmpty() ? desc.depth().view().texture() : desc.colors().get(0).view().texture());
-		final int framebuffer = first.framebuffer();
-		if (framebuffer > 0) {
-			for (final ColorAttachment color : desc.colors()) {
-				GlRenderPass.sameFramebuffer(desc, color.view(), framebuffer);
-			}
-			if (desc.depth() != null) {
-				GlRenderPass.sameFramebuffer(desc, desc.depth().view(), framebuffer);
-			}
-		}
-		return framebuffer;
-	}
-
-	private static void sameFramebuffer(final RenderPassDesc desc, final TextureView view, final int framebuffer) {
-		if (((GlTexture) view.texture()).framebuffer() != framebuffer) {
-			throw new IllegalArgumentException(desc.label() + ": the views of a framebuffer the device does not own come from framebuffer "
-					+ framebuffer + " only, not '" + view.texture().label() + "'");
-		}
+	/** Whether the pass draws into the window, the one framebuffer the device does not own (its first attachment says it). */
+	private static boolean isWindow(final RenderPassDesc desc) {
+		return desc.colors().isEmpty() ? desc.depth().view().texture().isWindow() : desc.colors().get(0).view().texture().isWindow();
 	}
 
 	/**

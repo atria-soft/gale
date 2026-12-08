@@ -7,15 +7,15 @@ import org.lwjgl.opengl.GL30C;
 
 /**
  * A texture of the OpenGL device: a texture object, or a renderbuffer when it is only an attachment (RENDER_API.md
- * section 3). The colour and depth of a framebuffer the device does not own (the window: framebuffer 0) are textures
- * too, without a name of their own: {@link #framebuffer()} says which framebuffer they belong to.
+ * section 3). The colour and depth of the window (the framebuffer 0, which the device does not own) are textures
+ * too, without a name of their own ({@link #isWindow()}).
  */
 final class GlTexture extends GlObject implements GpuTexture {
 	private final TextureDesc desc;
 	private final int name;
 	private final int target;
 	private final boolean renderbuffer;
-	private final int framebuffer;
+	private final boolean window;
 
 	/**
 	 * @param owner the device
@@ -30,35 +30,26 @@ final class GlTexture extends GlObject implements GpuTexture {
 		this.name = name;
 		this.target = target;
 		this.renderbuffer = renderbuffer;
-		this.framebuffer = -1;
+		this.window = false;
 	}
 
 	/**
-	 * An attachment of a framebuffer the device does not own.
+	 * An attachment of the window (the framebuffer 0, which the device does not own).
 	 * @param owner the device
 	 * @param desc what the attachment is (size, format, samples)
-	 * @param framebuffer the framebuffer, 0 for the window
 	 */
-	GlTexture(final GlDevice owner, final TextureDesc desc, final int framebuffer) {
+	GlTexture(final GlDevice owner, final TextureDesc desc) {
 		super(owner, desc.label());
 		this.desc = desc;
 		this.name = 0;
 		this.target = 0;
 		this.renderbuffer = false;
-		this.framebuffer = framebuffer;
-	}
-
-	/**
-	 * The framebuffer the texture is an attachment of, when the device does not own it.
-	 * @return the framebuffer (0 for the window), -1 for a texture of the device
-	 */
-	int framebuffer() {
-		return this.framebuffer;
+		this.window = true;
 	}
 
 	@Override
 	public boolean isWindow() {
-		return this.framebuffer >= 0;
+		return this.window;
 	}
 
 	/**
@@ -92,7 +83,7 @@ final class GlTexture extends GlObject implements GpuTexture {
 
 	@Override
 	void release() {
-		if (this.framebuffer >= 0) {
+		if (this.window) {
 			return;
 		}
 		if (this.renderbuffer) {
