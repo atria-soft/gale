@@ -105,6 +105,10 @@ Sites d'appel (relevé du code ; T = alpha sous 1, mélangé ; O = opaque ; drap
 | `drawSquare` | 0 | 1 | figé |
 | **total** | **41** | **56** | plus `WaterPlane.draw` (1) et `BillboardText3D.draw` (2 appels de `ToolMapHeight` ; le fond est compté dans `draw`, le texte passe par ewol) |
 
+Ces totaux comptent **3 sites morts** (aucun appelant, voir « Code mort » plus bas : `ToolMapHeight:1274` un `drawLine`, `ToolMapHeight:1508`
+un `drawTriangles`, `BrushOverlayRenderer:48` un `drawCone` ; ZK `:1275`, `:1509`, `:48`) : **38 sites vifs** dans eMF, **53** dans ZK. Le
+cliquet (§7, « R4.6a : corrections ») compte les 41 et les 56, morts compris, et baisse avec les fichiers portés.
+
 **Aucun dessin des éditeurs ne passe `depthtest = false`** (relevé ; la sonde le confirme, §3.3) : l'état de profondeur « hérité »
 qu'un tel dessin prendrait (testé avant le premier dessin testé de la frame, non testé après, parce que `ResourceColored3DObject`
 éteint le test en sortant) ne les touche pas.
@@ -115,9 +119,9 @@ Par fichier (eMF ; ZK = eMF + 1 ligne environ à partir de `ToolMapHeight:1126`)
   de 65 points élevés de 0,3, T), normales (`:524`, un `drawLine` par tronçon de terrain, potentiellement des centaines de milliers
   de sommets), puis `currentTool.onDraw(map)` hors du mode test. ZK ajoute `drawMetalSpots` (`:550`, `:555` cônes, alpha 0,85) et
   `drawGeoSpots` (`:582` cylindre alpha 0,7, `:588` sphère alpha 0,9).
-- `Ground:419` (ZK `:421`) : cônes du pinceau, O (appelé par `ToolMapHeight:787` et `ToolContext:95`).
+- `Ground:419` (ZK `:421`) : cônes du pinceau, O (appelé par `ToolMapHeight:787` ; `ToolContext:95`, qui l'appelait aussi, est mort).
 - `tools/ToolMapHeight` (`onDraw:762`) : bande et disques min / max du pinceau (`:795`, `:803`, `:810`, T) ; segments épais
-  (`:1068`), lignes de chute (`:1082`, T), cônes repères (`:1107`, T) ; marqueurs (`:1260` T, `:1516` O) ; lignes au sol (`:1274`) ;
+  (`:1068`), lignes de chute (`:1082`, T), cônes repères (`:1107`, T) ; marqueurs (`:1260` T, `:1516` O) ;
   contours de rampe (`:1305`, `:1320`) ; **damier** de la rampe, du polygone et du chemin (`drawCheckerMesh:1453`,
   **`OpenGL.blendFuncAuto()` à `:1489`** (ZK `:1490`), puis `drawTriangles` à 4 arguments `:1491`, `:1494`, O) ; étiquettes
   (`BillboardText3D.draw` à `:1358` et `:2779`) ; contour du chemin (`:2923`).
@@ -127,16 +131,20 @@ Par fichier (eMF ; ZK = eMF + 1 ligne environ à partir de `ToolMapHeight:1126`)
   décalage nul) ; `tools/ToolObjectPlacer:132` (sphère d'aperçu T).
 - ZK seul : `ToolStartBox` (`:180` remplissage T, `:194`, `:203`), `ToolMetalMap` (`:237`, `:258` carré), `ToolMetalSpot` (`:337`,
   `:349` anneaux T, `:357`, `:360`), `ToolGeoSpot` (`:223`, `:230`).
-- **Code mort** (aucun appelant) : `ToolContext.drawBrushOverlay:93`, `rendering/BrushOverlayRenderer.java:26`,
-  `ToolMapHeight.drawQuadFilled:1498`.
+- **Code mort** (aucun appelant, relevé par une recherche des noms dans `src/main`) : `ToolContext.drawBrushOverlay:93` (son `:95` appelle
+  `Ground.drawDynamicElement`, qui reste vif par `ToolMapHeight:787` : ce site-là n'est pas un dessin de plus), `rendering/BrushOverlayRenderer.java:26`
+  (le `drawCone` de `:48`), `ToolMapHeight.drawQuadFilled:1498` (le `drawTriangles` de `:1508`) et **`ToolMapHeight.drawGroundLine:1263`**
+  (le `drawLine` de `:1274` : une version d'avant du tracé au sol, que ce paragraphe donnait à tort pour un site vif). Les quatre
+  partent avec leur fichier, ou sans lui, en R4.6d ; aucune image ne les montre.
 - `tools/BillboardText3D.java` (152 lignes, identique dans les deux) : caméra lue sur la façade (`:77`,
   `invertCameraRotation(OpenGL.getCameraMatrix())`), modèle `T(pos) · R(caméra⁻¹) · S(unités par pixel) · T(-l/2, -h/2)` (`:81-85`),
   fond (deux triangles, marge de 15 %, `draw(…, false, true)`, `:90-100`), puis `text.drawMatrix(modèle, true)` (`:104`), le chemin
   d'ewol qui lit la projection et la caméra de la façade et **dessine déjà par l'API** (`ewol.text.depth`, `LESS` avec écriture). Le
   commentaire de `:103` (« sans écriture de profondeur ») contredit le drapeau.
 - `ToolMapHeight:1486-1489` : `blendFuncAuto` est là parce que `ResourceColored3DObject` allume le mélange sans poser sa fonction ;
-  les couleurs du damier sont opaques (`:1443-1444`), le mélange n'est donc pas allumé pour lui : l'appel ne change rien aujourd'hui
-  (à confirmer par la sonde).
+  les couleurs du damier sont opaques (`:1443-1444`), l'appel ne change donc rien aux pixels aujourd'hui. Ce que la sonde a trouvé
+  ensuite, et ce que ce paragraphe disait faux (« le mélange n'est pas allumé pour lui »), est au §7, « R4.6a : corrections » : le
+  mélange **est** allumé.
 
 ### 1.3 Ce que les éditeurs dessinent déjà par l'API
 
@@ -762,3 +770,85 @@ dementia **3 541 tests, 0 échec** (la première fois depuis le correctif de Mes
   donc a besoin d'un contexte) : avertissement de compilation sur une API propriétaire, test seulement, supprimé avec `ResourceColored3DObject` (R4.6h).
 - La caméra de la portée est lue à l'ouverture, après `env.render` (ce que `bridgeToFacade` posait au début du rendu) : même matrice tant qu'aucune
   portion de `onDrawScene` ne déplace la caméra.
+
+### R4.6a : corrections (2026-12-08)
+
+Corrections du relecteur de R4.6a, sur le **même code de rendu** : `src/main` et `pom.xml` des deux éditeurs intouchés depuis R4.6a (eMF
+`01e9052`, ZK `4c3163d`), ege `ef5777d`, gale `54f4c97` (que des documents depuis `ab6c32d`), ewol `4031ba0`, eMapRender `89fa552`, loader3d
+`b1ee10d`, etk `44ba6d9`, eFlora `81aa534`, dans des clones de scratch et un dépôt Maven privé. Les `ViewShapes` de R4.6b (ege `975a1de` et
+suivants, qui touchent `Ege3DSceneWidget.onDrawScene`) n'y sont pas : les images sont prises avant elles.
+
+| Dépôt | Commits |
+|---|---|
+| eMapFactory | `5c36ae2` script (grain périmé, jars, statut 4) ; `9fc5636` états vérifiés, soleil, scènes ; `7e4fbcd` images `height_brush`, `height_ramp`, `markers` ; `e2c3a4b` dossier de maillages relatif ; `2aeae42` image `objects` ; `cc50539` quatrième compteur ; `0441ee8` `CLAUDE.md` |
+| eMapFactoryZeroK | `b3ddd9a`, `1b8513a`, `9533260` (+ `spots`), `f552d72`, `1ff7aad`, `52d46da`, `c8165e7`, les mêmes |
+
+1. **L'image `objects` dépendait de l'endroit du dépôt.** Le panneau du placeur écrit son dossier de maillages dans son titre
+   (`ToolObjectPlacer:112`), et ce dossier valait `user.home + "/mesh"` (`:33`), `user.home` étant un dossier sous `OUTDIR` : le chemin
+   absolu de la session était dans l'image, et élargissait le panneau. Un `compare` d'un autre dépôt ou d'un autre `OUTDIR` pouvait échouer
+   (contrôle négatif : l'ancien code, depuis un dépôt de longueur de chemin différente, `objects` **4 245 px** de différence en interface).
+   La scène pose `setMeshDirectory("tools/editor-reference/no-mesh")` (relatif, le script se place dans le dossier de l'éditeur ; dossier
+   absent) avant que le panneau soit construit, et le vérifie. Image `objects` seule réenregistrée, dans un commit à part, motif : défaut du
+   harnais, pas un changement de rendu (la vue 3D est à 0 px, seule l'interface change). Preuve : `compare` de **12 / 12** (eMF) et **14 / 14**
+   (ZK) à 0 px, depuis le clone de travail puis depuis un second clone à un autre chemin (`OUTDIR` différents), après les commits.
+2. **Un build périmé pouvait passer.** `tools/editor-reference.sh` refuse (statut 2) tout `.java` de `src/main` ou `src/test` plus récent
+   que la dernière classe de `target/classes` ou `target/test-classes` ; le classpath en cache est réécrit quand `MAVEN_ARGS`, le dépôt
+   Maven local (`-Dmaven.repo.local` de `MAVEN_ARGS` / `MAVEN_OPTS`, ou `settings.xml`), `pom.xml` ou l'existence d'un jar change
+   (`target/editor-reference-cp.sig`) ; chaque lancement liste les jars `org.atriasoft` (chemin, date, taille, empreinte) au début et dans
+   `OUTDIR/jars.txt`. Éprouvé : un source touché fait échouer (statut 2), `MAVEN_ARGS` changé réécrit le classpath.
+3. **Couverture que les scènes disaient et ne montraient pas.** Chaque scène a un `verify` appelé à chaque frame dès celle d'avant la
+   première image : un champ posé par réflexion et écrasé, ou un outil qui n'est pas le bon, fait échouer le harnais (statut 4) au lieu de
+   donner une image d'une autre scène. Il a trouvé plus que prévu : le **changement d'outil** vers le groupe des outils de repères
+   (`setCurrentTool(Together)`) appelle `onDeactivate` du premier, qui oublie sélection et survol, si bien que `markers` (eMF et ZK) n'a
+   **jamais** eu de point d'apparition sélectionné ni survolé (le panneau disait « Selected: none »), et que `spots` (ZK) n'avait ni spot de
+   métal sélectionné ni survolé ; le déplacement du pointeur effaçait en plus le survol. L'état est posé après le changement d'outil, le survol
+   après le déplacement. Les images changées sont **`height_brush`, `height_ramp`, `markers`** (et **`spots`** dans ZK) ; les autres, à 0 px.
+   Pixels de chaque élément, comptés en retirant le dessin (`src/main` modifié à la main, jamais commis) et en comparant à l'image
+   nouvelle (même compte dans eMF et ZK) :
+
+   | Élément | Pixels |
+   |---|---|
+   | cylindre de la plage du pinceau (1 à 8) | 24 929 |
+   | **les deux disques** du pinceau (`:803`, `:810`) | **0** |
+   | étiquette de pente de la rampe (fond et texte) | 1 904 |
+   | anneau de sélection du point d'apparition | 375 |
+   | anneau de survol du point d'apparition | 69 |
+   | ZK : anneau de survol / de sélection d'un spot de métal | 313 / 538 |
+
+   **Les disques ne se voient pas, même à 8 / 1.** L'écart d'altitude (disque bas à -10, sous le terrain) n'était pas la seule cause : les deux
+   disques appellent `drawCylinder(largeur, 0,2, 16, 1, …)`, et le quatrième argument est le nombre de segments (`ResourceColored3DObject:
+   drawCylinder`, boucle sur `longs`, `lats` n'est pas lu) : un segment, un triangle sans aire. Les arguments sont permutés (`16, 1` au lieu
+   de `1, 16`). Rien n'est dessiné, ni avant ni après ; je n'ai pas corrigé (le code de rendu doit rester celui d'avant) : un `[FIX]` à
+   part, ou R4.6d (qui change alors l'image du pinceau de la forme de deux disques, pixels à montrer, Q-R4-19). La plage 1 à 8 est gardée :
+   le cylindre est entier dans la vue. L'étiquette est **hors de la colline** (rampe de (26, 30) à (42, 38)) et visible ; son texte est en
+   **miroir** dans l'image (« 3.7° » se lit à l'envers) : constat, non corrigé, à regarder en R4.6d. Les points d'apparition sont posés sur
+   des crêtes de l'ondulation, loin des collines (avant : derrière la colline, des fragments de l'anneau). Le soleil : `ApplScene.
+   applySunLightConfig` (`:232`) **lit l'horloge à chaque appel**, seuls les corps animés s'en servent ; le harnais pose
+   `setAnimated(false)` sur chacun et le vérifie. La formule « l'horloge n'est jamais lue » de `CLAUDE.md` et du script est corrigée
+   (§7, « R4.6a », dit de même « n'atteint aucune image » : exact, pas « jamais lue »). **Code mort** : §1.2 corrigé (`drawGroundLine:1274`
+   n'est pas un site vif ; `ToolContext:95`, `BrushOverlayRenderer:48`, `ToolMapHeight:1508` notés).
+4. **Le mélange du damier, mal expliqué.** §7 (R4.6a) disait que la translucidité du damier est celle de sa couleur. Faux : ses
+   couleurs ont l'alpha 1 (`ToolMapHeight:1443-1444`). Le mélange est allumé parce que le damier est le premier dessin de la façade de la
+   frame et hérite l'état de `FacadeHandOff.give` (ewol `widget/FacadeHandOff.java:62-64` : `enable(flag_blend)`, `blendFuncAuto()`,
+   test de profondeur éteint) ; `ResourceColored3DObject` n'allume le mélange que sous l'alpha 1 et l'éteint ensuite : après un dessin
+   translucide, il serait éteint. Un damier dessiné ailleurs dans l'ordre aurait un autre état. C'est la classe **état hérité** du §3.4,
+   sans effet sur les pixels **seulement parce que l'alpha vaut 1** ; `blendFuncAuto` de `:1489` reste sans effet, et ne doit pas être
+   supprimé en croyant que le mélange est éteint : R4.6d (le damier passe en opaque explicite) le décide.
+5. **Harnais.** Le harnais a son statut : **4** (une scène non dessinée, dont les deux dessins diffèrent, ou dont l'état n'est pas tenu), distinct
+   du **1** d'une image qui diffère (et du 2 d'un mauvais emploi ou d'un build périmé) ; 4 l'emporte. Pas de crochet de test dans
+   `src/main` : une dizaine de champs privés dans huit classes, que R4.6d et R4.6e réécrivent ; la réflexion avec lecture vérifiée
+   (`verify`, nom du champ dans le message) échoue aussi fort, sans toucher le code de rendu. Les champs lus : `scene`, `tools`,
+   `currentToolIndex`, `pendingStartupDialog`, `brushMode`, `maxBrush`, `minBrush`, `rampWidth`, `rampState`, `selected`, `hovered`,
+   `selectedSpot`, `hoveredSpot`, `selectedLayerIndex`, `selectedZoneIndex`, `selectedEntity`, `hoveredEntity`, `polygonPoints`,
+   `pathPoints`, `pathState`, `positionRay`. **R4.6d doit garder `MapToolInterface.onDraw(Map)` et atteindre `ViewShapes` par la portée
+   (§2.1)**, sinon mettre à jour dans le même commit la classe `Together` d'`EditorReferenceScenes` (eMF `:866`, ZK `:952`), qui appelle
+   `tool.onDraw(map)` de trois outils pour tout dessiner dans une image : elle échoue à la compilation, pas en silence.
+6. **Le quatrième compteur** valait 0 pour toujours et ne voyait pas les 41 / 56 dessins de `ResourceColored3DObject`. Il les compte
+   maintenant (un appel `draw`, `drawLine`, `drawCone`, … sur un nom que le fichier déclare de ce type) : plafonds **41** (eMF) et **56**
+   (ZK), exacts, morts compris (§1.2) ; les quatre compteurs sont **2 / 0 / 25 / 41** et **2 / 0 / 35 / 56** (§3.2 et §7 « R4.6a »
+   disaient 0 pour le dernier). Un test sur un échantillon (huit tests par éditeur, un de plus).
+7. **Preuve.** `compare` à **0 px** (vue et interface) : eMF 12 / 12, ZK 14 / 14, chacun **deux fois**, depuis deux chemins de dépôt
+   différents ; `record` : quatre dessins égaux pour chaque scène réenregistrée. Les autres filets, sur les clones de scratch : ewol
+   `ui-reference.sh compare` **24 / 24** à 0 px ; ege `scene-check.sh compare` **6 / 6** à 0 px (et le contrôle « widgetoff contre widget »
+   137 px pour 150, inchangé) ; dementia `reference-images.sh compare`, `REF_FUZZ=0 REF_MAX_PIXELS=0`, **9 / 9** à 0 px. Suites : eMF **52
+   tests**, ZK **43** (les 51 et 42 de R4.6a, plus le test du quatrième compteur), 0 échec ; les cliquets verts.
