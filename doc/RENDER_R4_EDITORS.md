@@ -142,7 +142,7 @@ Par fichier (eMF ; ZK = eMF + 1 ligne environ à partir de `ToolMapHeight:1126`)
   d'ewol qui lit la projection et la caméra de la façade et **dessine déjà par l'API** (`ewol.text.depth`, `LESS` avec écriture). Le
   commentaire de `:103` (« sans écriture de profondeur ») contredit le drapeau.
 - `ToolMapHeight:1486-1489` : `blendFuncAuto` est là parce que `ResourceColored3DObject` allume le mélange sans poser sa fonction ;
-  les couleurs du damier sont opaques (`:1443-1444`), l'appel ne change donc rien aux pixels aujourd'hui. Ce que la sonde a trouvé
+  les couleurs du damier sont opaques (`:1443-1444`) mais le mélange est allumé (hérité) et le shader écrit l'alpha 0,3 : le damier est à 30 % (§7 « R4.6b : corrections »). Ce que la sonde a trouvé
   ensuite, et ce que ce paragraphe disait faux (« le mélange n'est pas allumé pour lui »), est au §7, « R4.6a : corrections » : le
   mélange **est** allumé.
 
@@ -280,7 +280,7 @@ arguments, `drawLine`, `drawSphere`, `drawCapsule`, `drawCone`, `drawCubeLine`, 
 | `depthtest` vrai, écriture vraie | `depthTest` vrai, `depthWrite` vrai : `LESS`, écrit |
 | `depthtest` vrai, écriture fausse | `LESS`, non écrit |
 | `depthtest` faux : état hérité | non testé (aucun appel des éditeurs, §1.2) |
-| mélange si alpha < 1, fonction héritée (`blendFuncAuto` de `FacadeHandOff`, rendue par la restitution) | `ALPHA` (`SRC_ALPHA, ONE_MINUS_SRC_ALPHA`) si alpha < 1, opaque sinon |
+| mélange si alpha < 1, fonction héritée (`blendFuncAuto` de `FacadeHandOff`, rendue par la restitution) ; **un dessin d'alpha 1 avant le premier dessin translucide de la frame hérite le mélange allumé et sort à 30 %** (§4) | `ALPHA` (`SRC_ALPHA, ONE_MINUS_SRC_ALPHA`) si alpha < 1, opaque sinon : l'état hérité n'est pas imité, les portages donnent un alpha sous 1 |
 | `drawLine` : `GL_LINES`, 1 px | `Topology.LINES`, 1 px |
 | culling, mode de polygone, décalage : hérités | aucun culling, polygones pleins, pas de décalage |
 | projection [-1, 1] de la pile de la façade, caméra de `bridgeToFacade` | projection de la vue convertie une fois (`ClipSpace.zeroToOne`), caméra de la vue |
@@ -328,7 +328,7 @@ l'étiquette reste cachée par le relief devant elle, ne se cache plus elle-mêm
 
 ### 2.4 `ToolMapHeight.blendFuncAuto`
 
-Retiré : `ShapeRenderer` pose son mélange lui-même, et la sonde dit s'il agissait (attendu : non, le damier est opaque).
+Retiré : `ShapeRenderer` pose son mélange lui-même. Il agissait (§7 « R4.6b : corrections ») : le damier, premier dessin de la frame, hérite du mélange allumé et le shader écrit l'alpha 0,3 ; le portage donne aux couleurs du damier un alpha sous 1 (§4).
 
 ### 2.5 ewol et le bloc de la façade d'ege
 
@@ -467,7 +467,8 @@ Un correctif de scratch de gale, comme en R4.2 et R4.5 :
 1. à chaque `OpenGL.drawArrays` / `drawElements`, l'**état GL appliqué** lu par `glGet` : test, fonction et écriture de profondeur,
    mélange et facteurs, culling, mode de polygone, décalage, viewport, scissor, largeur de trait, contrôle du clip ; regroupé par site
    d'appel des éditeurs. Attendu : test `LESS` partout, mélange `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` quand il est allumé, aucun culling,
-   polygones pleins, aucun décalage, aucun dessin non testé ;
+   polygones pleins, aucun décalage, aucun dessin non testé ; et **chaque dessin d'alpha 1 qui précède le premier dessin translucide de
+   la frame**, par site d'appel (il hérite le mélange allumé et sort à 30 %, §4 « état hérité ») ;
 2. par frame : entrées de la façade, restitutions (`handBacks`), dessins de repli d'ege (`FacadeDepth.draws()`), **depuis la
    première frame**, sur chaque scène et une session scriptée (placer un objet, sélectionner, changer de mode de rendu, de carte) ;
 3. à chaque sous-lot, les mêmes comptes : ils descendent à 0 entrée de la façade dans les éditeurs après R4.6e.
@@ -483,8 +484,8 @@ Un correctif de scratch de gale, comme en R4.2 et R4.5 :
   - *profondeur du texte* : les étiquettes 3D (`height_ramp`, `height_path`, `billboard_text` d'ewol), seulement avec Q-R4-20 (a) ;
     `ui-shapes-check.sh` (qui exige aujourd'hui que la profondeur agisse sur l'étiquette : 11 px, auto-occultation comprise) reçoit
     un occulteur devant l'étiquette ;
-  - *état hérité* : seulement si la sonde trouve un état de la façade qu'un dessin n'a pas choisi (fonction de mélange, culling) ;
-    l'écart est montré, pas imité.
+  - *état hérité* : un état de la façade qu'un dessin n'a pas choisi (fonction de mélange, culling) ; l'écart est montré, pas imité.
+    **Trouvé : le mélange hérité du damier** (§4, §7 « R4.6b : corrections »), qui change les pixels tant que sa couleur a l'alpha 1.
 - **Ailleurs** (ewol 24 scènes, ege 6, dementia 9, `scene-bench` 5) : **0 px**, chaque sous-lot ; les replis supprimés ne dessinent
   rien dans les images, prises après la montée en température.
 - **Sous Vulkan** (R4.6i) : tolérances par région mesurées avec leur cause, comme R4.2i (arêtes, texte, mélange, 3D du banc).
@@ -499,7 +500,7 @@ les classes nommées, montrées et approuvées (Q-R4-19). « Sonde » : §3.3. C
 | **R4.6a** filets | eMF 2, ZK 2 (outil et application ; images), gale doc | §3.1, §3.2 sur le code d'avant ; sonde jouée, ses comptes dans les faits | deux dessins égaux par scène, deux `compare` à 0 px, `selftest` | eMF et ZK l'un avec l'autre | eMF 2 / 0 / 25 / 0, ZK 2 / 0 / 35 / 0 posés |
 | **R4.6b** formes de la vue | ege 1 | `ShapeGeometry` (copie de la géométrie de gale), `ViewShapes` et sa portée autour d'`onDrawScene` (§2.1) ; rien ne l'utilise encore | test de géométrie bit pour bit contre `ResourceColored3DObject` ; tests sur le périphérique nul (pipelines par drapeaux, hors portée : rien, un avertissement) ; `scene-check` 0 px | après R4.6a | ege inchangé (32 / 1 / 72) |
 | **R4.6c** eau et terrain texturé de ZK | eMapRender 1, ZK 1 | `WaterPlane` par `ViewShapes` ; ZK : constructeur à quatre `Uri` | eMF `textured`, `water` et ZK `textured` : classe *contact* seule ; le reste 0 px ; sonde | — | eMapRender 3 / 0 / 22 |
-| **R4.6d** eMF | eMF 2 (code mort retiré ; portage) | `ApplScene`, `Ground`, 8 outils, `BillboardText3D` (portée, `drawMatrix(P, V, …)`), `blendFuncAuto` retiré | images d'eMF : *contact* seule ; sonde : 0 entrée de la façade par frame ; suite d'eMF | R4.6e | eMF **0 / 0 / 0 / 0** |
+| **R4.6d** eMF | eMF 2 (code mort retiré ; portage) | `ApplScene`, `Ground`, 8 outils, `BillboardText3D` (portée, `drawMatrix(P, V, …)`), `blendFuncAuto` retiré, damiers à l'alpha sous 1 (règle de l'état hérité, ci-dessous) | images d'eMF : *contact* seule ; sonde : 0 entrée de la façade par frame ; suite d'eMF | R4.6e | eMF **0 / 0 / 0 / 0** |
 | **R4.6e** ZK | ZK 2 | idem, plus `ToolStartBox`, `ToolMetalMap`, `ToolMetalSpot`, `ToolGeoSpot`, `drawMetalSpots`, `drawGeoSpots` | idem pour ZK | R4.6d | ZK **0 / 0 / 0 / 0** |
 | **R4.6f** ewol et le bloc d'ege | ege 1, puis ewol 1 (+ 1 pour Q-R4-20) | §2.5 ; `SceneCheckApplication` d'ege sans la façade ; profondeur du texte (commit à part, images après accord) | ewol 24 scènes 0 px (sauf *profondeur du texte*), `billboard_text` aussi sous Vulkan ; `widget`, `widgetoff` 0 px ; éditeurs 0 px ; suites d'ewol et d'ege | R4.6g (fichiers distincts d'ege) | ewol **0 / 0 / 0 / 0** ; ege 26 / 1 / 70 |
 | **R4.6g** replis | gale 1 (`ShaderText` prend `ShaderStage`, ajout seul), ege 1–2, eMapRender 1, dementia 1, loader3d 1 | §2.6, §2.7 (`Topology`, `ShaderStage`) ; ege exige ses shaders (Q-R4-25) | sonde : **0 dessin de repli** dans les éditeurs et le jeu avant la suppression ; toutes les images 0 px ; suites d'ege, d'eMapRender, de dementia ; `smoke.sh --lab`, `lab-smoke.sh` | R4.6f | ege **0 / 0 / 0**, eMapRender **0 / 0 / 0**, loader3d 0 / 0 / 10 |
@@ -514,6 +515,14 @@ R4.6a ── R4.6b ── R4.6c ──┬── R4.6d ──┬── R4.6f ─�
 S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : rebase juste avant de pousser.
 ```
 
+- **Règle de l'état hérité (R4.6d, R4.6e).** Les deux shaders de couleur écrivent l'alpha 0,3 (`io_color = vec4(in_colors.xyz, 0.3)`). Un
+  dessin d'alpha 1 de la façade qui précède le **premier dessin translucide de la frame** hérite du mélange que `FacadeHandOff.give`
+  laisse allumé et sort à **30 %** ; tout dessin d'alpha 1 après un dessin translucide est opaque. `ViewShapes` ne reproduit pas l'état :
+  un dessin d'alpha 1 est opaque. Donc, au portage : (a) **le damier de `ToolMapHeight.drawCheckerMesh`** (premier dessin de la façade de
+  sa frame ; `rampColorA`, `rampColorB` et les couleurs des damiers du polygone et du chemin) reçoit un **alpha sous 1** (par exemple
+  0,99 : le shader force 0,3, les pixels restent les mêmes ; le contrôle `inherit_alpha_first` de `view-shapes-check.sh` : 0 px) ; (b) la
+  **sonde** (§3.3) rapporte **chaque dessin d'alpha 1 avant le premier dessin translucide de la frame**, par site d'appel : ceux-là sont
+  à 30 % aujourd'hui et sortiraient à 100 % ; chacun reçoit un alpha sous 1 (pixels identiques) ou est montré et approuvé (Q-R4-19).
 - **R4.6c avant R4.6d et R4.6e** : l'eau et le terrain texturé changent de convention ensemble, sinon la ligne d'eau de ZK bouge deux
   fois.
 - **R4.6d et R4.6e en parallèle** : dépôts distincts, chacun mesuré sur ses propres références.
@@ -536,7 +545,7 @@ S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : reb
 - **État hérité.** La fonction de mélange que `ResourceColored3DObject` ne pose pas, le culling d'une texture RGB
   (`ResourceTexture2.bindForRendering`), le décalage de polygone des lanceurs de la façade (`ShadowMapResources:210-211`, rendu par
   `endDepthPass`) : la sonde dit avant les images si un dessin des éditeurs en dépend.
-- **Volume par frame.** Les normales (un `drawLine` par tronçon, deux sommets par sommet du terrain) passent dans l'anneau de la frame
+- **Volume par frame** (mesuré en R4.6b, §7 « R4.6b : corrections » : 58 Mio sur la plus grande carte, loin des 256 Mio). Les normales (un `drawLine` par tronçon, deux sommets par sommet du terrain) passent dans l'anneau de la frame
   (`GlDevice.RING_REGION_BYTES`, 4 Mio par région, agrandi quand il est plein) : mesurer le temps de frame et la taille de l'anneau
   avec les normales affichées sur la plus grande carte ; aujourd'hui le même volume part depuis la mémoire du client à chaque frame.
 - **Une frame sans l'objet.** Supprimer les replis fait qu'un composant pas encore envoyé manque une frame ; dans le jeu, la sonde dit
@@ -665,8 +674,8 @@ hauteur) ; `-Dgale.probe=FICHIER` avec les classes de gale corrigées en tête d
   (la profondeur [-1, 1] de la façade). **Aucun dessin non testé, aucun culling, aucun décalage, aucune fonction de mélange autre que celle
   attendue** (§3.3 : attendu confirmé) : pas de classe *état hérité*. Un écart au plan : `ToolMapHeight.drawCheckerMesh` (le damier de la
   rampe, du polygone et du chemin) est dessiné **mélange allumé** et écriture de profondeur allumée : il n'est pas opaque comme §2.4
-  l'écrivait. La fonction de mélange est quand même la bonne ; `blendFuncAuto` (§2.4) ne change donc rien à l'image, et la
-  translucidité du damier est celle de sa couleur.
+  l'écrivait. La fonction de mélange est quand même la bonne. (Corrigé en R4.6b : ce mélange hérité fait que le damier est dessiné à 30 %
+  par le shader, §7 « R4.6b : corrections » ; ce paragraphe disait la translucidité du damier celle de sa couleur, ce qui est faux.)
 - **Dessins de repli : 0.** `FacadeDepth.draws()` reste à 0 dans toutes les scènes et la session des deux éditeurs, **première frame
   comprise** : la condition de §2.6 est remplie pour les éditeurs (les replis d'ege et d'eMapRender sont supprimables, sous réserve du
   dessin du terrain texturé de ZK, ci-dessous).
@@ -713,7 +722,7 @@ rien n'est dessiné, un avertissement (un de plus après une portée). Le projet
 `ShapeRenderer.begin`, caméra `view.camera().getConvertionMatrix()` (celle de `bridgeToFacade`), `LESS`, écriture si `updateDepthBuffer`, mélange
 `ALPHA` si l'alpha est sous 1, sans culling, plein, traits de 1 px. `depthtest` faux ne teste ni n'écrit (aucun appel des éditeurs).
 
-**Preuve des pixels** (`tools/view-shapes-check.sh`, sous llvmpipe, Xvfb à soi par `-displayfd`). 24 cas, un par forme et par façon dont les
+**Preuve des pixels** (`tools/view-shapes-check.sh`, sous llvmpipe, Xvfb à soi par `-displayfd`). 24 cas (27 depuis « R4.6b : corrections »), un par forme et par façon dont les
 éditeurs l'appellent (paramètres de leurs appels : cylindre debout du pinceau, cône pointe en l'air, plan d'eau à 0,3 sur le flanc d'une colline,
 damier sur les hauteurs du terrain avec le relèvement de 0,05, traits au sol), dessinés par-dessus un terrain que l'API dessine (colline et mare de
 support compact, le reste plat à 0 exactement), chaque cas par la façade et par `ViewShapes` à la manière d'`Ege3DSceneWidget.onDraw`, en quatre
@@ -735,7 +744,7 @@ rapprochées de la caméra de 0,01). Chaque variante est dessinée deux fois et 
 - **Preuve que c'est la profondeur** : pour chaque pixel qui diffère, `DepthGap` calcule sur le CPU, en double précision, les profondeurs de toutes les
   surfaces qui le couvrent (triangles du terrain et des formes, segments des traits) et l'écart le plus petit de deux d'entre elles : au plus **20,5
   niveaux** du tampon de 24 bits (les angles de la boîte en traits, où deux arêtes et le sol se rejoignent), 0 à 4,6 ailleurs, **aucun pixel sans
-  deux surfaces** (`alone=0`). Le script exige 32 niveaux au plus et `nodepth` à 0. L'écart n'est pas toujours avec le terrain : les trois cas de
+  deux surfaces** (`alone=0` ; la règle a changé : « R4.6b : corrections », qui remplace ces comptes). Le script exige 32 niveaux au plus et `nodepth` à 0. L'écart n'est pas toujours avec le terrain : les trois cas de
   *only* qui diffèrent (`sphere_buried` 12 px, `capsule` 1, `session` 1) sont la **bande de la sphère dessinée deux fois** (la première, de
   `lat0` sous le pôle, est le miroir de la suivante : deux triangles superposés à l'arrondi près, qui se départagent autrement dans les deux
   chemins, et la translucidité les rend visibles, 26 niveaux pour un alpha de 0,9). Bizarrerie de `ResourceColored3DObject`, gardée (Q-R4-23) et à
@@ -827,13 +836,15 @@ suivants, qui touchent `Ege3DSceneWidget.onDrawScene`) n'y sont pas : les images
    `setAnimated(false)` sur chacun et le vérifie. La formule « l'horloge n'est jamais lue » de `CLAUDE.md` et du script est corrigée
    (§7, « R4.6a », dit de même « n'atteint aucune image » : exact, pas « jamais lue »). **Code mort** : §1.2 corrigé (`drawGroundLine:1274`
    n'est pas un site vif ; `ToolContext:95`, `BrushOverlayRenderer:48`, `ToolMapHeight:1508` notés).
-4. **Le mélange du damier, mal expliqué.** §7 (R4.6a) disait que la translucidité du damier est celle de sa couleur. Faux : ses
-   couleurs ont l'alpha 1 (`ToolMapHeight:1443-1444`). Le mélange est allumé parce que le damier est le premier dessin de la façade de la
-   frame et hérite l'état de `FacadeHandOff.give` (ewol `widget/FacadeHandOff.java:62-64` : `enable(flag_blend)`, `blendFuncAuto()`,
-   test de profondeur éteint) ; `ResourceColored3DObject` n'allume le mélange que sous l'alpha 1 et l'éteint ensuite : après un dessin
-   translucide, il serait éteint. Un damier dessiné ailleurs dans l'ordre aurait un autre état. C'est la classe **état hérité** du §3.4,
-   sans effet sur les pixels **seulement parce que l'alpha vaut 1** ; `blendFuncAuto` de `:1489` reste sans effet, et ne doit pas être
-   supprimé en croyant que le mélange est éteint : R4.6d (le damier passe en opaque explicite) le décide.
+4. **Le mélange du damier, mal expliqué** (deux fois ; la forme finale est celle de « R4.6b : corrections » plus bas). Les couleurs du damier
+   ont l'alpha 1 (`ToolMapHeight:1443-1444`), mais **le mélange a un effet de pixels** : les deux shaders de couleur (gale `simple3D.vert`, ege
+   `shapeNative.vert`) écrivent `io_color = vec4(in_colors.xyz, 0.3)`, si bien qu'un dessin opaque de la façade qui hérite du mélange allumé
+   est dessiné à **30 %** (0,3 × couleur + 0,7 × ce qu'il y avait). Le damier est le **premier dessin de la façade de la frame** : il hérite
+   l'état de `FacadeHandOff.give` (ewol `widget/FacadeHandOff.java:62-64` : `enable(flag_blend)`, `blendFuncAuto()`, test de profondeur
+   éteint) ; `ResourceColored3DObject` n'allume le mélange que sous l'alpha 1 et l'éteint ensuite : après un dessin translucide, il est
+   éteint, et les dessins opaques suivants le sont vraiment. L'image de référence `height_ramp.png` d'eMF montre les pixels du damier à 0,3 ×
+   couleur + 0,7 × terrain. C'est la classe **état hérité** du §3.4 **et elle change les pixels** ; `blendFuncAuto` de `:1489` fixe la
+   fonction de ce mélange hérité et ne doit pas être supprimé en croyant le mélange éteint. La règle de portage (R4.6d, R4.6e) est au §4.
 5. **Harnais.** Le harnais a son statut : **4** (une scène non dessinée, dont les deux dessins diffèrent, ou dont l'état n'est pas tenu), distinct
    du **1** d'une image qui diffère (et du 2 d'un mauvais emploi ou d'un build périmé) ; 4 l'emporte. Pas de crochet de test dans
    `src/main` : une dizaine de champs privés dans huit classes, que R4.6d et R4.6e réécrivent ; la réflexion avec lecture vérifiée
@@ -852,3 +863,62 @@ suivants, qui touchent `Ege3DSceneWidget.onDrawScene`) n'y sont pas : les images
    `ui-reference.sh compare` **24 / 24** à 0 px ; ege `scene-check.sh compare` **6 / 6** à 0 px (et le contrôle « widgetoff contre widget »
    137 px pour 150, inchangé) ; dementia `reference-images.sh compare`, `REF_FUZZ=0 REF_MAX_PIXELS=0`, **9 / 9** à 0 px. Suites : eMF **52
    tests**, ZK **43** (les 51 et 42 de R4.6a, plus le test du quatrième compteur), 0 échec ; les cliquets verts.
+
+### R4.6b : corrections (2026-12-08)
+
+Corrections du relecteur de R4.6b, sur ege `develop` : `09669b4` (`DepthGap`), `e80f14d` (le harnais et trois cas), `f16abd3` (l'avertissement),
+`9c98a55` (la documentation d'ege) ; `src/main` d'ege ne change que par `f16abd3` (une ligne, l'avertissement) et des commentaires. Sur les
+clones de scratch de gale `develop`, etk, ewol, eMapRender, eFlora, eMapFactory et un dépôt Maven privé ; rien n'est commis dans les éditeurs.
+
+1. **Le mélange hérité change les pixels du damier.** §7 « R4.6a : corrections », point 4, le disait sans effet « parce que l'alpha vaut 1 » : faux.
+   Les shaders de couleur écrivent l'alpha 0,3 ; le damier de `ToolMapHeight.drawCheckerMesh` est le premier dessin de la façade de sa frame,
+   il hérite du mélange que `FacadeHandOff.give` laisse allumé (ewol `FacadeHandOff.java:62-64`) et il est à **30 %** (0,3 × couleur + 0,7 ×
+   terrain : `height_ramp.png` d'eMF). Corrigés : ce point 4, §2.4, §1.2, §3.3, §3.4, la table de §2.1, la javadoc de `ViewShapes` et `CLAUDE.md`
+   d'ege. La règle de portage de R4.6d et R4.6e est au §4 (« Règle de l'état hérité ») : les couleurs du damier reçoivent un alpha sous 1
+   (le shader force 0,3 : mêmes pixels) et la sonde rapporte chaque dessin d'alpha 1 qui précède le premier dessin translucide de la frame.
+2. **Le contrôle ne voyait pas l'état hérité.** Il commençait la façade mélange éteint. Il donne maintenant à la façade, avant ses dessins, l'état
+   que laisse `FacadeHandOff.give` (`enable(flag_blend)`, `blendFuncAuto()`, test de profondeur éteint). Un triangle translucide sans aire
+   précède chaque cas sauf les `inherit_` (la façade éteint le mélange après tout dessin translucide : on compare la forme, non l'état) ; les
+   24 cas d'avant gardent leurs comptes **à l'identique** (mêmes pixels de *full*, *nodepth* à 0). **27 cas** : 24 + 3 `inherit_` :
+
+   | Cas | full | nodepth | Lecture |
+   |---|---|---|---|
+   | `inherit_opaque_first` (le damier opaque, premier dessin) | **11 620 px** (126 niveaux) | 11 620 | 30 % contre 100 %, le même compte sans test de profondeur : le mélange seul |
+   | `inherit_alpha_first` (le même damier, alpha 0,99) | **0 px** | 0 | l'alpha sous 1 : ViewShapes mélange à 0,3 comme la façade |
+   | `inherit_order` (opaque, translucide, opaque) | 4 324 px | 4 667 | seul le premier dessin diffère : après un dessin translucide, la façade est opaque |
+
+   Sous GL : 14 cas à 0 px, 10 cas *contact* aux comptes de R4.6b (2, 9, 21 606, 4, 6, 497, 1, 6, 195, 7), 3 `inherit_` ; sous Vulkan (lavapipe,
+   `-Dgale.debug=true`, synchronisation comprise) : **27 cas dessinés, 0 message de validation**. Le script exige les comptes exacts des
+   `inherit_` (`INHERIT_EXPECT`).
+3. **`DepthGap` était trop permissif.** Il prenait l'écart le plus petit entre deux surfaces voisines **quelconques** : une égalité derrière la
+   surface visible passait (la bande doublée de la sphère a un écart de 0 partout). Il ne compte plus que les paires que le test de profondeur
+   décide : la **surface la plus proche qui écrit la profondeur** contre chaque autre, et **une forme contre le terrain**. `DepthGapTest` (6
+   tests, dont « une égalité derrière la surface de devant ne passe pas » et « deux formes derrière celle de devant »). Rejoué : les 10 cas
+   *contact* sont expliqués, aucun pixel inexpliqué (`alone=0`), écart décisif au plus 20,5 niveaux (cube en lignes) :
+   7 cas entièrement décidés par une paire (`lines_on_ground` 1,3, `cube_line` 20,5, `water_flat` 4,6, `draw_written` 0,9, `disc_coplanar` 0,
+   `square` 0,4, `triangles_coplanar` 0) ; **trois cas ne le sont qu'en partie**, avec la règle stricte seule ils échouaient
+   (`sphere_buried`, `capsule`, `session` : 5 817, 3 597 et 1 891 niveaux) : leurs **7 pixels** (5, 1, 1) sont l'égalité d'une forme avec
+   elle-même (la bande doublée, point 6), qui se voit **derrière** la surface qui gagne parce que l'ordre de dessin la fait passer le test avant
+   elle. Ils sont comptés à part (`self`) et à deux conditions : le pixel **diffère aussi sans terrain** (variante *only*) et deux formes y sont à
+   32 niveaux au plus. Les autres pixels de ces trois cas (1, 0 et 6) sont décidés par une paire ordinaire (0,7 ; 0 ; 2,6 niveaux).
+4. **Volume de sommets par frame, mesuré** (§5). Les appels des éditeurs rejoués dans `RingAllocator` de gale (le calcul de l'anneau de GL, par
+   dessin : 12 octets par sommet, alignement 16, plus le bloc de 256 octets de chaque dessin), sur la plus grande carte (**1 024 × 1 024
+   cellules**, `NewMapDialog` : de 16 à 1 024), normales affichées (`ApplScene.drawNormals` : un `drawLine` par tronçon de 64 × 64 cellules,
+   deux sommets par face, deux faces par cellule : 4,19 millions de sommets, **48,1 Mio**), plus la rampe de la hauteur au plus large (150 000
+   cellules du damier : 0,9 million de sommets, 10,3 Mio), plus le plan d'eau (1 536 sommets) : **58,4 Mio par frame** ; la région grossit 4 →
+   8 → 16 → 32 → **64 Mio** (4 agrandissements dans les premières frames, puis aucun), l'anneau de 2 frames en vol tient **128 Mio** et ne
+   rétrécit pas. Le plafond est de 256 Mio la région : **23 %**. Les normales seules : 48 Mio, région de 64. Carte de 512 : 12 Mio, région de
+   16. Le pire absurde (le damier sur toute la carte de 1 024, 120 Mio) tient aussi (région de 128 Mio, anneau de 256 Mio). **Rien à
+   corriger** ; à noter : l'anneau de 128 Mio reste en mémoire après que les normales sont éteintes, et un `RenderException` n'arrive qu'au-delà
+   de 256 Mio de sommets par frame, soit 22 millions de sommets (un damier de plus de 3 millions de cellules, que la carte ne contient pas).
+   (La mesure est un calcul sur les sites d'appel, non un temps de frame : le temps de frame est celui de R4.6d.)
+5. **L'avertissement hors portée** est donné **une fois par processus** (`ViewShapes.open` ne le remet plus à zéro) : un dessin hors portée ne
+   loguait pas une fois par frame. `ViewShapesTest` : un avertissement pour trois dessins, puis aucun de plus après une portée.
+6. **La première bande doublée de la sphère et de la capsule de gale est GARDÉE**, par décision de la session principale (Q-R4-23, un portage
+   fidèle) : `ShapeGeometry` la reproduit, elle n'est visible que sur les sphères et les capsules translucides, et les éditeurs ne l'ont pas
+   corrigée. C'est elle qui rend `sphere_buried`, `capsule` et `session` différents sans terrain (variante *only*, 12 + 1 + 1 px).
+
+**Preuve.** ege `develop` `9c98a55` : `view-shapes-check.sh` sous GL (27 cas : 14 à 0, 10 *contact* aux mêmes comptes, 3 `inherit_`, `alone=0`)
+et sous Vulkan (lavapipe, 0 message) ; `scene-check.sh compare` **6 / 6 à 0 px** (et « widgetoff contre widget » 137 px pour 150, inchangé) ;
+suite d'ege **363 tests, 0 échec** (357 + `DepthGapTest` 6), `lourd`, une fois ; ege installé dans le dépôt Maven privé par `clean install
+-DskipTests` depuis l'arbre égal à `origin/develop`.
