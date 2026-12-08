@@ -575,3 +575,109 @@ S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : reb
 ## 7. Faits
 
 Chaque sous-lot écrit ici ses commits, ses mesures et ses écarts, comme `RENDER_R4_EWOL.md` §10.
+
+### R4.6a : les filets (2026-12-08)
+
+Sur le code d'avant (develop : gale `ab6c32d`, ewol `4031ba0`, ege `059b88c`, eMapRender `89fa552`, loader3d `b1ee10d`, eMapFactory
+`01e9052`, eMapFactoryZeroK `4c3163d`, dementia `9f6f685d`), dans des clones de scratch et un dépôt Maven privé, jamais dans `~/.m2`.
+Aucun fichier de `src/main` des éditeurs touché : le harnais, les scènes, les images et le cliquet sont des sources de test.
+
+**Commits.**
+
+| Dépôt | Commits |
+|---|---|
+| eMapFactory | `578d125` `[TEST] Add the reference images tool of the editor` (`tools/editor-reference.sh`, `EditorReferenceApplication`, `EditorReferenceScenes`, `logback.xml`, le maillage `tower.emf`, `CLAUDE.md`) ; `3281d60` `[TEST] Record the reference images of the editor` (12 images, `regions.txt`) ; `7b55fae` `[TEST] Count the hidden legacy uses and the draw calls in the facade ratchet of the editor` |
+| eMapFactoryZeroK | `b5dac45`, `e53c358` (14 images), `e29ee8f`, les mêmes messages |
+| gale | ce texte |
+
+**Images des éditeurs** (`tools/editor-reference/*.png`, fenêtre de 1280 × 800, la vue 3D en `0 62 956 738` à partir du coin haut gauche,
+le reste est l'interface ; llvmpipe, un Xvfb à soi par `-displayfd`, jamais `:99` ni `:101`, vérifié par `ss -xlp` ; pas de session D-Bus
+ni de méthode de saisie, `XDG_RUNTIME_DIR` vide, `LC_ALL`, le fuseau et l'échelle fixés, `JAVA_TOOL_OPTIONS` vidé, `-Xmx1g`, un dossier
+utilisateur vide par scène, nettoyage sur échec). L'application de test est l'éditeur lui-même (`MainWindows`, sa scène, ses outils,
+leurs panneaux) : la carte est faite par le code (48 × 48, deux collines et une ondulation en `StrictMath`, quatre couches de
+texture : herbe, pierre par altitude, pente, chemin peint), la caméra posée par ses champs, le thème clair, les animations coupées, le
+soleil non animé, l'horloge murale n'atteint aucune image ; les outils sont mis en état par les mêmes événements que la souris envoie
+(clics, appuis, survols posés par projection d'un point du monde, aller-retour vérifié par un rayon à 0,05 près), sauf les repères
+(`MarkerEntity` insérés directement) et les champs privés qu'aucun événement n'atteint (réflexion : `brushMode`, `selectedSpot`, …).
+Chaque scène est dessinée **deux fois** dans un même lancement (à trois frames d'écart) et les deux images doivent être égales ;
+`record` la fait en plus dans deux lancements : quatre dessins égaux. La différence est comptée à part dans la vue et hors de la vue
+(`regions.txt`), 0 px dans chacune ; la position de la vue est vérifiée.
+
+- **eMapFactory, 12 scènes** : `flat`, `textured` (le mode texture et l'eau), `water` (l'outil eau : ligne, sphère, plan d'eau),
+  `height_brush` (cônes, cylindre et disques du pinceau), `height_ramp` (damier, contour, poignées, repère, étiquettes de pente),
+  `height_polygon` (zone polygonale, damier, segments épais, lignes de chute, cônes), `height_path` (chemin fermé, sommet
+  sélectionné, étiquettes), `markers` (points d'apparition, obstacles, brouillard : plaque, couche, grille, poignées, un repère
+  sélectionné et un survolé), `paint` (carrés du pinceau et disques d'altitude), `objects` (aperçu, trois objets posés, sélection
+  et survol), `guides` (normales en filaire et symétrie), `welcome` (la fenêtre d'accueil sur la 3D floutée). Le plan en listait
+  environ dix ; `height_polygon` et `welcome` sont ajoutées.
+- **eMapFactoryZeroK, 14 scènes** : les 12 d'eMF (`textured` passe par le composant à deux `Uri` de la façade), plus `spots` (spots de
+  métal et géothermiques, la carte de métal, anneaux de sélection et de survol) et `startbox` (zones de départ remplies, contours
+  épais, poignées).
+- **Pas couverts** : les caméras de test (RTS, FPS, vue du dessus), l'export, la fenêtre d'accueil par ses boutons, les raccourcis
+  clavier.
+
+**Preuve.** Deux `compare` à **0 px** par éditeur, sur toutes les scènes : eMapFactory 12 / 12 deux fois, eMapFactoryZeroK 14 / 14 deux
+fois (vue et interface à 0, `REF_FUZZ` 0). `record` : quatre dessins égaux sur chaque scène, les deux éditeurs sont déterministes.
+Autres filets, relancés sur les mêmes clones avant d'écrire : ewol `ui-reference.sh compare` **24 / 24** à 0 px ; ege `scene-check.sh
+compare` **6 / 6** à 0 px (plus le contrôle existant « widgetoff contre widget » : 137 px pour 150 permis) ; dementia
+`reference-images.sh compare` avec `REF_FUZZ=0 REF_MAX_PIXELS=0` **9 / 9** à 0 px (le défaut du script tolère 2 % et 100 px : ce lot
+demande 0). Le `scene-bench` de dementia n'a pas été relancé (aucun fichier touché). Les suites propres des éditeurs : eMapFactory 51 tests, eMapFactoryZeroK 42 tests (`mvn -o test`, une fois chacun), 0 échec, 0 erreur.
+Le correctif GLSL d'ege (`csm_view.glsl`, `csm.glsl`) n'était pas encore sur `develop` à l'enregistrement (gale, ege, ewol, eMapRender, les deux
+éditeurs : 0 commit de plus que les clones). Il est arrivé ensuite (ege `ef5777d`, dementia `e5819954`) : ege reconstruit et réinstallé dans le
+dépôt privé, puis les 12 + 14 scènes des éditeurs, ege 6 / 6 et dementia 9 / 9 relancés, **tous à 0 px** : le correctif ne bouge aucune des images.
+
+**Cliquets à quatre compteurs** (`FacadeRatchetTest`, la méthode d'ewol : commentaires, chaînes et imports retirés ; le caché =
+imports de `gale.backend3d`, mentions de `ResourceProgram`, `ResourceVirtualArrayObject`, `VertexArray`, `ResourceColored3DObject`,
+accès aux programmes par nom ; les appels de dessin = `bindForRendering`, `unBindForRendering`, `renderArrays`, `getRendererId`) :
+
+| Dépôt | `OpenGL.` | `GlInterop.` | caché | appels de dessin |
+|---|---|---|---|---|
+| eMapFactory | 2 | 0 | **25** | **0** |
+| eMapFactoryZeroK | 2 | 0 | **35** | **0** |
+
+Les plafonds sont les comptes exacts (7 tests par éditeur, verts) et retrouvent ceux de §1.1 ; le quatrième compteur vaut 0 : les
+éditeurs n'ont aucun appel de dessin sur un champ d'une ressource de gale.
+
+**La sonde** (non commise ; les sources sont dans le scratch de la session). Un correctif de gale : une classe `FacadeProbe` et trois
+crochets, dans `FacadeMode.check` et `callsGl` (les entrées de la façade), avant chacun des trois `glDrawArrays` / `glDrawElements` de
+`OpenGL` (l'état appliqué lu par `glGet` : test, fonction et écriture de profondeur, mélange et ses quatre facteurs, culling, sens des
+faces, mode de polygone, décalage, ciseau, viewport, largeur de trait, origine et mode de profondeur du contrôle du clip,
+framebuffer de dessin, masque de couleur ; regroupé par méthode appelante hors de gale, par `StackWalker`) et dans
+`GlDevice.frameEnded` (par frame : entrées, dessins, restitutions par `GlStateCache.handBackCount()`, dessins de repli d'ege par
+`FacadeDepth.draws()` lu par réflexion). Une application de sonde (`ProbeApplication`, la même que l'application des images, sans
+image, 43 frames) joue **chaque scène** et une **session** de 47 frames (mode texture ; un objet aperçu puis deux posés, un sélectionné ;
+la vue des normales en filaire puis la vue finale, chacune avec rechargement du terrain ; la carte refaite ; les outils eau puis
+hauteur) ; `-Dgale.probe=FICHIER` avec les classes de gale corrigées en tête du chemin de classes. Comptée depuis la première frame.
+
+- **État appliqué** (eMF 24 sites d'appel atteints, ZK 31) : **un seul état** hors deux bits, dans les deux éditeurs : test de profondeur
+  allumé, fonction `LESS` (0x201), écriture coupée (`false, true`) ou allumée (les dessins figés à `true, true`, les damiers, les
+  poignées, les cônes), mélange `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` aux quatre facteurs, allumé pour les dessins translucides et éteint
+  pour les opaques, culling éteint (mode `BACK`, face avant `CCW`), polygones pleins, aucun décalage, aucun ciseau, viewport `0,0,956,738` (la
+  taille de la vue), largeur de trait 1, masque de couleur plein, framebuffer 0, contrôle du clip `LOWER_LEFT` / `NEGATIVE_ONE_TO_ONE`
+  (la profondeur [-1, 1] de la façade). **Aucun dessin non testé, aucun culling, aucun décalage, aucune fonction de mélange autre que celle
+  attendue** (§3.3 : attendu confirmé) : pas de classe *état hérité*. Un écart au plan : `ToolMapHeight.drawCheckerMesh` (le damier de la
+  rampe, du polygone et du chemin) est dessiné **mélange allumé** et écriture de profondeur allumée : il n'est pas opaque comme §2.4
+  l'écrivait. La fonction de mélange est quand même la bonne ; `blendFuncAuto` (§2.4) ne change donc rien à l'image, et la
+  translucidité du damier est celle de sa couleur.
+- **Dessins de repli : 0.** `FacadeDepth.draws()` reste à 0 dans toutes les scènes et la session des deux éditeurs, **première frame
+  comprise** : la condition de §2.6 est remplie pour les éditeurs (les replis d'ege et d'eMapRender sont supprimables, sous réserve du
+  dessin du terrain texturé de ZK, ci-dessous).
+- **Restitutions** (`handBacks`) : 3 à chaque frame, dès la première (6 à la première frame de `welcome` ; 4 à 7 aux frames où le script
+  change l'interface, dans `height_ramp`, `height_path`, `objects` et la session).
+- **Entrées de la façade** par frame, première frame ensuite régime établi : eMF 226 à 618 puis 26 (`flat`, `welcome`) à 651
+  (`height_polygon`) ; ZK 247 à 639 puis 26 à 1 126 (`spots`). Dessins de la façade par frame (du plus petit au plus grand compte) : `flat` et `welcome` **0**,
+  `textured` 1 (eMF, le plan d'eau) ou 2 (ZK), `guides` 2, `water` 1 à 3, `paint` 0 à 3, `height_ramp` 0 à 7, `height_path` 0 à 21,
+  `height_brush` 0 à 29, `height_polygon` 0 à 32, `markers` 20 à 23, `startbox` 15, `spots` 10 à 60 (ZK). Au total sur les scènes et la session : eMF 4 810
+  dessins et ZK 7 799, tous par `ResourceColored3DObject`, `WaterPlane.draw` et, **dans ZK seulement, `ResourceStaticMesh.renderArrays` :
+  un dessin par frame du terrain texturé (`textured`, la session)**. Ce dernier n'est pas un repli d'ege (le compteur est à 0) : c'est le
+  chemin à deux `Uri` de `ComponentRenderMeshTextured`, que R4.6c porte.
+- `welcome` (la fenêtre d'accueil sur la 3D floutée) ne dessine **rien** par la façade : le flou est ewol, déjà sur l'API.
+
+**Écarts et limites.**
+- `FrameCapture` est dans `org.atriasoft.gale.backend3d` : le harnais l'importe (comme `CaptureRun` de dementia) ; R4.6h change cet
+  import avec la classe.
+- Le harnais touche par réflexion les champs et méthodes privés de `MainWindows` (`scene`, `tools`, `selectTool`, `pendingStartupDialog`),
+  de `ControlCameraMapEditor` (cible, distance, azimut, élévation, `updateCamera`) et de quelques outils (`brushMode`, `selectedMeshFile`,
+  `selectedSpot`, …) : un renommage de R4.6d ou R4.6e le fait échouer avec le nom manquant, il ne fausse pas les images.
+- Les étiquettes (`height_ramp`, `height_path`) sont couvertes par les images, mais leur profondeur (Q-R4-20) est jugée par
+  `billboard_text` d'ewol, comme au plan.
