@@ -485,7 +485,11 @@ Un correctif de scratch de gale, comme en R4.2 et R4.5 :
     `ui-shapes-check.sh` (qui exige aujourd'hui que la profondeur agisse sur l'étiquette : 11 px, auto-occultation comprise) reçoit
     un occulteur devant l'étiquette ;
   - *état hérité* : un état de la façade qu'un dessin n'a pas choisi (fonction de mélange, culling) ; l'écart est montré, pas imité.
-    **Trouvé : le mélange hérité du damier** (§4, §7 « R4.6b : corrections »), qui change les pixels tant que sa couleur a l'alpha 1.
+    **Trouvé : le mélange hérité du damier** (§4, §7 « R4.6b : corrections »), qui change les pixels tant que sa couleur a l'alpha 1 ;
+    décisions du 2026-12-08 (§6) : les damiers et les remplissages sont à 30 % partout par un alpha sous 1, les normales et les marqueurs
+    opaques sont opaques partout (R4.6d : le premier point d'apparition de `markers`, 223 px) ;
+  - *programme* (acceptée le 2026-12-08) : un programme hérité de la façade contre son jumeau natif (même lumière, autre code de shader) ;
+    chaque occurrence mesurée et montrée (R4.6c : un pixel de ZK `textured`, `(751, 757)`) ;
 - **Ailleurs** (ewol 24 scènes, ege 6, dementia 9, `scene-bench` 5) : **0 px**, chaque sous-lot ; les replis supprimés ne dessinent
   rien dans les images, prises après la montée en température.
 - **Sous Vulkan** (R4.6i) : tolérances par région mesurées avec leur cause, comme R4.2i (arêtes, texte, mélange, 3D du banc).
@@ -579,7 +583,7 @@ S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : reb
 
 **Décisions (2026-12-08)** : Q-R4-19 à Q-R4-23 tranchées par l'utilisatrice, Q-R4-24 à Q-R4-27 dans le prolongement de ses choix précédents (Q-R4-13, Q-R4-18) :
 
-- **Q-R4-19 : (a)** 0 px sous GL sauf les classes nommées (*contact*, *profondeur du texte*), chacune mesurée et montrée avant tout réenregistrement.
+- **Q-R4-19 : (a)** 0 px sous GL sauf les classes nommées (*contact*, *profondeur du texte*, *état hérité* tranché ci-dessous, *programme* acceptée le 2026-12-08), chacune mesurée et montrée avant tout réenregistrement.
 - **Q-R4-20 : (a)** `ewol.text.depth` passe à `LEQUAL` sans écriture ; l'écart des étiquettes est montré avant d'être réenregistré.
 - **Q-R4-21 : (a)** les éditeurs rendus capables sous SDL + GL et Vulkan, prouvés en headless (lavapipe) ; leur lancement par défaut reste AWT + GL.
 - **Q-R4-22 : (a)** la façade est supprimée, avec `GlInterop` et la restitution ; pas de chemin de débogage GL.
@@ -589,6 +593,9 @@ S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : reb
 - **Q-R4-26 : (a)** restitution immédiate jusqu'à R4.6h, puis supprimée.
 - **Q-R4-27 : (a)** `ResourceVirtualArrayObject` garde son nom et sort des motifs cachés.
 - **Classe contact (2026-12-08)** : acceptée : le motif de z-fighting des formes qui coïncident avec le sol peut changer ; les scènes des éditeurs touchées sont réenregistrées en R4.6d/e, chacune mesurée et rangée dans la classe contact.
+- **Damier et premières formes (2026-12-08) : 30 % partout, rendu explicite (alpha < 1).** Le damier de la rampe et les premières formes opaques d'une frame (remplissages du polygone, chemins) qui héritaient du mélange allumé, dessinées à 30 % parce que les shaders forcent l'alpha 0,3, sont à 30 % sur **toutes** les cartes, avec ou sans eau : leurs couleurs reçoivent un alpha sous 1 (0,99), `ViewShapes` les dessine translucides et le 0,3 du shader s'applique. Les références sans eau ne bougent pas. Une scène `height_ramp_water` garde le cas avec eau.
+- **Transparence héritée, affinée (2026-12-08).** Le damier de la rampe et les remplissages et chemins des outils : 30 % partout (ci-dessus). **Les normales et les marqueurs opaques : opaques sur toutes les cartes** (conçus à l'alpha 1). Le relecteur de R4.6c l'a montré : l'état de mélange de la façade dépendait du contenu de la carte (les dessins translucides de la façade, l'eau, les guides de symétrie à l'alpha 0,6, les spots de ZK, éteignent le mélange en sortant, `FacadeHandOff.give` l'allume avec `SRC_ALPHA`) : tout dessin opaque avant le premier translucide était à 30 %. Avec `ViewShapes`, normales et marqueurs sont opaques ; les références des éditeurs qui les montraient à 30 % changent, sont mesurées, montrées (crops dans `~/.cache/claude-r46d-crops/`) et réenregistrées dans un commit à part qui cite cette décision. Scènes : `normals` sans guides, sans eau et `normals_water` avec eau, en plus de `height_ramp_water`.
+- **Classe *programme* (2026-12-08)** : acceptée : un programme hérité de la façade contre son jumeau natif, chaque occurrence mesurée et montrée (R4.6c : le pixel `(751, 757)` de ZK `textured`). Nommée au §3.4.
 
 ## 7. Faits
 
@@ -961,7 +968,7 @@ chaque pixel qui diffère de la référence, la profondeur, en double précision
 (les triangles des mailles envoyées, la caméra et la projection de la vue), et l'écart entre les deux en niveaux du tampon de 24 bits ; un
 pixel est *contact* si cet écart est de 32 niveaux au plus (la borne de R4.6b). Elle ne regarde que l'eau contre la surface de tête (la
 première version de `DepthGap`, trop permissive, prenait deux surfaces quelconques : celle-ci non). Résultat : **130 pixels de 130, écart
-maximal 3,6 niveaux** (eMF 36 + 19, ZK 56 + 19 ; le plus grand canal change de 54 à 55 niveaux : un pixel qui prend l'autre côté). L'ablation
+maximal 3,5 niveaux** (eMF 36 + 19, ZK 56 + 19 ; le plus grand canal change de 54 à 55 niveaux : un pixel qui prend l'autre côté). L'ablation
 (le plan rapproché de la caméra de 0,2 %) ne donne pas 0 px, comme en R4.6b : la ligne où le plan coupe le relief reste une égalité, quel
 que soit le relèvement ; l'analyse, pas l'ablation, est la preuve. Crops (référence | nouveau, ×10, autour de six pixels de chaque scène,
 et les masques de différence) dans `~/.cache/claude-r46c-crops/`.
@@ -1014,3 +1021,90 @@ réinstallé (`clean install -DskipTests`), puis eMF `compare` **12 / 12**, ZK *
 - Le crochet d'analyse (scratch) lit les triangles dans les champs privés de `ResourceVirtualArrayObject` (`positions`, `indices`) par
   réflexion ; non commis.
 - Les deux défauts de R4.6a (disques du pinceau à segments permutés, étiquette de rampe en miroir) ne sont pas touchés : R4.6d.
+
+### R4.6d : eMapFactory quitte la façade (2026-12-08)
+
+Sur `develop` : gale `871ce76`, etk `44ba6d9`, ewol `4031ba0`, ege `9c98a55`, loader3d `b1ee10d`, eFlora `81aa534`, eMapRender `ad8dcd7`
+(puis `8b54aae` : un commentaire), dementia `e5819954`, eMapFactory `1a32bc9` avant le lot, dans des clones de scratch et un dépôt Maven privé.
+R4.6e (ZK) tourne en parallèle sur son dépôt ; **aucun changement dans ege, eMapRender (code) ni ewol** : rien à reporter à l'autre session.
+
+**Commits.**
+
+| Dépôt | Commits |
+|---|---|
+| eMapFactory | `25ce153` `[CLEAN]` le code mort (`drawGroundLine`, `drawQuadFilled` de `ToolMapHeight`, `ToolContext.drawBrushOverlay`, `BrushOverlayRenderer`) ; `82a731a` `[FEAT]` le portage ; `5409129` `[TEST]` les cinq images *contact* ; `1721bf3` `[TEST]` les scènes `height_ramp_water`, `normals`, `normals_water` ; `731317a` `[FIX]` les points d'apparition opaques ; `c6ddc68` `[TEST]` `markers` (état hérité) ; `da57700` `[FIX]` les disques du pinceau ; `7071ed1` `[FIX]` les étiquettes à l'endroit |
+| eMapRender | `8b54aae` `[DOC]` le constructeur à deux `Uri` n'a plus d'utilisateur (relecture de R4.6c) |
+| gale | ce texte (décisions, §3.4, correction de « 3,6 » en « 3,5 niveaux » dans R4.6c) |
+
+**Le code.** Les 38 sites vifs de `ResourceColored3DObject` (après le code mort : 41 − 3) passent à `ViewShapes` : dix fichiers (`ApplScene`, `Ground`,
+`ToolMapHeight`, `ToolSpawnPoint`, `ToolObstacle`, `ToolFog`, `ToolObjectPlacer`, `ToolTexturePaint`, `ToolWater`, `BillboardText3D`), un
+changement de type et de création par fichier, **les appels inchangés** ; `MapToolInterface.onDraw(Map)` est gardée (`Together` d'`EditorReferenceScenes`
+compile sans changement). `BillboardText3D` lit la caméra et la projection de la portée (`ViewShapes.view()`, aucun dessin hors portée) et appelle
+`drawMatrix(projection, caméra, modèle, true)` ; son fond passe par `ViewShapes.draw(…, false, true)`. `ToolMapHeight.blendFuncAuto` est retiré. La
+profondeur du texte (Q-R4-20) est en R4.6f : `ewol.text.depth` n'est pas touchée. Le cliquet d'eMF est à **0 / 0 / 0 / 0** (`FacadeRatchetTest` à jour, 8 tests
+verts) ; le plan de §1.2 disait 41 / 38 : mortes exclues, 38.
+
+**Le mélange hérité, ce qui a été fait** (règle de §4 et décisions du 2026-12-08 de §6). La sonde de R4.6a, étendue (état appliqué par dessin **et** classe
+du dessin : alpha 1 avant le premier dessin translucide de la frame, alpha 1 après, translucide ; suite des dessins de la frame la plus chargée), sur le code
+d'avant : sites d'alpha 1 hérités à 30 %, par scène : `height_brush` les cônes du pinceau (`Ground.drawDynamicElement`, 988 dessins sur les 43 frames) ;
+`height_ramp` le damier, le contour de la rampe, les poignées ; `height_polygon` le damier, les arêtes épaisses ; `height_path` le damier, les segments
+épais, la bordure ; `markers` le premier point d'apparition (3 dessins, avant l'anneau). Hors du premier translucide de leur frame, les mêmes sites sont
+opaques (`drawHandleSphere` du polygone et du chemin, le segment vivant bleu, les points d'apparition suivants, tous les dessins de `ToolObstacle` et
+`ToolFog`, qui commencent par un dessin translucide). Choix, avec `InheritedBlend` (classe des outils, alpha 0,99) : **30 % partout** pour les damiers
+(rampe, polygone, chemin), les arêtes et bordures du polygone et du chemin, le contour de la rampe, les poignées de la rampe et les cônes du pinceau ;
+**opaques partout** pour les points d'apparition (décision « marqueurs opaques ») ; les dessins qui suivent un dessin translucide restent à l'alpha 1. Les
+poignées de la rampe, les cônes du pinceau et le contour de la rampe ne sont ni des remplissages ni des chemins ni des marqueurs au sens des décisions :
+ils gardent leur apparence d'avant, dite explicitement (à confirmer ou à passer à l'alpha 1, un commit chacun). Les copies *miroir* (deuxième polygone, deuxième
+rampe) suivent un dessin translucide : opaques, comme avant, sauf leurs damiers (30 %). **Les normales** (`ApplScene.drawNormals`, alpha 1) : **elles ne dessinent
+rien aujourd'hui** (`buildNormalLines` du maillage des chunks ne rend aucune ligne : 0 dessin sur `guides`, `normals`, `normals_water` et la session) ; `normals`
+et `normals_water` sont donc à 0 px avant et après et gardent le jour où elles dessineront, opaques. Défaut ancien, à signaler (hors classes, non touché).
+**La sonde après le lot** : 0 dessin de la façade par frame dans les 16 parties jouées (les 15 scènes et la session de 47 frames), première frame comprise (avant : jusqu'à
+32 dessins par frame, 1 162 sur la scène la plus chargée) ; restitutions 3 par frame (jusqu'à 6) ; replis d'ege 0 ; **entrées de la façade** : 26 par frame en régime établi, 190 à 297 à la première
+(avant : 26 à 651 en régime établi), qui ne viennent plus d'eMF (cliquet à 0) : le bloc de la façade d'`Ege3DSceneWidget` et ewol, à R4.6f. Aucun dessin de l'éditeur
+n'hérite plus d'un état : tout passe par `ViewShapes`, où l'alpha dit le mélange.
+
+**Les images** (`compare` du code d'avant, à `develop` : 12 / 12 à 0 px, puis après le portage seulement la vue 3D bouge, l'interface reste à 0 px) :
+
+| Scène | px de la vue | Classe | Preuve |
+|---|---|---|---|
+| `height_brush` | 2 | contact | 0,64 niveau au plus |
+| `height_ramp` | 7 | contact | 1,53 |
+| `height_polygon` | 29 | contact | 3,81 |
+| `height_path` | 108 | contact | 2,47 |
+| `markers` | 55 | contact | 3,90 |
+| les sept autres (`flat`, `textured`, `water`, `paint`, `objects`, `guides`, `welcome`) | 0 | — | — |
+
+*Contact, la preuve.* L'analyse de `DepthGap` d'ege (`09669b4`, la règle stricte : la surface de devant qui écrit la profondeur contre chacune, et une forme contre le
+terrain), jouée sur **les surfaces de la frame** : les triangles des maillages des chunks (lus par réflexion dans `ResourceVirtualArrayObject`), les dessins de `ViewShapes`
+(un crochet d'une copie de scratch de `ViewShapes.open`, `triangles` et `drawLine`, qui garde le sommet, la matrice et les drapeaux de chaque dessin) et la projection et la
+caméra de la vue. **201 pixels sur 201 à un écart de 3,9 niveaux du tampon de 24 bits au plus, aucun sans paire** ; la borne est 32. `DepthGap` est celui d'ege, commis
+et testé (`DepthGapTest`) ; **le crochet et l'application d'analyse ne sont pas commis** (ils touchent `ViewShapes` et lisent des champs privés), mais la preuve se rejoue :
+leurs sources sont dans le scratch de la session. Crops (avant | après | différence, ×8) dans `~/.cache/claude-r46d-crops/contact_*.png`.
+Réenregistrées dans `5409129`, quatre dessins égaux chacune.
+
+*État hérité, `markers`* (décision « marqueurs opaques ») : le premier point d'apparition, vu à 30 % avant, est opaque : **223 px** de la vue, tous dans sa silhouette
+(402,321 à 420,344). Code dans `731317a` (`[FIX]`), image dans `c6ddc68`, crop `markers_spawn_opaque.png`.
+
+*Les deux défauts de R4.6a, chacun dans son `[FIX]`, avec son image.*
+1. **Les disques du pinceau** (`da57700`) : `drawCylinder(largeur, 0,2, 16, 1, …)` : les arguments `lats` et `longs` permutés (le quatrième est le nombre de segments : un triangle
+   sans aire). `(…, 1, 16, …)` : le disque rouge en haut et le bleu en bas de la plage du pinceau apparaissent. `height_brush` : **15 492 px** de la vue, tous dans l'emprise des
+   disques (404,269 à 550,474). Crops `height_brush_discs_crop.png`, `height_brush_discs_full.png`.
+2. **Les étiquettes de pente** (`7071ed1`) : le texte n'était pas en miroir mais **à l'envers** (tourné de 180° autour de l'axe de vue : « 3.7° » se lit « °L.Ɛ ») ; la cause :
+   `BillboardText3D.invertCameraRotation` retournait X et Y (« empiriquement les deux retournements sont requis », un réglage de l'époque de la façade) ; deux retournements
+   sont un demi-tour. Les glyphes de `CompositingText` ont +X à droite et +Y en haut comme la caméra : la rotation inverse seule est juste ; les retournements sont retirés.
+   `height_ramp` 480 px, `height_ramp_water` 480, `height_path` 1 743, rien d'autre. Crops `label_upright_*.png`.
+
+*L'eau.* `height_ramp_water` (`1721bf3`) : la rampe sur une carte à l'eau (plan à 0,8). **Il n'y a pas de « avant » fidèle** : le plan d'eau passe par l'API depuis R4.6c et n'éteint
+plus le mélange ; l'image est enregistrée avec le comportement d'après le portage. Le code de R4.6c (eau déjà sur l'API) donne la même image à 7 px de contact (ceux de `height_ramp`),
+ce qui confirme le « 30 % partout ». Les références des cartes sans eau n'ont pas bougé au-delà du contact.
+
+**Autres filets** (`REF_FUZZ=0 REF_MAX_PIXELS=0`, mêmes clones, libs d'avant R4.6d inchangées) : ewol `ui-reference.sh compare` **24 / 24**, ege `scene-check.sh compare` **6 / 6** (et
+« widgetoff contre widget » 137 px pour 150) , dementia `reference-images.sh compare` **9 / 9**, à 0 px. ZK (`develop` `33de796`, état de R4.6c, inchangé par ce lot) : `compare` **14 / 14** à 0 px.
+**Suite** : eMF **52 tests**, 0 échec (une fois, `lourd`, en arrière-plan) ; le cliquet à 0 est vert. `compare` final d'eMF : **15 / 15 à 0 px** (vue et interface).
+
+**Écarts et limites.**
+- Les décisions de transparence ont été prises pendant le lot : les points d'apparition passent d'un état de scène à un autre ; la ligne « 30 % partout » est tenue
+  par `InheritedBlend`, pas par un test : un nouveau dessin d'alpha 1 est opaque.
+- `ApplScene.drawNormals` ne dessine rien (voir ci-dessus) ; une refonte des outils (regrouper les dessins, retirer les lancers de rayon dupliqués) reste après R4 (Q-R4-23).
+- Les poignées et cônes à 30 % : à confirmer (ci-dessus).
+- Les entrées de la façade restantes (26 par frame) sont celles d'ege et d'ewol, que R4.6f retire.
