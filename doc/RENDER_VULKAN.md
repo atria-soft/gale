@@ -513,7 +513,7 @@ Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repl
   d'ewol) sous Vulkan sans écran, lavapipe seule, validation et synchronisation, 0 message : `reference-images.sh compare --backend
   vulkan`, **8 des 9 scènes** contre les références GL, des bornes **par région** mesurées (HUD, texte, barres de glyphe, insets, arme,
   arêtes de la 3D ; aucun seau ouvert : un pixel à 255 échoue), quatre tirages égaux à l'octet par scène, chaque différence expliquée
-  (ewol et le HUD à 0 ou 1 pixel près, sauf une barre de glyphe d'un pixel d'épaisseur décalée d'une rangée ; la 3D : arêtes, arrondis de
+  (ewol et le HUD à 0 ou 1 pixel près, sauf le connecteur des armes d'une même touche, décalé d'une rangée (comparé une rangée plus bas) ; la 3D : arêtes, arrondis de
   dégradés et de mélange) ; `night_fog_msaa` ne tourne pas (plantage de Mesa, comme le banc). **`smoke-vulkan.sh`** joue le terrain
   d'entraînement 600 images sous Vulkan sans écran, le joueur piloté par l'API de débogage : état 0, 0 message. **Ce qui reste pour clore
   R6.10** : le jeu **fenêtré** SDL3 + Vulkan (`smoke.sh` avec `-Dgale.backend=vulkan -Dgale.window=sdl` : clavier, souris, menus ouverts
