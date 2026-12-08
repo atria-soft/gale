@@ -596,6 +596,7 @@ S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : reb
 - **Damier et premières formes (2026-12-08) : 30 % partout, rendu explicite (alpha < 1).** Le damier de la rampe et les premières formes opaques d'une frame (remplissages du polygone, chemins) qui héritaient du mélange allumé, dessinées à 30 % parce que les shaders forcent l'alpha 0,3, sont à 30 % sur **toutes** les cartes, avec ou sans eau : leurs couleurs reçoivent un alpha sous 1 (0,99), `ViewShapes` les dessine translucides et le 0,3 du shader s'applique. Les références sans eau ne bougent pas. Une scène `height_ramp_water` garde le cas avec eau.
 - **Transparence héritée, affinée (2026-12-08).** Le damier de la rampe et les remplissages et chemins des outils : 30 % partout (ci-dessus). **Les normales et les marqueurs opaques : opaques sur toutes les cartes** (conçus à l'alpha 1). Le relecteur de R4.6c l'a montré : l'état de mélange de la façade dépendait du contenu de la carte (les dessins translucides de la façade, l'eau, les guides de symétrie à l'alpha 0,6, les spots de ZK, éteignent le mélange en sortant, `FacadeHandOff.give` l'allume avec `SRC_ALPHA`) : tout dessin opaque avant le premier translucide était à 30 %. Avec `ViewShapes`, normales et marqueurs sont opaques ; les références des éditeurs qui les montraient à 30 % changent, sont mesurées, montrées (crops dans `~/.cache/claude-r46d-crops/`) et réenregistrées dans un commit à part qui cite cette décision. Scènes : `normals` sans guides, sans eau et `normals_water` avec eau, en plus de `height_ramp_water`.
 - **Classe *programme* (2026-12-08)** : acceptée : un programme hérité de la façade contre son jumeau natif, chaque occurrence mesurée et montrée (R4.6c : le pixel `(751, 757)` de ZK `textured`). Nommée au §3.4.
+- **Contour, poignées de la rampe et cônes du pinceau (2026-12-08) : 30 %, comme avant.** L'écart entre eMF et ZK est tranché par l'utilisatrice : les trois sont des aides d'outil, à 30 % sur toute carte (alpha 0,99, `InheritedBlend` dans eMF, `BLENDED_ALPHA` dans ZK). Seuls les points d'apparition, les marqueurs opaques et les normales sont opaques.
 
 ## 7. Faits
 
@@ -1114,8 +1115,8 @@ ce qui confirme le « 30 % partout ». Les références des cartes sans eau n'on
 Sur `develop` (gale `871ce76`, etk `44ba6d9`, ewol `4031ba0`, ege `9c98a55`, loader3d `b1ee10d`, eFlora `81aa534`, eMapRender `ad8dcd7`, dementia
 `e5819954`, eMapFactory `1a32bc9`, eMapFactoryZeroK `33de796` avant le lot), clones de scratch et dépôt Maven privé. Décisions de l'utilisatrice
 appliquées (2026-12-08, notées dans le bloc des décisions par R4.6d) : la classe *contact* acceptée ; **le damier et les remplissages / chemins des
-outils à 30 % sur toute carte, avec ou sans eau** (alpha sous 1 explicite) ; **les normales et les marqueurs opaques sur toute carte** (alpha 1,
-dessinés opaques) ; la classe *programme* acceptée (le réenregistrement de `textured`, `33de796`, tient) ; Q-R4-23 : portage tel quel, seul le
+outils à 30 % sur toute carte, avec ou sans eau** (alpha sous 1 explicite) ; **les normales et les points d'apparition opaques sur toute carte** (alpha 1,
+dessinés opaques ; les cônes du pinceau et les poignées de la rampe sont revenus à 30 % par la décision de la fin du lot, ci-dessous) ; la classe *programme* acceptée (le réenregistrement de `textured`, `33de796`, tient) ; Q-R4-23 : portage tel quel, seul le
 code mort part ; Q-R4-20 : le texte des étiquettes reste à R4.6f (`ewol.text.depth` n'est pas touché).
 
 **Commits (eMapFactoryZeroK, dans l'ordre).**
@@ -1129,6 +1130,7 @@ code mort part ; Q-R4-20 : le texte des étiquettes reste à R4.6f (`ewol.text.d
 | `e2f0685` `[TEST]` | nouvelle scène `height_ramp_water` (15 scènes) |
 | `4861554` `[FIX]`, `eb7e7c4` `[TEST]` | les deux disques du pinceau (arguments de `drawCylinder` permutés) ; image `height_brush` |
 | `5084999` `[FIX]`, `ebf1f21` `[TEST]` | les étiquettes 3D à l'endroit ; images `height_ramp`, `height_ramp_water`, `height_path` |
+| `40bd0ff` `[FIX]`, `1272c11` `[TEST]` | les cônes du pinceau et les poignées de la rampe à 30 % (décision du 2026-12-08, alignement sur eMF) ; images `height_brush`, `height_ramp`, `height_ramp_water` |
 
 **Les alphas du portage** (règle de l'état hérité du §4, avec la décision du 2026-12-08). La sonde (le correctif de scratch d'R4.6a, avec l'alpha de la
 couleur lu à chaque dessin, et la suite des dessins de la frame 30) sur le code d'avant : les dessins d'alpha 1 qui précèdent le premier dessin translucide de la frame, par site, dans
@@ -1138,8 +1140,8 @@ la rampe (`drawRampOutline`), les deux sphères de poignée de la rampe (`drawHa
 3 dessins, les suivants sont opaques : l'ordre en décidait). Aucun site propre à ZK (`spots`, `startbox`, `guides`) : ses dessins sont translucides ou
 suivent un dessin translucide. Traitement : **alpha 0,99** (bleu : le shader force 0,3, mêmes pixels) pour les **remplissages et chemins** : le damier de
 la rampe, du polygone et du chemin, les arêtes du polygone (`outlineColor`, `mirrorOutlineColor`) et du chemin (`edgeColor`), le contour du chemin
-(`borderColor`) et celui de la rampe (`border`, `falloffBorder`), `ToolMapHeight.BLENDED_ALPHA` ; **alpha 1, opaque** pour les **marqueurs** (cônes du
-pinceau, poignées de la rampe, points d'apparition) et les normales (couleur d'alpha 1 par défaut ; aucune scène des filets n'en dessine : la scène
+(`borderColor`) et celui de la rampe (`border`, `falloffBorder`), **les cônes du pinceau et les poignées de la rampe** (décision de la fin du lot, plus bas),
+`ToolMapHeight.BLENDED_ALPHA` ; **alpha 1, opaque** pour les **points d'apparition** et les normales (couleur d'alpha 1 par défaut ; aucune scène des filets n'en dessine : la scène
 `guides` n'a que ses deux traits de symétrie, la session de la sonde n'a pas de dessin de la façade, les normales ne sont donc pas vérifiées en pixels).
 
 **Les images qui bougent** (`compare` sur ege `9c98a55`, ZK `33de796` avant le lot : 14 / 14 à 0 px ; après le portage : 7 scènes sur 14, la vue seule, l'interface
@@ -1151,9 +1153,9 @@ pinceau, poignées de la rampe, points d'apparition) et les normales (couleur d'
 | `height_path` | 108 | contact | 108 / 108 à 2,47 |
 | `spots` | 66 | contact | 66 / 66 à 2,52 |
 | `startbox` | 23 | contact | 23 / 23 à 2,10 |
-| `height_brush` | 1 400 | état hérité (1 398) + contact (2) | ablation : les cônes à 0,99 (les pixels d'avant) : 2 px, à 0,64 niveau |
-| `height_ramp` | 307 | état hérité (300) + contact (7) | ablation : les poignées à 0,99 : 7 px, à 1,53 niveau |
-| `markers` | 278 | état hérité (214) + contact (64) | ablation : le premier point d'apparition à 0,99 : 64 px, dont 56 à 32 niveaux au plus ; les 8 autres sont l'arbre de la flèche (le code ne lui fait écrire la profondeur que s'il est opaque : un effet de l'ablation) |
+| `height_brush` | 1 400 (premier portage, cônes opaques) | état hérité (1 398) + contact (2) | ablation : les cônes à 0,99 (les pixels d'avant) : 2 px, à 0,64 niveau ; **les cônes sont revenus à 30 %** (plus bas) |
+| `height_ramp` | 307 (premier portage, poignées opaques) | état hérité (300) + contact (7) | ablation : les poignées à 0,99 : 7 px, à 1,53 niveau ; **les poignées sont revenues à 30 %** (plus bas) |
+| `markers` | 278 | état hérité (214, le premier point d'apparition, opaque) + contact (64) | ablation : le premier point d'apparition à 0,99 : 64 px, dont 56 à 32 niveaux au plus ; les 8 autres sont l'arbre de la flèche (le code ne lui fait écrire la profondeur que s'il est opaque : un effet de l'ablation) |
 
 *Contact, la preuve.* `DepthGap` d'ege (le commité, `09669b4`, règle stricte : la surface de devant qui écrit la profondeur contre chaque autre, une forme contre
 le terrain), rejoué sur chaque pixel de la vue qui diffère de l'ancienne image, sur les formes de la frame (un crochet de scratch dans `ViewShapes` qui
@@ -1161,14 +1163,18 @@ garde les appels, et les triangles du terrain lus dans `ResourceVirtualArrayObje
 *État hérité, la preuve.* L'image d'avant montre la forme à 30 % (0,3 × couleur + 0,7 × fond), la nouvelle à 100 % (compte de l'ablation ci-dessus ; crops
 avant, après, différence dans `~/.cache/claude-r46e-crops/`). Réenregistrées chacune dans des commits à part avec leurs comptes en corps de message.
 
-**Écart avec eMF (R4.6d), à trancher.** Les mêmes sites, deux traitements : eMF garde les cônes du pinceau, les poignées de la rampe et le contour de la rampe à 30 %
-(« à confirmer ») et ne rend opaque que les points d'apparition ; ZK suit la lettre de la décision (« les marqueurs opaques ») et rend **opaques les cônes du pinceau et
-les poignées de la rampe** (`height_brush` 1 398 px, `height_ramp` 300 px de plus que le contact), le contour de la rampe restant à 30 % (c'est un chemin). Un commit de
-l'un ou de l'autre aligne les deux éditeurs.
+**Écart avec eMF (R4.6d), tranché le 2026-12-08.** Les mêmes sites, deux traitements : eMF gardait les cônes du pinceau, les poignées de la rampe et le contour de la rampe
+à 30 % et ne rendait opaques que les points d'apparition ; ZK avait suivi la lettre de la décision (« les marqueurs opaques ») et rendu opaques les cônes et les poignées
+(`height_brush` 1 398 px, `height_ramp` 300 px de plus que le contact). **L'utilisatrice a tranché : contour, poignées de la rampe et cônes du pinceau à 30 %, comme avant** ;
+seuls les points d'apparition, les marqueurs opaques et les normales sont opaques. ZK est aligné sur eMF (`40bd0ff`) : les cônes et les poignées reçoivent l'alpha 0,99, avec
+la règle d'eMF pour les cônes d'un miroir en mode montée / descente (ils suivent le cylindre translucide de la position primaire : le mélange est éteint, ils restent opaques,
+comme avant le portage). Mesuré contre les images **d'avant le portage** (`33de796`, `REF_DIR` sur ses images) : `height_brush` **15 492 px** (les deux disques, corrigés ;
+rien d'autre : le contact, 2 px, y est compris) et `height_ramp` **487 px** (480 de l'étiquette, corrigée, + 7 de contact). Contre les images de ce lot avant l'alignement :
+1 400 et 300 px, exactement les pixels de l'état hérité. `markers` ne bouge pas. Réenregistrées dans `1272c11` (`height_brush`, `height_ramp`, `height_ramp_water`).
 
 **La scène `height_ramp_water`** (15 scènes) : la rampe de `height_ramp`, l'eau à 0,3, ni symétrie ni spot (`verify` le tient). Pas d'« avant » fidèle (le plan
-d'eau de la façade éteignait le mélange : le damier y était opaque) : enregistrée avec le comportement nouveau, quatre dessins égaux ; son damier est à 30 %
-comme celui de `height_ramp` (même teinte au pixel près hors de l'eau).
+d'eau de la façade éteignait le mélange : le damier y était opaque) : enregistrée avec le comportement nouveau, quatre dessins égaux ; son damier, son contour et ses poignées sont à 30 %
+comme ceux de `height_ramp` (même teinte au pixel près hors de l'eau).
 
 **Les deux défauts d'R4.6a, corrigés dans leur commit** (même correction que celle d'eMF, voir le fait d'R4.6d s'il l'a poussée) : (1) les disques du
 pinceau : `drawCylinder(largeur, 0,2, 16, 1, …)` devient `(…, 1, 16, …)` : `height_brush` 15 492 px, les deux disques apparaissent (crops :
