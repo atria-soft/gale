@@ -588,6 +588,7 @@ S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : reb
 - **Q-R4-25 : (a)** ege exige ses shaders natifs, comme ewol.
 - **Q-R4-26 : (a)** restitution immédiate jusqu'à R4.6h, puis supprimée.
 - **Q-R4-27 : (a)** `ResourceVirtualArrayObject` garde son nom et sort des motifs cachés.
+- **Classe contact (2026-12-08)** : acceptée : le motif de z-fighting des formes qui coïncident avec le sol peut changer ; les scènes des éditeurs touchées sont réenregistrées en R4.6d/e, chacune mesurée et rangée dans la classe contact.
 
 ## 7. Faits
 
@@ -922,3 +923,94 @@ clones de scratch de gale `develop`, etk, ewol, eMapRender, eFlora, eMapFactory 
 et sous Vulkan (lavapipe, 0 message) ; `scene-check.sh compare` **6 / 6 à 0 px** (et « widgetoff contre widget » 137 px pour 150, inchangé) ;
 suite d'ege **363 tests, 0 échec** (357 + `DepthGapTest` 6), `lourd`, une fois ; ege installé dans le dépôt Maven privé par `clean install
 -DskipTests` depuis l'arbre égal à `origin/develop`.
+
+### R4.6c : l'eau et le terrain texturé de ZK sur l'API (2026-12-08)
+
+Sur `develop` (gale `226355c`, etk `44ba6d9`, ewol `4031ba0`, ege `2e7f1d7`, loader3d `b1ee10d`, eFlora `81aa534`, eMapRender `89fa552` avant le lot,
+dementia `e5819954`, eMapFactory `0441ee8`, eMapFactoryZeroK `c8165e7`), clones de scratch et dépôt Maven privé.
+
+**Commits.**
+
+| Dépôt | Commits |
+|---|---|
+| eMapRender | `ad8dcd7` `[FEAT] Draw the water plane through the render API with the view shapes` (`rendering/WaterPlane.java:21,53`, plafond caché 24 → 22, notes) |
+| eMapFactoryZeroK | `a1e6865` `[FEAT] Draw the textured terrain through the render API with the four-stage component` (`ApplScene.java:144-146`) ; `33de796` `[TEST] Record again the water line and the textured terrain…` (images `textured`, `water`) |
+| eMapFactory | `c78def4` `[DOC]` (`CLAUDE.md`) ; `1a32bc9` `[TEST] Record again the water line…` (images `textured`, `water`) |
+| gale | ce texte |
+
+**Le code.** `WaterPlane` tient un `ViewShapes` (`ViewShapes.create()`) et appelle `draw(sommets, couleur, false, true)` : la portée de
+`Ege3DSceneWidget.onDraw` (R4.6b) est celle d'`ApplScene.onDrawScene`, donc rien d'autre à changer dans les éditeurs. ZK construit ses
+mailles texturées par `MapSceneBuilder.createTexturedChunkEntities` (comme eMF, qui fait la même chose depuis R4.4b) : le constructeur à
+quatre `Uri` de `ComponentRenderMeshTextured`, programme natif `basicTexturedNative`, dessiné par `MeshDrawer`. Le constructeur à deux `Uri`
+n'a plus d'appelant (sa note dit qu'il part avec les replis, R4.6g). Les cliquets : **eMapRender 3 / 0 / 22** (était 24, les deux mentions
+de `ResourceColored3DObject` de `WaterPlane`) ; **eMF 2 / 0 / 25 / 41, ZK 2 / 0 / 35 / 56 inchangés** (`WaterPlane` est dans eMapRender et
+le constructeur à deux `Uri` n'est dans aucun motif des éditeurs : le plan, §1.1, ne le comptait pas non plus) ; ege 32 / 1 / 72 inchangé.
+
+**Les images qui bougent** (`compare` avant, à `develop` : eMF 12 / 12 et ZK 14 / 14 à 0 px, sur ege `2e7f1d7` avec `ViewShapes` ; les
+`jars.txt` des deux lancements montrent que seul `emaprender` change) : seules **4 scènes sur 26** bougent, la vue 3D seule (l'interface reste à 0 px) ; les 22 autres restent à **0 px**.
+
+| Scène | px de la vue | Classe | Preuve |
+|---|---|---|---|
+| eMF `textured` | 36 | contact | 36 / 36 à un écart de profondeur de 2,1 niveaux au plus |
+| eMF `water` | 19 | contact | 19 / 19, 3,5 niveaux au plus |
+| ZK `water` | 19 | contact | les mêmes 19 px qu'eMF, au pixel |
+| ZK `textured` | 57 | contact (56) + **programme** (1) | 56 / 57 à 2,1 niveaux au plus ; le 57e, `(751, 757)`, est la classe *programme* |
+
+*Contact, la preuve.* Une analyse de profondeur par pixel (scratch, non commise, un crochet de test dans l'application des images) : pour
+chaque pixel qui diffère de la référence, la profondeur, en double précision, du plan d'eau et de la **surface la plus proche du terrain**
+(les triangles des mailles envoyées, la caméra et la projection de la vue), et l'écart entre les deux en niveaux du tampon de 24 bits ; un
+pixel est *contact* si cet écart est de 32 niveaux au plus (la borne de R4.6b). Elle ne regarde que l'eau contre la surface de tête (la
+première version de `DepthGap`, trop permissive, prenait deux surfaces quelconques : celle-ci non). Résultat : **130 pixels de 130, écart
+maximal 3,6 niveaux** (eMF 36 + 19, ZK 56 + 19 ; le plus grand canal change de 54 à 55 niveaux : un pixel qui prend l'autre côté). L'ablation
+(le plan rapproché de la caméra de 0,2 %) ne donne pas 0 px, comme en R4.6b : la ligne où le plan coupe le relief reste une égalité, quel
+que soit le relèvement ; l'analyse, pas l'ablation, est la preuve. Crops (référence | nouveau, ×10, autour de six pixels de chaque scène,
+et les masques de différence) dans `~/.cache/claude-r46c-crops/`.
+
+*Programme, la preuve* (nouvelle classe, un pixel, ZK seul). Le terrain texturé de ZK passe du programme hérité `basicTextured` (façade)
+à son jumeau natif `basicTexturedNative` (API) ; un trait rouge d'un pixel de la texture du terrain, vers le coin bas droit de la vue, est
+échantillonné par l'un et pas par l'autre. Preuves : (1) **eau coupée** (scratch, `textured` sans plan d'eau), l'ancien et le nouveau terrain de
+ZK diffèrent d'**un pixel exactement**, `(751, 757)` : (48, 104, 78) devient (194, 30, 61) ; (2) la référence d'eMF, qui a le jumeau natif
+depuis R4.4b, a ce pixel en (194, 30, 61), et la vue `textured` de ZK, après le lot, est égale à celle d'eMF **à 0 px** (avant, 33 px
+d'écart : la façade contre l'API) ; (3) l'écart de profondeur de ce pixel avec l'eau est de 1 575 niveaux : ce n'est pas un contact. Le
+même pixel changeait déjà seul en n'essayant que le terrain (eau de la façade) : 33 px, dont lui. Pas de correction : c'est le
+comportement du jumeau natif, déjà livré dans eMF.
+
+*Réenregistrement* : images `textured` et `water` des deux éditeurs seulement, dans des commits à part avec la classe et les comptes en
+corps de message ; `record` : quatre dessins égaux chacune ; `compare` ensuite **eMF 12 / 12, ZK 14 / 14 à 0 px**.
+
+**Hors des classes : l'état de mélange hérité, avec l'eau allumée (non réenregistré, signalé).** Les scènes des filets n'ont d'eau
+que dans `textured` et `water` ; aucune ne dessine un damier ou un remplissage avec de l'eau. Mesure de scratch (l'eau allumée à 0,8 dans
+**toutes** les scènes, avant et après) : `height_ramp` 28 516 px, `height_polygon` 182 262, `height_path` 48 273, `height_brush` 1 412,
+`markers` 275, `welcome` 412 (un niveau), `guides` 11 (deux hors du plan d'eau), les autres scènes ne montrant que le contact. Cause : le plan
+d'eau était le **premier dessin de la façade** de la frame et, translucide, il **éteignait le mélange en sortant** ; le damier, qui hérite
+le mélange de `FacadeHandOff.give` (§7 « R4.6a : corrections », point 4) et dont les shaders écrivent un alpha de 0,3, était donc **opaque
+quand la carte a de l'eau** et à **30 % quand elle n'en a pas** (les images commises). Le plan d'eau sur l'API ne touche plus l'état de la
+façade : les cartes avec eau montrent maintenant le damier à 30 %, comme les cartes sans eau (même image que les références sans eau). Ce
+n'est pas la classe *contact* : aucune image commise le montre, et rien n'est réenregistré. La règle de R4.6d (§4, « Règle de l'état hérité » :
+les couleurs du damier reçoivent un alpha sous 1, mêmes pixels que les références sans eau) fixe le damier à 30 % **aussi** pour les cartes avec
+eau : ce qui était, par accident, opaque avec de l'eau devient donc à 30 % pour de bon, sauf si R4.6d en décide autrement (le damier opaque
+demanderait un alpha de 1 dans le shader, donc une autre image de référence). Entre R4.6c et R4.6d, les cartes avec eau montrent le damier et les
+formes opaques dessinées en premier à 30 %. À faire en R4.6d : une scène `height_ramp` **avec eau** dans les filets.
+
+**Vulkan.** Le plan d'eau : la classe réelle `WaterPlane` (chargée par réflexion, eMapRender sur le chemin de classes de scratch) est dessinée
+par `tools/view-shapes-check.sh vulkan` (cas de scratch ajouté aux 24 : **25 cas**), lavapipe seule, sans X, couche de validation et sa
+synchronisation : **0 message de validation** de l'instance à sa destruction. Le terrain texturé de ZK : **non vérifiable sans fenêtre** (le
+harnais des éditeurs sous Vulkan est R4.6i ; `TerrainRenderApiTest` ne dessine que sur le périphérique nul) ; le programme est celui qu'eMF
+dessine déjà par l'API.
+
+**Autres filets, à 0 px** (`REF_FUZZ=0 REF_MAX_PIXELS=0`) : ewol `ui-reference.sh compare` **24 / 24**, ege `scene-check.sh compare` **6 / 6** (et
+le contrôle « widgetoff contre widget »), dementia `reference-images.sh compare` **9 / 9**.
+
+**Suites** (une fois chacune, `lourd`, en arrière-plan) : eMapRender **93 tests**, eMF **52**, ZK **43**, ege **357**, 0 échec ; le
+cliquet d'eMapRender, à 22, est vert.
+
+**Sur ege `9c98a55`** (les corrections de R4.6b, arrivées pendant le lot ; `DepthGap` corrigé ne change aucune image des éditeurs) : ege
+réinstallé (`clean install -DskipTests`), puis eMF `compare` **12 / 12**, ZK **14 / 14** (aux images réenregistrées ci-dessus, à 0 px) et ege
+`scene-check.sh compare` **6 / 6** à 0 px, de nouveau.
+
+**Écarts et limites.**
+- La portée de `ViewShapes` n'existe que dans `Ege3DSceneWidget.onDraw` : un `WaterPlane.draw` hors d'une vue ne dessine rien (avertissement). Les
+  deux éditeurs n'appellent `draw` que dans `onDrawScene`.
+- Le crochet d'analyse (scratch) lit les triangles dans les champs privés de `ResourceVirtualArrayObject` (`positions`, `indices`) par
+  réflexion ; non commis.
+- Les deux défauts de R4.6a (disques du pinceau à segments permutés, étiquette de rampe en miroir) ne sont pas touchés : R4.6d.
