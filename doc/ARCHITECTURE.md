@@ -60,7 +60,7 @@ gale/
 │   └── test/
 │       ├── sample1/                # Triangle rendering sample
 │       └── sample2/                # Advanced sample
-└── src/resources/resources/gale/data/
-    ├── simple3D.vert               # Built-in 3D vertex shader
-    └── simple3D.frag               # Built-in 3D fragment shader
+└── src/test/resources/resources/gale/data/
+    ├── simple3D.vert               # Legacy-dialect sample program of the checks of the OpenGL device (test resource)
+    └── simple3D.frag               # idem
 ```
