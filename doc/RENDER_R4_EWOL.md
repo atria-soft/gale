@@ -271,7 +271,7 @@ gère pas : gale le coupe une fois à la création du périphérique GL, R4.2b) 
 - **Pipelines** (`device.pipeline(état, nom)`, en cache) : `ewol.shape` (`color3Native`), `ewol.image` (`textured3DNative`),
   `ewol.text` (`textNative`), `ewol.textEffect` (`textEffectNative`), tous triangles, sans culling, `DepthState.OFF`, mélange de la
   cible (§3.2, Q-R4-17 : `ALPHA` hors écran ; sur la fenêtre, `ALPHA` pour la couleur et `ONE, ONE_MINUS_SRC_ALPHA` pour
-  l'alpha) ; plus `ewol.text.depth` (test `LESS`, écriture) pour `drawMatrix` des éditeurs. Neuf pipelines au plus (quatre
+  l'alpha) ; plus `ewol.text.depth` (test `LESS`, écriture) pour `drawMatrix` des éditeurs (**depuis R4.6f : `LEQUAL` sans écriture**, Q-R4-20 appliquée, voir `RENDER_R4_EDITORS.md` §6 et §7). Neuf pipelines au plus (quatre
   programmes × deux mélanges, plus celui des éditeurs), faits au premier dessin qui les demande.
 
 ### 2.5 Texte et atlas des polices
@@ -996,7 +996,7 @@ croyait encore lié (même poignée). `VkPass.forgetDisturbed` oublie les jeux d
 **Corrections de la revue de R4.2e.**
 1. `CompositingText.effectPasses` passait une couleur nulle à l'ombre ou au contour d'un CSS sans couleur (`text-shadow: 0 0 2px`) : NPE à `UiText.java:363`. `colorOrText(color)` reprend la couleur du texte, comme l'ancien code
    (`UiTextTest.aShadowAndAnOutlineWithoutAColourTakeTheColourOfTheText`, les deux effets sans couleur).
-2. La profondeur de `ewol.text.depth` **reste celle d'avant** : `LESS` avec écriture, le comportement GL des éditeurs, dont la référence est à 0 px. La différence de 68 niveaux de l'étiquette en perspective entre lavapipe et llvmpipe
+2. (*Q-R4-20 est appliquée depuis R4.6f : `ewol.text.depth` est `LEQUAL` sans écriture, `ui-shapes-check.sh` a un occulteur ; voir `RENDER_R4_EDITORS.md` §6 et §7, « R4.6f ». Ce qui suit est l'état de R4.2e.*) La profondeur de `ewol.text.depth` **reste celle d'avant** : `LESS` avec écriture, le comportement GL des éditeurs, dont la référence est à 0 px. La différence de 68 niveaux de l'étiquette en perspective entre lavapipe et llvmpipe
    vient de l'auto-occultation par la profondeur aux jointures des glyphes (avec et sans profondeur, 14 px diffèrent sous Vulkan et 11 sous GL), et non d'une interpolation des coordonnées de texture ; l'étiquette est agrandie
    d'environ deux fois, pas minifiée (le §10 de R4.2e le disait faux). Mesures sous lavapipe contre GL : avec profondeur 280 px, 68 niveaux au plus (4 échantillons contre 1 : 366 px, 51) ; **sans profondeur** (`-Dui.shapes.labelDepth=false`,
    même exécution) 269 px, 2 niveaux (329 px, 12 niveaux). Bornes de `tools/ui-shapes-check.sh` resserrées entre les deux : 300 px / 70 niveaux (385 / 55 à 4 échantillons) ; une nouvelle vérification sous GL exige que la profondeur agisse

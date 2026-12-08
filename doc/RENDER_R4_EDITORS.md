@@ -1227,7 +1227,7 @@ dans `UiShapesRun` : l'occultation par le relief n'a pas de preuve à elle dans 
 *Mesure* (les mêmes `compare` à 0 px que plus haut, sur les libs d'ewol de la branche, rejoués après la mise à jour des éditeurs : eMF 16 scènes, ZK 18, dont `mirrors`, `normals`, `normals_water`) : **une seule image bouge, `billboard_text` d'ewol, 150 px** (largest 91 niveaux), en
 colonnes d'un pixel aux jointures de deux glyphes (107 px dans la première étiquette, 43 dans la seconde) : là où le second quadrilatère d'une jointure échouait au `LESS` écrit
 par le premier, l'ancienne image avait une colonne claire ; la nouvelle a le trait continu. **Les étiquettes des éditeurs ne bougent pas** : `height_ramp`, `height_ramp_water`,
-`height_path` d'eMF et de ZK, et tout le reste des 15 + 15 scènes, **0 px** (leurs glyphes ne se recouvrent pas à cette taille) ; ege `scene-check` 6 / 6 et dementia 9 / 9 à 0 px.
+`height_path` d'eMF et de ZK, et tout le reste des 16 scènes d'eMF et des 18 de ZK, **0 px** (leurs glyphes ne se recouvrent pas à cette taille) ; ege `scene-check` 6 / 6 et dementia 9 / 9 à 0 px.
 Vulkan : `billboard_text` reste à 13 px, 1 niveau (bornes inchangées). Crops (avant | après | différence, ×8) dans `~/.cache/claude-r46f-crops/billboard_text-c0.png`, `-c1.png`
 et `-overview.png`.
 
@@ -1264,7 +1264,7 @@ Mesure sur les scènes existantes : **aucune ne bouge** (eMF 15 scènes, ZK 15 s
 (montée / descente : cônes, cylindre, disques), la rampe qui s'ajuste (damier, contour, poignées, étiquette) et la rampe au repos (son marqueur), le polygone fermé (damier, arêtes épaisses), chacun
 avec ses copies miroir. L'outil de l'éditeur prend la rampe (deux clics) ; trois autres instances de `ToolMapHeight`, mises en état par leurs champs, sont dessinées avec lui (`Together`). **Il n'y a pas d'« avant » fidèle** :
 la façade dessinait ces formes opaques après les guides ; l'image est enregistrée avec la règle, et garde chaque aide miroir. Les deux éditeurs dessinent **la même vue 3D à 0 px**. Pour mémoire, ce que l'alignement change dans cette scène (la scène contre le code d'avant l'alignement) :
-eMF **4 537 px**, ZK **925 px** de la vue (crops avant | après | différence dans `~/.cache/claude-r46de-fix-crops/mirrors_before_after_diff_*.png`). **L'étiquette de pente de la rampe est dans l'image** : le changement de profondeur du texte (R4.6f, Q-R4-20) la déplacera, `mirrors` est à réenregistrer avec `height_ramp`, `height_ramp_water` et `height_path`.
+eMF **4 537 px**, ZK **925 px** de la vue (crops avant | après | différence dans `~/.cache/claude-r46de-fix-crops/mirrors_before_after_diff_*.png`). **L'étiquette de pente de la rampe est dans l'image** : le changement de profondeur du texte (R4.6f, Q-R4-20) devait la déplacer, `mirrors` à réenregistrer avec `height_ramp`, `height_ramp_water` et `height_path` : **mesuré en R4.6f, 0 px**, rien n'est à réenregistrer (leurs glyphes ne se recouvrent pas à cette taille ; voir « R4.6f : corrections »).
 
 **3. Les marqueurs de ZK : la coupure est 223 + 55, non 214 + 64.** Le code de `ToolSpawnPoint` est **le même** dans eMF et ZK (`arrowColor.a() >= 1.0f`, l'arbre de la flèche n'écrit la profondeur que s'il est opaque) : rien à aligner. Le « 214 + 64 » de ZK
 venait d'une ablation qui mettait la couleur du premier point à 0,99, ce qui retirait aussi l'écriture de profondeur de l'arbre (8 px sans paire dans `DepthGap`, des artefacts de l'ablation) ; eMF avait gardé l'écriture (`>= 0,99`). Refaite à l'identique d'eMF (premier point à 0,99, l'arbre écrit la profondeur) :
@@ -1279,3 +1279,40 @@ réenregistrées dans des commits à part. Crops (avant | après | différence) 
 **5. Commentaires** : la javadoc de `BillboardText3D` d'eMF ne doit pas accuser les matrices de l'API de rendu (elles sont celles de la façade : les deux retournements étaient un demi-tour depuis le début) ; celle de ZK disait « +Y vers le bas » (ewol est y-up) ; le commentaire « no depth-write » du texte était faux jusqu'à R4.6f (le texte 3D écrit la profondeur, `LESS`).
 
 **Autres filets** (`REF_FUZZ=0 REF_MAX_PIXELS=0`) : eMF `compare` **16 / 16**, ZK **18 / 18**, ewol `ui-reference.sh compare` **24 / 24**, ege `scene-check.sh compare` **6 / 6**, dementia `reference-images.sh compare` **9 / 9**, tous à 0 px. Suites (une fois chacune, `lourd`, en arrière-plan) : eMF **52 tests**, ZK **43**, loader3d **52**, 0 échec. Les `compare` des éditeurs sont aussi à 16 / 16 et 18 / 18 sur ewol et ege à jour de R4.6f (`964b783`, `f0a1b34`).
+
+### R4.6f : corrections (2026-12-08)
+
+Relecture de R4.6f. Clones de scratch de `origin/develop` (gale `2eb3bdc`, ewol `ef7acc2`, ege `f0a1b34`, eMapFactory `461bf7b`, eMapFactoryZeroK `d660217`), dépôt Maven privé. Le texte 3D se dessine avec `DepthState.LEQUAL_READ` (test, pas d'écriture : Q-R4-20) ;
+les aides d'outil sont à 30 % (`InheritedBlend`, alpha 0,99), les normales opaques.
+
+**Commits.**
+
+| Dépôt | Commits |
+|---|---|
+| eMapFactory | `[FIX]` les étiquettes de `ToolMapHeight` après toutes les formes de l'outil, les plus lointaines d'abord ; `[TEST]` `BillboardLabelsTest` ; `[FIX]` les lignes de normales d'un chunk gardées jusqu'à la réécriture de son maillage ; `[TEST]` `GroundNormalLinesTest` |
+| eMapFactoryZeroK | les mêmes quatre, identiques |
+| ewol | `[TEST]` la preuve d'occultation de l'étiquette (`-Dui.shapes.labelOccluder`, OpenGL et Vulkan) ; `[DOC]` « les étiquettes viennent en dernier » devient une règle des appelants |
+| ege | `[DOC]` `FacadeHandOff` supprimé des commentaires, le coût d'une vue vide sous Vulkan |
+| gale | ce texte |
+
+**1. Les étiquettes en dernier.** Les étiquettes n'écrivant plus la profondeur, une forme dessinée après une étiquette passait par-dessus même derrière elle. `ToolMapHeight` (même fichier dans les deux éditeurs hors les noms de types) dessinait l'étiquette de pente
+de la rampe dans la boucle des miroirs, à l'indice 0, avant le marqueur de survol, et celles du chemin une à une entre les formes. Une nouvelle classe `BillboardLabels` (`tools/`, identique dans eMF et ZK) garde les étiquettes de la frame (`add`) et les dessine
+(`drawAll`) à la fin de `ToolMapHeight.onDraw`, **triées par profondeur de vue, les plus lointaines d'abord** (le Z de la position dans l'espace de la caméra). **Pixels : les 16 scènes d'eMF et les 18 de ZK restent à 0 px** (`REF_FUZZ=0 REF_MAX_PIXELS=0`), `height_ramp`,
+`height_ramp_water`, `height_path` et `mirrors` comprises : rien n'est gardé en local, rien à réenregistrer, pas de crops. (Aucune scène ne place une forme derrière une étiquette qui la recouvre : le correctif ne se voit pas dans les images, il est vu par `BillboardLabelsTest`, 4 tests sur l'ordre.)
+`ewol/doc/PITFALLS.md` dit maintenant la règle que les appelants suivent : dessiner les étiquettes après toutes les formes de la vue, les plus lointaines d'abord (et la javadoc de `CompositingText.drawMatrix`).
+
+**2. Une vraie preuve d'occultation.** `UiShapesRun` accepte `-Dui.shapes.labelOccluder=Z` : avant l'étiquette, une passe sur la fenêtre (`RenderPassDesc` avec `area` = la moitié gauche de `LABEL_BOX`, couleur `LOAD`, profondeur `CLEAR` à Z) ; la passe de la fenêtre d'ewol s'interrompt et se rouvre avec `LOAD`,
+la profondeur conservée. L'API a une zone de passe : pas besoin d'un quadrilatère invisible. Z = 0,9 (l'étiquette est vers 0,967). `ui-shapes-check.sh` exige : moitié gauche, **839 px de différence** avec l'exécution sans occulteur (au moins 400 demandés) ; moitié droite et tout hors de la boîte, **0 px** ;
+la même exécution sans test de profondeur (`labelDepth=false`) : **0 px** contre la référence sans profondeur. **OpenGL (llvmpipe) et Vulkan (lavapipe, 1 échantillon, couche de validation : 0 message avec l'occulteur) : 839 px, 0, 0, 0 dans les deux.** Les bornes de Vulkan contre OpenGL ne changent pas (269 px par 2 niveaux, 4 échantillons : 329 par 12).
+
+**3. Le coût des normales.** `ApplScene.drawNormals` (eMF et ZK) reconstruisait et envoyait à chaque frame les lignes de tous les chunks (environ un million de sommets, 12,6 Mo, sur une carte de 512 × 512). `Ground` garde maintenant les lignes de chaque chunk (`ChunkNormalLines`, avec la longueur
+pour laquelle elles ont été faites) et les invalide **là où le maillage d'un chunk est réécrit** : toutes les écritures du maillage de l'éditeur sont dans `Ground` (`updateMesh`, `updateMeshWithUV`, `updateMeshHeightsOnly`, `updateDirtyChunkHeights` (le chemin du pinceau, qui ne touche que les chunks sales), et la reconstruction en couleur par face) ; les lignes
+repartent quand les normales sont masquées. `GroundNormalLinesTest` (7 tests dans chaque éditeur) : lignes construites une fois pour plusieurs frames ; autre longueur, autres lignes ; **une édition de hauteur invalide les chunks qu'elle change et seulement eux** (le test échoue quand on retire l'invalidation de `updateDirtyChunkHeights`, vérifié) ;
+chaque reconstruction complète, celle en couleur par face et le dépôt des lignes invalident. **`normals`, `normals_water` et `guides` restent à 0 px** dans les deux éditeurs. *Limite* : le calcul est évité, l'envoi des sommets à l'API reste à chaque frame (`ShapeRenderer`, dans ege : R4.6g y travaille).
+
+**4. Les détails.** Commentaires périmés de `BillboardText3D` (« LESS and writes it … until R4.6f ») dans eMF et ZK ; `ViewShapesCheckApplication` et `ege/CLAUDE.md` citaient `FacadeHandOff.java:62-64`, supprimé ; `ege/CLAUDE.md` se contredisait sur la passe de la vue (« commence au premier dessin » et « commence tout de suite ») : elle commence tout de suite, sous tous les backends, et sous Vulkan une vue qui ne dessine rien coûte une passe
+et une interruption du segment d'ewol ; §7 R4.6d/e dit que `mirrors` est à 0 px (elle n'est plus à réenregistrer) et R4.6f dit 16 + 18 scènes ; `RENDER_R4_EWOL.md` §2.4 et §10 renvoient à Q-R4-20, appliquée.
+**À suivre, pas maintenant** : déplacer `InheritedBlend` (l'alpha 0,99 des aides d'outil) dans `ViewShapes` d'ege ; un autre agent (R4.6g) change ege (replis, eMapRender, loader3d), le déplacement attend qu'il ait fini.
+
+**Autres filets** (`REF_FUZZ=0 REF_MAX_PIXELS=0`, tous à 0 px) : eMapFactory `editor-reference.sh compare` **16 / 16**, ZK **18 / 18** (vue et interface), ewol `ui-reference.sh compare` **24 / 24**, ege `scene-check.sh compare` **6 / 6** (et « widgetoff contre widget » 137 px pour 150, comme avant), dementia `reference-images.sh compare` **9 / 9**.
+Suites (une fois chacune, `lourd`, en arrière-plan) : eMapFactory **63 tests** (52 + 11), eMapFactoryZeroK **54** (43 + 11), ewol **2 081 tests**, 1 ignoré ; 0 échec.
