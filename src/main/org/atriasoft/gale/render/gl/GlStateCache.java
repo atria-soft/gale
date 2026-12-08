@@ -436,7 +436,7 @@ final class GlStateCache {
 
 	/**
 	 * Select the depth range convention of the draws that follow.
-	 * @param zeroToOne true for [0, 1] 
+	 * @param zeroToOne true for [0, 1]
 	 * @param writer where the difference goes
 	 */
 	public void clipControl(final boolean zeroToOne, final Writer writer) {
