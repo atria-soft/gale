@@ -1218,6 +1218,18 @@ commits** : elle est sur une branche locale, montrée avant d'être enregistrée
 
 **Écarts et limites.** `SceneCheckApplication` n'avait plus besoin de la façade : ses six scènes restent à 0 px sans elle. `ViewPass.begin()` est inchangé (sa javadoc ne dit plus « façade »). Les replis d'ege et leur `FacadeDepth` restent à R4.6g.
 
+**La profondeur du texte (Q-R4-20, branche locale `r46f-lequal` d'ewol et de gale, non poussée, montrée avant d'être enregistrée).** `ewol.text.depth` et
+`ewol.textEffect.depth` passent de `LESS` avec écriture à `LEQUAL` sans écriture (`DepthState.LEQUAL_READ`). Commits (ewol) : `59c4117` `[FEAT]` le changement, son
+`UiTextTest`, `PITFALLS.md`, et `ui-shapes-check.sh` refondé (la preuve « le test de profondeur agit sur l'étiquette » devient « il ne change rien à une étiquette que rien
+ne cache » : 0 px avec et sans lui sous OpenGL ; les bornes Vulkan de l'étiquette : 269 px par 2 niveaux, 329 par 12 à 4 échantillons, au lieu de 68 et 55 niveaux ; pas d'occulteur
+dans `UiShapesRun` : l'occultation par le relief n'a pas de preuve à elle dans ce contrôle) ; `ef7acc2` `[TEST]` `billboard_text` réenregistrée.
+*Mesure* (les mêmes `compare` à 0 px que plus haut, sur les libs d'ewol de la branche) : **une seule image bouge, `billboard_text` d'ewol, 150 px** (largest 91 niveaux), en
+colonnes d'un pixel aux jointures de deux glyphes (107 px dans la première étiquette, 43 dans la seconde) : là où le second quadrilatère d'une jointure échouait au `LESS` écrit
+par le premier, l'ancienne image avait une colonne claire ; la nouvelle a le trait continu. **Les étiquettes des éditeurs ne bougent pas** : `height_ramp`, `height_ramp_water`,
+`height_path` d'eMF et de ZK, et tout le reste des 15 + 15 scènes, **0 px** (leurs glyphes ne se recouvrent pas à cette taille) ; ege `scene-check` 6 / 6 et dementia 9 / 9 à 0 px.
+Vulkan : `billboard_text` reste à 13 px, 1 niveau (bornes inchangées). Crops (avant | après | différence, ×8) dans `~/.cache/claude-r46f-crops/billboard_text-c0.png`, `-c1.png`
+et `-overview.png`.
+
 ### R4.6d/e : corrections (2026-12-08)
 
 Relecture de R4.6d et R4.6e. Clones de scratch de `origin/develop` (gale `b35eba0` au départ, loader3d `b1ee10d`, eMapFactory `7071ed1`, eMapFactoryZeroK `1272c11`), dépôt Maven privé.
