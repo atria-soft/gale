@@ -30,18 +30,4 @@ enum GlBlendFactor {
 	int glValue() {
 		return this.glValue;
 	}
-
-	/**
-	 * The factor of an OpenGL constant.
-	 * @param glValue an OpenGL blend factor constant
-	 * @return the factor, {@code null} when the constant is not one of them
-	 */
-	static GlBlendFactor fromGl(final int glValue) {
-		for (final GlBlendFactor factor : values()) {
-			if (factor.glValue == glValue) {
-				return factor;
-			}
-		}
-		return null;
-	}
 }

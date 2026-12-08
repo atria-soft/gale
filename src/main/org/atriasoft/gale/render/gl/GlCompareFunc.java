@@ -22,18 +22,4 @@ enum GlCompareFunc {
 	int glValue() {
 		return this.glValue;
 	}
-
-	/**
-	 * The function of an OpenGL constant.
-	 * @param glValue an OpenGL comparison constant
-	 * @return the function, {@code null} when the constant is not one of them
-	 */
-	static GlCompareFunc fromGl(final int glValue) {
-		for (final GlCompareFunc func : values()) {
-			if (func.glValue == glValue) {
-				return func;
-			}
-		}
-		return null;
-	}
 }

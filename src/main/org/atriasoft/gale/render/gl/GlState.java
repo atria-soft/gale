@@ -1,15 +1,11 @@
 package org.atriasoft.gale.render.gl;
 
-import java.util.EnumMap;
-import java.util.Map;
-
-import org.atriasoft.etk.Color;
 import org.atriasoft.gale.render.PixelRect;
 
 /**
  * The OpenGL state gale knows, because the backend set it: the framebuffers bound, the viewport and the scissor box, the
- * blend function and colour, the depth function and mask, the polygon offset and mode, the clear values, the
- * program in use, the active texture unit, the texture 2D bound on each unit and the flags asked for. Nothing here talks to
+ * blend function and colour, the depth function and mask, the polygon offset and mode, the program in use and the
+ * texture 2D bound on each unit (the flags are tracked by {@link GlStateCache}). Nothing here talks to
  * OpenGL: {@link GlStateCache} updates its instance each time it writes a state, so that nothing has to be read back with a
  * {@code glGet}. A state gale never saw set is unknown ({@code null}: the viewport, the scissor box).
  * <p>
@@ -33,12 +29,8 @@ final class GlState {
 	private float polygonOffsetFactor = 0.0f;
 	private float polygonOffsetUnits = 0.0f;
 	private GlPolygonMode polygonMode = GlPolygonMode.FILL;
-	private final float[] clearColor = { 0.0f, 0.0f, 0.0f, 0.0f };
-	private float clearDepth = 1.0f;
 	private int program = 0;
-	private int activeTexture = 0;
 	private final int[] texture2D = new int[GlState.MAX_TEXTURE_UNITS];
-	private final Map<GlFlag, Boolean> flags = new EnumMap<>(GlFlag.class);
 	/** Number of texture units gale tracks (the 32 OpenGL guarantees). */
 	static final int MAX_TEXTURE_UNITS = 32;
 
@@ -59,16 +51,6 @@ final class GlState {
 	/** @return the viewport, {@code null} if gale never set it */
 	PixelRect getViewport() {
 		return this.viewportKnown ? new PixelRect(this.viewport[0], this.viewport[1], this.viewport[2], this.viewport[3]) : null;
-	}
-
-	/** @return the width of the viewport, 0 if gale never set it */
-	int getViewportWidth() {
-		return this.viewportKnown ? this.viewport[2] : 0;
-	}
-
-	/** @return the height of the viewport, 0 if gale never set it */
-	int getViewportHeight() {
-		return this.viewportKnown ? this.viewport[3] : 0;
 	}
 
 	/** @return the scissor box, {@code null} if gale never set it */
@@ -96,11 +78,6 @@ final class GlState {
 		return this.blendDestinationAlpha;
 	}
 
-	/** @return the constant blend colour */
-	Color getBlendColor() {
-		return new Color(this.blendColor[0], this.blendColor[1], this.blendColor[2], this.blendColor[3]);
-	}
-
 	/**
 	 * Compare the viewport without making a {@link PixelRect}.
 	 * @param x left
@@ -126,7 +103,7 @@ final class GlState {
 	}
 
 	/**
-	 * Compare the blend colour without making a {@link Color}.
+	 * Compare the blend colour.
 	 * @param r red
 	 * @param g green
 	 * @param b blue
@@ -162,29 +139,9 @@ final class GlState {
 		return this.polygonMode;
 	}
 
-	/** @return the colour the colour buffer is cleared with */
-	Color getClearColor() {
-		return new Color(this.clearColor[0], this.clearColor[1], this.clearColor[2], this.clearColor[3]);
-	}
-
-	/** @return the value the depth buffer is cleared with */
-	float getClearDepth() {
-		return this.clearDepth;
-	}
-
 	/** @return the program in use (0: none, -1: given up) */
 	int getProgram() {
 		return this.program;
-	}
-
-	/** @return the texture unit that binds and texture parameters apply to (0 is the first one) */
-	int getActiveTexture() {
-		return this.activeTexture;
-	}
-
-	/** @return the texture 2D bound on the active unit (0: none) */
-	int getTexture2D() {
-		return this.texture2D[this.activeTexture];
 	}
 
 	/**
@@ -193,14 +150,6 @@ final class GlState {
 	 */
 	int getTexture2D(final int unit) {
 		return this.texture2D[unit];
-	}
-
-	/**
-	 * @param flag a flag
-	 * @return whether the flag is asked for 
-	 */
-	boolean isEnabled(final GlFlag flag) {
-		return this.flags.getOrDefault(flag, Boolean.FALSE);
 	}
 
 	void setDrawFramebuffer(final int framebuffer) {
@@ -279,31 +228,8 @@ final class GlState {
 		this.polygonMode = mode;
 	}
 
-	void setClearColor(final float r, final float g, final float b, final float a) {
-		this.clearColor[0] = r;
-		this.clearColor[1] = g;
-		this.clearColor[2] = b;
-		this.clearColor[3] = a;
-	}
-
-	void setClearDepth(final float depth) {
-		this.clearDepth = depth;
-	}
-
 	void setProgram(final int program) {
 		this.program = program;
-	}
-
-	void setActiveTexture(final int unit) {
-		if (unit < 0 || unit >= this.texture2D.length) {
-			throw new IllegalArgumentException("texture unit out of 0.." + (this.texture2D.length - 1) + ": " + unit);
-		}
-		this.activeTexture = unit;
-	}
-
-	/** The texture 2D bound on the active unit. */
-	void setTexture2D(final int texture) {
-		this.texture2D[this.activeTexture] = texture;
 	}
 
 	/**
@@ -322,13 +248,5 @@ final class GlState {
 				this.texture2D[unit] = 0;
 			}
 		}
-	}
-
-	void setFlag(final GlFlag flag, final boolean enabled) {
-		this.flags.put(flag, enabled);
-	}
-
-	void clearFlags() {
-		this.flags.clear();
 	}
 }
