@@ -493,7 +493,7 @@ Un lot = un ou deux commits dans gale, build vert, 5 scènes inchangées (GL n'e
 | **R6.7** fenêtre SDL3 minimale et swapchain | `SdlWindow` (§7), `VulkanSurface`, swapchain, acquisition tardive, sémaphores par image, `OUT_OF_DATE`, redimensionnement, réduction, `gale.vsync` | `tools/vk-swapchain-check.sh` : pilote `offscreen` + `VK_EXT_headless_surface`, lavapipe, sans X : 300 frames, 3 redimensionnements, 0 message, une capture égale à celle du hors écran ; essai à la main sur l'écran (NVIDIA), par l'utilisateur |
 | **R6.8** repli automatique | `unavailable()` avant la fenêtre, repli sur GL annoncé une fois si Vulkan n'est pas demandé, refus nommé s'il l'est | `BackendsTest` (fournisseurs factices) ; `VK_DRIVER_FILES` vers un fichier absent → GL et le message |
 | **R6.9** doc | `RUNTIME.md` (propriétés, choix, repli), `API.md`, `CLAUDE.md`, faits de chaque lot ici | relecture |
-| **R6.10** images et partie (**bloqué** par R4 et S1) | capture de dementia sous Vulkan headless ; tolérances par scène ; partie complète sous SDL3 | `reference-images.sh compare` sous Vulkan ; `smoke.sh` ; ouvre R6bis (Vulkan par défaut) |
+| **R6.10** images et partie (**images faites** en R4.2i le 2026-12-08, partie complète **bloquée** par S1) | capture de dementia sous Vulkan headless ; tolérances par scène ; partie complète sous SDL3 | `reference-images.sh compare --backend vulkan` (8 scènes sur 9) ; `smoke-vulkan.sh` ; `smoke.sh` sous SDL3 reste ; ouvre R6bis (Vulkan par défaut) |
 
 Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est enregistré). Le banc du ciel (dementia, §8.4) après R6.5.
 
@@ -509,6 +509,18 @@ Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repl
 - **Vérifié, sur lavapipe seulement** (jamais un vrai GPU, sans X) : `vk-device-check.sh`, `vk-swapchain-check.sh`,
   `vk-fallback-check.sh`, `render-api-check.sh --backend vulkan` (0 message de validation, synchronisation comprise, 1 et 4 échantillons,
   avec et sans debug) ; côté GL `gl-device-check.sh` et les scènes de dementia (0 px) ; `mvn test` ne charge ni `libvulkan` ni SDL3.
+- **R6.10, la moitié « images » faite (2026-12-08, lot R4.2i de `RENDER_R4_EWOL.md`, §10)** : dementia entier (3D, insets, HUD et menus
+  d'ewol) sous Vulkan sans écran, lavapipe seule, validation et synchronisation, 0 message : `reference-images.sh compare --backend
+  vulkan`, **8 des 9 scènes** contre les références GL, des bornes **par région** mesurées (HUD, texte, barres de glyphe, insets, arme,
+  arêtes de la 3D ; aucun seau ouvert : un pixel à 255 échoue), quatre tirages égaux à l'octet par scène, chaque différence expliquée
+  (ewol et le HUD à 0 ou 1 pixel près, sauf une barre de glyphe d'un pixel d'épaisseur décalée d'une rangée ; la 3D : arêtes, arrondis de
+  dégradés et de mélange) ; `night_fog_msaa` ne tourne pas (plantage de Mesa, comme le banc). **`smoke-vulkan.sh`** joue le terrain
+  d'entraînement 600 images sous Vulkan sans écran, le joueur piloté par l'API de débogage : état 0, 0 message. **Ce qui reste pour clore
+  R6.10** : le jeu **fenêtré** SDL3 + Vulkan (`smoke.sh` avec `-Dgale.backend=vulkan -Dgale.window=sdl` : clavier, souris, menus ouverts
+  par les événements d'une vraie fenêtre, swapchain, redimensionnement ; dépend de S1.7) ; **l'essai à la main de l'utilisateur** sur son
+  GPU (jamais lancé ici : seule lavapipe a tourné) ; `night_fog_msaa` et, plus largement, **toute vue qui lit une vraie carte d'ombre
+  sous lavapipe** : le jeu joué avec les ombres du soleil fait mourir le JVM (même signature que `night_fog_msaa`, mais à 1
+  échantillon ; `smoke-vulkan.sh` tourne sans ombres par défaut), à reprendre avec une Mesa plus récente ou sur un GPU avec accord.
 - **À faire sur le GPU de l'utilisateur** (rien n'en a été lancé ici) : l'essai de `VkWindowDemo` (la commande est dans les faits de
   R6.7 : orientation, redimensionnement, réduction, `MAILBOX` / `FIFO`, fermeture à 0) ; le coût d'un dessin (§1.4, mesuré sur
   lavapipe seulement) ; le choix des types de mémoire (lavapipe n'en a qu'un pour tous les usages) ; les réussites du cache de
