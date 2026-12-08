@@ -13,6 +13,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.imageio.ImageIO;
 
@@ -26,6 +27,7 @@ import org.atriasoft.gale.context.GaleContextTest;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.Filter;
+import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.MipFilter;
@@ -240,6 +242,51 @@ class ResourceDeviceObjectsTest {
 			this.manager.leaveRenderThread();
 		}
 		assertFalse(this.manager.isOnRenderThread());
+	}
+
+	/**
+	 * The render thread is marked during a draw whatever the backend (under Vulkan too since R4.6h, where the facade used to say
+	 * no): a work for the render thread and the cube map made there run at once, in the middle of an open frame, and what they
+	 * release goes through the device, which destroys it after the frames in flight, so the open frame is never cut from an object.
+	 */
+	@Test
+	void aWorkAskedInTheMiddleOfAFrameRunsAtOnceAndOnlyGivesObjectsBackToTheDevice() throws IOException {
+		final NullDevice device = withDevice();
+		final ResourceTexture2 resource = ResourceTexture2.createNamed("midframe");
+		resource.flush();
+		this.manager.updateContext();
+		final GpuTexture texture = resource.getTexture();
+		assertNotNull(texture);
+		final Uri[] faces = new Uri[6];
+		for (int i = 0; i < faces.length; i++) {
+			final Path file = this.folder.resolve("mfface" + i + ".png");
+			ImageIO.write(image(8, 8, BufferedImage.TYPE_INT_RGB), "png", file.toFile());
+			faces[i] = new Uri("FILE", file.toString());
+		}
+		final long before = device.uploadedBytes();
+		final AtomicInteger runs = new AtomicInteger();
+		final Frame frame = device.beginFrame();
+		this.manager.enterRenderThread();
+		final ResourceTextureCubeMap cube;
+		try {
+			this.manager.runOnGlThread(() -> {
+				runs.incrementAndGet();
+				resource.release();
+			});
+			assertEquals(1, runs.get(), "run at once, not at the next update");
+			assertFalse(texture.isDestroyed(), "the open frame may still draw with it: the device destroys it later");
+			cube = ResourceTextureCubeMap.create(faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]);
+			assertNotNull(cube.getTexture(), "the cube is made inside the open frame, no frame rule is broken");
+			assertEquals(before + 6 * 8 * 8 * 4, device.uploadedBytes());
+		} finally {
+			this.manager.leaveRenderThread();
+		}
+		frame.close();
+		this.manager.updateContext();
+		assertEquals(1, runs.get(), "nothing is run again at the next update");
+		frames(device, 4);
+		assertTrue(device.isReleased(texture), "destroyed once the frames in flight are over");
+		cube.release();
 	}
 
 	@Test
