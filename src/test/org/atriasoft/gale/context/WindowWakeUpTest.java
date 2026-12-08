@@ -10,7 +10,6 @@ import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.nil.NullBackendProvider;
-import org.atriasoft.gale.test.FacadeModeGuard;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
 import org.atriasoft.gale.window.WindowBackend;
@@ -19,14 +18,12 @@ import org.atriasoft.gale.window.WindowListener;
 import org.atriasoft.gale.window.headless.HeadlessWindow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * An action posted to the GUI queue from another thread wakes the loop of a window that sleeps outside of the queue (lot S1.3,
  * {@code WindowBackend.wakeUp}); the posts of the loop's own thread do not, nor do the posts of a window that does not ask.
  */
 @Timeout(30)
-@ExtendWith(FacadeModeGuard.class)
 class WindowWakeUpTest {
 
 	/** The headless window, which counts the wake-ups. */

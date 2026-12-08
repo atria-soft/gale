@@ -17,16 +17,13 @@ import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.nil.NullBackendProvider;
-import org.atriasoft.gale.test.FacadeModeGuard;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * The pick of a color anywhere on the screen, as the headless window plays it for the tests: the application starts it
  * through its context, a test answers it, and the result comes back once, on the thread of the application.
  */
-@ExtendWith(FacadeModeGuard.class)
 @Timeout(30)
 class HeadlessPickTest {
 	/** Runs one step per frame, then stops. */

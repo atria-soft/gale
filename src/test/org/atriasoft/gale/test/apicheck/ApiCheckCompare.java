@@ -13,7 +13,7 @@ import org.atriasoft.gale.render.PixelRect;
  * {@code api-mode.rgba}), cell by cell, and prints, for each, the pixels that differ and the largest difference of a channel.
  * Arguments: the reference, the picture to check, then a rule per cell that is not to be equal to the pixel:
  * <ul>
- * <li>{@code 7}: the cell is left out (the draw of the facade);</li>
+ * <li>{@code 7}: the cell is left out;</li>
  * <li>{@code 5:300}: at most 300 pixels may differ, by any amount;</li>
  * <li>{@code 5:300:2}: at most 300 pixels may differ, each channel by at most 2;</li>
  * <li>{@code 4:rgb}: the alpha channel is left out, red, green and blue are equal to the pixel;</li>

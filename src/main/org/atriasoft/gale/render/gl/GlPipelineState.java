@@ -1,8 +1,5 @@
 package org.atriasoft.gale.render.gl;
 
-import org.atriasoft.gale.backend3d.BlendFactor;
-import org.atriasoft.gale.backend3d.CompareFunc;
-import org.atriasoft.gale.backend3d.PolygonMode;
 import org.atriasoft.gale.render.BlendOp;
 import org.atriasoft.gale.render.BlendState;
 import org.atriasoft.gale.render.ColorMask;
@@ -39,10 +36,10 @@ import org.atriasoft.gale.render.Topology;
  * @param blendAlphaOp alpha blend operation
  * @param colorMaskBits channels written: bit 0 red, 1 green, 2 blue, 3 alpha
  */
-public record GlPipelineState(int program, int primitive, CullMode cullMode, FrontFace frontFace, PolygonMode polygonMode,
-		float biasConstant, float biasSlope, float biasClamp, float lineWidth, boolean depthTest, boolean depthWrite, CompareFunc depthFunc,
-		boolean blend, BlendFactor blendSource, BlendFactor blendDestination, BlendFactor blendSourceAlpha,
-		BlendFactor blendDestinationAlpha, BlendOp blendColorOp, BlendOp blendAlphaOp, int colorMaskBits) {
+public record GlPipelineState(int program, int primitive, CullMode cullMode, FrontFace frontFace, GlPolygonMode polygonMode,
+		float biasConstant, float biasSlope, float biasClamp, float lineWidth, boolean depthTest, boolean depthWrite, GlCompareFunc depthFunc,
+		boolean blend, GlBlendFactor blendSource, GlBlendFactor blendDestination, GlBlendFactor blendSourceAlpha,
+		GlBlendFactor blendDestinationAlpha, BlendOp blendColorOp, BlendOp blendAlphaOp, int colorMaskBits) {
 	/**
 	 * Translate a pipeline state.
 	 * @param program OpenGL name of the program of the state
@@ -56,13 +53,13 @@ public record GlPipelineState(int program, int primitive, CullMode cullMode, Fro
 		final BlendState blend = state.blend();
 		return new GlPipelineState(program, GlFormats.primitive(state.topology()), raster.cull(), raster.frontFace(),
 				toFacade(raster.polygonMode()), bias.constant(), bias.slope(), bias.clamp(), raster.lineWidth(), depth.test(), depth.write(),
-				CompareFunc.valueOf(depth.func().name()), blend.enabled(), BlendFactor.valueOf(blend.srcColor().name()),
-				BlendFactor.valueOf(blend.dstColor().name()), BlendFactor.valueOf(blend.srcAlpha().name()),
-				BlendFactor.valueOf(blend.dstAlpha().name()), blend.colorOp(), blend.alphaOp(), maskBits(blend.writeMask()));
+				GlCompareFunc.valueOf(depth.func().name()), blend.enabled(), GlBlendFactor.valueOf(blend.srcColor().name()),
+				GlBlendFactor.valueOf(blend.dstColor().name()), GlBlendFactor.valueOf(blend.srcAlpha().name()),
+				GlBlendFactor.valueOf(blend.dstAlpha().name()), blend.colorOp(), blend.alphaOp(), maskBits(blend.writeMask()));
 	}
 
-	private static PolygonMode toFacade(final org.atriasoft.gale.render.PolygonMode mode) {
-		return PolygonMode.valueOf(mode.name());
+	private static GlPolygonMode toFacade(final org.atriasoft.gale.render.PolygonMode mode) {
+		return GlPolygonMode.valueOf(mode.name());
 	}
 
 	/**

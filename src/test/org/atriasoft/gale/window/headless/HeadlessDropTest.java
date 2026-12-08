@@ -16,16 +16,13 @@ import org.atriasoft.gale.context.DropData;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.nil.NullBackendProvider;
-import org.atriasoft.gale.test.FacadeModeGuard;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * A drag of another program simulated by the headless window reaches the application on its GUI thread, in order, with
  * its position and its content; the answer of the application reaches the window.
  */
-@ExtendWith(FacadeModeGuard.class)
 @Timeout(30)
 class HeadlessDropTest {
 	/** One step of the drag per frame; the application refuses the drag where x is past 50. */

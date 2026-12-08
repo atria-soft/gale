@@ -15,13 +15,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.gale.GaleApplication;
-import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.nil.NullBackendProvider;
 import org.atriasoft.gale.render.nil.NullDevice;
-import org.atriasoft.gale.test.FacadeModeGuard;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
 import org.atriasoft.gale.window.VsyncSetting;
@@ -30,14 +28,12 @@ import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowListener;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * The loop of the headless window, on the null backend, with a context made by hand: the device exists from the first event
  * on, the size asked reaches the application, a failing frame ends the application with -1 and still closes it.
  */
 @Timeout(30)
-@ExtendWith(FacadeModeGuard.class)
 class HeadlessWindowTest {
 
 	/** Draws {@code frames} frames, the last one throwing when {@code failLast}. */
@@ -46,8 +42,8 @@ class HeadlessWindowTest {
 		private final boolean failLast;
 		private final List<String> events = new ArrayList<>();
 		private int drawn = 0;
-		/** Whether the facade was told of the render thread while the application was closed. */
-		private boolean facadeHadContext = false;
+		/** Whether the resource manager knew the render thread while the application was closed. */
+		private boolean renderThreadKnown = false;
 		/** The last size given to onResize (gale gives it more than once at the start). */
 		private Vector2f resized = Vector2f.ZERO;
 
@@ -85,7 +81,7 @@ class HeadlessWindowTest {
 		@Override
 		public void onDestroy(final GaleContext context) {
 			this.events.add("onDestroy");
-			this.facadeHadContext = OpenGL.hasContext();
+			this.renderThreadKnown = context.getResourcesManager().isOnRenderThread();
 		}
 	}
 
@@ -106,7 +102,7 @@ class HeadlessWindowTest {
 		final WindowContext context = new WindowContext(application, new String[0], new NullBackendProvider(), new HeadlessWindow());
 		assertEquals("galeThread", Thread.currentThread().getName(), "named while the context lives");
 		assertEquals(7, HeadlessWindowTest.run(application, context), "the exit code given to stop");
-		assertTrue(application.facadeHadContext, "under the null backend gale tells the facade of the render thread as under OpenGL (R2.8)");
+		assertTrue(application.renderThreadKnown, "gale marks the render thread for the resources while the application closes");
 		assertEquals(callerName, Thread.currentThread().getName(), "the caller thread gets its name back");
 		assertNull(GaleContext.getContext(), "the static context is cleared when the headless loop is over");
 		assertEquals(List.of("onCreate device=true", "onDraw 1", "onDraw 2", "onDestroy"), application.events);

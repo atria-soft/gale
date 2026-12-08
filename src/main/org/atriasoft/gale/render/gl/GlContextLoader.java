@@ -19,7 +19,6 @@ import org.slf4j.LoggerFactory;
  * window it breaks LWJGL's own load), before any use of {@code GL} (its static initialiser would otherwise load the library and
  * {@code GL.create(FunctionProvider)} refuse with "already loaded"), then {@code GL.create(FunctionProvider)} once per window;</li>
  * <li>{@code GL.createCapabilities()} on the thread of the context, each time a device is made;</li>
- * <li>the defaults the AWT canvas gives the facade at its first render: the clear colour and the alpha blending;</li>
  * <li>when the window closes ({@link GlContextSurface#onClose}): the capabilities of that thread are dropped (a stray OpenGL call
  * then throws instead of jumping into a library SDL unloaded), the provider is destroyed, the property is put back as it was and
  * the library of the platform is loaded again, so that an AWT window opened later in the same JVM finds LWJGL as it would have
@@ -30,7 +29,7 @@ import org.slf4j.LoggerFactory;
  */
 final class GlContextLoader {
 	private static final Logger LOGGER = LoggerFactory.getLogger(GlContextLoader.class);
-	private static final GlContextLoader INSTANCE = new GlContextLoader(new LwjglGl(), GlFacadeDefaults::apply);
+	private static final GlContextLoader INSTANCE = new GlContextLoader(new LwjglGl());
 
 	/** What the loader asks of LWJGL's OpenGL bindings and its configuration: a seam, so that its states are tested without a display. */
 	interface Lwjgl {
@@ -113,7 +112,6 @@ final class GlContextLoader {
 
 	private final Object lock = new Object();
 	private final Lwjgl lwjgl;
-	private final Runnable defaults;
 	/** The surface the functions are asked of: the last one loaded (a second window of the process replaces the first); null when none. */
 	private volatile GlContextSurface surface;
 	private boolean created;
@@ -122,11 +120,9 @@ final class GlContextLoader {
 
 	/**
 	 * @param lwjgl LWJGL
-	 * @param defaults sets the defaults of the facade on the current context
 	 */
-	GlContextLoader(final Lwjgl lwjgl, final Runnable defaults) {
+	GlContextLoader(final Lwjgl lwjgl) {
 		this.lwjgl = lwjgl;
-		this.defaults = defaults;
 	}
 
 	/** The functions of the window system, as LWJGL asks for them. */
@@ -171,8 +167,6 @@ final class GlContextLoader {
 			}
 		}
 		this.lwjgl.createCapabilities();
-		// the same defaults as the first render of the AWT canvas
-		this.defaults.run();
 	}
 
 	/**

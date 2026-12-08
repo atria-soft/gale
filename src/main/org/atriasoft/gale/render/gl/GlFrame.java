@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-import org.atriasoft.gale.backend3d.OpenGL.Flag;
 import org.atriasoft.gale.render.ColorAttachment;
 import org.atriasoft.gale.render.CommandEncoder;
 import org.atriasoft.gale.render.Filter;
@@ -36,7 +35,7 @@ import org.lwjgl.opengl.GL45C;
 /**
  * A frame of the OpenGL device (RENDER_API.md section 2.10): the common rules of the frame, its slices of the ring, its
  * encoder, the window captures served when it closes. GL runs each command at once: a copy, a blit or a readback is done
- * when it is called, a readback is ready at once. {@link #close()} reads the captures, gives the facade its state back,
+ * when it is called, a readback is ready at once. {@link #close()} reads the captures,
  * then puts the fence of the frame after its commands. Render thread only.
  */
 final class GlFrame implements Frame {
@@ -132,7 +131,7 @@ final class GlFrame implements Frame {
 		} finally {
 			try {
 				if (this.pass != null) {
-					// closed with a pass open (the rules threw): the GL state is given back all the same
+					// closed with a pass open (the rules threw): the pass is over all the same
 					this.pass.handBack();
 				}
 				if (!this.captures.isEmpty()) {
@@ -142,8 +141,6 @@ final class GlFrame implements Frame {
 					}
 				}
 			} finally {
-				// the facade draws what follows (the widgets, the next frame of a legacy caller): it gets its state back
-				this.device.cache().restoreForFacade(GlWriter.INSTANCE);
 				this.device.frameEnded(this);
 			}
 		}
@@ -228,7 +225,6 @@ final class GlFrame implements Frame {
 				GlFrame.this.pass = new GlRenderPass(GlFrame.this, device, passRules);
 			} catch (final RuntimeException e) {
 				passRules.end();
-				device.cache().endPass();
 				throw e;
 			}
 			return GlFrame.this.pass;
@@ -263,22 +259,22 @@ final class GlFrame implements Frame {
 			device.owned(target.texture(), "blit");
 			GlFrame.this.rules.blit(source, sourceRect, target, targetRect, filter);
 			final int from = device.framebuffers().get(GlRenderPass.key(source), "blit source");
-			// the window (or the facade's framebuffer) is a framebuffer the device does not own: its rows are the API's, bottom row first
+			// the window  is a framebuffer the device does not own: its rows are the API's, bottom row first
 			final GlTexture targetTexture = (GlTexture) target.texture();
 			final int to = targetTexture.isWindow() ? targetTexture.framebuffer() : device.framebuffers().get(GlRenderPass.key(target), "blit target");
 			// a blit is clipped by the scissor test
-			device.cache().flag(Flag.flag_scissorTest, false, GlWriter.INSTANCE);
+			device.cache().flag(GlFlag.flag_scissorTest, false, GlWriter.INSTANCE);
 			final int mask = source.texture().desc().format().isDepth() ? GL11C.GL_DEPTH_BUFFER_BIT : GL11C.GL_COLOR_BUFFER_BIT;
 			final boolean srgb = source.texture().desc().format() == TextureFormat.RGBA8_SRGB || target.texture().desc().format() == TextureFormat.RGBA8_SRGB;
-			final boolean srgbBefore = device.cache().isFlagApplied(Flag.flag_framebufferSRGB);
+			final boolean srgbBefore = device.cache().isFlagApplied(GlFlag.flag_framebufferSRGB);
 			if (srgb) {
-				device.cache().flag(Flag.flag_framebufferSRGB, true, GlWriter.INSTANCE);
+				device.cache().flag(GlFlag.flag_framebufferSRGB, true, GlWriter.INSTANCE);
 			}
 			GL45C.glBlitNamedFramebuffer(from, to, sourceRect.x(), sourceRect.y(), sourceRect.x() + sourceRect.width(),
 					sourceRect.y() + sourceRect.height(), targetRect.x(), targetRect.y(), targetRect.x() + targetRect.width(),
 					targetRect.y() + targetRect.height(), mask, filter == Filter.LINEAR ? GL11C.GL_LINEAR : GL11C.GL_NEAREST);
 			if (srgb) {
-				device.cache().flag(Flag.flag_framebufferSRGB, srgbBefore, GlWriter.INSTANCE);
+				device.cache().flag(GlFlag.flag_framebufferSRGB, srgbBefore, GlWriter.INSTANCE);
 			}
 		}
 

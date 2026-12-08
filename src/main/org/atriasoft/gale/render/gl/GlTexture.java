@@ -16,11 +16,6 @@ final class GlTexture extends GlObject implements GpuTexture {
 	private final int target;
 	private final boolean renderbuffer;
 	private final int framebuffer;
-	private final boolean borrowed;
-
-	GlTexture(final GlDevice owner, final TextureDesc desc, final int name, final int target, final boolean renderbuffer) {
-		this(owner, desc, name, target, renderbuffer, false);
-	}
 
 	/**
 	 * @param owner the device
@@ -28,17 +23,14 @@ final class GlTexture extends GlObject implements GpuTexture {
 	 * @param name the texture or renderbuffer name
 	 * @param target the texture target, 0 for a renderbuffer
 	 * @param renderbuffer true for a renderbuffer
-	 * @param borrowed true for a texture of the facade ({@link GlInterop#wrap}): the facade deletes it, not the device
 	 */
-	GlTexture(final GlDevice owner, final TextureDesc desc, final int name, final int target, final boolean renderbuffer,
-			final boolean borrowed) {
+	GlTexture(final GlDevice owner, final TextureDesc desc, final int name, final int target, final boolean renderbuffer) {
 		super(owner, desc.label());
 		this.desc = desc;
 		this.name = name;
 		this.target = target;
 		this.renderbuffer = renderbuffer;
 		this.framebuffer = -1;
-		this.borrowed = borrowed;
 	}
 
 	/**
@@ -54,7 +46,6 @@ final class GlTexture extends GlObject implements GpuTexture {
 		this.target = 0;
 		this.renderbuffer = false;
 		this.framebuffer = framebuffer;
-		this.borrowed = true;
 	}
 
 	/**
@@ -87,14 +78,6 @@ final class GlTexture extends GlObject implements GpuTexture {
 	}
 
 	/**
-	 * Tell if the texture is the facade's ({@link GlInterop#wrap}): the device never deletes its name.
-	 * @return true for a wrapped texture
-	 */
-	boolean isBorrowed() {
-		return this.borrowed;
-	}
-
-	/**
 	 * Tell if the name is a renderbuffer.
 	 * @return true for a renderbuffer, false for a texture object
 	 */
@@ -110,10 +93,6 @@ final class GlTexture extends GlObject implements GpuTexture {
 	@Override
 	void release() {
 		if (this.framebuffer >= 0) {
-			return;
-		}
-		if (this.borrowed) {
-			// the facade deletes it; its framebuffers went at destroyLater (a name the facade deleted may be another texture by now)
 			return;
 		}
 		if (this.renderbuffer) {

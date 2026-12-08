@@ -106,7 +106,7 @@ public interface RenderDevice extends AutoCloseable {
 	void destroyLater(final GpuObject object);
 
 	/**
-	 * Run the deletion of what the device does not own (the OpenGL names of a facade resource) once no frame in flight can
+	 * Run the deletion of what the device does not own (the OpenGL names of a resource) once no frame in flight can
 	 * use it, as {@link #destroyLater(GpuObject)} does for an object: on the render thread, when the frame
 	 * {@code index + framesInFlight} begins, {@code index} being the last frame begun now. Deletions run in the order they
 	 * were given; one asked while they run (a deletion that releases another resource) waits for its own frames. Any

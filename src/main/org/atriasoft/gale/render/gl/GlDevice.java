@@ -17,8 +17,7 @@ import java.util.function.IntConsumer;
 import java.util.function.LongConsumer;
 
 import org.atriasoft.etk.Uri;
-import org.atriasoft.gale.backend3d.GlState;
-import org.atriasoft.gale.backend3d.PixelRect;
+import org.atriasoft.gale.render.PixelRect;
 import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.DebugSetting;
@@ -76,8 +75,8 @@ import org.slf4j.LoggerFactory;
  * Everything runs on the render thread, the thread that makes the device, whose OpenGL context is current (checked,
  * {@link IllegalStateException}), except {@link #capabilities()}, {@link #destroyLater(GpuObject)} and
  * {@link #deferDestruction(Runnable)}. Objects are made
- * with direct state access: creating or filling one never touches a binding point of the facade. The device writes
- * state only through its {@link GlStateCache}, the one the facade shares.
+ * with direct state access: creating or filling one never touches a binding point. The device writes
+ * state only through its {@link GlStateCache}.
  */
 public final class GlDevice implements RenderDevice {
 	private static final Logger LOGGER = LoggerFactory.getLogger(GlDevice.class);
@@ -105,18 +104,14 @@ public final class GlDevice implements RenderDevice {
 	private final UploadTracker uploads = new UploadTracker();
 	private final Set<GlObject> live = ConcurrentHashMap.newKeySet();
 	private final ConcurrentLinkedQueue<Retired> retired = new ConcurrentLinkedQueue<>();
-	/** What the device deletes for others (deferDestruction): the OpenGL names of the facade's resources. */
+	/** What the device deletes for others (deferDestruction): the OpenGL names of the resources. */
 	private final DeferredDeletions deletions = new DeferredDeletions();
 	private final Map<SamplerDesc, GlSampler> samplers = new ConcurrentHashMap<>();
 	private final Map<PipelineState, GlPipeline> pipelines = new ConcurrentHashMap<>();
 	private final AtomicInteger pipelineIds = new AtomicInteger();
 	private final Map<VertexLayout, GlVertexInput> vertexInputs = new HashMap<>();
 	private final GlFramebuffers framebuffers;
-	/** The views of the facade's framebuffers GlInterop.currentTarget gave, kept until the facade changes them. */
-	private final ForeignTargets foreignTargets = new ForeignTargets();
 	private final Object lifecycleLock = new Object();
-	/** Names of facade textures destroyLater was called on from another thread: their framebuffers go on the render thread. */
-	private final ConcurrentLinkedQueue<Integer> borrowedGone = new ConcurrentLinkedQueue<>();
 	private final IntConsumer textureGone;
 	private final FrameFences fences = new FrameFences(new GlFences(), GlDevice.FRAMES_IN_FLIGHT);
 	private final int windowSamples;
@@ -125,7 +120,7 @@ public final class GlDevice implements RenderDevice {
 	private final int maxLabelLength;
 	/**
 	 * Whether the creations read the OpenGL errors and name their objects: only in debug ({@link #wantsChecks}). A glGetError is
-	 * a synchronization point of the driver and the facade re-creates buffers several times per update: a release build
+	 * a synchronization point of the driver and the resources re-create buffers several times per update: a release build
 	 * checks nothing and labels nothing.
 	 */
 	private final boolean checks;
@@ -160,19 +155,19 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
-	 * A device on the context current on this thread, which becomes the render thread. Uses the cache the facade writes through.
-	 * @throws RenderException when the context is older than OpenGL 4.5
+	 * A device on the context current on this thread, which becomes the render thread.
+	 * @throws RenderException when the context is older than OpenGL 4.5, or has too few texture units
 	 */
 	public GlDevice() {
-		this(GlStateCache.shared());
+		this(new GlStateCache());
 	}
 
 	/**
 	 * A device on the context current on this thread, which becomes the render thread.
-	 * @param cache the state cache the device writes through (the facade's, {@link GlStateCache#shared()}, unless a test says otherwise)
+	 * @param cache the state cache the device writes through (a test gives its own recorder)
 	 * @throws RenderException when the context is older than OpenGL 4.5, or has too few texture units
 	 */
-	public GlDevice(final GlStateCache cache) {
+	GlDevice(final GlStateCache cache) {
 		this.cache = Objects.requireNonNull(cache, "cache");
 		this.framebuffers = new GlFramebuffers(cache);
 		this.textureGone = name -> this.framebuffers.attachmentDeleted(name, false);
@@ -190,8 +185,8 @@ public final class GlDevice implements RenderDevice {
 		this.caps = queryCapabilities(this.anisotropy);
 		this.maxLabelLength = GL11C.glGetInteger(GL43C.GL_MAX_LABEL_LENGTH);
 		this.checks = GlDevice.wantsChecks(DebugSetting.enabled(), GL11C.glGetInteger(GL30C.GL_CONTEXT_FLAGS));
-		// OpenGL starts with dithering on and the pipelines of the API do not model it: it is off once for the context (the facade never
-		// turned it on either: its flag table starts at "off" and no caller asks for it), instead of every frame in the interface
+		// OpenGL starts with dithering on and the pipelines of the API do not model it: it is off once for the context (no caller asks for it),
+		// instead of every frame
 		GL11C.glDisable(GL11C.GL_DITHER);
 		// the window: framebuffer 0, the size of the first viewport the context had (setWindowSize when it changes)
 		final int[] viewport = new int[4];
@@ -202,10 +197,8 @@ public final class GlDevice implements RenderDevice {
 		this.windowDepth = windowDepthFormat();
 		// a new context: what the API alone touches is unknown, the first draw writes what it needs
 		this.cache.forgetApiState();
-		// a texture the facade deletes takes the framebuffers that use its name with it: the name may be a new texture tomorrow;
-		// listened to once the device is made (a context that is refused leaves nothing on the shared cache)
+		// a texture deleted takes the framebuffers that use its name with it: the name may be a new texture tomorrow
 		cache.addTextureDeletedListener(this.textureGone);
-		cache.addFramebufferListener(this.foreignTargets);
 	}
 
 	/** The depth format of the window, null when it has no depth buffer. */
@@ -331,8 +324,8 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
-	 * Forget the OpenGL errors left by earlier calls before a creation: the facade never reads them (its checkGlError
-	 * does nothing), so without this a creation would take the error of some facade call for its own.
+	 * Forget the OpenGL errors left by earlier calls before a creation: nothing else reads them, so without
+	 * this a creation would take the error of some earlier call for its own.
 	 */
 	private void drainErrors() {
 		if (!this.checks) {
@@ -458,7 +451,7 @@ public final class GlDevice implements RenderDevice {
 		case TEXTURE_2D, CUBE -> GL45C.glTextureStorage2D(name, levels, format.internalFormat(), desc.width(), desc.height());
 		case TEXTURE_2D_ARRAY -> GL45C.glTextureStorage3D(name, levels, format.internalFormat(), desc.width(), desc.height(), desc.layers());
 		}
-		// a texture is complete without a sampler (the facade samples it with these parameters, and so would a draw without sampler)
+		// a texture is complete without a sampler (a draw without sampler samples it with these parameters)
 		GL45C.glTextureParameteri(name, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
 		GL45C.glTextureParameteri(name, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
 		GL45C.glTextureParameteri(name, GL11C.GL_TEXTURE_WRAP_S, GL13C.GL_CLAMP_TO_EDGE);
@@ -470,8 +463,6 @@ public final class GlDevice implements RenderDevice {
 			throw e;
 		}
 		objectLabel(GL11C.GL_TEXTURE, name, desc.label());
-		// the name may be one the facade deleted: a state saved before must not take it for that deleted texture
-		this.cache.tracker().textureGenerated(name);
 		return track(new GlTexture(this, desc, name, target, false));
 	}
 
@@ -505,7 +496,7 @@ public final class GlDevice implements RenderDevice {
 		return new GlSampler(desc, name);
 	}
 
-	/** Where the parameters of a sampler go: a sampler object, or a texture object for the facade ({@link GlInterop}). */
+	/** Where the parameters of a sampler go: a sampler object, or a texture object. */
 	interface SamplerParameters {
 		void set(int parameter, int value);
 
@@ -560,10 +551,6 @@ public final class GlDevice implements RenderDevice {
 		requireUsable("pipeline");
 		Objects.requireNonNull(label, "label");
 		owned(state.program(), "pipeline program");
-		if (((GlProgram) state.program()).isFacadeOnly()) {
-			throw new IllegalArgumentException("pipeline: '" + state.program().label() + "' is a program the facade linked (ResourceProgram):"
-					+ " its samplers keep the facade's texture units; load it with RenderDevice.loadProgram for a pipeline");
-		}
 		RenderRules.checkPipeline(this.caps, state);
 		synchronized (this.lifecycleLock) {
 			// the program may have been sent to destroyLater from another thread since checkPipeline: look again under the lock
@@ -571,34 +558,6 @@ public final class GlDevice implements RenderDevice {
 			return this.pipelines.computeIfAbsent(state, key -> track(
 					new GlPipeline(this, key, GlPipelineState.of(((GlProgram) key.program()).name(), key), label, this.pipelineIds.incrementAndGet())));
 		}
-	}
-
-	/**
-	 * A program the facade linked, adopted as an object of the device ({@link GlInterop#adoptProgram}).
-	 * @param program the OpenGL program
-	 * @param label name for the debug tools
-	 * @return the program
-	 */
-	GlProgram adoptProgram(final int program, final String label) {
-		requireUsable("adoptProgram");
-		final GlProgram adopted = GlProgram.adopt(this, program, label);
-		objectLabel(GL43C.GL_PROGRAM, program, label);
-		return track(adopted);
-	}
-
-	/**
-	 * A vertex array the facade binds ({@link GlInterop#vertexArray}): an object of the device, deleted by destroyLater.
-	 * @param layout the attributes
-	 * @param enableAttributes true to enable them now
-	 * @param label name for the debug tools
-	 * @return the vertex array
-	 */
-	GlFacadeVertexArray facadeVertexArray(final VertexLayout layout, final boolean enableAttributes, final String label) {
-		requireUsable("vertexArray");
-		drainErrors();
-		final GlFacadeVertexArray made = new GlFacadeVertexArray(this, label, layout, enableAttributes);
-		objectLabel(GL11C.GL_VERTEX_ARRAY, made.glName(), label);
-		return track(made);
 	}
 
 	/**
@@ -629,23 +588,10 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
-	 * The views of the facade's framebuffers given by {@link GlInterop#currentTarget}, kept until the facade changes them.
-	 * @return the cache
-	 */
-	ForeignTargets foreignTargets() {
-		return this.foreignTargets;
-	}
-
-	/**
 	 * The framebuffers of the passes, blits and readbacks, made on first use per set of attachments.
 	 * @return the cache
 	 */
 	GlFramebuffers framebuffers() {
-		Integer name = this.borrowedGone.poll();
-		while (name != null) {
-			this.framebuffers.attachmentDeleted(name, false);
-			name = this.borrowedGone.poll();
-		}
 		return this.framebuffers;
 	}
 
@@ -688,7 +634,7 @@ public final class GlDevice implements RenderDevice {
 		final GlTexture texture = (GlTexture) target;
 		final TextureDesc desc = texture.desc();
 		final GlFormats.PixelFormat format = GlFormats.pixelFormat(desc.format());
-		// the pixel storage state is global: the facade tells the cache what it sets, the cache writes 1 only when it differs
+		// the pixel storage state is global: the cache writes 1 only when it differs
 		this.cache.unpackAlignment(1, GlWriter.INSTANCE);
 		final int name = texture.name();
 		withAddress(pixels, address -> {
@@ -727,9 +673,8 @@ public final class GlDevice implements RenderDevice {
 
 	/**
 	 * OpenGL sets the viewport and the scissor box once, when the context meets its window: a resize leaves them at the old
-	 * size, and a view drawn through the API takes its viewport from the tracker ({@link GlInterop#currentTarget}), so it
-	 * would keep drawing in the old rectangle of a larger window. A viewport (or a scissor box) that covered the whole window
-	 * follows it, written as the facade writes it; one the application chose, or that the tracker never saw while OpenGL has
+	 * size, and a draw of the API takes its viewport from the pass, but the tracker would keep the old rectangle of a larger window. A viewport (or a scissor box) that covered the whole window
+	 * follows it; one the application chose, or that the tracker never saw while OpenGL has
 	 * a chosen one, stays. Render thread, the context current (the window is resized between two frames).
 	 * @param previousWidth the width of the window before
 	 * @param previousHeight the height of the window before
@@ -780,7 +725,7 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
-	 * The ring of the frames, made on the first slice a frame takes: a frame that takes none (the facade alone draws) costs no
+	 * The ring of the frames, made on the first slice a frame takes: a frame that takes none costs no
 	 * ring. Render thread, a frame open.
 	 * @return the ring
 	 */
@@ -880,15 +825,6 @@ public final class GlDevice implements RenderDevice {
 				throw new IllegalStateException("destroyLater: " + object + " is already destroyed");
 			}
 			this.retired.add(new Retired(own, this.lastBegun));
-			if (own instanceof final GlTexture texture && texture.isBorrowed()) {
-				// the facade deletes the name when it wants, maybe before the frames in flight are over, and GL may reuse it
-				// for a new wrap: the cached framebuffers of this one go now
-				if (Thread.currentThread() == this.renderThread) {
-					this.framebuffers.attachmentDeleted(texture.name(), false);
-				} else {
-					this.borrowedGone.add(texture.name());
-				}
-			}
 			if (own instanceof final GlPipeline pipeline) {
 				this.pipelines.remove(pipeline.state(), pipeline);
 			} else if (own instanceof GlProgram) {
@@ -954,14 +890,10 @@ public final class GlDevice implements RenderDevice {
 	}
 
 	/**
-	 * A renderbuffer, or a texture the device does not delete, goes: the framebuffers that use it go with it.
+	 * A renderbuffer goes: the framebuffers that use it go with it.
 	 * @param texture the attachment
 	 */
 	void attachmentReleased(final GlTexture texture) {
-		if (texture.isRenderbuffer()) {
-			// the views the facade's framebuffers kept of it (it may have attached it) and the renderbuffer it has bound are forgotten too
-			this.cache.renderbufferDeleted(texture.name());
-		}
 		this.framebuffers.attachmentDeleted(texture.name(), texture.isRenderbuffer());
 	}
 
@@ -1010,8 +942,6 @@ public final class GlDevice implements RenderDevice {
 			}
 			this.closed = true;
 			this.cache.removeTextureDeletedListener(this.textureGone);
-			this.cache.removeFramebufferListener(this.foreignTargets);
-			this.foreignTargets.clear();
 			final boolean onRenderThread = contextAlive && Thread.currentThread() == this.renderThread;
 			for (final GlObject object : this.live) {
 				object.markDestroyed();

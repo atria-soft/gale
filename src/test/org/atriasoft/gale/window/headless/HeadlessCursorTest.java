@@ -12,13 +12,10 @@ import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.nil.NullBackendProvider;
-import org.atriasoft.gale.test.FacadeModeGuard;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
 
 /** The headless window records the cursor shape the application asks for, so that a test can read it. */
-@ExtendWith(FacadeModeGuard.class)
 @Timeout(30)
 class HeadlessCursorTest {
 	/** Asks a shape at each frame and reads what the window holds at the next one. */

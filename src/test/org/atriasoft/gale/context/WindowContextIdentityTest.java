@@ -16,7 +16,6 @@ import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.render.nil.NullBackendProvider;
-import org.atriasoft.gale.test.FacadeModeGuard;
 import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowIcons;
@@ -25,14 +24,12 @@ import org.atriasoft.gale.window.headless.HeadlessWindow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * The name and the icon of the application through a context: read only by a window that shows an icon, rendered off the GUI
  * thread when they change while it runs, forgotten when the run ends.
  */
 @Timeout(60)
-@ExtendWith(FacadeModeGuard.class)
 class WindowContextIdentityTest {
 	/** What a window recorded of what the context gave it. */
 	private static final class Seen {

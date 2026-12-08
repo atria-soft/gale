@@ -15,8 +15,8 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.atriasoft.etk.math.Vector2f;
-import org.atriasoft.gale.backend3d.FrameCapture;
 import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.FrameCapture;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.PixelData;
 import org.atriasoft.gale.render.RenderDevice;

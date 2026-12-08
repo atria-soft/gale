@@ -1,9 +1,5 @@
 package org.atriasoft.gale.render.gl;
 
-import org.atriasoft.gale.backend3d.BlendFactor;
-import org.atriasoft.gale.backend3d.CompareFunc;
-import org.atriasoft.gale.backend3d.OpenGL.Flag;
-import org.atriasoft.gale.backend3d.PolygonMode;
 import org.atriasoft.gale.render.BlendOp;
 import org.atriasoft.gale.render.CullMode;
 import org.atriasoft.gale.render.FrontFace;
@@ -33,7 +29,7 @@ final class GlWriter implements GlStateCache.Writer {
 	 * @return the GL capability
 	 * @throws IllegalArgumentException for a flag the render API does not touch
 	 */
-	static int capability(final Flag flag) {
+	static int capability(final GlFlag flag) {
 		return switch (flag) {
 			case flag_blend -> GL11C.GL_BLEND;
 			case flag_cullFace -> GL11C.GL_CULL_FACE;
@@ -55,8 +51,8 @@ final class GlWriter implements GlStateCache.Writer {
 	}
 
 	@Override
-	public void flag(final Flag flag, final boolean enabled) {
-		if (flag == Flag.flag_clipDistanceI) {
+	public void flag(final GlFlag flag, final boolean enabled) {
+		if (flag == GlFlag.flag_clipDistanceI) {
 			// the one flag stands for the eight user clip distances
 			for (int i = 0; i < 8; i++) {
 				if (enabled) {
@@ -75,8 +71,8 @@ final class GlWriter implements GlStateCache.Writer {
 	}
 
 	@Override
-	public void blendFunc(final BlendFactor source, final BlendFactor destination, final BlendFactor sourceAlpha,
-			final BlendFactor destinationAlpha) {
+	public void blendFunc(final GlBlendFactor source, final GlBlendFactor destination, final GlBlendFactor sourceAlpha,
+			final GlBlendFactor destinationAlpha) {
 		GL14C.glBlendFuncSeparate(source.glValue(), destination.glValue(), sourceAlpha.glValue(), destinationAlpha.glValue());
 	}
 
@@ -86,7 +82,7 @@ final class GlWriter implements GlStateCache.Writer {
 	}
 
 	@Override
-	public void depthFunc(final CompareFunc func) {
+	public void depthFunc(final GlCompareFunc func) {
 		GL11C.glDepthFunc(func.glValue());
 	}
 
@@ -105,7 +101,7 @@ final class GlWriter implements GlStateCache.Writer {
 	}
 
 	@Override
-	public void polygonMode(final PolygonMode mode) {
+	public void polygonMode(final GlPolygonMode mode) {
 		GL11C.glPolygonMode(GL11C.GL_FRONT_AND_BACK, mode.glValue());
 	}
 
@@ -174,40 +170,8 @@ final class GlWriter implements GlStateCache.Writer {
 	}
 
 	@Override
-	public void clearColor(final float r, final float g, final float b, final float a) {
-		GL11C.glClearColor(r, g, b, a);
-	}
-
-	@Override
-	public void clearDepth(final float depth) {
-		GL11C.glClearDepth(depth);
-	}
-
-	@Override
-	public void activeTexture(final int unit) {
-		GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-	}
-
-	@Override
-	public void bindTexture2D(final int texture) {
-		GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
-	}
-
-	@Override
 	public void bindTextureUnit(final int unit, final int texture) {
 		GL45C.glBindTextureUnit(unit, texture);
-	}
-
-	@Override
-	public void bindTextureTarget(final int unit, final int target, final int texture, final int activeUnit) {
-		if (texture != 0) {
-			GL45C.glBindTextureUnit(unit, texture);
-			return;
-		}
-		// glBindTextureUnit(unit, 0) would unbind every target of the unit: unbind this one through the active unit
-		GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-		GL11C.glBindTexture(target, 0);
-		GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + activeUnit);
 	}
 
 	@Override

@@ -124,26 +124,24 @@ class GlContextLoaderTest {
 		}
 	}
 
-	private static GlContextLoader loader(final FakeLwjgl lwjgl, final List<String> defaults) {
-		return new GlContextLoader(lwjgl, () -> defaults.add("defaults"));
+	private static GlContextLoader loader(final FakeLwjgl lwjgl) {
+		return new GlContextLoader(lwjgl);
 	}
 
 	@Test
 	void nothingIsTouchedUntilAWindowThatMakesItsContextItselfLoads() {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
-		GlContextLoaderTest.loader(lwjgl, new ArrayList<>());
+		GlContextLoaderTest.loader(lwjgl);
 		assertTrue(lwjgl.journal.isEmpty(), "building the loader does not touch LWJGL: the AWT window never sets the property");
 		assertNull(lwjgl.explicitInit);
 	}
 
 	@Test
-	void theFirstLoadSetsThePropertyBeforeTheProviderAndMakesTheCapabilitiesAndTheDefaults() {
+	void theFirstLoadSetsThePropertyBeforeTheProviderAndMakesTheCapabilities() {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
-		final List<String> defaults = new ArrayList<>();
 		final FakeWindow window = new FakeWindow();
-		GlContextLoaderTest.loader(lwjgl, defaults).loadOn(window);
+		GlContextLoaderTest.loader(lwjgl).loadOn(window);
 		assertEquals(List.of("explicitInit true", "create window", "capabilities"), lwjgl.journal);
-		assertEquals(List.of("defaults"), defaults);
 		assertEquals(42L, lwjgl.provider.getFunctionAddress("glClear"), "the functions come from the window");
 		assertEquals(1, window.closeActions.size(), "the loader asked to be told when the window closes");
 	}
@@ -152,7 +150,7 @@ class GlContextLoaderTest {
 	void aSecondDeviceOnTheSameWindowMakesNewCapabilitiesAndNothingElse() {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
 		final FakeWindow window = new FakeWindow();
-		final GlContextLoader loader = GlContextLoaderTest.loader(lwjgl, new ArrayList<>());
+		final GlContextLoader loader = GlContextLoaderTest.loader(lwjgl);
 		loader.loadOn(window);
 		lwjgl.journal.clear();
 		loader.loadOn(window);
@@ -164,7 +162,7 @@ class GlContextLoaderTest {
 	void aLibraryLoadedBeforeIsReplacedByTheWindowsFunctions() {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
 		lwjgl.provider = name -> -1L;
-		GlContextLoaderTest.loader(lwjgl, new ArrayList<>()).loadOn(new FakeWindow());
+		GlContextLoaderTest.loader(lwjgl).loadOn(new FakeWindow());
 		assertEquals(List.of("explicitInit true", "destroy", "create window", "capabilities"), lwjgl.journal);
 	}
 
@@ -172,7 +170,7 @@ class GlContextLoaderTest {
 	void whenTheWindowClosesTheBindingsAreGivenBackAsTheyWereSoAnAwtWindowAfterItFindsTheLibrary() {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
 		final FakeWindow window = new FakeWindow();
-		final GlContextLoader loader = GlContextLoaderTest.loader(lwjgl, new ArrayList<>());
+		final GlContextLoader loader = GlContextLoaderTest.loader(lwjgl);
 		loader.loadOn(window);
 		final FunctionProvider ofTheWindow = lwjgl.provider;
 		lwjgl.journal.clear();
@@ -187,7 +185,7 @@ class GlContextLoaderTest {
 	@Test
 	void aWindowAfterAWindowLoadsAgainAndAskedToBeToldAgain() {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
-		final GlContextLoader loader = GlContextLoaderTest.loader(lwjgl, new ArrayList<>());
+		final GlContextLoader loader = GlContextLoaderTest.loader(lwjgl);
 		final FakeWindow first = new FakeWindow();
 		loader.loadOn(first);
 		first.close();
@@ -204,7 +202,7 @@ class GlContextLoaderTest {
 	@Test
 	void theWindowThatLoadedFirstClosingWhileAnotherHoldsTheBindingsLeavesThemToIt() {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
-		final GlContextLoader loader = GlContextLoaderTest.loader(lwjgl, new ArrayList<>());
+		final GlContextLoader loader = GlContextLoaderTest.loader(lwjgl);
 		final FakeWindow first = new FakeWindow();
 		final FakeWindow second = new FakeWindow();
 		loader.loadOn(first);
@@ -222,7 +220,7 @@ class GlContextLoaderTest {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
 		lwjgl.explicitInit = Boolean.TRUE;
 		final FakeWindow window = new FakeWindow();
-		GlContextLoaderTest.loader(lwjgl, new ArrayList<>()).loadOn(window);
+		GlContextLoaderTest.loader(lwjgl).loadOn(window);
 		lwjgl.journal.clear();
 		window.close();
 		assertEquals(List.of("clear capabilities", "destroy", "explicitInit true"), lwjgl.journal, "explicit initialisation was the application's own choice: LWJGL stays unloaded as it asked");
@@ -233,7 +231,7 @@ class GlContextLoaderTest {
 	void aPlatformWithoutTheLibraryDoesNotFailTheClosing() {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
 		final FakeWindow window = new FakeWindow();
-		GlContextLoaderTest.loader(lwjgl, new ArrayList<>()).loadOn(window);
+		GlContextLoaderTest.loader(lwjgl).loadOn(window);
 		lwjgl.platformFails = true;
 		window.close();
 		assertNull(lwjgl.provider, "nothing loaded, nothing thrown");

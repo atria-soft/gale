@@ -13,11 +13,6 @@ public class GaleContextTest extends GaleContext {
 		setContext(this);
 	}
 	
-	/** No OpenGL context in a test: nothing to flush. */
-	@Override
-	protected void flushFacade() {
-	}
-	
 	@Override
 	public int run() {
 		// TODO Auto-generated method stub

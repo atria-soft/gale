@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Draws the same grid of features through the facade and through the render API on the OpenGL device
-# (test/apicheck/RenderApiCheck) and requires the two pictures to be equal to the pixel, twice: in its own virtual X server
+# Draws a grid of features through the render API on the OpenGL device (test/apicheck/RenderApiCheck, with the legacy programs
+# of data/apicheck), six frames that must draw the same pixels (the ring growing at the fifth), twice: in its own virtual X server
 # (Xvfb) with the software OpenGL of Mesa (llvmpipe), like gl-device-check.sh. Needs a build of the module with its test
 # classes (mvn -o test-compile), glslc and spirv-cross (the sample shader and the seven native twins of the check programs
-# are built into $OUT/shaders). The pictures of each run go to $OUT/run1 and $OUT/run2 (facade.png, api.png, diff-*.png when they differ). Then the API mode
+# are built into $OUT/shaders). The pictures of each run go to $OUT/run1 and $OUT/run2 (api.png, api.rgba, diff-*.png when they differ). Then the API mode
 # (ApiCheckRun: Gale.run on the same OpenGL, the native twins of the programs, the window read by captureWindow) runs
 # twice, into $OUT/mode1 and $OUT/mode2 (api-mode.rgba, api-mode.png), and its picture must equal the api.rgba of the first
-# run outside cell 7 (the draw of the facade, which a Vulkan device has not), to the pixel.
+# run (the legacy programs), to the pixel.
 # With --backend vulkan, the API mode then runs on the Vulkan device of lavapipe, without a window (-Dgale.window=headless:
 # the window is the device's own image, read by captureWindow), four times: with 1 sample in the window (the test knob
 # -Dgale.vk.windowSamples=1: the GL window of Xvfb has 1) then with the default 4, each under -Dgale.debug=true (validation layer
@@ -18,7 +18,7 @@
 # With --window sdl (lot S1.4, doc/SDL_S1.md section 3), the API mode (and only it: RenderApiCheck makes its own AWT canvas) runs in the
 # SDL3 window with its OpenGL context (-Dgale.window=sdl, SDL's x11 video driver on the same Xvfb; the OpenGL backend sets LWJGL's
 # explicit initialisation itself, never pass it), nothing of the session of the user (no session bus, no input method). Its picture must equal the one
-# of the facade run (made by the AWT canvas) outside cell 7, to the pixel, as the AWT window's does; GALE_GL_SAMPLES (default 1, the
+# of the first run (made by the AWT canvas), to the pixel, as the AWT window's does; GALE_GL_SAMPLES (default 1, the
 # samples of the AWT canvas under Xvfb, which has no multisample visual for it) sets those of the SDL window.
 # Exit status 0 when all passed, 1 when a check failed or the two runs differ, 2 for a missing tool.
 set -u
@@ -121,7 +121,7 @@ for RUN in mode1 mode2; do
 		org.atriasoft.gale.test.apicheck.ApiCheckRun "$OUT/$RUN" > "$OUT/$RUN.log" 2>&1 || STATUS=1
 	cat "$OUT/$RUN.log"
 	"$JAVA_HOME/bin/java" -Xmx128m -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" \
-		org.atriasoft.gale.test.apicheck.ApiCheckCompare "$OUT/run1/api.rgba" "$OUT/$RUN/api-mode.rgba" 7 || STATUS=1
+		org.atriasoft.gale.test.apicheck.ApiCheckCompare "$OUT/run1/api.rgba" "$OUT/$RUN/api-mode.rgba" || STATUS=1
 done
 if [ -f "$OUT/mode1/api-mode.rgba" ] && [ -f "$OUT/mode2/api-mode.rgba" ] && cmp -s "$OUT/mode1/api-mode.rgba" "$OUT/mode2/api-mode.rgba"; then
 	echo "PASS the two runs of the API mode draw the same pixels"

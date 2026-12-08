@@ -40,8 +40,6 @@ final class GlProgram extends GlObject implements ShaderProgram {
 	private final Map<String, UniformRef> resolved = new ConcurrentHashMap<>();
 	private final UniformBlockWriter pushWriter;
 	private final UniformBlockWriter drawWriter;
-	/** A program the facade linked ({@link #adopt}): its samplers keep the facade's units, no pipeline of the API takes it. */
-	private final boolean facadeOnly;
 	private final UniformBlockWriter.Sink sink = new UniformBlockWriter.Sink() {
 		@Override
 		public void floats(final int location, final UniformType type, final int count, final float[] values) {
@@ -71,25 +69,11 @@ final class GlProgram extends GlObject implements ShaderProgram {
 
 	private GlProgram(final GlDevice owner, final String label, final int name, final ProgramReflection reflection,
 			final UniformBlockWriter pushWriter, final UniformBlockWriter drawWriter) {
-		this(owner, label, name, reflection, pushWriter, drawWriter, false);
-	}
-
-	private GlProgram(final GlDevice owner, final String label, final int name, final ProgramReflection reflection,
-			final UniformBlockWriter pushWriter, final UniformBlockWriter drawWriter, final boolean facadeOnly) {
 		super(owner, label);
 		this.name = name;
 		this.reflection = reflection;
 		this.pushWriter = pushWriter;
 		this.drawWriter = drawWriter;
-		this.facadeOnly = facadeOnly;
-	}
-
-	/**
-	 * Tell if the program is one the facade linked ({@link GlInterop#adoptProgram}): a pipeline of the API refuses it.
-	 * @return true for an adopted program
-	 */
-	boolean isFacadeOnly() {
-		return this.facadeOnly;
 	}
 
 	/**
@@ -175,26 +159,6 @@ final class GlProgram extends GlObject implements ShaderProgram {
 			push = new UniformBlockWriter(leaves, locations(program, leaves), pushLayout.size());
 		}
 		return new GlProgram(owner, label, program, reflection, push, null);
-	}
-
-	/**
-	 * A program the facade linked (ResourceProgram), as an object of the device: its reflection comes from the
-	 * introspection of the program, as for a legacy program, but nothing of the program is changed (its samplers keep the
-	 * units the facade gives them). A program the reflection cannot describe (a struct in a struct, more samplers than a
-	 * set has units) gets an empty reflection: the facade binds it by name and locations, nothing reads it.
-	 * @param owner the device
-	 * @param program the linked OpenGL program, deleted by the device from now on
-	 * @param label name for the debug tools
-	 * @return the program
-	 */
-	static GlProgram adopt(final GlDevice owner, final int program, final String label) {
-		ProgramReflection reflection;
-		try {
-			reflection = introspect(program).reflection();
-		} catch (final IllegalArgumentException e) {
-			reflection = new ProgramReflection(ShaderDialect.LEGACY, List.of(), List.of(), null);
-		}
-		return new GlProgram(owner, label, program, reflection, null, null, true);
 	}
 
 	private static GlProgram loadLegacy(final GlDevice owner, final Uri vertex, final Uri fragment) {

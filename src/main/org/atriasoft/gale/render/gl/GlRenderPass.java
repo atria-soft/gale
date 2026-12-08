@@ -4,8 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.atriasoft.etk.Color;
-import org.atriasoft.gale.backend3d.GlState;
-import org.atriasoft.gale.backend3d.OpenGL.Flag;
 import org.atriasoft.gale.render.BindingLayout;
 import org.atriasoft.gale.render.ColorAttachment;
 import org.atriasoft.gale.render.DepthAttachment;
@@ -39,8 +37,7 @@ import org.lwjgl.opengl.GL45C;
  * ({@code CLEAR}: glClearNamedFramebuffer with the scissor on the area and the masks forced; {@code DONT_CARE}:
  * invalidated). Each draw applies its state by difference with the cache: pipeline, depth range [0, 1], viewport,
  * scissor (the scissor test is always on for the API), blend constant, vertex buffers, sets, push constants. Closing it
- * resolves (glBlitNamedFramebuffer, NEAREST), invalidates what is not stored, binds again the framebuffers, viewport,
- * scissor box and program the facade had, then gives the facade the rest of its state back. Render thread only.
+ * resolves (glBlitNamedFramebuffer, NEAREST) and invalidates what is not stored. Render thread only.
  */
 final class GlRenderPass implements RenderPassEncoder {
 	private final GlFrame frame;
@@ -51,12 +48,6 @@ final class GlRenderPass implements RenderPassEncoder {
 	private final int framebuffer;
 	private final PixelRect area;
 	private final float[] clearValue = new float[4];
-	/* What the facade had bound: given back when the pass closes. */
-	private final int savedDraw;
-	private final int savedRead;
-	private final org.atriasoft.gale.backend3d.PixelRect savedViewport;
-	private final org.atriasoft.gale.backend3d.PixelRect savedScissor;
-	private final int savedProgram;
 	private PixelRect viewport;
 	private PixelRect scissor;
 	private float blendR;
@@ -74,50 +65,19 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.area = this.desc.area() != null ? this.desc.area() : new PixelRect(0, 0, rules.width(), rules.height());
 		final int foreign = foreignFramebuffer(this.desc);
 		this.framebuffer = foreign >= 0 ? foreign : device.framebuffers().get(GlRenderPass.key(this.desc), this.desc.label());
-		final GlState tracker = this.cache.tracker();
-		GlRenderPass.learnBoxes(tracker);
-		this.savedDraw = tracker.getDrawFramebuffer();
-		this.savedRead = tracker.getReadFramebuffer();
-		this.savedViewport = tracker.getViewport();
-		this.savedScissor = tracker.getScissor();
-		this.savedProgram = tracker.getProgram();
-		this.cache.beginPass();
 		final GlWriter writer = GlWriter.INSTANCE;
-		// what the opening writes is the pass's own, given back when it closes: the facade is not handed anything back for it
-		this.cache.beginOwnWrites();
-		try {
-			this.cache.bindDrawFramebuffer(this.framebuffer, writer);
-			this.cache.bindReadFramebuffer(this.framebuffer, writer);
-			this.viewport = this.area;
-			this.scissor = this.area;
-			this.cache.viewport(this.area.x(), this.area.y(), this.area.width(), this.area.height(), writer);
-			this.cache.scissor(this.area.x(), this.area.y(), this.area.width(), this.area.height(), writer);
-			load();
-		} finally {
-			this.cache.endOwnWrites();
-		}
+		this.cache.bindDrawFramebuffer(this.framebuffer, writer);
+		this.cache.bindReadFramebuffer(this.framebuffer, writer);
+		this.viewport = this.area;
+		this.scissor = this.area;
+		this.cache.viewport(this.area.x(), this.area.y(), this.area.width(), this.area.height(), writer);
+		this.cache.scissor(this.area.x(), this.area.y(), this.area.width(), this.area.height(), writer);
+		load();
 		// an interruptible pass is ended by the rules when a foreign pass or a copy is asked: it is closed as close() does
 		rules.setCloser(this::close);
 	}
 
-	/**
-	 * A tracker that never saw the viewport or the scissor box learns what OpenGL has (the size of the window it made the
-	 * context for), once: the pass gives that back when it closes, not the area of a shadow map.
-	 */
-	private static void learnBoxes(final GlState tracker) {
-		if (tracker.getViewport() == null) {
-			final int[] box = new int[4];
-			GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
-			tracker.setViewport(box[0], box[1], box[2], box[3]);
-		}
-		if (tracker.getScissor() == null) {
-			final int[] box = new int[4];
-			GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, box);
-			tracker.setScissor(box[0], box[1], box[2], box[3]);
-		}
-	}
-
-	/** The framebuffer the device does not own a pass draws into (the window, GlInterop.currentTarget), -1 for none. */
+	/** The framebuffer the device does not own a pass draws into (the window), -1 for none. */
 	private static int foreignFramebuffer(final RenderPassDesc desc) {
 		final GlTexture first = (GlTexture) (desc.colors().isEmpty() ? desc.depth().view().texture() : desc.colors().get(0).view().texture());
 		final int framebuffer = first.framebuffer();
@@ -217,50 +177,39 @@ final class GlRenderPass implements RenderPassEncoder {
 
 	/**
 	 * A clear writes what the rectangle covers, whatever the pipeline: scissor on the rectangle, every channel. The scissor
-	 * test and the colour mask are the facade's: they are set back to their value right after the clear (the box is the
-	 * pass's).
+	 * test and the colour mask are set back to their value right after the clear (the box is the pass's).
 	 */
 	private void clearColorAttachment(final PixelRect rect, final int index, final Color color) {
 		final GlWriter writer = GlWriter.INSTANCE;
-		final boolean scissorTest = this.cache.isFlagApplied(Flag.flag_scissorTest);
+		final boolean scissorTest = this.cache.isFlagApplied(GlFlag.flag_scissorTest);
 		final int colorMask = this.cache.colorMaskBits();
-		this.cache.beginOwnWrites();
-		try {
-			this.cache.flag(Flag.flag_scissorTest, true, writer);
-			this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), writer);
-			this.cache.colorMask(15, writer);
-			this.clearValue[0] = color.r();
-			this.clearValue[1] = color.g();
-			this.clearValue[2] = color.b();
-			this.clearValue[3] = color.a();
-			GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_COLOR, this.framebuffer == 0 ? 0 : index, this.clearValue);
-			this.cache.flag(Flag.flag_scissorTest, scissorTest, writer);
-			// nothing set the mask: OpenGL has every channel, which the clear just wrote too
-			this.cache.colorMask(colorMask < 0 ? 15 : colorMask, writer);
-		} finally {
-			this.cache.endOwnWrites();
-		}
+		this.cache.flag(GlFlag.flag_scissorTest, true, writer);
+		this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), writer);
+		this.cache.colorMask(15, writer);
+		this.clearValue[0] = color.r();
+		this.clearValue[1] = color.g();
+		this.clearValue[2] = color.b();
+		this.clearValue[3] = color.a();
+		GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_COLOR, this.framebuffer == 0 ? 0 : index, this.clearValue);
+		this.cache.flag(GlFlag.flag_scissorTest, scissorTest, writer);
+		// nothing set the mask: OpenGL has every channel, which the clear just wrote too
+		this.cache.colorMask(colorMask < 0 ? 15 : colorMask, writer);
 	}
 
 	private void clearDepthAttachment(final PixelRect rect, final float depth) {
 		final GlWriter writer = GlWriter.INSTANCE;
-		final boolean scissorTest = this.cache.isFlagApplied(Flag.flag_scissorTest);
+		final boolean scissorTest = this.cache.isFlagApplied(GlFlag.flag_scissorTest);
 		final boolean depthMask = this.cache.tracker().isDepthMask();
-		this.cache.beginOwnWrites();
-		try {
-			this.cache.flag(Flag.flag_scissorTest, true, writer);
-			this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), writer);
-			// GL skips a depth clear when the depth mask is off
-			this.cache.depthMask(true, writer);
-			// depth only, also on a depth-stencil attachment: a combined clear would clear the stencil too, under a write mask
-			// the pass does not own (the API has no stencil clear)
-			this.clearValue[0] = depth;
-			GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_DEPTH, 0, this.clearValue);
-			this.cache.flag(Flag.flag_scissorTest, scissorTest, writer);
-			this.cache.depthMask(depthMask, writer);
-		} finally {
-			this.cache.endOwnWrites();
-		}
+		this.cache.flag(GlFlag.flag_scissorTest, true, writer);
+		this.cache.scissor(rect.x(), rect.y(), rect.width(), rect.height(), writer);
+		// GL skips a depth clear when the depth mask is off
+		this.cache.depthMask(true, writer);
+		// depth only, also on a depth-stencil attachment: a combined clear would clear the stencil too, under a write mask
+		// the pass does not own (the API has no stencil clear)
+		this.clearValue[0] = depth;
+		GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_DEPTH, 0, this.clearValue);
+		this.cache.flag(GlFlag.flag_scissorTest, scissorTest, writer);
+		this.cache.depthMask(depthMask, writer);
 	}
 
 	@Override
@@ -317,13 +266,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	public void setViewport(final PixelRect rect) {
 		this.rules.setViewport(rect);
 		this.viewport = rect;
-		// set now: a facade draw inside the pass draws with it too; the pass's own, given back when it closes
-		this.cache.beginOwnWrites();
-		try {
-			this.cache.viewport(rect.x(), rect.y(), rect.width(), rect.height(), GlWriter.INSTANCE);
-		} finally {
-			this.cache.endOwnWrites();
-		}
+		this.cache.viewport(rect.x(), rect.y(), rect.width(), rect.height(), GlWriter.INSTANCE);
 	}
 
 	@Override
@@ -359,12 +302,7 @@ final class GlRenderPass implements RenderPassEncoder {
 
 	/** The scissor box of the pass again, after a clear of a rectangle. */
 	private void restoreScissor() {
-		this.cache.beginOwnWrites();
-		try {
-			this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), GlWriter.INSTANCE);
-		} finally {
-			this.cache.endOwnWrites();
-		}
+		this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), GlWriter.INSTANCE);
 	}
 
 	@Override
@@ -394,7 +332,7 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.cache.apply(pipeline.glState(), writer);
 		this.cache.clipControl(true, writer);
 		this.cache.viewport(this.viewport.x(), this.viewport.y(), this.viewport.width(), this.viewport.height(), writer);
-		this.cache.flag(Flag.flag_scissorTest, true, writer);
+		this.cache.flag(GlFlag.flag_scissorTest, true, writer);
 		this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), writer);
 		this.cache.blendColor(this.blendR, this.blendG, this.blendB, this.blendA, writer);
 		final GlVertexInput input = pipeline.vertexInput();
@@ -474,46 +412,40 @@ final class GlRenderPass implements RenderPassEncoder {
 
 	/**
 	 * Resolve and invalidate what is not stored. A blit is clipped by the scissor test: the resolves turn it off and set it
-	 * back to its value right after, as the clears do, so a resolve is the pass's own write: a pass whose last draw is the
-	 * facade's (after its hand-back) is not handed back a second time for it.
+	 * back to its value right after, as the clears do.
 	 */
 	private void resolveAndStore() {
 		final GlWriter writer = GlWriter.INSTANCE;
 		final List<Integer> discarded = new ArrayList<>();
-		final boolean scissorTest = this.cache.isFlagApplied(Flag.flag_scissorTest);
-		this.cache.beginOwnWrites();
-		try {
-			for (int i = 0; i < this.desc.colors().size(); i++) {
-				final ColorAttachment color = this.desc.colors().get(i);
-				if (color.resolveTo() != null) {
-					this.cache.flag(Flag.flag_scissorTest, false, writer);
-					final int target = this.device.framebuffers().get(GlRenderPass.key(color.resolveTo()), this.desc.label() + " resolve");
-					GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0 + i);
-					blit(target, GL11C.GL_COLOR_BUFFER_BIT);
-					if (i != 0) {
-						GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0);
-					}
-				}
-				if (color.store() == StoreOp.DONT_CARE) {
-					discarded.add(colorPoint(i));
+		final boolean scissorTest = this.cache.isFlagApplied(GlFlag.flag_scissorTest);
+		for (int i = 0; i < this.desc.colors().size(); i++) {
+			final ColorAttachment color = this.desc.colors().get(i);
+			if (color.resolveTo() != null) {
+				this.cache.flag(GlFlag.flag_scissorTest, false, writer);
+				final int target = this.device.framebuffers().get(GlRenderPass.key(color.resolveTo()), this.desc.label() + " resolve");
+				GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0 + i);
+				blit(target, GL11C.GL_COLOR_BUFFER_BIT);
+				if (i != 0) {
+					GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0);
 				}
 			}
-			final DepthAttachment depth = this.desc.depth();
-			if (depth != null) {
-				if (depth.resolveTo() != null) {
-					this.cache.flag(Flag.flag_scissorTest, false, writer);
-					final int target = this.device.framebuffers().get(GlRenderPass.key(depth.resolveTo()), this.desc.label() + " depth resolve");
-					// DepthResolve.ANY: a blit of the depth gives one value between the min and the max of the samples
-					blit(target, GL11C.GL_DEPTH_BUFFER_BIT);
-				}
-				if (depth.store() == StoreOp.DONT_CARE) {
-					discarded.add(depthPoint());
-				}
+			if (color.store() == StoreOp.DONT_CARE) {
+				discarded.add(colorPoint(i));
 			}
-			this.cache.flag(Flag.flag_scissorTest, scissorTest, writer);
-		} finally {
-			this.cache.endOwnWrites();
 		}
+		final DepthAttachment depth = this.desc.depth();
+		if (depth != null) {
+			if (depth.resolveTo() != null) {
+				this.cache.flag(GlFlag.flag_scissorTest, false, writer);
+				final int target = this.device.framebuffers().get(GlRenderPass.key(depth.resolveTo()), this.desc.label() + " depth resolve");
+				// DepthResolve.ANY: a blit of the depth gives one value between the min and the max of the samples
+				blit(target, GL11C.GL_DEPTH_BUFFER_BIT);
+			}
+			if (depth.store() == StoreOp.DONT_CARE) {
+				discarded.add(depthPoint());
+			}
+		}
+		this.cache.flag(GlFlag.flag_scissorTest, scissorTest, writer);
 		invalidate(discarded);
 	}
 
@@ -524,40 +456,12 @@ final class GlRenderPass implements RenderPassEncoder {
 				GL11C.GL_NEAREST);
 	}
 
-	/**
-	 * The pass is over (or abandoned by a frame closed with it open): bind again the framebuffers, the viewport, the
-	 * scissor box and the program the facade had, then give it the rest of its state back.
-	 */
+	/** The pass is over (or abandoned by a frame closed with it open): the frame is told. */
 	void handBack() {
 		if (this.ended) {
 			return;
 		}
 		this.ended = true;
-		final GlWriter writer = GlWriter.INSTANCE;
-		try {
-			// the framebuffers, viewport, scissor box and program are the pass's: the facade has them back, not handed back
-			this.cache.beginOwnWrites();
-			try {
-				this.cache.bindDrawFramebuffer(this.savedDraw, writer);
-				this.cache.bindReadFramebuffer(this.savedRead, writer);
-				if (this.savedViewport != null) {
-					this.cache.viewport(this.savedViewport.x(), this.savedViewport.y(), this.savedViewport.width(), this.savedViewport.height(),
-							writer);
-				}
-				if (this.savedScissor != null) {
-					this.cache.scissor(this.savedScissor.x(), this.savedScissor.y(), this.savedScissor.width(), this.savedScissor.height(),
-							writer);
-				}
-				if (this.savedProgram > 0) {
-					this.cache.useProgram(this.savedProgram, writer);
-				}
-			} finally {
-				this.cache.endOwnWrites();
-			}
-			this.cache.restoreForFacade(writer);
-		} finally {
-			this.cache.endPass();
-			this.frame.passClosed(this);
-		}
+		this.frame.passClosed(this);
 	}
 }

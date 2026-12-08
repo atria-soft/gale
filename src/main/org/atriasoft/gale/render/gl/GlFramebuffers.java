@@ -41,7 +41,6 @@ final class GlFramebuffers {
 
 	private int create(final FramebufferKey key, final String label) {
 		final int name = GL45C.glCreateFramebuffers();
-		this.cache.framebufferGenerated(name);
 		final List<FramebufferKey.Attachment> colors = key.colors();
 		final int[] drawBuffers = new int[colors.size()];
 		for (int i = 0; i < colors.size(); i++) {

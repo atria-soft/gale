@@ -9,8 +9,7 @@ public interface GpuTexture extends GpuObject {
 	TextureDesc desc();
 
 	/**
-	 * Tell if the texture is a view of a framebuffer the device does not own: the window (WindowTarget), or on GL the target
-	 * the facade bound (GlInterop.currentTarget). Such a texture is drawn into by a pass of its own: a pass does not mix it
+	 * Tell if the texture is a view of a framebuffer the device does not own: the window (WindowTarget). Such a texture is drawn into by a pass of its own: a pass does not mix it
 	 * with textures of the device.
 	 * @return true for the window's colour and depth
 	 */

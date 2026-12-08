@@ -1,9 +1,9 @@
-package org.atriasoft.gale.backend3d;
+package org.atriasoft.gale.render.gl;
 
 import org.lwjgl.opengl.GL11;
 
 /** A comparison function (depth test, shadow comparison). */
-public enum CompareFunc {
+enum GlCompareFunc {
 	NEVER(GL11.GL_NEVER),
 	LESS(GL11.GL_LESS),
 	EQUAL(GL11.GL_EQUAL),
@@ -15,11 +15,11 @@ public enum CompareFunc {
 
 	private final int glValue;
 
-	CompareFunc(final int glValue) {
+	GlCompareFunc(final int glValue) {
 		this.glValue = glValue;
 	}
 
-	public int glValue() {
+	int glValue() {
 		return this.glValue;
 	}
 
@@ -28,8 +28,8 @@ public enum CompareFunc {
 	 * @param glValue an OpenGL comparison constant
 	 * @return the function, {@code null} when the constant is not one of them
 	 */
-	static CompareFunc fromGl(final int glValue) {
-		for (final CompareFunc func : values()) {
+	static GlCompareFunc fromGl(final int glValue) {
+		for (final GlCompareFunc func : values()) {
 			if (func.glValue == glValue) {
 				return func;
 			}

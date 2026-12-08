@@ -23,8 +23,7 @@ import org.atriasoft.gale.render.vk.VkValidationWatch;
  * {@code tools/render-api-check.sh}). Draws the grid of {@link RenderApiCheck} with the native twins of its programs (the
  * only ones a Vulkan device loads) through the frames gale opens, three of them (the ring regions are reused from the third),
  * and writes what the device holds at the end of the last as {@code api-mode.rgba} (raw RGBA, rows top-down, the format of
- * the {@code api.rgba} of {@link RenderApiCheck}) and {@code api-mode.png} in the folder given as first argument. Cell 7 shows
- * no draw of the facade here (there is none under Vulkan), the other cells must equal those of {@code api.rgba}. Prints
+ * the {@code api.rgba} of {@link RenderApiCheck}) and {@code api-mode.png} in the folder given as first argument. Every cell must equal those of {@code api.rgba}. Prints
  * {@code api-mode-run: PASS} and exits with 0 when the run went through, 1 otherwise (at the end of the application: an AWT
  * window ends the process itself). Without a window ({@code -Dgale.window=headless}, the Vulkan run of
  * {@code render-api-check.sh --backend vulkan}) {@code Gale.run} returns once the device is closed: the verdict is given then,

@@ -20,11 +20,6 @@ import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2i;
 import org.atriasoft.gale.Gale;
-import org.atriasoft.gale.backend3d.GlState;
-import org.atriasoft.gale.backend3d.OpenGL;
-import org.atriasoft.gale.backend3d.OpenGL.Flag;
-import org.atriasoft.gale.backend3d.OpenGL.Usage;
-import org.atriasoft.gale.backend3d.VertexArray;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.GaleContextTest;
 import org.atriasoft.gale.render.BindingKind;
@@ -238,49 +233,6 @@ public final class GlDeviceSmoke {
 			org.lwjgl.opengl.GL20C.glGetUniformfv(gl.name(), org.lwjgl.opengl.GL20C.glGetUniformLocation(gl.name(), "in_colors"), colors);
 			require(Arrays.equals(colors, new float[] { 0.25f, 0.5f, 0.75f, 1f }), "in_colors = " + Arrays.toString(colors));
 		});
-		check("GlInterop: a program the facade linked, adopted as is, refused by a pipeline, deleted by destroyLater", () -> {
-			final int program = GL20C.glCreateProgram();
-			final int vertex = GL20C.glCreateShader(GL20C.GL_VERTEX_SHADER);
-			GL20C.glShaderSource(vertex, "#version 400\nin vec3 in_position;\nuniform mat4 in_matrix;\n"
-					+ "void main() { gl_Position = in_matrix * vec4(in_position, 1.0); }\n");
-			GL20C.glCompileShader(vertex);
-			final int fragment = GL20C.glCreateShader(GL20C.GL_FRAGMENT_SHADER);
-			GL20C.glShaderSource(fragment, "#version 400\nuniform sampler2D in_texture;\nout vec4 out_color;\n"
-					+ "void main() { out_color = texture(in_texture, vec2(0.5)); }\n");
-			GL20C.glCompileShader(fragment);
-			GL20C.glAttachShader(program, vertex);
-			GL20C.glAttachShader(program, fragment);
-			GL20C.glBindAttribLocation(program, 0, "in_position");
-			GL20C.glLinkProgram(program);
-			GL20C.glDeleteShader(vertex);
-			GL20C.glDeleteShader(fragment);
-			require(GL20C.glGetProgrami(program, GL20C.GL_LINK_STATUS) != 0, "the sample does not link: " + GL20C.glGetProgramInfoLog(program));
-			final int sampler = GL20C.glGetUniformLocation(program, "in_texture");
-			org.lwjgl.opengl.GL41C.glProgramUniform1i(program, sampler, 3);
-			final ShaderProgram adopted = GlInterop.adoptProgram(device, program, "facade program");
-			require(GlInterop.glName(adopted) == program, "another name");
-			require(adopted.reflection().dialect() == ShaderDialect.LEGACY, "not legacy");
-			require(adopted.reflection().inputs().size() == 1 && adopted.reflection().inputs().get(0).location() == 0, "inputs");
-			require(GL20C.glGetUniformi(program, sampler) == 3, "the unit the facade gave was changed");
-			final VertexLayout positions = new VertexLayout(List.of(new VertexBinding(0, 12, false)),
-					List.of(new VertexAttribute(0, 0, VertexFormat.FLOAT3, 0)));
-			try {
-				device.pipeline(new PipelineState(adopted, positions, Topology.TRIANGLES,
-						new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.OFF, BlendState.OPAQUE), "refused");
-				throw new IllegalStateException("a pipeline took a program of the facade");
-			} catch (final IllegalArgumentException e) {
-				require(e.getMessage().contains("facade"), e.getMessage());
-			}
-			try {
-				GlInterop.adoptProgram(device, 0, "none");
-				throw new IllegalStateException("0 was adopted");
-			} catch (final IllegalArgumentException e) {
-				// expected
-			}
-			device.destroyLater(adopted);
-			device.collectRetired(150);
-			require(!GL20C.glIsProgram(program), "not deleted by destroyLater");
-		});
 		check("pipelines are cached, translate their state and go with their program", () -> {
 			final ShaderProgram program = device.loadProgram(new Uri("DATA", "simple3D.vert", "gale"), new Uri("DATA", "simple3D.frag", "gale"));
 			final VertexLayout positions = new VertexLayout(List.of(new VertexBinding(0, 12, false)),
@@ -306,9 +258,7 @@ public final class GlDeviceSmoke {
 			require(GL11C.glGetFloat(GL11C.GL_LINE_WIDTH) == 2f, "line width");
 			cache.clipControl(true, GlWriter.INSTANCE);
 			require(GL11C.glGetInteger(GL45C.GL_CLIP_DEPTH_MODE) == GL45C.GL_ZERO_TO_ONE, "clip control");
-			cache.restoreForFacade(GlWriter.INSTANCE);
-			require(GL11C.glGetInteger(GL45C.GL_CLIP_DEPTH_MODE) == GL45C.GL_NEGATIVE_ONE_TO_ONE, "clip control restored");
-			// back to the facade's defaults for the checks that follow
+			// back to a neutral state for the checks that follow
 			cache.apply(GlPipelineState.of(0, new PipelineState(program, positions, Topology.TRIANGLES,
 					new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.OFF, BlendState.OPAQUE)), GlWriter.INSTANCE);
 			final int before = device.liveObjectCount();
@@ -345,31 +295,6 @@ public final class GlDeviceSmoke {
 			device.collectRetired(200);
 			require(input.bindVertexBuffer(1, uvName, 8), "a deleted buffer is forgotten: its name may come back");
 		});
-		check("GlInterop: a vertex array of the facade, set without binding anything, deleted by destroyLater", () -> {
-			final GpuBuffer positions = device.createBuffer(new BufferDesc("fp", 36, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
-					floats(arena, 0, 0, 0, 1, 0, 0, 0, 1, 0));
-			final GpuBuffer colours = device.createBuffer(new BufferDesc("fc", 48, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
-					floats(arena, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1));
-			final int boundBefore = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
-			final GlInterop.FacadeVertexArray array = GlInterop.vertexArray(device, VertexLayout.SEPARATE_STREAMS, false, "facade");
-			array.vertexBuffer(0, positions);
-			array.vertexBuffer(3, colours);
-			array.vertexBuffer(1, null);
-			require(GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING) == boundBefore, "a vertex array was bound");
-			final int name = array.glName();
-			require(GL30C.glIsVertexArray(name), "not a vertex array");
-			require(GL45C.glGetVertexArrayIndexedi(name, 3, GL20C.GL_VERTEX_ATTRIB_ARRAY_SIZE) == 4, "the colour has 4 components");
-			require(GL45C.glGetVertexArrayIndexedi(name, 1, GL20C.GL_VERTEX_ATTRIB_ARRAY_SIZE) == 2, "the uv has 2 components");
-			require(GL45C.glGetVertexArrayIndexedi(name, 0, GL20C.GL_VERTEX_ATTRIB_ARRAY_ENABLED) == 0, "the attributes are the facade's to enable");
-			final GlInterop.FacadeVertexArray enabled = GlInterop.vertexArray(device, VertexLayout.SEPARATE_STREAMS, true, "enabled");
-			require(GL45C.glGetVertexArrayIndexedi(enabled.glName(), 2, GL20C.GL_VERTEX_ATTRIB_ARRAY_ENABLED) != 0, "enabled at creation");
-			device.destroyLater(array);
-			device.destroyLater(enabled);
-			device.destroyLater(positions);
-			device.destroyLater(colours);
-			device.collectRetired(300);
-			require(!GL30C.glIsVertexArray(name), "not deleted by destroyLater");
-		});
 	}
 
 	private static void runChecks() {
@@ -396,16 +321,16 @@ public final class GlDeviceSmoke {
 				device.destroyLater(staticBuffer);
 				device.destroyLater(heap);
 			});
-			check("GlInterop: a DYNAMIC buffer with headroom updated in place twice in a frame, read back", () -> {
+			check("GlUploads: a DYNAMIC buffer with headroom updated in place twice in a frame, read back", () -> {
 				final GpuBuffer buffer = device.createBuffer(
-						new BufferDesc("inplace", GlInterop.capacityFor(48), EnumSet.of(BufferUsage.VERTEX), BufferUpdate.DYNAMIC),
+						new BufferDesc("inplace", GlUploads.capacityFor(48), EnumSet.of(BufferUsage.VERTEX), BufferUpdate.DYNAMIC),
 						floats(arena, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12));
 				require(buffer.desc().size() == 64, "no headroom: " + buffer.desc().size());
-				require(GlInterop.fitsInPlace(buffer, 64) && !GlInterop.fitsInPlace(buffer, 65), "the fit is wrong");
+				require(GlUploads.fitsInPlace(buffer, 64) && !GlUploads.fitsInPlace(buffer, 65), "the fit is wrong");
 				GlUploads.uploadBuffer(buffer, floats(arena, 13, 14, 15, 16));
 				GlUploads.uploadBuffer(buffer, floats(arena, 21, 22, 23));
 				final float[] back = new float[5];
-				GL45C.glGetNamedBufferSubData(GlInterop.glName(buffer), 0L, back);
+				GL45C.glGetNamedBufferSubData(((GlBuffer) buffer).name(), 0L, back);
 				require(back[0] == 21 && back[2] == 23 && back[3] == 16 && back[4] == 5, "the content is not the one written in place");
 				device.destroyLater(buffer);
 			});
@@ -468,40 +393,6 @@ public final class GlDeviceSmoke {
 					throw new IllegalStateException("not deleted: " + before + " -> " + device.liveObjectCount());
 				}
 			});
-			check("VertexArray: follows the device of a rebuilt context, sends its static content again, in place for a stream", () -> {
-				final GaleContextTest context = new GaleContextTest();
-				try (GlDevice first = new GlDevice(new GlStateCache()); GlDevice second = new GlDevice(new GlStateCache())) {
-					context.setRenderDevice(first);
-					final VertexArray array = VertexArray.create(12, VertexArray.Attribute.floats(0, 3, 0));
-					final FloatBuffer data = BufferUtils.createFloatBuffer(9);
-					data.put(new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }).flip();
-					array.upload(data, Usage.staticDraw);
-					final GpuBuffer before = array.getVertexBuffer();
-					final int arrayBefore = array.getVertexArrayId();
-					require(before != null && array.getBufferId() == GlInterop.glName(before), "the cached name is the buffer's");
-					// the context is rebuilt: the device is abandoned, the next one is the context's
-					first.abandon();
-					context.setRenderDevice(second);
-					array.bind();
-					VertexArray.unbind();
-					final GpuBuffer after = array.getVertexBuffer();
-					require(after != null && after != before && !after.isDestroyed(), "the static content is sent again on the new device");
-					require(array.getBufferId() == GlInterop.glName(after), "the cached name follows the new buffer");
-					require(GL30C.glIsVertexArray(array.getVertexArrayId()) && array.getVertexArrayId() != arrayBefore, "a new vertex array");
-					// a stream goes in place once its buffer has headroom
-					array.upload(data, Usage.streamDraw);
-					final GpuBuffer streamed = array.getVertexBuffer();
-					data.rewind();
-					array.upload(data, Usage.streamDraw);
-					require(array.getVertexBuffer() == streamed && streamed.desc().size() == 64, "an upload that fits is written in place");
-					// no device at all: nothing is uploaded nor drawn, nothing is thrown
-					second.abandon();
-					array.upload(data, Usage.streamDraw);
-					array.drawArrays(OpenGL.RenderMode.TRIANGLE, 0, 3);
-					array.destroy();
-					GaleContext.setContext(null);
-				}
-			});
 			frameChecks(device, arena);
 			check("no OpenGL error after the frames", () -> {
 				final int error = org.lwjgl.opengl.GL11C.glGetError();
@@ -553,7 +444,7 @@ public final class GlDeviceSmoke {
 				require(device.framesInFlight() == 1, "the fence of the first frame was waited for");
 			}
 		});
-		check("passes: clears, MSAA resolve, readback, framebuffers cached, the facade's state given back", () -> {
+		check("passes: clears, MSAA resolve, readback, framebuffers cached, the state of the window kept", () -> {
 			final GpuTexture resolved = device.createTexture(new TextureDesc("resolved", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 32, 32, 1,
 					1, 1, EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC)));
 			final GpuTexture msaa = device.createTexture(new TextureDesc("msaa", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 32, 32, 1, 1, 4,
@@ -572,10 +463,6 @@ public final class GlDeviceSmoke {
 						require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) != framebufferBefore, "the pass binds its framebuffer");
 						pass.clearColor(new PixelRect(0, 0, 8, 4), 0, Color.GREEN);
 					}
-					require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) == framebufferBefore, "the facade's framebuffer is bound again");
-					final int[] viewport = new int[4];
-					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, viewport);
-					require(viewport[0] == 1 && viewport[3] == 4, "the facade's viewport is set again " + Arrays.toString(viewport));
 					require(!GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST), "the scissor test of the API is off again");
 					final PixelData pixels = frame.encoder().readback(TextureView.of(resolved), new PixelRect(0, 0, 32, 32)).await();
 					// rows top-down: the bottom-left green rectangle is in the last rows
@@ -599,51 +486,6 @@ public final class GlDeviceSmoke {
 			}
 			require(device.framebuffers().size() < made, "the framebuffers of a deleted attachment must go");
 		});
-		check("passes: a pass the facade draws in is no hand-back, and gives back the viewport and the scissor box OpenGL had", () -> {
-			// a cache whose tracker never saw a viewport nor a scissor box: OpenGL has its own (the window's)
-			try (GlDevice fresh = new GlDevice(new GlStateCache())) {
-				final GlStateCache cache = fresh.cache();
-				final GpuTexture map = fresh.createTexture(new TextureDesc("map", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 64, 64, 1, 1, 1,
-						EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED)));
-				GL11C.glViewport(5, 6, 700, 300);
-				GL11C.glScissor(9, 10, 600, 200);
-				// what the facade asked for: no write of the depth buffer, no write of alpha, no scissor test
-				GL11C.glDepthMask(false);
-				cache.tracker().setDepthMask(false);
-				GL11C.glColorMask(true, true, true, false);
-				cache.colorMaskSet(true, true, true, false);
-				GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
-				final int[] box = new int[4];
-				for (int round = 0; round < 2; round++) {
-					try (Frame frame = fresh.beginFrame()) {
-						try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("map", List.of(),
-								new DepthAttachment(TextureView.of(map), LoadOp.CLEAR, StoreOp.STORE, 1f, null, null), null))) {
-							GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
-							require(box[2] == 64 && box[3] == 64, "the pass draws with the viewport of the map " + Arrays.toString(box));
-							require(!cache.isApiTouched(), "the opening of a pass is not a write of the API (round " + round + ")");
-							require(!GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST), "the clear gave the scissor test back");
-							require(!GL11C.glGetBoolean(GL11C.GL_DEPTH_WRITEMASK), "the clear gave the depth mask back");
-							final ByteBuffer colors = ByteBuffer.allocateDirect(4);
-							GL11C.glGetBooleanv(GL11C.GL_COLOR_WRITEMASK, colors);
-							require(colors.get(0) != 0 && colors.get(1) != 0 && colors.get(2) != 0 && colors.get(3) == 0,
-									"the colour mask is the facade's");
-						}
-						require(!cache.isApiTouched(), "the close of a pass nobody drew in is not a write of the API");
-					}
-					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
-					require(box[0] == 5 && box[1] == 6 && box[2] == 700 && box[3] == 300,
-							"the viewport OpenGL had is back, not the map's (round " + round + "): " + Arrays.toString(box));
-					GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, box);
-					require(box[0] == 9 && box[1] == 10 && box[2] == 600 && box[3] == 200, "the scissor box is back: " + Arrays.toString(box));
-					final org.atriasoft.gale.backend3d.PixelRect viewport = cache.tracker().getViewport();
-					require(viewport != null && viewport.width() == 700, "the tracker records what OpenGL has");
-				}
-				require(cache.handBackCount() == 0, "no hand-back for passes the facade alone draws in: " + cache.handBackCount());
-				GL11C.glDepthMask(true);
-				GL11C.glColorMask(true, true, true, true);
-				fresh.destroyLater(map);
-			}
-		});
 		check("window: a resize takes the viewport and the scissor box that covered the window along, a viewport the application chose stays", () -> {
 			final int[] savedViewport = new int[4];
 			final int[] savedScissor = new int[4];
@@ -661,35 +503,31 @@ public final class GlDeviceSmoke {
 					require(Arrays.equals(box, new int[] { 0, 0, 1000, 700 }), "OpenGL's viewport follows the window " + Arrays.toString(box));
 					GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, box);
 					require(Arrays.equals(box, new int[] { 0, 0, 1000, 700 }), "OpenGL's scissor box follows the window " + Arrays.toString(box));
-					// what a view drawn through the API takes as its rectangle is what the tracker says
-					GlInterop.Target target = GlInterop.currentTarget(fresh);
-					require(target.viewport().equals(new PixelRect(0, 0, 1000, 700)), "the view's viewport is the new window: " + target.viewport());
-					require(target.clip().equals(new PixelRect(0, 0, 1000, 700)), "the view's clip is the new window: " + target.clip());
+					require(fresh.cache().tracker().getViewport().equals(new PixelRect(0, 0, 1000, 700)), "the tracker's viewport is the new window");
 					// a second resize, the tracker now knows the first
 					fresh.setWindowSize(1600, 1200);
-					target = GlInterop.currentTarget(fresh);
-					require(target.viewport().equals(new PixelRect(0, 0, 1600, 1200)), "the viewport follows again: " + target.viewport());
+					require(fresh.cache().tracker().getViewport().equals(new PixelRect(0, 0, 1600, 1200)), "the viewport follows again");
 					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
 					require(Arrays.equals(box, new int[] { 0, 0, 1600, 1200 }), "OpenGL's viewport follows again " + Arrays.toString(box));
-					// a viewport the application chose (a part of the window, as the facade sets it) is not touched
+					// a viewport the application chose (a part of the window) is not touched
 					GL11C.glViewport(10, 20, 300, 200);
 					fresh.cache().tracker().setViewport(10, 20, 300, 200);
 					fresh.setWindowSize(800, 600);
 					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
 					require(Arrays.equals(box, new int[] { 10, 20, 300, 200 }), "a chosen viewport stays " + Arrays.toString(box));
-					require(GlInterop.currentTarget(fresh).viewport().equals(new PixelRect(10, 20, 300, 200)), "the tracker keeps the chosen viewport");
+					require(fresh.cache().tracker().getViewport().equals(new PixelRect(10, 20, 300, 200)), "the tracker keeps the chosen viewport");
 					// the same size twice changes nothing
 					GL11C.glViewport(0, 0, 800, 600);
 					fresh.cache().tracker().setViewport(0, 0, 800, 600);
 					fresh.setWindowSize(800, 600);
-					require(GlInterop.currentTarget(fresh).viewport().equals(new PixelRect(0, 0, 800, 600)), "the same size keeps the viewport");
+					require(fresh.cache().tracker().getViewport().equals(new PixelRect(0, 0, 800, 600)), "the same size keeps the viewport");
 				}
 			} finally {
 				GL11C.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
 				GL11C.glScissor(savedScissor[0], savedScissor[1], savedScissor[2], savedScissor[3]);
 			}
 		});
-		check("passes: a resolve is the pass's own write, no hand-back, and the scissor test the facade had is back", () -> {
+		check("passes: a resolve gives the scissor test back", () -> {
 			try (GlDevice fresh = new GlDevice(new GlStateCache())) {
 				final GlStateCache cache = fresh.cache();
 				final GpuTexture msaa = fresh.createTexture(new TextureDesc("scene", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 1, 4,
@@ -701,28 +539,22 @@ public final class GlDeviceSmoke {
 				final GpuTexture depth = fresh.createTexture(new TextureDesc("sceneDepth.resolved", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24,
 						16, 16, 1, 1, 1, EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED)));
 				for (final boolean scissorTest : new boolean[] { false, true }) {
-					// the scissor test as the facade applied it (its box is the pass's: the area)
 					if (scissorTest) {
 						GL11C.glEnable(GL11C.GL_SCISSOR_TEST);
 					} else {
 						GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
 					}
-					cache.flagStates().get(Flag.flag_scissorTest).current = scissorTest;
-					final long handBacks = cache.handBackCount();
+					cache.flag(GlFlag.flag_scissorTest, scissorTest, GlWriter.INSTANCE);
 					try (Frame frame = fresh.beginFrame()) {
 						try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("resolve",
 								List.of(new ColorAttachment(TextureView.of(msaa), LoadOp.CLEAR, StoreOp.DONT_CARE, Color.BLUE, TextureView.of(color))),
 								new DepthAttachment(TextureView.of(msaaDepth), LoadOp.CLEAR, StoreOp.DONT_CARE, 0.25f, TextureView.of(depth),
 										DepthResolve.ANY),
 								null))) {
-							require(!cache.isApiTouched(), "the clears are the pass's own writes");
+							// the clears are done at the opening
 						}
-						require(!cache.isApiTouched(), "the resolves of the close are the pass's own writes (scissor test " + scissorTest + ")");
-						require(GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST) == scissorTest && cache.isFlagApplied(Flag.flag_scissorTest) == scissorTest,
-								"the scissor test the facade had is back: " + scissorTest);
-						require(cache.handBackCount() == handBacks, "no hand-back for a pass the API only cleared and resolved: "
-								+ (cache.handBackCount() - handBacks) + " (scissor test " + scissorTest + ")");
-						// a readback is a write of the API outside a pass (its read framebuffer, its pack alignment): not counted above
+						require(GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST) == scissorTest && cache.isFlagApplied(GlFlag.flag_scissorTest) == scissorTest,
+								"the scissor test is back: " + scissorTest);
 						final PixelData pixels = frame.encoder().readback(TextureView.of(color), new PixelRect(0, 0, 16, 16)).await();
 						require((pixels.data()[0] & 0xFF) == 0 && (pixels.data()[2] & 0xFF) == 255, "the colour was resolved, blue");
 					}
@@ -732,209 +564,6 @@ public final class GlDeviceSmoke {
 					fresh.destroyLater(texture);
 				}
 			}
-		});
-		check("facade: the attachment and storage entries get the facade's state back after the API wrote, the tracker follows OpenGL", () -> {
-			// the facade works on the shared cache: a device that takes it is the one whose tracker the facade writes
-			try (GlDevice shared = new GlDevice()) {
-				final GlStateCache cache = shared.cache();
-				final GlState tracker = cache.tracker();
-				final GpuTexture target = shared.createTexture(new TextureDesc("handBack", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 8, 8, 1, 1,
-						1, EnumSet.of(TextureUsage.COLOR_TARGET)));
-				final int framebuffer = OpenGL.glGenFramebuffers();
-				OpenGL.bindFramebuffer(framebuffer);
-				final int color = OpenGL.glGenTextures();
-				OpenGL.bindTexture2D(color);
-				OpenGL.glTexImage2D(0, GL11C.GL_RGBA8, 16, 8, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE);
-				OpenGL.glFramebufferTexture2D(GL30C.GL_COLOR_ATTACHMENT0, color);
-				final int renderbuffer = OpenGL.glGenRenderbuffers();
-				OpenGL.glBindRenderbuffer(renderbuffer);
-				OpenGL.glRenderbufferStorage(GL14C.GL_DEPTH_COMPONENT24, 16, 8);
-				OpenGL.glFramebufferRenderbuffer(GL30C.GL_DEPTH_ATTACHMENT, renderbuffer);
-				final int unit = tracker.getActiveTexture();
-				// a texture of the API, bound on the unit the facade uses: what a draw of the API leaves behind
-				final int intruder = GL45C.glCreateTextures(GL11C.GL_TEXTURE_2D);
-				final Runnable apiWrites = () -> {
-					try (Frame frame = shared.beginFrame()) {
-						try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("api",
-								List.of(new ColorAttachment(TextureView.of(target), LoadOp.CLEAR, StoreOp.STORE, Color.RED, null)), null, null))) {
-							pass.clearColor(new PixelRect(0, 0, 2, 2), 0, Color.GREEN);
-						}
-					}
-					cache.bindTexture(unit, GlStateCache.TARGET_2D, intruder, GlWriter.INSTANCE);
-					require(cache.isApiTouched(), "the API wrote");
-				};
-				final Runnable inSync = () -> {
-					require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) == tracker.getDrawFramebuffer(), "the framebuffer follows OpenGL");
-					require(GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE) - GL13C.GL_TEXTURE0 == tracker.getActiveTexture(), "the unit follows OpenGL");
-					require(GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D) == tracker.getTexture2D(unit),
-							"the texture follows OpenGL: " + GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D) + " against " + tracker.getTexture2D(unit));
-					require(GL11C.glGetInteger(GL30C.GL_RENDERBUFFER_BINDING) == renderbuffer, "the renderbuffer follows OpenGL");
-				};
-				inSync.run();
-				apiWrites.run();
-				OpenGL.glTexImage2D(0, GL11C.GL_RGBA8, 32, 16, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE);
-				require(!cache.isApiTouched(), "glTexImage2D gave the state back");
-				require(GL45C.glGetTextureLevelParameteri(color, 0, GL11C.GL_TEXTURE_WIDTH) == 32, "the image went to the facade's texture");
-				require(GL45C.glGetTextureLevelParameteri(intruder, 0, GL11C.GL_TEXTURE_WIDTH) == 0, "and not to the texture of the API");
-				inSync.run();
-				apiWrites.run();
-				OpenGL.glTexSubImage2D(0, 0, 0, 1, 1, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, new byte[] { 1, 2, 3, 4 });
-				require(!cache.isApiTouched(), "glTexSubImage2D gave the state back");
-				inSync.run();
-				final int other = OpenGL.glGenTextures();
-				OpenGL.bindTexture2D(other);
-				OpenGL.glTexImage2D(0, GL11C.GL_RGBA8, 16, 8, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE);
-				apiWrites.run();
-				OpenGL.glFramebufferTexture2D(GL30C.GL_COLOR_ATTACHMENT0, other);
-				require(!cache.isApiTouched(), "glFramebufferTexture2D gave the state back");
-				require(GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, GL30C.GL_COLOR_ATTACHMENT0,
-						GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) == other, "the facade's framebuffer got the texture");
-				inSync.run();
-				final int second = OpenGL.glGenRenderbuffers();
-				apiWrites.run();
-				OpenGL.glBindRenderbuffer(second);
-				require(!cache.isApiTouched(), "glBindRenderbuffer gave the state back");
-				apiWrites.run();
-				OpenGL.glRenderbufferStorage(GL14C.GL_DEPTH_COMPONENT24, 16, 8);
-				require(!cache.isApiTouched(), "glRenderbufferStorage gave the state back");
-				apiWrites.run();
-				OpenGL.glFramebufferRenderbuffer(GL30C.GL_DEPTH_ATTACHMENT, second);
-				require(!cache.isApiTouched(), "glFramebufferRenderbuffer gave the state back");
-				require(GL45C.glGetNamedFramebufferAttachmentParameteri(framebuffer, GL30C.GL_DEPTH_ATTACHMENT,
-						GL30C.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME) == second, "the facade's framebuffer got the renderbuffer");
-				require(GL11C.glGetInteger(GL30C.GL_RENDERBUFFER_BINDING) == second, "the renderbuffer bound is the facade's");
-				OpenGL.glBindRenderbuffer(0);
-				OpenGL.bindFramebuffer(0);
-				OpenGL.glDeleteFramebuffers(framebuffer);
-				OpenGL.glDeleteTextures(color);
-				OpenGL.glDeleteTextures(other);
-				OpenGL.glDeleteRenderbuffers(renderbuffer);
-				OpenGL.glDeleteRenderbuffers(second);
-				GL11C.glDeleteTextures(intruder);
-				shared.destroyLater(target);
-			}
-		});
-		check("GlInterop: the facade's framebuffer as a target, a facade texture wrapped, a texture of the API named", () -> {
-			// a framebuffer of the facade: a colour texture and a depth renderbuffer, bound with a viewport
-			final int color = GL45C.glCreateTextures(GL11C.GL_TEXTURE_2D);
-			GL45C.glTextureStorage2D(color, 1, GL11C.GL_RGBA8, 16, 8);
-			final int depthBuffer = GL45C.glCreateRenderbuffers();
-			GL45C.glNamedRenderbufferStorage(depthBuffer, GL14C.GL_DEPTH_COMPONENT24, 16, 8);
-			final int framebuffer = GL45C.glCreateFramebuffers();
-			GL45C.glNamedFramebufferTexture(framebuffer, GL30C.GL_COLOR_ATTACHMENT0, color, 0);
-			GL45C.glNamedFramebufferRenderbuffer(framebuffer, GL30C.GL_DEPTH_ATTACHMENT, GL30C.GL_RENDERBUFFER, depthBuffer);
-			GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer);
-			device.cache().tracker().setDrawFramebuffer(framebuffer);
-			device.cache().tracker().setReadFramebuffer(framebuffer);
-			GL11C.glViewport(2, 1, 12, 6);
-			device.cache().tracker().setViewport(2, 1, 12, 6);
-			final GlInterop.Target target = GlInterop.currentTarget(device);
-			require(target.framebuffer() == framebuffer && target.width() == 16 && target.height() == 8 && target.samples() == 1,
-					"the target " + target);
-			require(target.viewport().equals(new PixelRect(2, 1, 12, 6)), "its viewport " + target.viewport());
-			require(target.color().texture().desc().format() == TextureFormat.RGBA8
-					&& target.depth().texture().desc().format() == TextureFormat.DEPTH24, "its formats");
-			// the facade's scissor: its test as asked for, its box; clip() keeps the box inside the attachments, or is all of them
-			final boolean scissorBefore = device.cache().tracker().isEnabled(Flag.flag_scissorTest);
-			device.cache().tracker().setScissor(-3, 2, 10, 20);
-			device.cache().tracker().setFlag(Flag.flag_scissorTest, false);
-			final GlInterop.Target unclipped = GlInterop.currentTarget(device);
-			require(!unclipped.scissorTest() && unclipped.scissor().equals(new PixelRect(-3, 2, 10, 20))
-					&& unclipped.clip().equals(new PixelRect(0, 0, 16, 8)), "the scissor box off: " + unclipped.clip());
-			device.cache().tracker().setFlag(Flag.flag_scissorTest, true);
-			final GlInterop.Target clipped = GlInterop.currentTarget(device);
-			require(clipped.scissorTest() && clipped.clip().equals(new PixelRect(0, 2, 7, 6)), "the scissor box on: " + clipped.clip());
-			device.cache().tracker().setFlag(Flag.flag_scissorTest, scissorBefore);
-			// what a migrated caller pays per view and per frame (measure only: the time depends on the machine)
-			final int calls = 20000;
-			final long start = System.nanoTime();
-			for (int i = 0; i < calls; i++) {
-				GlInterop.currentTarget(device);
-			}
-			System.out.println("INFO GlInterop.currentTarget on a framebuffer of the facade: " + (System.nanoTime() - start) / calls
-					+ " ns per call" + (DebugSetting.enabled() ? " (gale.debug: checked against OpenGL at each call)" : ""));
-			// the views are kept from call to call, until the facade changes what the framebuffer holds
-			final GlInterop.Target kept = GlInterop.currentTarget(device);
-			require(kept.color() == target.color() && kept.depth() == target.depth(), "the same views from call to call");
-			device.cache().renderbufferBound(depthBuffer);
-			GL45C.glNamedRenderbufferStorage(depthBuffer, GL14C.GL_DEPTH_COMPONENT24, 16, 8);
-			device.cache().renderbufferStorageSet();
-			final GlInterop.Target renewed = GlInterop.currentTarget(device);
-			require(renewed.depth() != target.depth() && renewed.depth().texture().desc().equals(target.depth().texture().desc()),
-					"the depth read again once the facade gave its renderbuffer a storage");
-			device.cache().renderbufferBound(0);
-			final GpuTexture own = device.createTexture(new TextureDesc("own", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 16, 8, 1, 1, 1,
-					EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED)));
-			try (Frame frame = device.beginFrame()) {
-				try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("facade target",
-						List.of(new ColorAttachment(target.color(), LoadOp.CLEAR, StoreOp.STORE, Color.BLUE, null)),
-						new DepthAttachment(target.depth(), LoadOp.LOAD, StoreOp.STORE, 1f, null, null), null))) {
-					require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) == framebuffer, "the pass binds the facade's framebuffer");
-				}
-				boolean refused = false;
-				try {
-					frame.encoder().beginPass(new RenderPassDesc("mixed",
-							List.of(new ColorAttachment(target.color(), LoadOp.LOAD, StoreOp.STORE, null, null)),
-							new DepthAttachment(TextureView.of(own), LoadOp.LOAD, StoreOp.STORE, 1f, null, null), null));
-				} catch (final IllegalArgumentException e) {
-					refused = true;
-				}
-				require(refused, "a pass mixing the facade's views and a texture of the device is refused");
-			}
-			require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) == framebuffer, "the facade's framebuffer is bound again");
-			// the facade's texture, wrapped, read by the API: the blue of the pass
-			final GpuTexture wrapped = GlInterop.wrap(device, color, new TextureDesc("facade.color", TextureKind.TEXTURE_2D, TextureFormat.RGBA8,
-					16, 8, 1, 1, 1, EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC)));
-			try (Frame frame = device.beginFrame()) {
-				final byte[] data = frame.encoder().readback(TextureView.of(wrapped), new PixelRect(0, 0, 16, 8)).await().data();
-				require((data[0] & 0xFF) == 0 && (data[2] & 0xFF) == 255 && (data[data.length - 2] & 0xFF) == 255, "blue read back");
-			}
-			// a texture of the API named for the facade gets the parameters of a sampler; the window and the facade's views are refused
-			final int name = GlInterop.glName(own, SamplerDesc.SHADOW);
-			require(GL45C.glGetTextureParameteri(name, GL14C.GL_TEXTURE_COMPARE_MODE) == GL30C.GL_COMPARE_REF_TO_TEXTURE,
-					"the comparison of the sampler set on the texture");
-			boolean refused = false;
-			try {
-				GlInterop.glName(target.color().texture());
-			} catch (final IllegalArgumentException e) {
-				refused = true;
-			}
-			require(refused, "the name of a view of the facade's framebuffer is refused");
-			// the framebuffers of a wrapped texture go at destroyLater, not when the facade's name is released frames later (GL may
-			// give the name to another texture by then), and when the facade deletes the name first
-			final int cached = device.framebuffers().size();
-			device.framebuffers().get(new FramebufferKey(List.of(new FramebufferKey.Attachment(color, false, false, 0, 0, false)), null), "wrapped");
-			require(device.framebuffers().size() == cached + 1, "a framebuffer of the wrapped texture is cached");
-			final int color2 = GL45C.glCreateTextures(GL11C.GL_TEXTURE_2D);
-			GL45C.glTextureStorage2D(color2, 1, GL11C.GL_RGBA8, 16, 8);
-			final GpuTexture wrapped2 = GlInterop.wrap(device, color2, new TextureDesc("facade.color2", TextureKind.TEXTURE_2D,
-					TextureFormat.RGBA8, 16, 8, 1, 1, 1, EnumSet.of(TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC)));
-			device.framebuffers().get(new FramebufferKey(List.of(new FramebufferKey.Attachment(color2, false, false, 0, 0, false)), null), "wrapped2");
-			require(device.framebuffers().size() == cached + 2, "a framebuffer of the second wrapped texture is cached");
-			device.cache().textureDeleted(color2);
-			GL11C.glDeleteTextures(color2);
-			require(device.framebuffers().size() == cached + 1, "the facade deleting a name drops the framebuffers that use it");
-			device.destroyLater(wrapped2);
-			// destroying the wrapped texture leaves it to the facade
-			device.destroyLater(wrapped);
-			require(device.framebuffers().size() == cached, "destroyLater of a wrapped texture drops its framebuffers now");
-			device.destroyLater(own);
-			for (int i = 0; i < 3; i++) {
-				try (Frame frame = device.beginFrame()) {
-					frame.index();
-				}
-			}
-			require(GL11C.glIsTexture(color), "the facade's texture is the facade's to delete");
-			require(!GL11C.glIsTexture(name), "the texture of the API is deleted");
-			GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
-			device.cache().tracker().setDrawFramebuffer(0);
-			device.cache().tracker().setReadFramebuffer(0);
-			require(device.foreignTargets().size() == 1, "the facade's framebuffer is kept");
-			device.cache().framebufferDeleted(framebuffer);
-			GL45C.glDeleteFramebuffers(framebuffer);
-			require(device.foreignTargets().size() == 0, "the facade deleting its framebuffer drops its views");
-			GL11C.glDeleteTextures(color);
-			GL30C.glDeleteRenderbuffers(depthBuffer);
 		});
 		// lot R6.6: the same scenarios as the Vulkan check (VkTransferChecks), compared to the numbers TransferScenarios computes
 		check("transfers: the mips of a checkerboard read back level by level, of an array, of an odd size", () -> {
@@ -973,33 +602,6 @@ public final class GlDeviceSmoke {
 		});
 		check("interruptible pass: a multisample target resolved at each segment (the Vulkan check runs the same)", () -> {
 			InterruptScenarios.multisampleResolvesAcrossSegments(device, System.out::println);
-		});
-		check("interruptible pass: the facade gets back the viewport the pass had when it opened, and takes the scope's again (what ewol's UiFrame does at an interruption)", () -> {
-			// the facade works on the shared cache: a device that takes it is the one whose tracker the facade writes
-			try (GlDevice shared = new GlDevice()) {
-				final GpuTexture side = shared.createTexture(new TextureDesc("viewport side", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 64, 64, 1, 1, 1,
-						EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.TRANSFER_SRC)));
-				final int[] box = new int[4];
-				final AtomicInteger interruptions = new AtomicInteger();
-				try (Frame frame = shared.beginFrame()) {
-					OpenGL.setViewPort(new Vector2i(0, 0), new Vector2i(50, 40));
-					frame.encoder().beginPass(new RenderPassDesc("ui", List.of(new ColorAttachment(TextureView.of(side), LoadOp.CLEAR, StoreOp.STORE,
-							new Color(0f, 0f, 0f, 1f), null)), null, null, interruptions::incrementAndGet));
-					// the scope of a widget, in the facade (the bridge of ewol)
-					OpenGL.setViewPort(new Vector2i(10, 12), new Vector2i(20, 24));
-					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
-					require(Arrays.equals(box, new int[] { 10, 12, 20, 24 }), "the facade's viewport inside the pass: " + Arrays.toString(box));
-					frame.encoder().readback(TextureView.of(side), new PixelRect(0, 0, 4, 4));
-					require(interruptions.get() == 1, "the readback did not interrupt");
-					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
-					require(Arrays.equals(box, new int[] { 0, 0, 50, 40 }), "the close of the pass gives the facade the viewport it had at the opening: " + Arrays.toString(box));
-					OpenGL.setViewPort(new Vector2i(10, 12), new Vector2i(20, 24));
-					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
-					require(Arrays.equals(box, new int[] { 10, 12, 20, 24 }), "the facade takes the scope's viewport again: " + Arrays.toString(box));
-					require(shared.cache().tracker().isViewport(10, 12, 20, 24), "and its tracker follows");
-				}
-				shared.destroyLater(side);
-			}
 		});
 		check("dither: off on the context the device was made for", () -> {
 			require(!GL11C.glIsEnabled(GL11C.GL_DITHER), "GL_DITHER is on: the device switches it off once, the interface no longer does it every frame");

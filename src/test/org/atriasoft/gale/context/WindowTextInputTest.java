@@ -9,7 +9,6 @@ import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.nil.NullBackendProvider;
-import org.atriasoft.gale.test.FacadeModeGuard;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
 import org.atriasoft.gale.window.WindowBackend;
@@ -18,14 +17,12 @@ import org.atriasoft.gale.window.WindowListener;
 import org.atriasoft.gale.window.headless.HeadlessWindow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * The virtual keyboard of ewol ({@code keyboardShow}, {@code keyboardHide}, called when a text field takes and loses the focus)
  * reaches the window as its text input (lot S1.1); a window that does not override it keeps its keys.
  */
 @Timeout(30)
-@ExtendWith(FacadeModeGuard.class)
 class WindowTextInputTest {
 
 	/** The headless window, which tells what it was asked for the text input. */

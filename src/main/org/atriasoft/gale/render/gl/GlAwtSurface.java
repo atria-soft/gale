@@ -16,7 +16,7 @@ import org.slf4j.LoggerFactory;
  * {@link AWTGLCanvas} with 4 samples, without vsync unless the window asks it ({@link #setVsync}). Its context is made at its
  * first render, on the GUI thread, and made again each time the canvas is added to a window anew (lwjgl3-awt disposes it when
  * the canvas is removed): each time the OpenGL capabilities are loaded, the swap interval is set ({@link GlSwapInterval}), the
- * facade gets its defaults (clear colour, alpha blending), then the listener makes the device. A render sets the swap interval
+ * listener makes the device. A render sets the swap interval
  * when the setting changed, draws one frame through the listener and swaps the buffers when it drew.
  */
 final class GlAwtSurface implements AwtSurface {
@@ -49,7 +49,6 @@ final class GlAwtSurface implements AwtSurface {
 				GL.createCapabilities();
 				GlAwtSurface.this.setInterval = GlAwtSurface.UNSET;
 				GlAwtSurface.this.applyInterval();
-				GlFacadeDefaults.apply();
 				listener.surfaceCreated();
 			}
 

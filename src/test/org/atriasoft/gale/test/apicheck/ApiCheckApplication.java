@@ -14,8 +14,8 @@ import org.atriasoft.gale.render.RenderDevice;
 
 /**
  * The API mode of the check: a gale application that draws the grid of {@link RenderApiCheck} through the render API alone,
- * in the frames gale opens ({@link GaleContext#getFrame()}), on whatever backend {@code Gale.run} chose. It makes no call to
- * the facade (cell 7 has no draw of the facade), so it runs on the null backend in a headless window. It draws with the
+ * in the frames gale opens ({@link GaleContext#getFrame()}), on whatever backend {@code Gale.run} chose. It runs on the null
+ * backend in a headless window as well. It draws with the
  * native twins of the programs of the check ({@code data/apicheck/native}: the only ones a Vulkan device loads). The grid is
  * made at the first frame (the AWT window makes its device at its first paint, after onCreate); the readback of each frame is
  * read at the next one, or at the end. It stops itself after its frames; the last one may be captured
@@ -76,7 +76,7 @@ public final class ApiCheckApplication extends GaleApplication {
 			if (this.grid == null) {
 				final RenderDevice device = drawing.getRenderDevice();
 				this.prepare.accept(device);
-				this.grid = new RenderApiCheck.ApiGrid(new RenderApiCheck.Scene(device), device, false, true);
+				this.grid = new RenderApiCheck.ApiGrid(new RenderApiCheck.Scene(device), device, true);
 			}
 			awaitReadback();
 			this.pending = this.grid.record(frame, 0L);

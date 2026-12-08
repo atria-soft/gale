@@ -2,7 +2,6 @@ package org.atriasoft.gale.render;
 
 /**
  * A rectangle in pixels, origin at the bottom left (as OpenGL and ewol count); the Vulkan backend converts.
- * Same shape as backend3d.PixelRect, which the facade keeps until it is removed.
  * @param x left edge
  * @param y bottom edge
  * @param width width in pixels

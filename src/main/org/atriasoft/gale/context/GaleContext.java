@@ -18,14 +18,12 @@ import org.atriasoft.gale.Fps;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.Orientation;
-import org.atriasoft.gale.backend3d.FacadeMode;
-import org.atriasoft.gale.backend3d.FrameCapture;
-import org.atriasoft.gale.backend3d.OpenGL;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
 import org.atriasoft.gale.key.KeyType;
 import org.atriasoft.gale.render.Frame;
+import org.atriasoft.gale.render.FrameCapture;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.resource.ResourceManager;
 import org.atriasoft.gale.window.pick.OneShot;
@@ -566,31 +564,19 @@ public abstract class GaleContext {
 			return false;
 		}
 		this.previousDisplayTime = currentTime;
-		// the facade is not called at all under an API it cannot run on (Vulkan)
-		final boolean facade = usesFacade();
-		if (facade) {
-			OpenGL.threadHasContext();
-		}
 		this.resourceManager.enterRenderThread();
 		try {
-			return drawWithContext(displayEveryTime, facade);
+			return drawWithContext(displayEveryTime);
 		} finally {
 			this.resourceManager.leaveRenderThread();
-			if (facade) {
-				OpenGL.threadHasNoMoreContext();
-			}
 		}
 	}
 
 	/**
 	 * {@link #operatingSystemDraw(boolean)} once the thread is marked as owning the OpenGL context.
 	 * @param displayEveryTime draw even when nothing asks for it
-	 * @param facade whether gale calls the facade ({@link #usesFacade()})
 	 */
-	private boolean drawWithContext(final boolean displayEveryTime, final boolean facade) {
-		if (facade) {
-			OpenGL.resetFlagState();
-		}
+	private boolean drawWithContext(final boolean displayEveryTime) {
 		// process the events
 		if (this.displayFps) {
 			this.fpsSystemEvent.tic();
@@ -628,17 +614,13 @@ public abstract class GaleContext {
 		boolean hasDisplayDone = false;
 		//! drawing section:
 		{
-			// Lock openGl context:
-			if (facade) {
-				OpenGL.lock();
-			}
 			if (this.displayFps) {
 				this.fpsSystemContext.tic();
 			}
 			final boolean draw = needRedraw || displayEveryTime;
 			// A frame of the render device for each frame gale draws, none for a frame it skips (nothing to redraw): the
 			// deferred destructions wait for the next one drawn. It begins before the uploads (it deletes what the frames
-			// in flight no longer use) and closes after every draw of the frame, the facade's included.
+			// in flight no longer use) and closes after every draw of the frame.
 			final Frame frame;
 			try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
 				frame = draw ? beginDeviceFrame() : null;
@@ -665,11 +647,6 @@ public abstract class GaleContext {
 						try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
 							if (this.applicationState == ApplicationState.RUNNING) {
 								this.application.onDraw(this);
-							} else if (facade) {
-								OpenGL.setViewPort(new Vector2f(0, 0), this.application.getSize());
-								final Color bgColor = new Color(0.8f, 0.5f, 0.8f, 1.0f);
-								OpenGL.clearColor(bgColor);
-								//LOGGER.info("==> appl clear ==> not created ...");
 							}
 						}
 						hasDisplayDone = true;
@@ -684,9 +661,6 @@ public abstract class GaleContext {
 					if (this.displayFps) {
 						this.fpsFlush.incrementCounter();
 					}
-					if (facade) {
-						flushFacade();
-					}
 					// A capture asked for the next frame (reference images): read before the buffers are swapped.
 					captureWindow(frame);
 				}
@@ -695,10 +669,6 @@ public abstract class GaleContext {
 				}
 			} finally {
 				this.currentFrame = null;
-			}
-			// release open GL Context
-			if (facade) {
-				OpenGL.unLock();
 			}
 		}
 		if (this.displayFps) {
@@ -710,16 +680,8 @@ public abstract class GaleContext {
 		{
 			// set the current interface:
 			try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
-				// release open GL Context
-				if (facade) {
-					OpenGL.lock();
-				}
 				// while The Gui is drawing in OpenGl, we do some not realTime things
 				this.resourceManager.updateContext();
-				// release open GL Context
-				if (facade) {
-					OpenGL.unLock();
-				}
 				// TODO this.objectManager.cleanInternalRemoved();
 				this.resourceManager.cleanInternalRemoved();
 			}
@@ -748,27 +710,8 @@ public abstract class GaleContext {
 	}
 
 	/**
-	 * Whether gale calls the facade ({@link OpenGL}) while it draws: under OpenGL (it draws) and under the null backend (it
-	 * calls nothing, but tracks as under OpenGL: the matrices and flags of each frame, the context of the render thread, so an
-	 * application built on it runs headless the way it runs on a screen). False under an API the facade cannot run on
-	 * (Vulkan, where it throws): gale then makes no facade call, and the application must not either (RENDER_API.md R2.8).
-	 * @return what {@link FacadeMode#isUsable()} says
-	 */
-	protected boolean usesFacade() {
-		return FacadeMode.isUsable();
-	}
-
-	/**
-	 * Flush what the facade drew in the frame, when {@link #usesFacade()}. Overridden by the context of the tests, which has
-	 * no OpenGL context.
-	 */
-	protected void flushFacade() {
-		OpenGL.flush();
-	}
-
-	/**
-	 * Serve the frame captures asked for: through the frame of the device (read when it closes), through the facade
-	 * without one. Nothing while the window has no size.
+	 * Serve the frame captures asked for, through the frame of the device (read when it closes). Nothing while the window has no
+	 * size, nor without a device.
 	 * @param frame the frame of the device, null without one
 	 */
 	private void captureWindow(final Frame frame) {
@@ -779,8 +722,6 @@ public abstract class GaleContext {
 		}
 		if (frame != null) {
 			FrameCapture.processPending(frame);
-		} else {
-			FrameCapture.processPending(width, height);
 		}
 	}
 
@@ -1021,11 +962,6 @@ public abstract class GaleContext {
 		}
 		LOGGER.info(" == > Gale system Un-Init (BEGIN)");
 		this.periodicThread.threadStop();
-		// The facade is told of the context as while drawing: under OpenGL and the null backend, not under Vulkan.
-		final boolean facadeContext = hasGlContext && usesFacade();
-		if (facadeContext) {
-			OpenGL.threadHasContext();
-		}
 		if (hasGlContext) {
 			this.resourceManager.enterRenderThread();
 		}
@@ -1084,9 +1020,6 @@ public abstract class GaleContext {
 			this.resourceManager.applicationExiting();
 		} finally {
 			this.resourceManager.leaveRenderThread();
-			if (facadeContext) {
-				OpenGL.threadHasNoMoreContext();
-			}
 		}
 		LOGGER.info(" == > Gale system Un-Init (END)");
 	}

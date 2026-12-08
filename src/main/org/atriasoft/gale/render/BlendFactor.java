@@ -1,6 +1,6 @@
 package org.atriasoft.gale.render;
 
-/** A blend factor (no LWJGL constant here, unlike backend3d.BlendFactor). */
+/** A blend factor (no LWJGL constant here). */
 public enum BlendFactor {
 	/** 0. */
 	ZERO,

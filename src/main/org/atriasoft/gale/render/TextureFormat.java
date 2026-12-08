@@ -1,6 +1,6 @@
 package org.atriasoft.gale.render;
 
-/** No RGB8: an RGB image is widened to RGBA8 on upload (Vulkan rarely samples RGB8). Same simple name as backend3d.TextureFormat, which the facade keeps. */
+/** No RGB8: an RGB image is widened to RGBA8 on upload (Vulkan rarely samples RGB8). */
 public enum TextureFormat {
 	/** 8 bits per channel, 4 channels. */
 	RGBA8(4, false),

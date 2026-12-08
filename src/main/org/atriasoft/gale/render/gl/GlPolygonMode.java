@@ -1,9 +1,9 @@
-package org.atriasoft.gale.backend3d;
+package org.atriasoft.gale.render.gl;
 
 import org.lwjgl.opengl.GL11;
 
-/** How the polygons are rasterized ({@link OpenGL#polygonMode(PolygonMode)}, front and back faces alike). */
-public enum PolygonMode {
+/** How the polygons are rasterized (front and back faces alike). */
+enum GlPolygonMode {
 	/** Filled (the default). */
 	FILL(GL11.GL_FILL),
 	/** Wireframe. */
@@ -13,11 +13,11 @@ public enum PolygonMode {
 
 	private final int glValue;
 
-	PolygonMode(final int glValue) {
+	GlPolygonMode(final int glValue) {
 		this.glValue = glValue;
 	}
 
-	public int glValue() {
+	int glValue() {
 		return this.glValue;
 	}
 }

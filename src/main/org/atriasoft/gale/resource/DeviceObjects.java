@@ -119,7 +119,7 @@ final class DeviceObjects {
 	}
 
 	/**
-	 * The bytes {@code OpenGL.bufferData} sends for the data of a facade resource.
+	 * The bytes sent to the device for the data of a resource.
 	 * @param data a float[], int[], Vector2f[], Vector3f[] or Color[]; null is an empty stream
 	 * @return the content, null for no data (silently) or another type (journaled)
 	 */

@@ -1,10 +1,10 @@
-package org.atriasoft.gale.backend3d;
+package org.atriasoft.gale.render.gl;
 
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 
-/** A blend factor of {@link OpenGL#blendFunc(BlendFactor, BlendFactor)}. */
-public enum BlendFactor {
+/** A blend factor, with its OpenGL constant. */
+enum GlBlendFactor {
 	ZERO(GL11.GL_ZERO),
 	ONE(GL11.GL_ONE),
 	SRC_COLOR(GL11.GL_SRC_COLOR),
@@ -23,11 +23,11 @@ public enum BlendFactor {
 
 	private final int glValue;
 
-	BlendFactor(final int glValue) {
+	GlBlendFactor(final int glValue) {
 		this.glValue = glValue;
 	}
 
-	public int glValue() {
+	int glValue() {
 		return this.glValue;
 	}
 
@@ -36,8 +36,8 @@ public enum BlendFactor {
 	 * @param glValue an OpenGL blend factor constant
 	 * @return the factor, {@code null} when the constant is not one of them
 	 */
-	static BlendFactor fromGl(final int glValue) {
-		for (final BlendFactor factor : values()) {
+	static GlBlendFactor fromGl(final int glValue) {
+		for (final GlBlendFactor factor : values()) {
 			if (factor.glValue == glValue) {
 				return factor;
 			}
