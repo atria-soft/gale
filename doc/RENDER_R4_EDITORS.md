@@ -1361,3 +1361,59 @@ erreur dans les journaux.
 
 **Écarts et limites.** `ViewShapesCheckApplication` (outil de test d'ege) compare encore avec la façade par `FacadeMode.isUsable()` : il disparaît avec R4.6h. Le cliquet caché de dementia
 (11 : `FrameCapture`, `ResourceVirtualArrayObject`) est inchangé, c'est R4.6h, comme `GaleContext` (verrou, vidage) et `ResourceTexture2.updateContext`.
+
+### R4.6h : la façade OpenGL supprimée de gale (2026-12-08)
+
+Sur `develop` avant le lot : gale `2b71c10`, ewol `ef7acc2`, ege `5377c1e`, loader3d `7fefac4`, eMapRender `c88f209`, eMapFactory `88b232d`, dementia `d354940e`, manifeste `4d35f64`, dans des clones de scratch et un dépôt Maven privé. Après R4.6g, plus aucun module n'appelait la façade : ce lot **la supprime dans gale** et fait de `org.lwjgl` une affaire du seul backend GL.
+
+**Ce qui est supprimé** (gale, 114 fichiers, −13 126 / +1 246 lignes) : le paquet `backend3d` entier (`OpenGL`, `VertexArray`, `FacadeMode`, `PolygonMode`, `TextureFormat` de la façade, ...), `render.gl.GlInterop`, `GlFacadeVertexArray`, `GlFacadeDefaults`, `ForeignTargets`, `GlStateFlag`, la restitution de l'état à la façade (`handBack`, `restoreForFacade`, `isApiTouched`, l'instantané), `GaleContext.flushFacade` et le verrou de la façade, les ressources héritées (`ResourceProgram`, `ResourceShader`, `ResourceTexture`, `ResourceVirtualBufferObject`, `ResourceColored3DObject`, `backend3d.VertexArray`), leurs shaders (`simple3D.*`), leurs exemples et leurs tests, `FacadeModeGuard`, la moitié « façade » de `RenderApiCheck` (`FacadeGrid`, `FacadeProgram`, `FacadeInsideAPass`, la cellule 7).
+
+**Ce qui passe dans le backend GL** (ou sur l'API).
+
+| Ce qui vivait dans la façade | Où c'est maintenant |
+|---|---|
+| Envois immédiats de textures et de tableaux de sommets des ressources (`GlInterop.uploadForFacade`, `uploadBufferForFacade`) | `render.gl.GlUploads` (sans la règle d'un envoi par frame de l'API) ; `DeviceObjects` retombe sur `device.upload` sur un autre backend |
+| Capture de la fenêtre (`backend3d.FrameCapture`, laissé en redirection par R4.6g) | `org.atriasoft.gale.render.FrameCapture` (la redirection est supprimée, les appelants ont déjà changé) |
+| `OpenGL.hasContext()` (« suis-je sur le fil de rendu ? ») | `ResourceManager.enterRenderThread` / `leaveRenderThread` / `isOnRenderThread`, posés par `GaleContext` autour du dessin |
+| `GlState` et ses énumérations (`Flag`, `BlendFactor`, `CompareFunc`, `PolygonMode` de la façade) | `render.gl.GlState`, `GlFlag`, `GlBlendFactor`, `GlCompareFunc`, `GlPolygonMode`, **privés au paquet** ; `GlStateCache` perd l'instantané et la restitution, et **chaque `GlDevice` a le sien** (plus de `SHARED`) |
+| Valeurs par défaut de la façade (couleur d'effacement, mélange) | rien : une passe de l'API prend tout de son pipeline et de ses attachements ; une passe ne remet plus les framebuffers, le viewport ni le programme à sa fermeture (`foreignFramebuffer` ne sert plus qu'à la fenêtre) |
+
+**`org.lwjgl` seulement dans `render.gl`** : `RenderApiLwjglRatchetTest` balaie maintenant **tout gale hors `render.gl`** (sources et classes compilées, plus seulement `render`, `window` et `context`). 19 fichiers de gale importent `org.lwjgl`, tous dans `render.gl`. Aucun autre module n'importe `org.lwjgl` (vérifié par le balayage de leur `LwjglImportRatchetTest` et par `grep` : il ne reste que des chaînes de test d'isolation audio de dementia et l'exclusion de `lwjgl-openal` de son `pom.xml`).
+
+**Cliquets devenus bans.** Chaque `FacadeRatchetTest` (gale, ewol, ege et ses exemples, dementia, eMapRender, loader3d, eMapFactory, eMapFactoryZeroK) est remplacé par un `FacadeBanTest` (même gabarit, `MIN_FILES` par module) : il échoue si un nom de la façade revient dans `src/main` ou `src/test` (`org.atriasoft.gale.backend3d.` **n'importe où dans le code**, importé ou qualifié, `OpenGL.`, `OpenGL::`, `GlInterop`, `FacadeMode`, les ressources héritées et leurs méthodes de dessin), commentaires, chaînes et blocs de texte exceptés. Ce que l'ancien cliquet des exemples d'ege vérifiait en plus (`ResourceProgram.create`, shaders en `#version 450`) part avec les classes.
+
+**Corrections d'R4.6g** (relecture sans bug ; chacune dans son commit).
+
+| Constat | Commit |
+|---|---|
+| `ComponentRender.warnNotDrawn` : un avertissement par composant et par image | ege `d59449b` : une fois par classe, et rien tant que la vue ne peut pas être dessinée (`scene.canDraw()`), `ComponentRenderWarningTest` |
+| Test perdu `aTextureComponentJoiningAComponentOfTheSceneIsAskedForAtOnce` | ege `416412e` : porté sur les constructeurs à deux Uri de `ComponentRenderApiTest` |
+| Politique de construction des shaders : message de `ShaderTools`, `<skip>false</skip>` d'eMapRender, docs | gale `ecf82eb` (le message n'offre plus `-Dexec.skip` : ege, ewol et eMapRender l'ignorent) ; eMapRender `ad88393` (`<skip>false</skip>`) et `45c542a` ; manifeste `6f7399e` (seul dementia peut sauter les shaders) ; dementia `355fbad6` ; eFauna `7a2273c` |
+| Références mortes et shaders orphelins | ege `c1fcd72` : `ShadowRender` (dans `EngineShadow`, `LabRendererShadowTest`), `simple3DNative.*` et sa mention de `CLAUDE.md` supprimés ; `wireColor.*` et `csm.glsl` gardés (la scène de contrôle les charge en dialecte hérité) |
+| Surcharges héritées de `Environement` et `SceneView.legacy` | ege `afeffc8` : les surcharges à nom de caméra de `render`, `renderAhead`, `renderAfter`, `renderShadowMaps` et `SceneView.legacy` supprimées avec leurs tests (aucun appelant dans les clones) ; `Environement.viewOf` construit `new SceneView(name, camera, null, null)` |
+| Les bans doivent trouver `backend3d.` partout | `FacadeBanTest` de chaque module (ci-dessus), commits `[TEST] Ban the names ...` : gale `2c111e9`, ewol `e32d13e`, ege `7516f45`, loader3d `0250834`, eMapRender `a1643c1`, eMapFactory `bec77e8`, eMapFactoryZeroK `29e217a`, dementia `d55143b2` |
+
+**Commits.**
+
+| Dépôt | Commits |
+|---|---|
+| gale | `ecf82eb` `[FIX]` message de `ShaderTools` ; `d1051b6` `[REFACTOR]` `GlUploads` ; `20c9ea5` `[CLEAN]` ressources héritées, exemples et tests ; `0d97118` `[REFACTOR]` les ressources sans moitié façade, le marqueur du fil de rendu ; `26a9a07` `[CLEAN]` la façade, son pont et la restitution (backend3d, `GlInterop`, `FacadeMode`, `GlState` déplacé, `RenderApiCheck` et `render-api-check.sh` sur l'API seule) ; `2c111e9` `[TEST]` ban et cliquet LWJGL ; `abadc4d` `[DOC]` ; `e5415fe` `[TEST]` shaders d'exemple des vérifications du périphérique |
+| ewol | `711066f` `[TEST]` capture par `render.FrameCapture`, `e32d13e` `[TEST]` ban, `d216630` `[DOC]` |
+| ege | `d59449b`, `416412e`, `c1fcd72`, `afeffc8`, `c7ccd39`, `12383af`, `80a47fa`, `e001ba6` (l'outil de contrôle des formes passe sur l'API seule : `ShapePort`, `DepthGap` et `Colored3DObjectCapture` supprimés), `7516f45`, `55d8d06` |
+| dementia | `bca0d48a` capture, `459cf20e` plus de mode de la façade dans les tests, `d55143b2` ban, `355fbad6` `[DOC]` |
+| eMapRender, loader3d, eMapFactory, eMapFactoryZeroK | un commit de ban et un de doc chacun (`a1643c1`/`45c542a`, `0250834`/`5471061`, `bec77e8`/`859038c`, `29e217a`/`272a1fe`), plus `ad88393` (eMapRender) et `88b232d` / `6239fda` (capture des éditeurs) |
+| manifeste, eFauna | `6f7399e`, `7a2273c` `[DOC]` |
+
+**Pixels, tous à 0 px sous GL** (`REF_FUZZ=0 REF_MAX_PIXELS=0`, bibliothèques de ce lot dans le dépôt privé) : ewol `ui-reference.sh` **24 / 24** ; ege `scene-check.sh` **6 / 6** et `widgetoff` (la ligne « widgetoff contre widget » : 137 px pour 150, comme avant) ; dementia `reference-images.sh` **9 / 9** ; eMapFactory **16 / 16** ; eMapFactoryZeroK **18 / 18** ; dementia `scene-bench.sh compare` **5 / 5** (`village_day`, `night_fog`, `night_fog_msaa`, `range`, `range_impacts`). **Rien n'a bougé** : pas de recadrage, aucun re-enregistrement.
+
+**Les autres filets.** Vulkan sur lavapipe : ewol `ui-reference-vulkan.sh` **24 / 24**, ege `scene-check.sh compare --backend vulkan` **36 PASS, 0 FAIL**, dementia `reference-images.sh compare --backend vulkan` **45 PASS, 0 FAIL**, `smoke-vulkan.sh` 360 images, 0 exception, 0 message de validation ; SDL : dementia `REF_WINDOW=sdl` **9 / 9** à 0 px ; gale `render-api-check.sh` (six images de l'API égales au pixel, deux fois ; l'anneau grandit à la cinquième ; le mode API égal à la grille ; sur Vulkan, 1 puis 4 échantillons, avec et sans débogage, 0 message de validation) et `--window sdl`, `gl-device-check.sh` (31 PASS, 0 FAIL). `smoke.sh --lab` de dementia et `eFlora/tools/lab-smoke.sh` : sortie 0, aucune exception. Le banc de dementia est un banc de pixels (pas de temps par image) : 0 px, rien à comparer en bruit.
+
+**La sonde.** Il n'y a plus rien à sonder : `backend3d`, `GlInterop` et `FacadeMode` n'existent plus (le jar de gale n'en contient aucune classe, 0 entrée), et chaque module a un ban qui échoue au retour d'un nom. Les 10 entrées par image de R4.6g étaient toutes dans gale (`GaleContext`, `ResourceTexture2`, `ResourceVirtualArrayObject`, `DeviceObjects`, `GlFacadeDefaults.apply`) : ces sites sont supprimés ou passent par `GlUploads`.
+
+**Suites** (chacune une fois, `lourd`, en arrière-plan) : gale **772** (4 ignorés), ewol **2 078** (1 ignoré), ege **349** (351 avant : les tests des surcharges et de `SceneView.legacy` partent), eMapRender **88**, loader3d **48** (51 avant : les méthodes de dessin de la façade), eMapFactory **60**, eMapFactoryZeroK **51**, dementia **3 538** ; 0 échec.
+
+**Écarts et limites.**
+- Le cliquet caché de dementia (11 usages : `FrameCapture`, `ResourceVirtualArrayObject`) disparaît avec la façade.
+- Un arbre de gale tout seul ne suffit plus à `gl-device-check.sh` : `simple3D.vert/.frag` (les programmes hérités qu'il charge) sont maintenant des ressources de test de gale.
+- `ShapeGeometryTest` (ege) : une capsule à moins de 2 latitudes donne des sommets NaN (`evenLats` à 0), comportement de l'ancien objet, non documenté ; le contrôle des bornes l'écarte.
+- **Pour R4.6i** : `ViewPass.suspend()` (ege) est encore `@Deprecated` « pour un dessinateur de la façade » (seul `ViewPassTest` l'appelle) ; `foreignFramebuffer` de `GlRenderPass` peut se simplifier (la fenêtre seule) ; `SHADER_LINT.md` cite `wireColor` d'ege (gardé) ; le réenregistrement des références n'a rien à faire ici.
