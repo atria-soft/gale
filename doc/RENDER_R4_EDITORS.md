@@ -559,6 +559,19 @@ S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : reb
 | Q-R4-26 | La restitution d'ici la fin : paresseuse ou immédiate ? | **(a) immédiate jusqu'à R4.6h, puis supprimée** : la sonde de R4.6a et des sous-lots compte entrées et restitutions ; aucun essai de la restitution paresseuse (elle ne servirait que quelques jours). (b) adopter la paresseuse après l'avoir rejouée sur `scene-check` et les éditeurs, puis la supprimer en R4.6h : deux changements du même code pour ≈ 1 µs par restitution. |
 | Q-R4-27 | `ResourceVirtualArrayObject`, une fois sa moitié de la façade partie ? | **(a) garder le nom**, le sortir des motifs cachés : aucun changement dans ege, eMapRender, dementia, loader3d. (b) le renommer (`MeshStreams` par exemple) dans R4.6h : plus clair, cinq dépôts touchés dans le sous-lot le plus chargé ; possible plus tard. |
 
+
+**Décisions (2026-12-08)** : Q-R4-19 à Q-R4-23 tranchées par l'utilisatrice, Q-R4-24 à Q-R4-27 dans le prolongement de ses choix précédents (Q-R4-13, Q-R4-18) :
+
+- **Q-R4-19 : (a)** 0 px sous GL sauf les classes nommées (*contact*, *profondeur du texte*), chacune mesurée et montrée avant tout réenregistrement.
+- **Q-R4-20 : (a)** `ewol.text.depth` passe à `LEQUAL` sans écriture ; l'écart des étiquettes est montré avant d'être réenregistré.
+- **Q-R4-21 : (a)** les éditeurs rendus capables sous SDL + GL et Vulkan, prouvés en headless (lavapipe) ; leur lancement par défaut reste AWT + GL.
+- **Q-R4-22 : (a)** la façade est supprimée, avec `GlInterop` et la restitution ; pas de chemin de débogage GL.
+- **Q-R4-23 : (a)** les dessins des éditeurs portés tels quels ; une refonte des éditeurs reste un projet à part.
+- **Q-R4-24 : (a)** indépendant de S1.7.
+- **Q-R4-25 : (a)** ege exige ses shaders natifs, comme ewol.
+- **Q-R4-26 : (a)** restitution immédiate jusqu'à R4.6h, puis supprimée.
+- **Q-R4-27 : (a)** `ResourceVirtualArrayObject` garde son nom et sort des motifs cachés.
+
 ## 7. Faits
 
 Chaque sous-lot écrit ici ses commits, ses mesures et ses écarts, comme `RENDER_R4_EWOL.md` §10.
