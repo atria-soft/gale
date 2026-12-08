@@ -271,7 +271,7 @@ La phase `VIEW` est **une** `ege.render.ViewPass` (leçon (1) du pilote 4 : une 
 - **Étapes** : dans l'ordre de `Step`, sans fermer la passe entre elles. Le fond et l'opaque d'abord par l'API, puis `handToFacade()`
   avant la première étape qui dessine encore par la façade (règle du pilote 3) ; un dessin de l'API après la façade reste permis et
   coûte une restitution (§3.8).
-- **`suspend()`** ne sert plus à ege après R4.3e ; il reste, déprécié, pour un dessinateur de la façade qui lierait un framebuffer.
+- **`suspend()`** ne sert plus à ege après R4.3e ; il est supprimé en R4.6i (`ege c5f9f95`).
 
 ### 3.3 Sets et push constants
 
