@@ -1,4 +1,4 @@
-package org.atriasoft.gale.backend3d;
+package org.atriasoft.gale.render;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.nil.NullDevice;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
