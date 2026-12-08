@@ -1316,3 +1316,48 @@ et une interruption du segment d'ewol ; §7 R4.6d/e dit que `mirrors` est à 0 p
 
 **Autres filets** (`REF_FUZZ=0 REF_MAX_PIXELS=0`, tous à 0 px) : eMapFactory `editor-reference.sh compare` **16 / 16**, ZK **18 / 18** (vue et interface), ewol `ui-reference.sh compare` **24 / 24**, ege `scene-check.sh compare` **6 / 6** (et « widgetoff contre widget » 137 px pour 150, comme avant), dementia `reference-images.sh compare` **9 / 9**.
 Suites (une fois chacune, `lourd`, en arrière-plan) : eMapFactory **63 tests** (52 + 11), eMapFactoryZeroK **54** (43 + 11), ewol **2 081 tests**, 1 ignoré ; 0 échec.
+
+### R4.6g : les replis de la façade supprimés dans ege, eMapRender et loader3d (2026-12-08)
+
+Sur `develop` avant le lot : gale `7aa22e2`, ege `8073a43`, eMapRender `8b54aae`, loader3d `3aff604`, dementia `e5819954`, manifeste `main`, dans des clones de scratch et un dépôt Maven
+privé. Aucun repli n'avait d'appelant vivant (un composant, un ciel ou un projecteur d'ombre que l'API ne sait pas dessiner n'a plus de chemin de secours) : **tout est supprimé, rien n'est
+porté**.
+
+**Commits** (poussés dans cet ordre, après vérification).
+
+| Dépôt | Commits |
+|---|---|
+| loader3d | `7fefac4` `[CLEAN]` les méthodes de dessin de la façade (`bind`, `render`, `unBind`) de `ResourceStaticMesh` et `ResourceMesh`, les créateurs, `setMode` et `getMode` qui prenaient un `OpenGL.RenderMode` ; cliquet 0 / 0 / 14 → **0 / 0 / 0** |
+| ege | `5377c1e` `[CLEAN]` les replis des composants, du ciel et des ombres (voir ci-dessous) ; cliquet 26 / 1 / 70 → **0 / 0 / 0** |
+| eMapRender | `c88f209` `[CLEAN]` les replis du terrain et des maillages texturés ; cliquet 3 / 0 / 22 → **0 / 0 / 0** |
+| dementia | `d354940e` `[CLEAN]` suit ege : `CaptureRun`, `ObstacleShadowCaster`, `TreeShadowCaster`, `LampEntities` (constructeur à deux Uri) et leurs tests |
+| manifeste | `4d35f64` `[DOC]` `CLAUDE.md` de la racine : ege exige `glslc` et `spirv-cross` quoi que dise `-Dexec.skip` (seul dementia peut les sauter) |
+| gale | ce texte |
+
+**ege.** Supprimés : `LightRender`, `ShadowRender`, `MaterialRender`, `MaterialsRender`, `MaterialRenderBase`, `PartRenderInterface`, `TransformRender`, `render/FacadeDepth` et ses tests, les
+shaders hérités `skybox.*`, `shadow/depthPass.*`, `shadow/debugDepth.frag`, `simple3D.*` (les programmes natifs restent les seuls). Les composants n'ont plus qu'un constructeur de **deux Uri**
+(les formes à quatre Uri disparaissent) ; sans l'API, un composant, un ciel ou un projecteur n'est pas dessiné (un avertissement, `ComponentRender.warnNotDrawn`), sauf les programmes de dialecte
+hérité des éditeurs (`terrainFlat`, `basicPalette`, `wireColor`), dessinés par l'API sous GL (`LegacyReflection`). `ShadowCaster` est une interface fonctionnelle
+`renderShadowDepth(ShadowDepthDraw)` ; les surcharges héritées de `Environement` et `SceneView.legacy` (ni projection ni rectangle) restent et ne dessinent rien qui demande une projection.
+**Q-R4-25** : le `pom.xml` d'ege met `<skip>false</skip>` sur `shader-check`, `shader-build` et `shader-build-test` (`-Dexec.skip` est ignoré, comme pour ewol, Q-R4-18).
+**eMapRender.** Le constructeur à deux Uri de `ComponentRenderMeshTextured` (faux-ami de la façade seule) et `basicTextured.vert/.frag` sont supprimés ; `ComponentRenderTerrain` prend
+`(vertex, fragment, TerrainLights)` ; `TerrainLights` ne réclame plus la façade.
+
+**Pixels, tous à 0 px sous GL** (`REF_FUZZ=0 REF_MAX_PIXELS=0`, libs de ce lot dans le dépôt privé) : ewol `ui-reference.sh` **24 / 24** ; ege `scene-check.sh` **6 / 6** avec les shaders hérités
+et avec les natifs, `widgetoff` compris (« widgetoff contre widget » 137 px pour 150, comme avant) ; dementia `reference-images.sh` **9 / 9** ; eMapFactory `editor-reference.sh` **16 / 16** ;
+eMapFactoryZeroK **18 / 18**. Rien n'a bougé : aucun re-enregistrement.
+
+**La sonde** (celle de R4.6a, variante de R4.6f, toutes les scènes des deux éditeurs) : **0 dessin de la façade, 0 dessin de repli** ; `bridgeToFacade` n'apparaît plus ; **entrées de la
+façade par image : 10 en régime établi** (12 avant), première image 181 à 265 (eMF) et 202 à 300 (ZK) ; restitutions 3 à 6. Sites des entrées qui restent (sonde de pile, `welcome` et `flat` des
+deux éditeurs), **tous dans gale** : `GaleContext.drawWithContext`, `operatingSystemDraw`, `flushFacade` (verrou, vidage et restitution du contexte), `ResourceTexture2.updateContext`,
+`ResourceVirtualArrayObject.sendTo` avec `DeviceObjects` (`upload`, `glName`, `fitsInPlace`, `capacityFor`, `vertexArray`) et `GlFacadeDefaults.apply` à l'initialisation. Rien ne vient d'ege,
+d'ewol, d'eMapRender, de loader3d ni des éditeurs : le reste est **R4.6h**.
+
+**Vulkan sur lavapipe** : ege `scene-check.sh compare --backend vulkan` **36 PASS, 0 FAIL** ; dementia `compare --backend vulkan` **45 PASS, 0 FAIL**.
+
+**Suites** (chacune une fois, `lourd`, en arrière-plan) : loader3d **51**, eMapRender **89**, ege **351** (363 avant : les tests des replis et de `FacadeDepth` partent ; `TestEnginePostProcessFrames`
+dit maintenant qu'une vue héritée n'a ni projection ni rectangle et ne dessine aucun effet), dementia **3 539** ; 0 échec. `smoke.sh --lab` (dementia) et `eFlora/tools/lab-smoke.sh` : sortie 0, sans
+erreur dans les journaux.
+
+**Écarts et limites.** `ViewShapesCheckApplication` (outil de test d'ege) compare encore avec la façade par `FacadeMode.isUsable()` : il disparaît avec R4.6h. Le cliquet caché de dementia
+(11 : `FrameCapture`, `ResourceVirtualArrayObject`) est inchangé, c'est R4.6h, comme `GaleContext` (verrou, vidage) et `ResourceTexture2.updateContext`.
