@@ -52,13 +52,13 @@ public record GlPipelineState(int program, int primitive, CullMode cullMode, Fro
 		final DepthState depth = state.depth();
 		final BlendState blend = state.blend();
 		return new GlPipelineState(program, GlFormats.primitive(state.topology()), raster.cull(), raster.frontFace(),
-				toFacade(raster.polygonMode()), bias.constant(), bias.slope(), bias.clamp(), raster.lineWidth(), depth.test(), depth.write(),
+				toGl(raster.polygonMode()), bias.constant(), bias.slope(), bias.clamp(), raster.lineWidth(), depth.test(), depth.write(),
 				GlCompareFunc.valueOf(depth.func().name()), blend.enabled(), GlBlendFactor.valueOf(blend.srcColor().name()),
 				GlBlendFactor.valueOf(blend.dstColor().name()), GlBlendFactor.valueOf(blend.srcAlpha().name()),
 				GlBlendFactor.valueOf(blend.dstAlpha().name()), blend.colorOp(), blend.alphaOp(), maskBits(blend.writeMask()));
 	}
 
-	private static GlPolygonMode toFacade(final org.atriasoft.gale.render.PolygonMode mode) {
+	private static GlPolygonMode toGl(final org.atriasoft.gale.render.PolygonMode mode) {
 		return GlPolygonMode.valueOf(mode.name());
 	}
 

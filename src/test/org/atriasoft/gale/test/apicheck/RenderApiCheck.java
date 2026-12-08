@@ -501,9 +501,8 @@ public final class RenderApiCheck {
 	}
 
 	/**
-	 * The grid drawn through the render API, on any device: on OpenGL with a draw of the facade inside its window pass (cell
-	 * 7), without it elsewhere (the API mode of {@link ApiCheckApplication}). With the legacy programs of {@code data/apicheck}
-	 * (OpenGL only, the reference of the facade) or with their native twins of {@code data/apicheck/native} (any backend:
+	 * The grid drawn through the render API, on any device. With the legacy programs of {@code data/apicheck}
+	 * (OpenGL only, the reference of the API mode of {@link ApiCheckApplication}) or with their native twins of {@code data/apicheck/native} (any backend:
 	 * {@code in_depthMap} is a push constant, {@code in_tint} and {@code in_reference} the Draw block of set 2).
 	 */
 	static final class ApiGrid {
@@ -584,8 +583,8 @@ public final class RenderApiCheck {
 					List.of(new VertexAttribute(0, 0, VertexFormat.FLOAT3, 0), new VertexAttribute(1, 0, VertexFormat.FLOAT2, 12),
 							new VertexAttribute(2, 0, VertexFormat.FLOAT3, 20)));
 			final RasterState fill = new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f);
-			// draws as DepthState.OFF and BlendState.OPAQUE would, but leaves in OpenGL what the facade set otherwise (depth
-			// func and mask, depth bias, line width): the facade draws the same after the API only if it gets its state back
+			// draws as DepthState.OFF and BlendState.OPAQUE would, but leaves in OpenGL a depth func and mask, a depth
+			// bias and a line width that the draws after it must not suffer from
 			final float poisonWidth = device.capabilities().wideLines() ? 3f : 1f;
 			this.poison = device.pipeline(new PipelineState(this.color, colored, Topology.TRIANGLES,
 					new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, new DepthBias(64f, 0f, 0f), poisonWidth),
@@ -594,7 +593,7 @@ public final class RenderApiCheck {
 					BlendState.OPAQUE), "depthLess");
 			this.depthOnly = device.pipeline(new PipelineState(depthOnlyProgram, colored, Topology.TRIANGLES, fill, DepthState.LESS_WRITE,
 					BlendState.OPAQUE), "depthOnly");
-			// no depth test, but the function ALWAYS stays in OpenGL after the frame (the poison of the facade's LESS)
+			// no depth test, but the function ALWAYS stays in OpenGL after the frame (the poison of the LESS before it)
 			this.constantBlend = device.pipeline(new PipelineState(this.color, colored, Topology.TRIANGLES, fill,
 					new DepthState(false, false, org.atriasoft.gale.render.CompareFunc.ALWAYS), BlendState.CONSTANT_ALPHA), "constantBlend");
 			this.bias = device.pipeline(new PipelineState(this.color, colored, Topology.TRIANGLES,

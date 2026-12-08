@@ -64,7 +64,7 @@ public final class GlFormats {
 	}
 
 	/**
-	 * The format of the API of an OpenGL internal format (an attachment of a framebuffer of the facade).
+	 * The format of the API of an OpenGL internal format (an attachment of a framebuffer).
 	 * @param internalFormat the internal format
 	 * @return the format, null when the API has none for it
 	 */

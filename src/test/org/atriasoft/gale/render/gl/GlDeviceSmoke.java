@@ -415,7 +415,7 @@ public final class GlDeviceSmoke {
 				require(first == device.lastFrameIndex(), "lastFrameIndex");
 				require(frame.window().width() > 0 && frame.window().color().texture().isWindow(), "window " + frame.window().width());
 				device.destroyLater(doomed);
-				// what the device does not own (a facade resource's names) goes with the same frames
+				// what the device does not own (raw names) goes with the same frames
 				device.deferDestruction(() -> deletedAt.add(device.lastFrameIndex()));
 				final TransientSlice vertices = frame.transientVertices(48);
 				vertices.memory().set(ValueLayout.JAVA_FLOAT, 0, 1f);

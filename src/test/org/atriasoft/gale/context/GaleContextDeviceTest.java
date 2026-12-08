@@ -30,8 +30,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The render device of a context (R2.5): given to the resource manager, a frame of it per frame drawn, detached by a lost
- * context, closed at the end of the application. What an application draws needs OpenGL (the facade): the reference scenes
- * check it; the draw loop runs here without an application, which makes no OpenGL call.
+ * context, closed at the end of the application. What an application draws is checked by the reference scenes; the draw loop runs here without an
+ * application, which makes no OpenGL call.
  */
 class GaleContextDeviceTest {
 
@@ -217,7 +217,7 @@ class GaleContextDeviceTest {
 
 	@Test
 	void eachFrameDrawnIsAFrameOfTheDeviceAndAFrameSkippedIsNone() {
-		// the loop alone: no application, so nothing draws through the facade
+		// the loop alone: no application, so nothing draws
 		this.context.application = null;
 		this.context.windowsSize = new Vector2f(640, 480);
 		final CountingResource resource = new CountingResource("context.drawn");

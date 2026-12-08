@@ -313,7 +313,7 @@ class ResourceDeviceObjectsTest {
 	}
 
 	@Test
-	void theSamplerOfATextureIsTheOneTheFacadeApplies() {
+	void theSamplerOfATextureIsTheOneItsFilterAndRepeatSay() {
 		final ResourceTexture2 resource = ResourceTexture2.createNamed("sampled");
 		final SamplerDesc defaults = resource.samplerDesc();
 		assertEquals(SamplerDesc.LINEAR_CLAMP.wrapU(), defaults.wrapU());
