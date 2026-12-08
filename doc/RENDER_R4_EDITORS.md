@@ -1,0 +1,564 @@
+# Lot R4.6 : les éditeurs dessinent par l'API de rendu, et la façade s'en va
+
+Date : 2026-12-08. Document de conception, à relire **avant tout code**. Il prolonge `RENDER_R4_EWOL.md` (R4.2, fait jusqu'à
+R4.2i) pour le dernier lot de R4 : eMapFactory et eMapFactoryZeroK, laissés à la façade par la décision Q-R4-11 (« ne pas y toucher,
+et les refaire dès que l'on est prêt »), puis la fin de la façade `OpenGL` et de `GlInterop` dans ewol, ege, eMapRender, dementia,
+loader3d et gale. Ce que les textes d'avant décident n'est pas rediscuté : Q-R4-1 à Q-R4-10 (`RENDER_R4.md`, `RENDER_R4_GAME.md`),
+Q-R4-11 à Q-R4-18 (`RENDER_R4_EWOL.md` §9), D1 à D7 (`RENDER_BACKENDS.md` : SDL3 pour le jeu, éditeurs en AWT et GL tant que Vulkan
+n'est pas validé dans AWT, GL 4.5, gale-vk par FFM, gale-gl en LWJGL tant qu'il dure), Q-S1-1 à Q-S1-4 (`SDL_S1.md` : `defaultFor(OPENGL)`
+reste AWT, les éditeurs ne changent pas de fenêtre, S1.7 bascule le jeu seul). Les chemins `module/…:ligne` renvoient à `develop` au
+2026-12-08 : gale `a3fb24a`, ewol `4031ba0`, ege `059b88c`, dementia `9f057866`, eMapRender `89fa552`, eMapFactory `01e9052`,
+eMapFactoryZeroK `4c3163d`, loader3d `b1ee10d`. Abréviations : **eMF** eMapFactory, **ZK** eMapFactoryZeroK (même arborescence de
+paquets ; une ligne de ZK est notée `ZK:n` quand elle diffère).
+
+**Pourquoi un fichier à part.** `RENDER_R4_EWOL.md` (1178 lignes) dépasse ce que l'outil de lecture rend d'un coup et ses faits
+grandissent en fin de fichier. R4.6 touche huit dépôts et aura ses propres faits (§7).
+
+## 0. En bref
+
+- **Inventaire** (§1, méthode des cliquets, sources principales) : il reste **49 `OpenGL.` et 1 `GlInterop.`** hors de gale, et
+  **184 usages cachés** (classes de la façade nommées) : eMF 2 / 0 / 25, ZK 2 / 0 / 35, ewol 10 / 0 / 3, ege 32 / 1 / 72, eMapRender
+  3 / 0 / 24, dementia 0 / 0 / 11, loader3d 0 / 0 / 14 ; gale lui-même 180 `OpenGL.` et 21 `GlInterop.` hors de `OpenGL.java` (369
+  usages internes) et de `GlInterop.java`. Les éditeurs ont **41 (eMF) et 56 (ZK) sites de dessin** par `ResourceColored3DObject`
+  (traits, triangles, cylindres, cônes, sphères, capsule), plus le plan d'eau (`WaterPlane`) et le fond des étiquettes 3D ; leur
+  terrain, leurs maillages, la grille, les lumières, les effets de sélection passent déjà par l'API (composants d'ege), sauf le terrain
+  texturé de ZK (constructeur à deux `Uri` de `ComponentRenderMeshTextured`, façade seule). La sélection est un lancer de rayon sur
+  le CPU : **aucune relecture de pixels**. Aucun `org.lwjgl`, aucun AWT hors des images.
+- **La cible** (§2) : les dessins de `onDrawScene` et des outils passent par le `ShapeRenderer` d'ege dans la passe de la vue, au
+  travers d'une classe d'ege aux **mêmes signatures** que `ResourceColored3DObject` (`ViewShapes`) : un changement de type par
+  fichier dans les éditeurs, les appels inchangés. Les étiquettes prennent la projection et la caméra de la vue
+  (`drawMatrix(P, V, modèle, profondeur)`, qui existe). Ensuite : plus de bloc de la façade dans `Ege3DSceneWidget`, plus de
+  `FacadeHandOff` ni de `drawMatrix(Matrix4f, boolean)` dans ewol, plus de replis de la façade dans ege et eMapRender (composants,
+  ciel, lanceurs d'ombre, `FacadeDepth`, `TransformRender`), et **la façade supprimée** de gale avec `GlInterop`, les ressources
+  héritées et la restitution (`restoreForFacade`) ; ce dont le backend GL a besoin (constantes, suivi d'état) entre dans `render.gl`,
+  **seul paquet où `org.lwjgl` reste**.
+- **Pixels** (§3.4) : 0 px sous GL partout **sauf trois classes nommées**, montrées et approuvées avant tout réenregistrement :
+  *contact* (les dessins des éditeurs passent de la profondeur [-1, 1] de la façade à [0, 1] : la ligne d'eau, les surfaces posées sur
+  le terrain), *profondeur du texte* (si Q-R4-20 (a) : `LEQUAL` sans écriture), *état hérité* (si la sonde en trouve).
+- **Filets d'abord (R4.6a)** : des images de référence **commises** des deux éditeurs (`tools/editor-reference.sh`, une application de
+  test scriptée, horloge figée : le harnais `ScriptedEditor` de R4.3h et R4.4b vivait hors des dépôts et sa source est perdue), le
+  cliquet des éditeurs à quatre compteurs (aujourd'hui `OpenGL.` et `GlInterop.` seuls), la sonde (état appliqué par dessin de la
+  façade, entrées, restitutions et replis par frame).
+- **Sous-lots** (§4) : R4.6a filets ; R4.6b formes de la vue dans ege ; R4.6c l'eau et le terrain texturé de ZK ; R4.6d eMF ;
+  R4.6e ZK ; R4.6f ewol et le bloc de la façade d'ege ; R4.6g les replis d'ege et d'eMapRender ; R4.6h la fin de la façade dans gale ;
+  R4.6i les éditeurs sous Vulkan et SDL (selon Q-R4-21). Tous les cliquets de façade finissent à 0 puis disparaissent avec les classes
+  qu'ils comptent ; la question restitution paresseuse ou immédiate tombe d'elle-même (Q-R4-26).
+- **Questions** Q-R4-19 à Q-R4-27 (§6) : pixels des éditeurs, profondeur du texte, Vulkan et SDL pour les éditeurs, suppression ou
+  reste de la façade, portage tel quel ou refonte, ordre avec S1.7, ege sans ses shaders, restitution d'ici la fin, nom de
+  `ResourceVirtualArrayObject`.
+
+## 1. Inventaire (develop, 2026-12-08)
+
+### 1.1 Compteurs
+
+Méthode des cliquets (`FacadeRatchetTest`) : commentaires, chaînes et blocs de texte retirés, imports écartés,
+`(?<![\w$])OpenGL(?:\.|::)` et `GlInterop` comptés. Deux motifs « cachés » coexistent : celui d'ewol et de dementia (imports de
+`gale.backend3d` + mentions de `ResourceProgram`, `ResourceVirtualArrayObject`, `VertexArray`, `ResourceColored3DObject` + accès aux
+programmes par nom), et l'ancien d'ege et d'eMapRender (imports de `backend3d` + `ResourceColored3DObject` + uniforms par nom dans
+les fichiers qui nomment `ResourceProgram`). Le compteur d'appels de dessin d'ewol : `bindForRendering`, `unBindForRendering`,
+`renderArrays`, `getRendererId`. Mesuré par un script de scratch qui reproduit les deux méthodes ; il retrouve **exactement** chaque
+plafond commis.
+
+| Dépôt | `OpenGL.` | `GlInterop.` | caché (motif du cliquet) | caché, motif d'ewol | appels de dessin | cliquet commis |
+|---|---|---|---|---|---|---|
+| eMapFactory | **2** | 0 | — | **25** | 0 | `OPENGL_CEILING = 2`, `GL_INTEROP_CEILING = 0`, pas de caché |
+| eMapFactoryZeroK | **2** | 0 | — | **35** | 0 | idem |
+| ewol | 10 | 0 | 3 | 3 | 0 | 10 / 0 / 3 / 0 |
+| ege | 32 | 1 | 72 | 123 | 113 | 32 / 1 / 72 |
+| eMapRender | 3 | 0 | 24 | 36 | 26 | 3 / 0 / 24 |
+| dementia | 0 | 0 | 11 | 11 | 0 | 0 / 0 / 11 |
+| loader3d | 0 | 0 | 14 | 14 | 6 | 0 / 0 / 14 |
+| gale (hors `OpenGL.java`, `GlInterop.java`) | 180 | 21 | — | — | — | 180 / 21 |
+
+Sources de test (pas comptées par les cliquets, à porter ou supprimer avec la façade) : gale **270 `OpenGL.` / 63 `GlInterop.`**
+(`RenderApiCheck` 101 / 13, `FacadeModeTest` 64, `FacadeApplication` 44, `GlDeviceSmoke` 31 / 35, `GlFlagsTest` 24,
+`FacadeBufferUpdateTest` 0 / 12, …) ; ege **99** (`ShapeRendererTest` 16, `MeshDrawerTest` 15, `SkyboxDrawerTest` 14,
+`FacadeDepthTest` 12, `SceneCheckApplication` 11, `TestEngineShadowPass` 10, …) : surtout « le dessin de l'API rend à la façade son
+état », plus l'application de `scene-check` qui efface par la façade ; ewol **40** (`FacadeHandOffTest` 27, `UiFrameTest` 9,
+`UiReferenceScenes` 4 : la scène `billboard_text`) ; dementia, eMapRender, loader3d, éditeurs : 0 `OpenGL.`.
+
+ewolmaterialdesign, esvg, eArchi, eFlora, eFauna, ephysics, eMap et etk ne nomment aucune classe de la façade (copies partagées).
+
+### 1.2 Les éditeurs : ce qu'ils dessinent par la façade
+
+Tout passe par **`ResourceColored3DObject`** (gale, `resource/ResourceColored3DObject.java`, 624 lignes, programme `simple3D`), sauf
+deux appels directs. Ce que fait chaque dessin (lu dans le code) : `OpenGL.bindVertexArray(0)` ; si `depthtest`, le test de
+profondeur allumé et, si `!updateDepthBuffer`, l'écriture coupée ; projection et caméra lues sur la pile de la façade
+(`getMatrix`, `getCameraMatrix`) ; sommets envoyés **depuis la mémoire du client** (VAO 0, `glBindBuffer(ARRAY_BUFFER, 0)`,
+`glVertexAttribPointer` : profil de compatibilité) ; mélange allumé si l'alpha est sous 1 **sans poser la fonction de mélange**
+(`:105-113`) puis éteint ; après un dessin testé, écriture rendue et test éteint. `drawLine` (`:463`) dessine des **paires**
+(`RenderMode.LINE`) ; les autres des triangles. `drawCone`, `drawSphere`, `drawCapsule`, `drawSquare`, `drawTriangle(s)` et
+`drawCylinder` à 6 ou 7 arguments sont figés à (écriture, test) ; `drawTriangles` à 4 arguments ajoute **(0, 0, 0,1)** à chaque
+sommet (`:597`), soit un décalage **horizontal** dans les éditeurs, où `y` monte : gardé tel quel (§2.1).
+
+Sites d'appel (relevé du code ; T = alpha sous 1, mélangé ; O = opaque ; drapeaux = `updateDepthBuffer, depthtest`) :
+
+| Méthode | eMF | ZK | Drapeaux, mode |
+|---|---|---|---|
+| `drawLine` | 14 | 15 | `false, true` (testé, non écrit), paires de sommets |
+| `draw` (5 arguments) | 5 | 5 | `false, true` ; dont le fond des étiquettes (`BillboardText3D:100`) |
+| `drawCylinder` | 7 | 13 | surtout `false, true` ; `ToolFog:1056` `true, true` ; `ToolSpawnPoint:699` écrit si opaque |
+| `drawCone` | 4 | 8 | figé `true, true` |
+| `drawSphere` | 5 | 7 | figé `true, true` |
+| `drawTriangles` | 5 | 6 | figé `true, true` ; 4 arguments : décalage (0, 0, 0,1) |
+| `drawCapsule` | 1 | 1 | figé |
+| `drawSquare` | 0 | 1 | figé |
+| **total** | **41** | **56** | plus `WaterPlane.draw` (1) et `BillboardText3D.draw` (2 appels de `ToolMapHeight` ; le fond est compté dans `draw`, le texte passe par ewol) |
+
+**Aucun dessin des éditeurs ne passe `depthtest = false`** (relevé ; la sonde le confirme, §3.3) : l'état de profondeur « hérité »
+qu'un tel dessin prendrait (testé avant le premier dessin testé de la frame, non testé après, parce que `ResourceColored3DObject`
+éteint le test en sortant) ne les touche pas.
+
+Par fichier (eMF ; ZK = eMF + 1 ligne environ à partir de `ToolMapHeight:1126`) :
+
+- `ApplScene` (`onDrawScene:468-485`, ZK `:472-495`) : `WaterPlane.draw` (`:474`, T, alpha 0,35), guides de symétrie (`:515`, traits
+  de 65 points élevés de 0,3, T), normales (`:524`, un `drawLine` par tronçon de terrain, potentiellement des centaines de milliers
+  de sommets), puis `currentTool.onDraw(map)` hors du mode test. ZK ajoute `drawMetalSpots` (`:550`, `:555` cônes, alpha 0,85) et
+  `drawGeoSpots` (`:582` cylindre alpha 0,7, `:588` sphère alpha 0,9).
+- `Ground:419` (ZK `:421`) : cônes du pinceau, O (appelé par `ToolMapHeight:787` et `ToolContext:95`).
+- `tools/ToolMapHeight` (`onDraw:762`) : bande et disques min / max du pinceau (`:795`, `:803`, `:810`, T) ; segments épais
+  (`:1068`), lignes de chute (`:1082`, T), cônes repères (`:1107`, T) ; marqueurs (`:1260` T, `:1516` O) ; lignes au sol (`:1274`) ;
+  contours de rampe (`:1305`, `:1320`) ; **damier** de la rampe, du polygone et du chemin (`drawCheckerMesh:1453`,
+  **`OpenGL.blendFuncAuto()` à `:1489`** (ZK `:1490`), puis `drawTriangles` à 4 arguments `:1491`, `:1494`, O) ; étiquettes
+  (`BillboardText3D.draw` à `:1358` et `:2779`) ; contour du chemin (`:2923`).
+- `tools/ToolWater` `:105` (trait T), `:110` (sphère T) ; `tools/ToolSpawnPoint` `:685`, `:699`, `:703`, `:709` ; `tools/ToolFog`
+  `:978`, `:1013` (remplissages T), `:979`, `:997`, `:1030`, `:1046` (traits), `:1056`, `:1058` (O) ; `tools/ToolObstacle` `:797`,
+  `:831` (remplissages T, alpha 0,12 à 0,5), `:798`, `:832` ; `tools/ToolTexturePaint` `:548`, `:600` (disques T, `drawTriangles` à
+  décalage nul) ; `tools/ToolObjectPlacer:132` (sphère d'aperçu T).
+- ZK seul : `ToolStartBox` (`:180` remplissage T, `:194`, `:203`), `ToolMetalMap` (`:237`, `:258` carré), `ToolMetalSpot` (`:337`,
+  `:349` anneaux T, `:357`, `:360`), `ToolGeoSpot` (`:223`, `:230`).
+- **Code mort** (aucun appelant) : `ToolContext.drawBrushOverlay:93`, `rendering/BrushOverlayRenderer.java:26`,
+  `ToolMapHeight.drawQuadFilled:1498`.
+- `tools/BillboardText3D.java` (152 lignes, identique dans les deux) : caméra lue sur la façade (`:77`,
+  `invertCameraRotation(OpenGL.getCameraMatrix())`), modèle `T(pos) · R(caméra⁻¹) · S(unités par pixel) · T(-l/2, -h/2)` (`:81-85`),
+  fond (deux triangles, marge de 15 %, `draw(…, false, true)`, `:90-100`), puis `text.drawMatrix(modèle, true)` (`:104`), le chemin
+  d'ewol qui lit la projection et la caméra de la façade et **dessine déjà par l'API** (`ewol.text.depth`, `LESS` avec écriture). Le
+  commentaire de `:103` (« sans écriture de profondeur ») contredit le drapeau.
+- `ToolMapHeight:1486-1489` : `blendFuncAuto` est là parce que `ResourceColored3DObject` allume le mélange sans poser sa fonction ;
+  les couleurs du damier sont opaques (`:1443-1444`), le mélange n'est donc pas allumé pour lui : l'appel ne change rien aujourd'hui
+  (à confirmer par la sonde).
+
+### 1.3 Ce que les éditeurs dessinent déjà par l'API
+
+Par les composants d'ege, dans la passe de la vue (`Ege3DSceneWidget`) : le terrain plat (`ComponentRenderMeshFlatColor` avec
+`terrainFlat`, `ApplScene:155`), le fil de fer et la surcouche (`ComponentRenderMeshWireframe` et `WireframeRenderer` avec
+`terrainFlat` et `wireframeOverlay`, `:65`, `:71`, `:153`, `:170`), le terrain texturé d'eMF (`MapSceneBuilder:452` :
+`basicTexturedNative`), les maillages à palette (`ComponentRenderMeshPalette` avec `basicPalette` : `ToolObjectPlacer:85`,
+`MapProject:450`, `DeleteEntityAction:39`), la grille (`addGenericGird`, `wireColorNative`), les lumières (`ComponentLightSun`), la
+sélection (`ComponentPostProcess`, `OutlineEffect`, `AdditiveOverlayEffect` : `ToolObjectSelector:288-295`, `:321-323`). Les
+programmes `terrainFlat`, `wireframeOverlay` et `basicPalette` sont **hérités** : le périphérique GL les dessine par l'API en
+dialecte hérité (`LegacyReflection`, `RENDER_API.md` §5.4), **sous GL seulement**. Sous Vulkan ils retomberaient sur la façade, qui
+y lève : rien ne serait dessiné.
+
+**L'exception : le terrain texturé de ZK** (`ApplScene:148-150`, constructeur à deux `Uri` de `ComponentRenderMeshTextured`,
+`basicTextured`) dessine **par la façade seule**, exprès (`eMapRender/…/ComponentRenderMeshTextured.java`, javadoc du constructeur) :
+la profondeur de l'API est en [0, 1], celle de la façade en [-1, 1], et le plan d'eau de ZK passe par la façade ; là où l'eau coupe le
+terrain, 5 à 6 pixels changeaient de côté (mesuré en R4.4b). eMF, dont le terrain texturé est passé à l'API, a ces 6 px, acceptés le
+2026-12-05 jusqu'à ce que `WaterPlane` passe à l'API.
+
+**Sélection et relecture.** Tout est lancer de rayon sur le CPU : `getRayFromScreen` (8 outils d'eMF, 12 de ZK),
+`Ground.intersectRay` (eMF `:430`, ZK `:471`, marche le long du rayon), `ToolObjectSelector.findEntityAtRay:339-364`
+(`Ray.intersectTriangle`), les poignées de `ToolMapHeight` (`:1746`, `:1954`, `:2506`). Aucun `readPixels`, `FrameCapture` ni
+`captureWindow`. **AWT** : images seulement (`BufferedImage`, `ImageIO`, `Graphics2D` des exports et de la minicarte calculée sur le
+CPU). **LWJGL** : aucun import (`LwjglImportRatchetTest`, liste vide). Démarrage : `EMapFactory.java:14` → `Gale.init()` → `Ewol.run`,
+taille 1600 × 1200 (`Appl.java:34`), aucune propriété `-D` lue ; la fenêtre est celle que gale choisit (AWT pour GL, Q-S1-2).
+
+### 1.4 ewol : 10 / 0 / 3 / 0
+
+- `widget/FacadeHandOff.java` (8 `OpenGL.`, 2 cachés) : `wanted:40` (un widget `DrawsThroughFacade`), `give:49` pose le viewport, la
+  projection et la caméra de la portée de `UiFrame`, allume le mélange en `blendFuncAuto` et éteint le test de profondeur
+  (`:59-65`) ; appelé par `Widget.drawInClip` (`Widget.java:3227`, `:3250`) et `ScrollableWidget` (`:669`, `:683`).
+- `widget/DrawsThroughFacade.java:18` : le marqueur `@Deprecated`, porté par `Ege3DSceneWidget` seul (et `ForeignDrawWidget` des
+  tests).
+- `compositing/CompositingText.java:186-188` : `drawMatrix(Matrix4f, boolean)` lit `OpenGL.getMatrix()` et `getCameraMatrix()` puis
+  appelle `drawMatrix(projection, caméra, modèle, profondeur)` (`:199`), qui existe ; abstrait dans `TextBase.java:192`. Seuls
+  appelants : `BillboardText3D:104` des deux éditeurs et la scène `billboard_text` d'ewol (`UiReferenceScenes.java:817-825`).
+
+### 1.5 ege : 32 / 1 / 72
+
+| Fichier | `OpenGL.` | `GlInterop.` | caché | Ce que c'est |
+|---|---|---|---|---|
+| `shadow/ShadowMapResources.java` | 10 | 1 | 11 | lanceurs d'ombre de la façade : `GlInterop.glName` de la carte d'ombre pour les receveurs de la façade (`:127`), `FacadeMesh` (`:145`, `:153` : les entités projettent par la façade quand le programme natif de profondeur manque, un build `-Dexec.skip`), `beginFacadeDraws:195-212` (test, décalage de polygone (1, 1)), `renderFacadeCasterDepth:223-229`, `endDepthPass:272-286`, `CallerState:344-361` |
+| `widget/Ege3DSceneWidget.java` | 6 | 0 | 2 | bloc de la façade d'`onDraw` (`:163-200`) : `push`, projection, viewport de la vue, test de profondeur, `pass.begin()` pour que la façade dessine dans la passe, `pop` ; `implements DrawsThroughFacade` (`:43`) |
+| `engines/EngineSkybox.java` | 4 | 0 | 12 | repli du ciel (`renderThroughFacade:225-252`, `LEQUAL`, `cubeVao`) quand il n'y a ni passe, ni projection, ni programme natif ; entouré de `FacadeDepth` (`:206`) |
+| `render/FacadeDepth.java` | 4 | 0 | 2 | test de profondeur des replis (`:49-64`), et ses compteurs (`draws`, `turnedOn`, `untested`) que lit la sonde de dementia |
+| `components/part/TransformRender.java` | 2 | 0 | 9 | projection et caméra lues sur la façade (`:28-29`) pour les replis |
+| `Environement.java` | 2 | 0 | 1 | `bridgeToFacade:649-656` (appelé `:625`) : la projection et la caméra de la vue sur la pile de la façade |
+| `engines/EnginePostProcess.java` | 2 | 0 | 2 | viewport d'une vue sans rectangle lu sur la façade (`:221`) |
+| `render/SceneView.java` | 1 | 0 | 2 | `fromFacade:51`, `facadeUsable` |
+| `components/ComponentRender.java` | 1 | 0 | 1 | `flushFacadeFlags:162`, `drawThroughFacade:173`, `facadeUsable(quoi)` |
+
+Cachés seuls : les écrivains d'uniforms des replis (`LightRender` 23, `ShadowRender` 14, `MaterialRenderBase` 10, `MaterialsRender`,
+`MaterialRender`, `PartRenderInterface`), les `ComponentRender*` (4 imports chacun), `ComponentTexture` et `ComponentTextures`
+(textures `ResourceTexture` de la façade), `WireframeRenderer` (`OpenGL.RenderMode`, `:11`), `ShaderAssembler` (`OpenGL.ShaderType`,
+`program():69` fait un `ResourceProgram` hérité pour les replis). L'interface `engines/ShadowCaster` garde `renderShadowDepth()`
+(`:53`, façade) et `drawsThroughRenderApi()` (`:45`, faux par défaut) : **tous ses implémenteurs dessinent déjà par l'API**
+(dementia `TreeShadowCaster`, `ObstacleShadowCaster` ; eMapRender `ComponentTerrainGeometry` ; ege `LabRenderer.Caster`), leur
+`renderShadowDepth()` est vide. Le `ShapeRenderer` d'ege (R4.3f, 389 lignes : `begin(ViewPass, projection, vue)`, `triangles`,
+`lines`, `fadedTriangles`, `fadedLines`, `end`) a déjà la sémantique de `ResourceColored3DObject` (§2.1) ; l'exemple
+`samples/…/shadowtest/ShadowScene.java:334-356` l'utilise depuis `onDrawScene` : c'est le gabarit des éditeurs.
+
+### 1.6 eMapRender, dementia, loader3d
+
+- **eMapRender 3 / 0 / 24** : repli du terrain (`ComponentRenderTerrain:214-215`, `renderThroughFacade:251-291`, dont
+  `OpenGL.activeTexture` et `bindTexture2D` de la carte d'ombre `:282-288`) ; chemin de la façade de `ComponentRenderMeshTextured`
+  (`:102-103`, `:144-175`, et le constructeur à deux `Uri`, façade seule) ; `ComponentTerrainGeometry` (`OpenGL.RenderMode`,
+  `bindForRendering:99-101`, `renderShadowDepth():157` vide) ; **`rendering/WaterPlane.java`** (`ResourceColored3DObject` `:18`,
+  `draw:27` : un quadrilatère 16 × 16, `WATER_COLOR (0,2, 0,4, 0,8, 0,35)`, `draw(…, false, true)`), utilisé par les deux éditeurs
+  seulement. Programmes hérités : `basicPalette`, `basicTextured`, `terrainFlat`, `wireframeOverlay` ; natifs : `basicTexturedNative`,
+  `terrainNative`.
+- **dementia 0 / 0 / 11** : `ResourceVirtualArrayObject` comme magasin de sommets de l'API (`ObstacleRenderer`,
+  `ObstacleShadowCaster`, `SurfaceProgram` : `drawInfo()`), et `capture/CaptureRun.java` (`backend3d.FrameCapture` `:11`, `:42-43` ;
+  la sonde des replis d'ege, `FacadeDepth.draws()` `:52-54`, `:88`).
+- **loader3d 0 / 0 / 14, 6 appels de dessin** : `ResourceVirtualArrayObject` et `OpenGL.RenderMode` (4 fichiers de `resources/`,
+  dont `ResourceStaticMesh.topologyOf`, qui convertit déjà en `render.Topology`) ; les méthodes de dessin de la façade de
+  `ResourceStaticMesh` (`bindForRendering:83`, `renderArrays:203`, `unBindForRendering:236`), appelées par les replis d'ege
+  (`ComponentRenderColoredStaticMesh:106`, à confirmer en R4.6g).
+
+### 1.7 gale
+
+- `backend3d/OpenGL.java` (2764 lignes) : état global (drapeaux différés appliqués par `updateAllFlags()` dans `drawArrays:765` et
+  `drawElements` ; `enable:793` ne fait que noter), pile de matrices, `FacadeMode` (lève sous Vulkan, ne fait rien sous le backend
+  nul), `RenderMode`, `ShaderType`, `Flag`, `StateFlag`, `Usage`. Le reste de `backend3d` : `GlState` (533 lignes, l'état que
+  `render.gl` suit), `VertexArray` (590), `FrameCapture` (166, utilisé par `render/Frame.java` et `GaleContext`), `FacadeMode`,
+  `BlendFactor`, `CompareFunc`, `PolygonMode`, `PixelRect`, `TextureFormat`, `ColorBuffer`, `FramebufferAttachment`,
+  `ProgramStatus` ; les jumeaux neutres existent dans `render` (`BlendFactor`, `CompareFunc`, `PolygonMode`, `PixelRect`,
+  `TextureFormat`, `Topology`) et `render.shader` (`ShaderStage`).
+- Utilisateurs de la façade hors d'elle (180 / 21) : `ResourceColored3DObject` 45, `ResourceProgram` 42, `test/sample2` 15 et
+  `test/sample1` 11 (dans `src/main`), `VertexArray` 14 / 9, `GaleContext` 12, `ResourceTexture` 12, `ResourceTexture2` 8,
+  `ResourceVirtualArrayObject` 7 / 2, `ResourceTextureCubeMap` 5, `ResourceShader` 4, `GlFacadeDefaults` 2, `ResourceManager`,
+  `ResourceVirtualBufferObject`, `FrameCapture` 1 chacun ; `DeviceObjects` 0 / 9, `GlFacadeVertexArray` 0 / 1.
+- `GaleContext` : `threadHasContext` / `threadHasNoMoreContext` (`:572`, `:578`, `:1025`, `:1082`), `resetFlagState:590`, `lock` /
+  `unLock` (`:631`, `:699`, `:713`, `:719`), l'effacement par la façade quand l'application ne tourne pas (`:665-669`),
+  `usesFacade:755`, `flushFacade:763`.
+- **La restitution** : `GlStateCache.restoreForFacade` (`:1143`, seulement si `isApiTouched():519`, compte `handBacks`) appelée à
+  **chaque fermeture de passe** (`GlRenderPass.java:557`), **à la fermeture de la frame** (`GlFrame.java:146`) et à **l'entrée de la
+  façade** quand l'API a écrit (`OpenGL.java:1882-1884`). Des appels GL bruts, hors de la façade, supposent qu'une entrée de la façade
+  a eu lieu avant eux : `ResourceProgram.java:191` et `:531` (`glBindBuffer`), `OpenGL.unbindBuffer:1861`, `OpenGL.texImage2D:2627`.
+- `org.lwjgl` hors de `render.gl` : `backend3d` (7 fichiers : `OpenGL`, `BlendFactor`, `ColorBuffer`, `CompareFunc`,
+  `FramebufferAttachment`, `PolygonMode`, `TextureFormat`) et `resource` (4 : `ResourceColored3DObject`, `ResourceProgram`,
+  `ResourceTexture`, `ResourceVirtualArrayObject`). `RenderApiLwjglRatchetTest` tient déjà `render` (hors `render.gl`), `window` et
+  `context` à 0. `render.gl` importe de `backend3d` : `GlState`, `OpenGL.Flag`, `StateFlag`, les enums à valeurs GL ;
+  `render/shader/ShaderIncludes.java:12` et `resource/ShaderText.java:10` importent `OpenGL.ShaderType`.
+
+### 1.8 Restitutions et entrées de la façade par frame
+
+Jeu (R4.2h, sonde) : `village_day` 5, `night_fog` 6, `underwater` 6, `pause` 5, `range`, `range_impacts` et `scope` 11, `menu` 1,
+**toutes faites par gale à la fermeture des passes**, aucune à une entrée de la façade. Scène `widget` d'ege : ≈ 6. Éditeurs :
+**non mesuré** ; attendu au moins une entrée de la façade par vue et par frame (le premier dessin de `onDrawScene` après
+`env.render`), plus une restitution par passe fermée. La restitution paresseuse (seulement à l'entrée de la façade) a donné 0 sur 4
+scènes du jeu ; R4.2 voulait la rejouer sur `scene-check` et une session d'éditeur avant de l'adopter (§6, Q-R4-26 : ce n'est plus
+utile).
+
+### 1.9 Les filets qui existent
+
+ewol `ui-reference.sh` (24 scènes, dont `billboard_text`, le chemin de la façade des éditeurs) et `ui-reference-vulkan.sh` (23),
+`ui-shapes-check.sh` ; ege `scene-check.sh` (`materials`, `skybox`, `postprocess`, `debug`, `widget`, `widgetoff`) et `scene-bench` ;
+dementia `reference-images.sh` (9 scènes, 8 sous Vulkan), `smoke.sh`, `smoke-vulkan.sh`, la sonde des replis de `CaptureRun` ; gale
+`render-api-check.sh` ; eFlora et eArchi `lab-smoke.sh`. **Pour les éditeurs : rien de commis** : pas d'outil, pas d'image, un
+cliquet sans compteur caché ; R4.3h et R4.4b ont mesuré avec un harnais hors des dépôts (`ScriptedEditor`), dont seule une classe
+compilée reste dans un scratch.
+
+## 2. La cible
+
+### 2.1 Les dessins des éditeurs : les formes de la vue (`ViewShapes`, ege)
+
+Une classe d'ege, `org.atriasoft.ege.render.ViewShapes`, **aux signatures de `ResourceColored3DObject`** (`create()`, `draw` à 4 et 5
+arguments, `drawLine`, `drawSphere`, `drawCapsule`, `drawCone`, `drawCubeLine`, `drawCylinder` ×2, `drawSquare`, `drawTriangle`,
+`drawTriangles` ×2) et à sa sémantique, dessinée par le `ShapeRenderer` d'ege :
+
+| `ResourceColored3DObject` (façade) | `ViewShapes` → `ShapeRenderer` |
+|---|---|
+| `depthtest` vrai, écriture vraie | `depthTest` vrai, `depthWrite` vrai : `LESS`, écrit |
+| `depthtest` vrai, écriture fausse | `LESS`, non écrit |
+| `depthtest` faux : état hérité | non testé (aucun appel des éditeurs, §1.2) |
+| mélange si alpha < 1, fonction héritée (`blendFuncAuto` de `FacadeHandOff`, rendue par la restitution) | `ALPHA` (`SRC_ALPHA, ONE_MINUS_SRC_ALPHA`) si alpha < 1, opaque sinon |
+| `drawLine` : `GL_LINES`, 1 px | `Topology.LINES`, 1 px |
+| culling, mode de polygone, décalage : hérités | aucun culling, polygones pleins, pas de décalage |
+| projection [-1, 1] de la pile de la façade, caméra de `bridgeToFacade` | projection de la vue convertie une fois (`ClipSpace.zeroToOne`), caméra de la vue |
+| sommets du client, à chaque dessin | anneau de la frame (`Frame.transientVertices`) |
+| `simple3D` : `P · V · M · position`, couleur uniforme | `shapeNative` : même produit dans le même ordre, couleur en constante poussée |
+
+**La portée.** `Ege3DSceneWidget.onDraw` ouvre une portée autour d'`onDrawScene()` : son `ShapeRenderer` (un par widget, libéré à la
+destruction) commencé sur la passe de la vue, avec `view.projection()` et `view.camera().getConvertionMatrix()`
+(`ViewShapes.open(pass, view)`, refermée après). Une instance de `ViewShapes` ne tient rien : elle dessine dans la portée ouverte ;
+hors d'une portée elle ne dessine rien, avec un avertissement (comme `ShapeRenderer` sans passe). La portée donne aussi la vue
+(`ViewShapes.view()`) aux étiquettes (§2.3). Dans les éditeurs, le changement se réduit, par fichier, au type du champ et à sa
+création (`ResourceColored3DObject.create()` → `ViewShapes.create()`) : **les 41 et 56 appels restent tels quels**.
+
+**La géométrie** des formes (sphère, capsule, cône, cylindres, cube en traits, carré, triangles et leurs décalages, dont le
+(0, 0, 0,1) de `drawTriangles`) passe de gale à ege, **copiée telle quelle** dans une classe sans GPU (`ShapeGeometry`) ; un test
+compare ses sommets, bit pour bit, à ceux que fait `ResourceColored3DObject` tant que celui-ci existe (R4.6b). Le décalage horizontal
+de `drawTriangles` et les traits en paires des guides de symétrie (65 points : 32 segments, un trou sur deux) sont des bizarreries
+d'aujourd'hui : **gardées** (Q-R4-23), signalées aux éditeurs.
+
+**Pixels attendus.** Couverture identique (seule la ligne `z` de la projection change avec `ClipSpace.zeroToOne` : `x`, `y` et `w`
+sont les mêmes produits) ; couleur identique ; mélange identique si la sonde confirme que la fonction héritée est toujours
+`SRC_ALPHA, ONE_MINUS_SRC_ALPHA`. **Profondeur** : les dessins des éditeurs et le terrain passent tous deux en [0, 1] ; là où un dessin
+est à un arrondi près de la surface du terrain (ligne d'eau, disques et damiers posés sur le sol, cylindres qui le traversent),
+le côté que prend un pixel peut changer : la classe *contact* (§3.4), à mesurer. Ce n'est pas un défaut nouveau : c'est l'égalité
+de profondeur qu'aucun des deux chemins ne départage de façon stable.
+
+### 2.2 Le plan d'eau et le terrain texturé de ZK
+
+`WaterPlane` (eMapRender) passe à `ViewShapes` (un champ, un type). Dans le même sous-lot, ZK prend pour son terrain texturé le
+constructeur à quatre `Uri` (`basicTextured` hérité et `basicTexturedNative`, comme `MapSceneBuilder:452` pour eMF) : l'eau et le
+terrain sont alors dans la même convention dans les deux éditeurs. Le constructeur à deux `Uri` (« façade seule ») n'a plus
+d'appelant ; il part avec les replis (R4.6g). Les 6 px de contact d'eMF acceptés le 2026-12-05 se reclassent : la ligne d'eau des deux
+éditeurs est mesurée contre les références de R4.6a, classe *contact*.
+
+### 2.3 Les étiquettes 3D (`BillboardText3D`)
+
+`invertCameraRotation(OpenGL.getCameraMatrix())` lit la caméra de la portée (`ViewShapes.view()`), la même matrice que
+`bridgeToFacade` posait ; `text.drawMatrix(modèle, true)` devient `text.drawMatrix(view.projection(), caméra, modèle, true)` ; le fond
+passe par `ViewShapes` (`draw(…, false, true)`). 0 px attendu, la profondeur du texte mise à part : `ewol.text.depth` teste `LESS` et
+écrit ; les quadrilatères des glyphes se recouvrent aux jointures et le second échoue (auto-occultation, mesurée en R4.2e : 11 px sous
+GL, l'essentiel des 68 niveaux d'écart sous Vulkan), et avec des effets la passe de l'ombre écrit la profondeur que le contour et le
+texte échouent ensuite. Q-R4-20 propose `LEQUAL` sans écriture, comme le texte 2D d'ewol (sans profondeur) mais testé contre la scène :
+l'étiquette reste cachée par le relief devant elle, ne se cache plus elle-même, et n'occulte plus ce qui est dessiné après elle (les
+étiquettes sont dessinées en dernier). Ce changement est un commit à part d'ewol, avec ses images.
+
+### 2.4 `ToolMapHeight.blendFuncAuto`
+
+Retiré : `ShapeRenderer` pose son mélange lui-même, et la sonde dit s'il agissait (attendu : non, le damier est opaque).
+
+### 2.5 ewol et le bloc de la façade d'ege
+
+Quand plus aucun éditeur ne dessine par la façade dans `onDrawScene` :
+
+- ege : `Ege3DSceneWidget.onDraw` perd son bloc de la façade (`push`, projection, viewport, test de profondeur, `pop`) et
+  `implements DrawsThroughFacade` ; `pass.begin()` est appelé **sous tous les backends** avant `onDrawScene` (aujourd'hui sous la
+  façade seule) : les formes et le texte des étiquettes y trouvent la passe de la vue commencée, sa profondeur effacée ; sous Vulkan,
+  seule une vue où rien d'autre n'est dessiné change (elle s'efface), à vérifier sur `widget` et `widgetoff` ; la portée de §2.1
+  reste.
+- ewol : `FacadeHandOff`, `DrawsThroughFacade`, le paramètre `facade` de `Widget.drawInClip` et ses appels de `ScrollableWidget`,
+  `CompositingText.drawMatrix(Matrix4f, boolean)` et son abstrait de `TextBase` supprimés ; les tests (`FacadeHandOffTest`,
+  `ForeignDrawWidget`, `UiFrameTest`) supprimés ou portés ; la scène `billboard_text` passe à `drawMatrix(P, V, modèle, profondeur)`
+  avec les mêmes matrices (0 px) et devient jouable sous Vulkan. ewol finit à **0 / 0 / 0 / 0**.
+- Ordre de build : ege retire son `implements` **avant** qu'ewol supprime l'interface (deux commits, ege d'abord, puis ewol).
+
+### 2.6 Les replis d'ege et d'eMapRender
+
+Les replis de la façade sont des **dessins de secours** : un composant dont le programme, la palette ou le maillage n'est pas encore
+prêt pour l'API, le ciel sans programme natif, les entités qui projettent leur ombre quand le programme de profondeur natif manque.
+Dans le jeu, la sonde de `CaptureRun` compte **0 dessin de repli** dans les 40 premières frames des 9 scènes (R4.2h). Pour les
+éditeurs, la sonde de R4.6a mesure la même chose (première frame comprise, et pendant une session scriptée : placer un objet, changer
+de mode, recharger le terrain texturé). Si elle dit 0 :
+
+- **supprimés** dans ege : les chemins `renderThroughFacade` des `ComponentRender*`, `drawThroughFacade`, `flushFacadeFlags`,
+  `facadeUsable`, `FacadeDepth`, `TransformRender`, `LightRender`, `ShadowRender`, `MaterialRender*`, `PartRenderInterface` (ce qui ne
+  sert qu'aux replis), les textures de la façade de `ComponentTexture(s)`, `ShaderAssembler.program`, le repli d'`EngineSkybox`,
+  les lanceurs d'ombre de la façade (`beginFacadeDraws`, `renderFacadeCasterDepth`, `FacadeMesh`, `CallerState`, `GlInterop.glName`
+  de la carte d'ombre, `ShadowCaster.renderShadowDepth()` et `drawsThroughRenderApi()`, avec les implémentations vides d'ege,
+  eMapRender et dementia), `Environement.bridgeToFacade`, `SceneView.fromFacade`, le viewport de la façade d'`EnginePostProcess:221`,
+  les programmes hérités qui ne servaient qu'aux replis (`skybox`, `wireColor`, à vérifier par leurs usages) ;
+- **supprimés** dans eMapRender : le repli du terrain, le chemin de la façade de `ComponentRenderMeshTextured` et son constructeur à
+  deux `Uri`, `ComponentTerrainGeometry.bindForRendering` ;
+- **ce qui le remplace** : rien. Un composant que l'API ne peut pas encore dessiner **n'est pas dessiné cette frame-là**, avec un
+  avertissement unique par composant (le comportement de Vulkan aujourd'hui) ; un ege construit sans ses shaders natifs n'a plus de
+  3D (Q-R4-25 : il les exige, comme ewol par Q-R4-18) ;
+- **supprimées** dans loader3d : les méthodes de dessin de la façade de `ResourceStaticMesh` ;
+- dementia : `CaptureRun` perd sa sonde des replis (`FacadeDepth`), qui n'a plus rien à compter.
+
+Si la sonde dit autre chose que 0 (un repli pris à la première frame d'un objet placé, par exemple), le cas est rangé avant la
+suppression : envoi plus tôt (à la création du composant), ou une frame sans l'objet, montrée et acceptée.
+
+### 2.7 `ResourceVirtualArrayObject`, `RenderMode`, `ShaderType`, `FrameCapture`
+
+- `ResourceVirtualArrayObject` (518 lignes) est **deux choses** : les flux `GpuBuffer` et `drawInfo()` de l'API (ege, eMapRender,
+  dementia, loader3d s'en servent) et une moitié de la façade (`bindForRendering:149`, `render*:397-408`, `getGLID`, le
+  `GlInterop.FacadeVertexArray`). La moitié de la façade part ; la classe reste (Q-R4-27 : nom gardé), et sort des motifs cachés.
+- `OpenGL.RenderMode` → `render.Topology` (loader3d 4 fichiers, eMapRender `ComponentTerrainGeometry`, ege `WireframeRenderer` et
+  `EngineSkybox`) ; `OpenGL.ShaderType` → `render.shader.ShaderStage` (`ShaderText`, `ShaderIncludes`,
+  `ShaderAssembler`) : les jumeaux existent, ce sont des changements d'import et de constantes.
+- `backend3d.FrameCapture` → `render` (le chemin de la frame seul ; le chemin sans frame, `FrameCapture.java:86` par
+  `OpenGL.readPixels`, part) ; dementia `CaptureRun` change d'import.
+
+### 2.8 La fin de la façade dans gale
+
+**Supprimés** : `backend3d/OpenGL.java`, `FacadeMode`, `VertexArray`, `ColorBuffer`, `FramebufferAttachment`, `ProgramStatus`, les
+doublons de `backend3d` (`BlendFactor`, `CompareFunc`, `PolygonMode`, `PixelRect`, `TextureFormat`) ; dans `resource` :
+`ResourceColored3DObject`, `ResourceProgram`, `ResourceShader`, `ResourceTexture`, `ResourceVirtualBufferObject`, la moitié de la
+façade de `ResourceTexture2`, `ResourceTextureCubeMap` et `ResourceVirtualArrayObject`, les chemins `GlInterop` de `DeviceObjects` ;
+dans `render.gl` : `GlInterop`, `GlFacadeVertexArray`, `GlFacadeDefaults` ; les exemples `test/sample1` et `test/sample2` de
+`src/main` (Q-R4-22) ; le programme `simple3D`.
+
+**Déplacé dans `render.gl`** (paquet, non public) : ce que le backend GL suit et écrit, `GlState`, `Flag`, `StateFlag`, les valeurs
+GL des enums (`BlendFactor`, `CompareFunc`, `PolygonMode`) traduites depuis les enums neutres de `render` ; le paquet `backend3d`
+disparaît.
+
+**La restitution disparaît** : `restoreForFacade`, `isApiTouched`, `handBacks`, l'instantané de l'état de la façade dans
+`GlStateCache`, `GlRenderPass.handBack` (`:557`), l'appel de `GlFrame.java:146`, l'entrée de `OpenGL.handBack` ; les appels GL bruts
+qui supposaient une entrée de la façade (`ResourceProgram`, `unbindBuffer`, `texImage2D`) partent avec leurs classes. La question
+« restitution paresseuse ou immédiate » n'a plus d'objet : la restitution immédiate reste telle quelle jusqu'à ce commit
+(Q-R4-26).
+
+**`GaleContext`** : plus de `threadHasContext`, `resetFlagState`, `lock` / `unLock` de la façade, `usesFacade`, `flushFacade` ;
+l'effacement « l'application ne tourne pas » (`:665-669`) passe par une frame de l'API effacée, ou part si la sonde montre qu'il ne
+présente rien. Les tests de gale qui vérifient que l'API rend son état à la façade (`GlDeviceSmoke` en partie, `FacadeModeTest`,
+`FacadeApplication`, `HeadlessFacadeTest`, `FacadeBufferUpdateTest`, les cellules façade de `RenderApiCheck`) partent ; `GlFlagsTest`
+et `GlStateTest` suivent `GlState` dans `render.gl`.
+
+**`LegacyReflection` n'est pas la façade** : elle fait dessiner par l'API, sous GL, les programmes en dialecte hérité. Elle reste
+tant qu'un tel programme est dessiné (`terrainFlat`, `wireframeOverlay`, `basicPalette`, `basicTextured` des éditeurs) ; R4.6i
+(Q-R4-21) leur donne des jumeaux natifs, après quoi elle peut partir dans un lot à part.
+
+### 2.9 `org.lwjgl` dans le backend GL seulement
+
+Avec `backend3d` et les ressources héritées partis, `org.lwjgl` ne reste que dans `render.gl` (et le canevas GL de la fenêtre AWT,
+que `render.gl` fournit, `RenderApiLwjglRatchetTest`). Le cliquet de gale s'étend à **toute la source de gale hors de `render.gl`**,
+plafond 0. Les cliquets LWJGL des autres dépôts (listes vides) restent.
+
+### 2.10 Vulkan et SDL pour les éditeurs
+
+- **AWT et Vulkan** : impossible aujourd'hui (`AwtWindowProvider.supports(VULKAN)` faux ; il faudrait JAWT par FFM, lot que
+  `RENDER_VULKAN.md` réserve au cas où les éditeurs devraient quitter GL). D2 garde les éditeurs en AWT et GL.
+- **SDL** : rien n'attache les éditeurs à AWT (`SDL_S1.md` §1.3 ; relevé ici : AWT pour les images seulement). `-Dgale.window=sdl`
+  sous GL doit donner les mêmes images qu'AWT (prouvé pour ewol et dementia en S1.4, R4.2f, R4.2h).
+- **Vulkan** : après R4.6h, ce qui manque aux éditeurs sous Vulkan est **les jumeaux natifs** de `terrainFlat`, `wireframeOverlay`
+  et `basicPalette` (`basicTextured` a le sien), et une fenêtre : SDL ou `headless` (les captures). R4.6i (Q-R4-21 (a)) les fait et
+  prouve les éditeurs sur lavapipe, sans fenêtre, comme `reference-images.sh compare --backend vulkan` ; **le défaut des éditeurs ne
+  change pas** (AWT et GL) : le basculer est une décision de l'utilisatrice après essai, comme S1.6 pour le jeu.
+
+### 2.11 Ce qui ne change pas
+
+Le lancer de rayon des outils, les dialogues et panneaux (ewol), les exports (AWT, images), le format `.emap`, la logique des
+outils, la duplication des lancers de rayon et le code mort signalés par `CLAUDE.md` d'eMF (hors des trois dessins morts de §1.2,
+supprimés plutôt que portés).
+
+## 3. Filets de pixels (avant le code)
+
+### 3.1 Images de référence des éditeurs (R4.6a)
+
+Dans **chaque** éditeur (ZK est une copie divergente d'eMF ; pas de dépendance entre eux) : `tools/editor-reference.sh` (`record`,
+`compare`, `selftest`, puis `--window sdl` et `--backend vulkan` en R4.6i), sur le modèle de `ui-reference.sh` et
+`reference-images.sh` : Xvfb à soi (`-displayfd`), llvmpipe vérifié, taille fixe (1280 × 800), **chaque scène dessinée deux fois et
+les deux égales**, PNG commis, **compte exact** (`REF_FUZZ=0 REF_MAX_PIXELS=0`), deux régions comptées à part (`view` : la vue 3D ;
+`ui` : le reste). Une application de test (`EditorReferenceApplication`, sources de test) construit une carte par le code (valeurs
+fixes, aucune graine aléatoire : `ToolProcedural:207` tire `new Random()`), corps célestes non animés (`ApplScene:232` lit l'horloge
+murale), caméra fixe, met chaque outil dans un état par ses méthodes (ou des événements de souris synthétiques à des positions fixes,
+convertis en rayons par la vue comme aujourd'hui), laisse chauffer quelques frames, puis `captureWindow`.
+
+Scènes d'eMF (≈ 10) : `flat` (terrain plat, grille, fil de fer, surcouche, soleil : la base sans dessin de la façade) ; `textured`
+(terrain texturé et plan d'eau : la ligne d'eau) ; `water` (`ToolWater`) ; `height_brush` (bande, disques, cônes du pinceau) ;
+`height_ramp` (damier, contours, poignées, étiquettes) ; `height_path` (segments épais, lignes de chute, cônes, étiquettes, contour) ;
+`markers` (`ToolSpawnPoint`, `ToolFog`, `ToolObstacle`) ; `paint` (`ToolTexturePaint`) ; `objects` (maillages à palette, aperçu du
+placement, survol et sélection : contour et surcouche additive) ; `guides` (normales et symétrie). ZK, les mêmes, plus `textured`
+par son constructeur à deux `Uri` (la façade), `spots` (métal, géothermie : `ToolMetalMap`, `ToolMetalSpot`, `ToolGeoSpot`, les
+dessins d'`ApplScene`) et `startbox`.
+
+### 3.2 Le cliquet des éditeurs
+
+`FacadeRatchetTest` d'eMF et de ZK passe à la méthode d'ewol, **quatre compteurs** : eMF **2 / 0 / 25 / 0**, ZK **2 / 0 / 35 / 0**.
+Le compteur caché voit chaque mention de `ResourceColored3DObject` : il descend à chaque fichier porté.
+
+### 3.3 La sonde (non commise)
+
+Un correctif de scratch de gale, comme en R4.2 et R4.5 :
+
+1. à chaque `OpenGL.drawArrays` / `drawElements`, l'**état GL appliqué** lu par `glGet` : test, fonction et écriture de profondeur,
+   mélange et facteurs, culling, mode de polygone, décalage, viewport, scissor, largeur de trait, contrôle du clip ; regroupé par site
+   d'appel des éditeurs. Attendu : test `LESS` partout, mélange `SRC_ALPHA, ONE_MINUS_SRC_ALPHA` quand il est allumé, aucun culling,
+   polygones pleins, aucun décalage, aucun dessin non testé ;
+2. par frame : entrées de la façade, restitutions (`handBacks`), dessins de repli d'ege (`FacadeDepth.draws()`), **depuis la
+   première frame**, sur chaque scène et une session scriptée (placer un objet, sélectionner, changer de mode de rendu, de carte) ;
+3. à chaque sous-lot, les mêmes comptes : ils descendent à 0 entrée de la façade dans les éditeurs après R4.6e.
+
+### 3.4 Les classes de pixels attendues
+
+- **Sous GL, 0 px**, sauf :
+  - *contact* : pixels où un dessin des éditeurs et le terrain (ou l'eau) sont à un arrondi de profondeur près (§2.1) ; attendus sur
+    la ligne d'eau (R4.6c), les damiers et disques posés sur le sol, les cylindres et remplissages qui traversent le relief (R4.6d,
+    R4.6e). Preuve : une **ablation de scratch** qui rapproche ces dessins de la caméra d'un epsilon, avant et après : les deux images
+    doivent alors être égales ; puis l'image de différence, montrée, et les références réenregistrées dans un commit à part après
+    accord (Q-R4-19) ;
+  - *profondeur du texte* : les étiquettes 3D (`height_ramp`, `height_path`, `billboard_text` d'ewol), seulement avec Q-R4-20 (a) ;
+    `ui-shapes-check.sh` (qui exige aujourd'hui que la profondeur agisse sur l'étiquette : 11 px, auto-occultation comprise) reçoit
+    un occulteur devant l'étiquette ;
+  - *état hérité* : seulement si la sonde trouve un état de la façade qu'un dessin n'a pas choisi (fonction de mélange, culling) ;
+    l'écart est montré, pas imité.
+- **Ailleurs** (ewol 24 scènes, ege 6, dementia 9, `scene-bench` 5) : **0 px**, chaque sous-lot ; les replis supprimés ne dessinent
+  rien dans les images, prises après la montée en température.
+- **Sous Vulkan** (R4.6i) : tolérances par région mesurées avec leur cause, comme R4.2i (arêtes, texte, mélange, 3D du banc).
+
+## 4. Sous-lots
+
+Chaque sous-lot fait un ou deux commits par dépôt, garde les builds verts, et laisse sous GL **toutes** les images à 0 px (§3.4) sauf
+les classes nommées, montrées et approuvées (Q-R4-19). « Sonde » : §3.3. Cliquets : `OpenGL.` / `GlInterop.` / caché / appels.
+
+| Lot | Dépôts, commits | Contenu | Prouvé par | En parallèle | Cliquets visés |
+|---|---|---|---|---|---|
+| **R4.6a** filets | eMF 2, ZK 2 (outil et application ; images), gale doc | §3.1, §3.2 sur le code d'avant ; sonde jouée, ses comptes dans les faits | deux dessins égaux par scène, deux `compare` à 0 px, `selftest` | eMF et ZK l'un avec l'autre | eMF 2 / 0 / 25 / 0, ZK 2 / 0 / 35 / 0 posés |
+| **R4.6b** formes de la vue | ege 1 | `ShapeGeometry` (copie de la géométrie de gale), `ViewShapes` et sa portée autour d'`onDrawScene` (§2.1) ; rien ne l'utilise encore | test de géométrie bit pour bit contre `ResourceColored3DObject` ; tests sur le périphérique nul (pipelines par drapeaux, hors portée : rien, un avertissement) ; `scene-check` 0 px | après R4.6a | ege inchangé (32 / 1 / 72) |
+| **R4.6c** eau et terrain texturé de ZK | eMapRender 1, ZK 1 | `WaterPlane` par `ViewShapes` ; ZK : constructeur à quatre `Uri` | eMF `textured`, `water` et ZK `textured` : classe *contact* seule ; le reste 0 px ; sonde | — | eMapRender 3 / 0 / 22 |
+| **R4.6d** eMF | eMF 2 (code mort retiré ; portage) | `ApplScene`, `Ground`, 8 outils, `BillboardText3D` (portée, `drawMatrix(P, V, …)`), `blendFuncAuto` retiré | images d'eMF : *contact* seule ; sonde : 0 entrée de la façade par frame ; suite d'eMF | R4.6e | eMF **0 / 0 / 0 / 0** |
+| **R4.6e** ZK | ZK 2 | idem, plus `ToolStartBox`, `ToolMetalMap`, `ToolMetalSpot`, `ToolGeoSpot`, `drawMetalSpots`, `drawGeoSpots` | idem pour ZK | R4.6d | ZK **0 / 0 / 0 / 0** |
+| **R4.6f** ewol et le bloc d'ege | ege 1, puis ewol 1 (+ 1 pour Q-R4-20) | §2.5 ; `SceneCheckApplication` d'ege sans la façade ; profondeur du texte (commit à part, images après accord) | ewol 24 scènes 0 px (sauf *profondeur du texte*), `billboard_text` aussi sous Vulkan ; `widget`, `widgetoff` 0 px ; éditeurs 0 px ; suites d'ewol et d'ege | R4.6g (fichiers distincts d'ege) | ewol **0 / 0 / 0 / 0** ; ege 26 / 1 / 70 |
+| **R4.6g** replis | gale 1 (`ShaderText` prend `ShaderStage`, ajout seul), ege 1–2, eMapRender 1, dementia 1, loader3d 1 | §2.6, §2.7 (`Topology`, `ShaderStage`) ; ege exige ses shaders (Q-R4-25) | sonde : **0 dessin de repli** dans les éditeurs et le jeu avant la suppression ; toutes les images 0 px ; suites d'ege, d'eMapRender, de dementia ; `smoke.sh --lab`, `lab-smoke.sh` | R4.6f | ege **0 / 0 / 0**, eMapRender **0 / 0 / 0**, loader3d 0 / 0 / 10 |
+| **R4.6h** fin de la façade | gale 2–3, dementia 1, loader3d, ege, eMapRender (imports restants) | §2.7 (`FrameCapture`), §2.8, §2.9 ; documentation (`RENDER_API.md`, `RENDER_BACKENDS.md`, `CLAUDE.md` et `PITFALLS.md` de gale, d'ewol, d'ege) | `render-api-check.sh` GL et Vulkan ; toutes les images 0 px ; suites de gale, ewol, ege, dementia, éditeurs ; jeu et éditeurs à l'exécution (Xvfb) | — | gale 0 / 0 ; tous les `FacadeRatchetTest` à 0 puis **supprimés** avec ce qu'ils comptent ; LWJGL de gale : tout hors `render.gl`, 0 |
+| **R4.6i** éditeurs sous Vulkan et SDL (Q-R4-21) | eMapRender 1 (jumeaux natifs), eMF 1, ZK 1 | natifs de `terrainFlat`, `wireframeOverlay`, `basicPalette` ; `editor-reference.sh --window sdl` et `--backend vulkan` | GL : 0 px (ablation hérité contre natif si un écart) ; SDL + GL : 0 px contre AWT ; Vulkan : 0 message de validation, tolérances mesurées, deux exécutions égales | R4.6h | — |
+
+```
+R4.6a ── R4.6b ── R4.6c ──┬── R4.6d ──┬── R4.6f ──┬── R4.6h
+                          └── R4.6e ──┤           │
+                                      └── R4.6g ──┤
+                                                  └── R4.6i (après R4.6g ; les natifs peuvent se préparer dès R4.6c)
+S1.7 : indépendant (Q-R4-24) ; S1 et R4.6h touchent tous deux GaleContext : rebase juste avant de pousser.
+```
+
+- **R4.6c avant R4.6d et R4.6e** : l'eau et le terrain texturé changent de convention ensemble, sinon la ligne d'eau de ZK bouge deux
+  fois.
+- **R4.6d et R4.6e en parallèle** : dépôts distincts, chacun mesuré sur ses propres références.
+- **R4.6f après R4.6d et R4.6e** : le bloc de la façade d'`Ege3DSceneWidget` donne aux éditeurs leur projection tant qu'ils dessinent
+  par elle.
+- **R4.6g après R4.6c** (le chemin de la façade de ZK était un vrai dessin, non un repli) et après la sonde des replis ; en parallèle
+  avec R4.6f (fichiers distincts d'ege), rebase avant de pousser.
+- **R4.6h après R4.6f et R4.6g** : plus personne hors de gale ne nomme la façade ; c'est le seul sous-lot qui supprime dans gale.
+- **Coordination** (comme `RENDER_R4_EWOL.md` §5) : clones de scratch à `origin/develop`, jamais les copies partagées ; `git pull
+  --rebase`, jamais de `push --force`, push avec le `core.sshcommand` du dépôt ; installation dans `~/.m2` depuis l'arbre poussé, dans
+  l'ordre du build (gale, ewol, ege, loader3d, eMapRender, dementia, éditeurs) ; tests par `lourd`, un test ciblé pendant le travail,
+  la suite une fois à la fin du sous-lot.
+
+## 5. Risques
+
+- **Contact plus large que prévu.** Les damiers de `ToolMapHeight` et les disques de `ToolTexturePaint` sont presque coplanaires au
+  terrain (décalage horizontal seulement) et testés `LESS` : leur motif de pixels départagés peut changer sur toute leur surface, non
+  sur quelques pixels comme la ligne d'eau. L'ablation (§3.4) dit si c'est une égalité de profondeur ; si l'aspect change à l'œil, un
+  décalage vers la caméra est une **correction** à proposer à part (Q-R4-23 : pas dans le portage).
+- **État hérité.** La fonction de mélange que `ResourceColored3DObject` ne pose pas, le culling d'une texture RGB
+  (`ResourceTexture2.bindForRendering`), le décalage de polygone des lanceurs de la façade (`ShadowMapResources:210-211`, rendu par
+  `endDepthPass`) : la sonde dit avant les images si un dessin des éditeurs en dépend.
+- **Volume par frame.** Les normales (un `drawLine` par tronçon, deux sommets par sommet du terrain) passent dans l'anneau de la frame
+  (`GlDevice.RING_REGION_BYTES`, 4 Mio par région, agrandi quand il est plein) : mesurer le temps de frame et la taille de l'anneau
+  avec les normales affichées sur la plus grande carte ; aujourd'hui le même volume part depuis la mémoire du client à chaque frame.
+- **Une frame sans l'objet.** Supprimer les replis fait qu'un composant pas encore envoyé manque une frame ; dans le jeu, la sonde dit
+  0 ; dans les éditeurs, R4.6a mesure (aperçu de placement, objet créé pendant un événement).
+- **Build.** ege exigera `glslc` et `spirv-cross` (Q-R4-25) ; `init-maven-repo.sh` les exige déjà pour ege, ewol et dementia ; les
+  éditeurs n'ont pas de build de shaders à eux ; les jumeaux natifs de R4.6i vont dans celui d'eMapRender (`pom.xml:87`, qui
+  construit déjà `terrainNative` et `basicTexturedNative`).
+- **Tests de gale et d'ege qui reposent sur la façade** (§1.1) : la moitié vérifie la restitution, qui disparaît ; l'autre (application
+  de `scene-check`, scène `billboard_text`) doit être portée **avant** la suppression, sinon les filets eux-mêmes tombent.
+- **Sessions concurrentes.** S1 (gale, `GaleContext`, fenêtres) et les corrections de R4.2i (dementia, ege) poussent pendant R4.6 :
+  R4.6h est le seul sous-lot à gros diff dans gale ; rebase juste avant de pousser, cliquets recomptés après le rebase.
+- **Le harnais d'éditeur perdu.** Les mesures de R4.3h et R4.4b ne sont pas rejouables ; R4.6a repart de zéro, ses images sont la
+  seule base.
+- **Équité et déterminisme** (`dementia/CLAUDE.md`) : rien des paquets de simulation, d'IA ou de télémétrie n'est touché ; les captures
+  des éditeurs ne lisent pas l'horloge murale.
+
+## 6. Questions
+
+| # | Question | Options (recommandation d'abord) |
+|---|---|---|
+| Q-R4-19 | Les pixels des éditeurs peuvent-ils changer en R4.6, et lesquels ? | **(a) 0 px sous GL sauf classes nommées** (*contact*, *profondeur du texte* si Q-R4-20 (a), *état hérité* si la sonde en trouve), chacune prouvée (ablation, sonde), montrée, réenregistrée dans un commit à part après accord (règle de Q-R4-6). (b) 0 px strict : il faudrait garder la convention [-1, 1] pour les dessins des éditeurs dans l'API, une façade sous un autre nom. (c) réenregistrer après un coup d'œil : rien ne distingue alors une régression d'un contact. |
+| Q-R4-20 | La profondeur du texte en 3D (`ewol.text.depth`) : `LESS` avec écriture aujourd'hui. | **(a) `LEQUAL` sans écriture** : plus d'auto-occultation aux jointures des glyphes ni d'effets qui s'occultent, l'étiquette reste cachée par le relief ; écart sous Vulkan ramené vers celui du texte sans profondeur (R4.2e : 2 niveaux) ; pixels des étiquettes changés, montrés, approuvés ; `ui-shapes-check.sh` refondé (un occulteur). (b) garder `LESS` avec écriture : 0 px, le défaut reste, la tolérance de 300 px / 70 niveaux sous Vulkan aussi. (c) un mode par appel : de l'API pour un seul usage. |
+| Q-R4-21 | Les éditeurs sous Vulkan et SDL ? | **(a) rendus capables et prouvés, défaut inchangé** : jumeaux natifs des trois programmes hérités d'eMapRender, `editor-reference.sh --backend vulkan` sans fenêtre sur lavapipe et `--window sdl` sous GL à 0 px contre AWT ; AWT et GL restent le défaut (D2) jusqu'à un essai de l'utilisatrice. (b) GL seul : `LegacyReflection` reste dans gale pour eux, les éditeurs ne verront jamais Vulkan. (c) basculer leur défaut sur SDL et Vulkan dans R4.6 : sans essai à la main, et AWT et Vulkan n'existe pas. |
+| Q-R4-22 | La façade : la supprimer, ou en garder un chemin de débogage GL ? | **(a) la supprimer** avec `GlInterop`, `backend3d`, les ressources héritées, la restitution et les exemples 1 et 2 ; ce dont `render.gl` a besoin y entre, non public ; le débogage GL passe par l'API (`render-api-check`, outils de trace GL externes). (b) un petit `GlDebug` dans `render.gl` (lecture de pixels, vidage d'état) pour le diagnostic : à faire seulement si un besoin se montre. (c) la garder dépréciée, cliquets à 0 : du code mort, LWJGL hors de `render.gl`, la restitution à chaque passe. |
+| Q-R4-23 | Les dessins propres aux éditeurs : portés tels quels ou refaits ? | **(a) tels quels** : `ViewShapes` aux signatures et à la sémantique de `ResourceColored3DObject`, bizarreries comprises (décalage horizontal de `drawTriangles`, traits en paires des guides) ; seul le code mort est retiré ; corrections et refonte (regroupement des dessins, lancers de rayon dupliqués) après R4, chacune à part. (b) refaire maintenant une couche de surcouches par outil : pixels et comportement changent ensemble, un écart ne s'attribue plus. (c) appeler `ShapeRenderer` directement en générant la géométrie dans chaque outil : mêmes pixels que (a), une trentaine de fichiers réécrits à la main. |
+| Q-R4-24 | R4.6 et S1.7 (bascule du jeu sur SDL) : quel ordre ? | **(a) indépendants** (comme Q-R4-13) : R4.6 se prouve sous AWT et GL, le défaut des éditeurs, et sous SDL et GL en R4.6i ; S1.7 ne touche que le jeu. (b) S1.7 d'abord : R4.6 attendrait un essai manuel du jeu dont il ne dépend pas. (c) R4.6 d'abord : bloquerait S1 sans raison. |
+| Q-R4-25 | ege sans ses shaders natifs (`-Dexec.skip`) quand les replis sont partis ? | **(a) ege les exige** comme ewol (Q-R4-18) : ses exécutions `shader-check` et `shader-build` ne suivent plus `-Dexec.skip`, arrêt tôt avec le message de l'outil manquant. (b) sorties (SPIR-V, réflexion, GL) commises dans ege et un test qui les compare aux sources : build sans outils, sorties à tenir à jour. (c) garder le saut avec un avertissement : un ege sans 3D, découvert à l'exécution. |
+| Q-R4-26 | La restitution d'ici la fin : paresseuse ou immédiate ? | **(a) immédiate jusqu'à R4.6h, puis supprimée** : la sonde de R4.6a et des sous-lots compte entrées et restitutions ; aucun essai de la restitution paresseuse (elle ne servirait que quelques jours). (b) adopter la paresseuse après l'avoir rejouée sur `scene-check` et les éditeurs, puis la supprimer en R4.6h : deux changements du même code pour ≈ 1 µs par restitution. |
+| Q-R4-27 | `ResourceVirtualArrayObject`, une fois sa moitié de la façade partie ? | **(a) garder le nom**, le sortir des motifs cachés : aucun changement dans ege, eMapRender, dementia, loader3d. (b) le renommer (`MeshStreams` par exemple) dans R4.6h : plus clair, cinq dépôts touchés dans le sous-lot le plus chargé ; possible plus tard. |
+
+## 7. Faits
+
+Chaque sous-lot écrit ici ses commits, ses mesures et ses écarts, comme `RENDER_R4_EWOL.md` §10.
