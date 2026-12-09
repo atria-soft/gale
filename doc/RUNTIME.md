@@ -110,6 +110,10 @@ gale draws an image each turn (`needRedraw`, no widget laid out again).
 | no `-Dgale.platform` | the highest priority | the next one, down to the null platform, and **one** `WARN` line of `org.atriasoft.gale.platform.Platforms` when something other than the null platform was passed over (`Platform: steam unavailable (REASON), the game runs without it`) |
 | `-Dgale.platform=NAME` | that one | no fallback: `Gale.run` throws a `GaleStartException` (`Can not open the platform: ...`); a known name whose module is missing names the module to add at runtime scope (`steam`: `org.atriasoft:gale-steam`) |
 
+A provider that cannot be loaded at all (a class missing, a constructor that throws: `ServiceConfigurationError`) is skipped with one `WARN` line
+giving the reason (`Platform: provider CLASS is skipped (REASON)`) and the choice goes on; with `-Dgale.platform=NAME` it is not skipped when it is
+the one named (or when the failing entry cannot be told), `Gale.run` throws the `GaleStartException` as above.
+
 A platform that fails on the way (an exception of any call) gives **one** `WARN` line and the null platform takes over for the rest of
 the process (`GuardedPlatform`); the listeners are told the overlay closed. `PlatformsTest`, `GuardedPlatformTest`, `NullPlatformTest`
 and `RecordingPlatformTest` (module `gale`, fake providers) and `PlatformLoopTest` (module `gale-null`) check it without any library.

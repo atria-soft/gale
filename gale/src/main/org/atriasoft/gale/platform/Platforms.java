@@ -2,9 +2,11 @@ package org.atriasoft.gale.platform;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.function.Consumer;
 
@@ -31,6 +33,8 @@ public final class Platforms {
 	private static final Logger LOGGER = LoggerFactory.getLogger(Platforms.class);
 	/** The platforms of gale and the module that brings each one, for the message of a missing module. */
 	private static final Map<String, String> MODULES = Map.of("steam", "org.atriasoft:gale-steam");
+	/** The entries of the service files the loader may fail to give before the search stops (the same failure may come again). */
+	private static final int MAX_BROKEN_ENTRIES = 32;
 	private static final Object LOCK = new Object();
 	private static volatile GuardedPlatform current = null;
 	/** True after {@link #close()} until the next opening: what {@link #open()} replaces. */
@@ -40,21 +44,80 @@ public final class Platforms {
 	}
 
 	/**
-	 * The platforms declared on the class path, the highest priority first. The null platform is always there.
+	 * The platforms declared on the class path, the highest priority first. The null platform is always there. A provider that
+	 * cannot be loaded (a class that is missing, a constructor that throws) is skipped with one {@code WARN} line giving the reason,
+	 * and the choice goes on without it, unless {@code -Dgale.platform} names it: then the failure is the one of the platform asked
+	 * for, and nothing takes its place.
 	 * @return the providers
+	 * @throws IllegalArgumentException when the platform named by {@code -Dgale.platform} cannot be loaded (the reason in the message)
 	 */
 	public static List<PlatformProvider> providers() {
-		final List<PlatformProvider> found = new ArrayList<>();
-		ServiceLoader.load(PlatformProvider.class, PlatformProvider.class.getClassLoader()).forEach(found::add);
+		return Platforms.providers(ServiceLoader.load(PlatformProvider.class, PlatformProvider.class.getClassLoader()).stream().iterator(),
+				System.getProperty(Platforms.PROPERTY), LOGGER::warn);
+	}
+
+	/**
+	 * The providers among those a {@link ServiceLoader} gives, one that fails left out.
+	 * @param found what the loader gives: its iteration or the creation of a provider may throw
+	 * @param name the platform asked for with the system property, null or blank for none
+	 * @param warning receives one line for each provider that is skipped
+	 * @return the providers, the highest priority first, the null platform among them
+	 * @throws IllegalArgumentException when the platform asked for (any name but {@code null}) is the one that failed, or when a failure
+	 *         does not say which provider it is (it cannot be ruled out)
+	 */
+	static List<PlatformProvider> providers(final Iterator<ServiceLoader.Provider<PlatformProvider>> found, final String name,
+			final Consumer<String> warning) {
+		final List<PlatformProvider> loaded = new ArrayList<>();
+		final String wanted = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+		String refusal = null;
+		int broken = 0;
+		while (broken < Platforms.MAX_BROKEN_ENTRIES) {
+			ServiceLoader.Provider<PlatformProvider> candidate;
+			try {
+				if (!found.hasNext()) {
+					break;
+				}
+				candidate = found.next();
+			} catch (final ServiceConfigurationError | RuntimeException e) {
+				// the loader could not read an entry of a service file, or load its class: which one is in the message
+				broken++;
+				final String reason = Platforms.oneLine(Platforms.reason(e));
+				warning.accept("Platform: a provider is skipped (" + reason + ")");
+				if (refusal == null && !wanted.isEmpty() && !NullPlatformProvider.NAME.equals(wanted)) {
+					refusal = reason;
+				}
+				continue;
+			}
+			final String type = candidate.type().getName();
+			try {
+				final PlatformProvider provider = candidate.get();
+				if (provider.name() == null || provider.name().isBlank()) {
+					throw new IllegalStateException("it gives no name");
+				}
+				provider.priority();
+				loaded.add(provider);
+			} catch (final ServiceConfigurationError | RuntimeException | LinkageError e) {
+				final String reason = Platforms.oneLine(Platforms.reason(e));
+				warning.accept("Platform: provider " + type + " is skipped (" + reason + ")");
+				if (refusal == null && type.toLowerCase(Locale.ROOT).contains(wanted) && !wanted.isEmpty()
+						&& !NullPlatformProvider.NAME.equals(wanted)) {
+					refusal = type + ": " + reason;
+				}
+			}
+		}
+		if (refusal != null) {
+			throw new IllegalArgumentException("The platform '" + wanted + "' (-D" + Platforms.PROPERTY
+					+ ") cannot be loaded, and no other is taken in its place: " + refusal);
+		}
 		boolean hasNull = false;
-		for (final PlatformProvider provider : found) {
+		for (final PlatformProvider provider : loaded) {
 			hasNull |= NullPlatformProvider.NAME.equals(provider.name());
 		}
 		if (!hasNull) {
-			found.add(new NullPlatformProvider());
+			loaded.add(new NullPlatformProvider());
 		}
-		found.sort(Comparator.comparingInt(PlatformProvider::priority).reversed().thenComparing(PlatformProvider::name));
-		return found;
+		loaded.sort(Comparator.comparingInt(PlatformProvider::priority).reversed().thenComparing(PlatformProvider::name));
+		return loaded;
 	}
 
 	/**

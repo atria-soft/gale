@@ -219,6 +219,9 @@ et le chemin de la bibliothèque seront des options de `gale-steam` (§2.10).
 
 - `ServiceLoader.load(PlatformProvider.class, …)`, chaque module déclare le sien dans son `META-INF/services` (la base : la nulle ;
   `gale-steam` : Steam, priorité 50). Tri par priorité décroissante puis par nom, comme `Backends.renderBackends()` (`Backends.java:72`).
+- Un fournisseur qui ne se charge pas (`ServiceConfigurationError` : classe absente, constructeur qui lève) est passé avec un `WARN` qui dit la
+  raison, la recherche continue sans lui (`ServiceLoader.stream()`) ; sauf si `-Dgale.platform` le nomme (ou si l'entrée en défaut ne dit pas
+  laquelle elle est) : échec dur, comme un nom demandé qui ne s'ouvre pas.
 - **Propriété** `-Dgale.platform=NOM` (`null`, `steam`) : prioritaire, jamais remplacée (§2.5).
 - **Défaut** : la plus haute priorité disponible ; avec le seul `gale` sur le chemin de classes, c'est la nulle, sans `WARN`.
 - **Outils** : à partir de S3, `smoke.sh`, `reference-images.sh`, `scene-bench.sh` et les vérifications de gale passent

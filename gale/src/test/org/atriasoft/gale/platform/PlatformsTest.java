@@ -8,7 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.ServiceConfigurationError;
+import java.util.ServiceLoader;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
@@ -75,7 +78,7 @@ class PlatformsTest {
 	@Test
 	void theServiceFileOfTheBaseDeclaresTheNullProvider() {
 		final List<String> declared = new ArrayList<>();
-		java.util.ServiceLoader.load(PlatformProvider.class, PlatformProvider.class.getClassLoader()).forEach(p -> declared.add(p.getClass().getName()));
+		ServiceLoader.load(PlatformProvider.class, PlatformProvider.class.getClassLoader()).forEach(p -> declared.add(p.getClass().getName()));
 		assertEquals(List.of(NullPlatformProvider.class.getName()), declared);
 	}
 
@@ -193,6 +196,174 @@ class PlatformsTest {
 		assertSame(NullPlatform.INSTANCE, Platforms.select());
 		System.setProperty(Platforms.PROPERTY, "steam");
 		assertTrue(assertThrows(IllegalArgumentException.class, Platforms::select).getMessage().contains("gale-steam"));
+	}
+
+	/** A provider whose name tells the loader what it is, for the names of the classes the tests make fail. */
+	private static final class SteamPlatformProvider implements PlatformProvider {
+		@Override
+		public String name() {
+			return "steam";
+		}
+
+		@Override
+		public int priority() {
+			return 50;
+		}
+
+		@Override
+		public String unavailable() {
+			return null;
+		}
+
+		@Override
+		public PlatformDriver open() {
+			return new RecordingPlatform();
+		}
+	}
+
+	private static ServiceLoader.Provider<PlatformProvider> loaded(final PlatformProvider provider) {
+		return declared(provider.getClass(), () -> provider);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static ServiceLoader.Provider<PlatformProvider> declared(final Class<?> type, final Supplier<PlatformProvider> make) {
+		return new ServiceLoader.Provider<>() {
+			@Override
+			public Class<? extends PlatformProvider> type() {
+				return (Class<? extends PlatformProvider>) type;
+			}
+
+			@Override
+			public PlatformProvider get() {
+				return make.get();
+			}
+		};
+	}
+
+	private static ServiceLoader.Provider<PlatformProvider> broken(final Class<?> type, final Throwable failure) {
+		return declared(type, () -> {
+			if (failure instanceof Error error) {
+				throw error;
+			}
+			throw (RuntimeException) failure;
+		});
+	}
+
+	@Test
+	void aProviderThatCannotBeLoadedIsSkippedWithTheReasonAndTheOthersStay() {
+		final List<String> warned = new ArrayList<>();
+		final List<ServiceLoader.Provider<PlatformProvider>> found = List.of(
+				broken(SteamPlatformProvider.class, new ServiceConfigurationError("constructor threw: no library")),
+				loaded(store("other", 20, () -> null)),
+				declared(PlatformProvider.class, () -> new PlatformProvider() {
+					@Override
+					public String name() {
+						throw new IllegalStateException("name broke");
+					}
+
+					@Override
+					public int priority() {
+						return 10;
+					}
+
+					@Override
+					public String unavailable() {
+						return null;
+					}
+
+					@Override
+					public PlatformDriver open() {
+						return new RecordingPlatform();
+					}
+				}));
+		final List<PlatformProvider> providers = Platforms.providers(found.iterator(), null, warned::add);
+		assertEquals(List.of("other", "null"), providers.stream().map(PlatformProvider::name).toList());
+		assertEquals(2, warned.size(), warned.toString());
+		assertTrue(warned.get(0).contains("SteamPlatformProvider") && warned.get(0).contains("constructor threw: no library"), warned.get(0));
+		assertTrue(warned.get(1).contains("name broke"), warned.get(1));
+	}
+
+	@Test
+	void aLoaderThatFailsOnAnEntryGoesOnWithTheNextOne() {
+		final List<String> warned = new ArrayList<>();
+		final List<ServiceLoader.Provider<PlatformProvider>> found = new ArrayList<>(List.of(loaded(store("other", 20, () -> null))));
+		final Iterator<ServiceLoader.Provider<PlatformProvider>> real = found.iterator();
+		final int[] calls = { 0 };
+		final Iterator<ServiceLoader.Provider<PlatformProvider>> flaky = new Iterator<>() {
+			@Override
+			public boolean hasNext() {
+				if (calls[0]++ == 0) {
+					throw new ServiceConfigurationError("org.atriasoft.gale.platform.PlatformProvider: Provider x.Missing not found");
+				}
+				return real.hasNext();
+			}
+
+			@Override
+			public ServiceLoader.Provider<PlatformProvider> next() {
+				return real.next();
+			}
+		};
+		assertEquals(List.of("other", "null"), Platforms.providers(flaky, null, warned::add).stream().map(PlatformProvider::name).toList());
+		assertEquals(1, warned.size());
+		assertTrue(warned.get(0).contains("x.Missing not found"), warned.get(0));
+	}
+
+	@Test
+	void aLoaderThatAlwaysFailsEndsTheSearchAndTheNullPlatformIsLeft() {
+		final List<String> warned = new ArrayList<>();
+		final Iterator<ServiceLoader.Provider<PlatformProvider>> never = new Iterator<>() {
+			@Override
+			public boolean hasNext() {
+				throw new ServiceConfigurationError("the service file is unreadable");
+			}
+
+			@Override
+			public ServiceLoader.Provider<PlatformProvider> next() {
+				throw new IllegalStateException();
+			}
+		};
+		assertEquals(List.of("null"), Platforms.providers(never, null, warned::add).stream().map(PlatformProvider::name).toList());
+		assertFalse(warned.isEmpty());
+		assertTrue(warned.size() <= 32, "the search is bounded: " + warned.size());
+	}
+
+	@Test
+	void aFailureOfTheProviderNamedBySystemPropertyIsFatalOthersAreNot() {
+		final ServiceLoader.Provider<PlatformProvider> steam = broken(SteamPlatformProvider.class, new ServiceConfigurationError("no appid"));
+		final IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+				() -> Platforms.providers(List.of(steam).iterator(), " Steam ", line -> {
+				}));
+		assertTrue(refused.getMessage().contains("'steam'") && refused.getMessage().contains("no appid")
+				&& refused.getMessage().contains("-Dgale.platform"), refused.getMessage());
+		final List<String> warned = new ArrayList<>();
+		assertEquals(List.of("null"), Platforms.providers(List.of(steam).iterator(), "null", warned::add).stream()
+				.map(PlatformProvider::name).toList(), "the null platform asked for does not depend on the others");
+		assertEquals(1, warned.size());
+		assertEquals(List.of("null"), Platforms.providers(List.of(steam).iterator(), "other", warned::add).stream()
+				.map(PlatformProvider::name).toList(), "a failure of another provider is not the one asked for (select() refuses the name)");
+	}
+
+	@Test
+	void anEntryThatCannotBeIdentifiedIsFatalWhenAStoreIsAskedFor() {
+		final Iterator<ServiceLoader.Provider<PlatformProvider>> unreadable = new Iterator<>() {
+			private boolean given;
+
+			@Override
+			public boolean hasNext() {
+				if (this.given) {
+					return false;
+				}
+				this.given = true;
+				throw new ServiceConfigurationError("the service file is unreadable");
+			}
+
+			@Override
+			public ServiceLoader.Provider<PlatformProvider> next() {
+				throw new IllegalStateException();
+			}
+		};
+		assertTrue(assertThrows(IllegalArgumentException.class, () -> Platforms.providers(unreadable, "steam", line -> {
+		})).getMessage().contains("unreadable"));
 	}
 
 	@Test
