@@ -4,8 +4,9 @@
 Gale (entry point: Gale.run → WindowContext, chosen by -Dgale.backend / -Dgale.window)
  └─ GaleContext (abstract context, render loop, resource management)
      ├─ WindowContext (a WindowBackend + a RenderBackendProvider, found by ServiceLoader)
-     │   ├─ window.awt.AwtWindow (JFrame, input, EDT loop) + render.gl.GlAwtSurface (AWTGLCanvas)
-     │   └─ window.headless.HeadlessWindow (no screen, loop on the caller) + render.nil (NullDevice)
+     │   ├─ window.awt.AwtWindow (JFrame, input, EDT loop) + render.gl.GlAwtSurface (AWTGLCanvas, module gale-gl)
+     │   ├─ window.sdl.SdlWindow (SDL3 through FFM) + render.vk (module gale-vk) or render.gl
+     │   └─ window.headless.HeadlessWindow (no screen, loop on the caller) + render.nil (NullDevice, module gale-null)
      ├─ ResourceManager (GPU resource lifecycle)
      ├─ MessageSystem (thread-safe async/GUI message queue)
      └─ PeriodicThread (periodic callback timer)
@@ -22,7 +23,7 @@ Gale (entry point: Gale.run → WindowContext, chosen by -Dgale.backend / -Dgale
 | `org.atriasoft.gale` | Entry point (`Gale`), application base (`GaleApplication`), enums |
 | `org.atriasoft.gale.context` | Context management (`GaleContext`, `WindowContext`), choice of the backends (`Backends`) |
 | `org.atriasoft.gale.window` | Window systems: `WindowBackend` and its provider, `awt` (`AwtWindow`), `headless` (`HeadlessWindow`) |
-| `org.atriasoft.gale.render` | Backend-neutral render API (`RenderDevice`, `RenderBackendProvider`); `render.gl` OpenGL, `render.nil` null |
+| `org.atriasoft.gale.render` | Backend-neutral render API (`RenderDevice`, `RenderBackendProvider`); the backends are modules of their own: `render.gl` OpenGL (`gale-gl`), `render.vk` Vulkan (`gale-vk`), `render.nil` null (`gale-null`) |
 | `org.atriasoft.gale.resource` | GPU resource management (textures, VAOs) |
 | `org.atriasoft.gale.key` | Input event types (keyboard, mouse, pointer) |
 | `org.atriasoft.gale.tools` | Image loading utilities |
@@ -30,8 +31,22 @@ Gale (entry point: Gale.run → WindowContext, chosen by -Dgale.backend / -Dgale
 
 ## File Structure
 
+The repository is the parent `gale-parent` of four modules (doc/RENDER_R5.md); `doc/` and `tools/` stay at its root:
+
 ```
 gale/
+├── pom.xml                        # gale-parent: the modules, the shared plugins
+├── doc/, tools/                   # the documents, the check scripts (tools/classpath.sh: the test class path of a module)
+├── gale/                          # the base, artifact gale (below)
+├── gale-null/src/main/org/atriasoft/gale/render/nil/ # null backend
+├── gale-vk/src/main/org/atriasoft/gale/render/vk/   # Vulkan backend, FFM (ffi generated)
+└── gale-gl/src/main/org/atriasoft/gale/render/gl/   # OpenGL backend, the only module with LWJGL
+```
+
+The base, `gale/gale`:
+
+```
+gale/gale/
 ├── src/main/org/atriasoft/gale/
 │   ├── Gale.java                  # Entry point: init(), run()
 │   ├── GaleApplication.java       # Application base class (lifecycle + events)
