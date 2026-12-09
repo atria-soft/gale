@@ -15,5 +15,13 @@
 			<artifactId>gale</artifactId>
 			<version>${project.version}</version>
 		</dependency>
+		<!-- the shared fixtures of the tests of gale (TransferScenarios, InterruptScenarios, TestLayouts, the test shaders) -->
+		<dependency>
+			<groupId>org.atriasoft</groupId>
+			<artifactId>gale</artifactId>
+			<version>${project.version}</version>
+			<type>test-jar</type>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 </project>

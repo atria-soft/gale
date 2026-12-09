@@ -23,6 +23,13 @@
 			<type>test-jar</type>
 			<scope>test</scope>
 		</dependency>
+		<!-- the null device of the tests that compare a key built without a GPU (VkPipelineKeyTest) -->
+		<dependency>
+			<groupId>org.atriasoft</groupId>
+			<artifactId>gale-null</artifactId>
+			<version>${project.version}</version>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 	<build>
 		<plugins>
