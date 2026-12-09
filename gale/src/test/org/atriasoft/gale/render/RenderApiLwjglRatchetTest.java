@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
  * source of the other modules of gale (gale, gale-vk, gale-null) mentions org.lwjgl, and no class of this module does once compiled
  * (the render API, the windows, the context, the resources: the AWT window asks the render backend for its canvas). (The sources
  * of the tests are not scanned: the check application of the OpenGL device, in gale-gl, opens an AWT canvas of LWJGL itself.)
+ * The class paths are checked by the boundary test of each module (org.atriasoft.gale.modules): no LWJGL on the one of gale,
+ * gale-vk or gale-null, LWJGL and its natives on the one of gale-gl.
  */
 class RenderApiLwjglRatchetTest {
 	/** The modules of gale without LWJGL, folders of the parent of this module. */
