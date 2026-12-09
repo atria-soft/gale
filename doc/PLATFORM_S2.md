@@ -392,6 +392,14 @@ S2.0 → S2.1 → S2.2 et S2.3 (en parallèle, deux fichiers différents de deme
 - **Abus des succès** (API de débogage, mods qui changent les armes) : la porte de §4.6 et Q-S2-6.
 - **Auto-Cloud et chemins** : la racine suit `~/.local/share/dementia` ; Windows et macOS (plus tard) auront leurs propres racines ;
   un conflit entre deux machines est réglé par le client Steam au lancement (écriture atomique `SafeFiles` : jamais un fichier coupé).
+- **Point ouvert pour S4 : `settings.json` dans le nuage embarque des réglages par appareil.** Auto-Cloud (Q-S2-3, `RUN.md` « Platform and
+  the cloud ») envoie `settings.json` tel quel, or ce fichier tient `windowWidth` et `windowHeight`, `shadowQuality` et `hudScale` (et `antiAliasing`, `vsync`), qui sont ceux
+  d'une machine : un bureau les pousserait sur le Deck (fenêtre de 1920 × 1080, ombres hautes, échelle de l'interface du bureau), contre §4.2
+  (le Deck ne change que des valeurs par défaut, jamais au-dessus d'un réglage que le joueur a écrit : ici c'est son réglage, d'une autre
+  machine, qui passerait au-dessus). **Format non changé en S2** ; options pour S4, à décider avant de publier la configuration Auto-Cloud :
+  (a) séparer les réglages par appareil dans un second fichier hors du nuage (`display.json` : fenêtre, ombres, échelle, anticrénelage, synchro verticale), le
+  reste (`mouseSensitivity`, volumes, difficulté des robots, et `keys.json`) restant synchronisé ; (b) exclure `settings.json` du nuage et ne
+  garder que `keys.json` et `saves/`, sans rien changer au format, au prix de réglages de jeu (sensibilité, volume) à refaire sur chaque machine.
 - **Deux sessions dans gale et dementia** (R4, R6bis, S1.7) : petits commits, `git pull --rebase`, jamais de poussée forcée ;
   `GaleContext` est touché par S1 et par S2.1 : se rebaser.
 
