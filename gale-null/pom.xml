@@ -15,13 +15,28 @@
 			<artifactId>gale</artifactId>
 			<version>${project.version}</version>
 		</dependency>
-		<!-- the shared fixtures of the tests of gale (TransferScenarios, InterruptScenarios, TestLayouts, the test shaders) -->
-		<dependency>
-			<groupId>org.atriasoft</groupId>
-			<artifactId>gale</artifactId>
-			<version>${project.version}</version>
-			<type>test-jar</type>
-			<scope>test</scope>
-		</dependency>
 	</dependencies>
+	<profiles>
+		<!-- The test-jars of gale, only when the tests compile: -Dmaven.test.skip=true (init-maven-repo.sh, the build-all option of play.sh)
+			packages none, and Maven would still resolve them for the test class path of this module. -->
+		<profile>
+			<id>test-fixtures</id>
+			<activation>
+				<property>
+					<name>maven.test.skip</name>
+					<value>!true</value>
+				</property>
+			</activation>
+			<dependencies>
+				<!-- the shared fixtures of the tests of gale (TransferScenarios, InterruptScenarios, TestLayouts, the test shaders) -->
+				<dependency>
+					<groupId>org.atriasoft</groupId>
+					<artifactId>gale</artifactId>
+					<version>${project.version}</version>
+					<type>test-jar</type>
+					<scope>test</scope>
+				</dependency>
+			</dependencies>
+		</profile>
+	</profiles>
 </project>
