@@ -188,15 +188,15 @@ et le chemin de la bibliothèque seront des options de `gale-steam` (§2.10).
 
 ### 2.4 Durée de vie
 
-1. **Ouverture, une fois par processus** : par le premier `Gale.platform()` (une application qui veut la langue dans son `main`) ou
-   par `Gale.run` **avant** `WindowContext.create` (`Gale.java:85-93`, `WindowContext.java:69-70`), donc avant la fenêtre et le
-   périphérique de rendu, comme Steam le veut pour son overlay. Une ligne `INFO` : `Platform: null` ou `Platform: steam (form factor
+1. **Ouverture, une fois par processus** : par `Gale.run` seul, **avant** `WindowContext.create` (`Gale.java:85-93`, `WindowContext.java:69-70`), donc avant la fenêtre et le
+   périphérique de rendu, comme Steam le veut pour son overlay. `Gale.platform()` n'ouvre rien : avant `Gale.run` c'est la nulle (une application qui veut la
+   langue dans son `main` la lit dans la plateforme une fois `run` lancé). Un second `open()` garde celle qui est ouverte. Une ligne `INFO` : `Platform: null` ou `Platform: steam (form factor
    desktop, language fr)` ; **jamais le nom de l'utilisateur** ni son identifiant (§4).
 2. **Pompe** à chaque tour tant que l'application tourne (§2.3).
 3. **Fermeture** par gale dans `operatingSystemShutdown` (`GaleContext.java:959`), **après** `onDestroy` (`:997`) : la file est vidée
    (les succès débloqués pendant la dernière image partent), puis la fermeture propre à l'implémentation (S3 : `StoreStats`,
    `SteamAPI_Shutdown`). Aussi quand `Gale.run` lève (`GaleStartException`, aucune fenêtre).
-4. **Après la fermeture**, `Gale.platform()` rend la nulle : le crochet d'arrêt de dementia (`DementiaApp.java:67`) ou un rapport de
+4. **Après la fermeture** (et avant l'ouverture), `Gale.platform()` rend la nulle : le crochet d'arrêt de dementia (`DementiaApp.java:67`) ou un rapport de
    plantage ne touchent jamais un objet fermé.
 5. **Sans `Gale.run`** (`HeadlessMatch`, tests, outils), rien n'est ouvert : les classes de dementia reçoivent la plateforme par leur
    constructeur, et ces chemins n'en donnent pas (pas de suivi des succès).

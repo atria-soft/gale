@@ -128,7 +128,7 @@ opens nothing and never fails (the model of a silent sound output). Design and f
 properties: `doc/RUNTIME.md`, "The platform".
 
 ```java
-final Platform platform = Gale.platform();               // never null, never throws once open
+final Platform platform = Gale.platform();               // never null, never throws; the null platform until Gale.run opened one
 platform.unlockAchievement("FIRST_BLOOD");               // idempotent, queued, applied on the loop thread at the next turn
 final Platform.Subscription s = platform.onOverlay(open -> { /* loop thread, before the frame */ });
 ```

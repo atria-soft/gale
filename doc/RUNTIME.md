@@ -100,8 +100,8 @@ nothing to probe.
 `Gale.run` opens the platform of the process **before** the window and the render device (`Platforms.open()`: the platforms
 are `platform.PlatformProvider`s found by `ServiceLoader`, the choice of `Backends`' model, doc/PLATFORM_S2.md), writes one `INFO` line
 (`Platform: null`, or `Platform: NAME (form factor F, language L)`: never the name of the user), and closes it in
-`operatingSystemShutdown` after `onDestroy`. `Gale.platform()` gives it to the application (never null; the null platform after the
-end). The loop pumps it **once per turn, on its own thread, just before `onRegenerateDisplay`**: the queued writes are applied in
+`operatingSystemShutdown` after `onDestroy`. `Gale.platform()` gives it to the application (never null, never throws; it opens nothing: the null platform before
+`Gale.run` opened one, and after the end). The loop pumps it **once per turn, on its own thread, just before `onRegenerateDisplay`**: the queued writes are applied in
 order, the platform reads its callbacks, the listeners (`Platform.onOverlay`) are told. While the overlay of the platform is open
 gale draws an image each turn (`needRedraw`, no widget laid out again).
 

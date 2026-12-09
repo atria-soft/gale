@@ -196,14 +196,25 @@ class PlatformsTest {
 	}
 
 	@Test
-	void theFirstCallOpensTheNullPlatformAndAnnouncesItOnce() {
+	void currentOpensNothingAndGivesTheNullPlatformUntilTheOpening() {
 		try (LogWatch watch = new LogWatch(Platforms.class)) {
-			final Platform first = Platforms.current();
-			assertSame(first, Platforms.current());
-			assertEquals("null", first.name());
+			assertSame(NullPlatform.INSTANCE, Platforms.current());
+			assertSame(NullPlatform.INSTANCE, Platforms.current(), "still nothing opened by the second call");
+			assertFalse(Platforms.pump(), "nothing is open, nothing to pump");
+			assertTrue(watch.all().isEmpty(), "no opening, no line: " + watch.all());
+			final Platform opened = Platforms.open();
+			assertSame(opened, Platforms.current());
+			assertEquals("null", opened.name());
 			assertEquals(List.of("Platform: null"), watch.lines(Level.INFO));
 			assertTrue(watch.lines(Level.WARN).isEmpty());
 		}
+	}
+
+	@Test
+	void currentNeverStartsThePlatformTheSystemPropertyNames() {
+		System.setProperty(Platforms.PROPERTY, "steam");
+		assertSame(NullPlatform.INSTANCE, Platforms.current(), "no module of Steam, and nothing asked to open it");
+		assertSame(NullPlatform.INSTANCE, org.atriasoft.gale.Gale.platform());
 	}
 
 	@Test

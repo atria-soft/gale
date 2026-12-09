@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory;
  * a warning.</li>
  * </ul>
  * One platform per process: {@link org.atriasoft.gale.Gale#run} opens it before the window, the loop pumps it at each turn and
- * closes it after {@code onDestroy}. After that {@link #current()} gives the null platform.
+ * closes it after {@code onDestroy}. Before the opening and after the closing {@link #current()} gives the null platform.
  */
 public final class Platforms {
 	/** The system property that names the platform. */
@@ -33,7 +33,7 @@ public final class Platforms {
 	private static final Map<String, String> MODULES = Map.of("steam", "org.atriasoft:gale-steam");
 	private static final Object LOCK = new Object();
 	private static volatile GuardedPlatform current = null;
-	/** True after {@link #close()}: {@link #current()} gives the null platform and does not open another one. */
+	/** True after {@link #close()} until the next opening: what {@link #open()} replaces. */
 	private static boolean ended = false;
 
 	private Platforms() {
@@ -208,24 +208,14 @@ public final class Platforms {
 	}
 
 	/**
-	 * The platform of the process: opened by the first call when {@link #open()} did not, the null platform once it is closed.
+	 * The platform of the process: the one {@link #open()} (or {@link #install}) made, the null platform before that and after
+	 * {@link #close()}. It never opens a platform itself: one that nobody pumps nor closes would be left open (a test, a bench, a tool
+	 * without {@code Gale.run}), and with a store on the class path it would start the store.
 	 * @return the platform, never null
-	 * @throws IllegalArgumentException when the platform asked for cannot open
 	 */
 	public static Platform current() {
 		final GuardedPlatform now = Platforms.current;
-		if (now != null) {
-			return now;
-		}
-		synchronized (Platforms.LOCK) {
-			if (Platforms.current != null) {
-				return Platforms.current;
-			}
-			if (Platforms.ended) {
-				return NullPlatform.INSTANCE;
-			}
-			return Platforms.install(Platforms.select());
-		}
+		return now != null ? now : NullPlatform.INSTANCE;
 	}
 
 	/**

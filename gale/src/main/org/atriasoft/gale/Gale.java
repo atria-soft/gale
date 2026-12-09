@@ -108,18 +108,12 @@ public class Gale {
 
 	/**
 	 * The services of the platform the game runs on (achievements, overlay, user and language, device): the null platform, which
-	 * does nothing, unless a module brings another and {@link #run} opened it (doc/PLATFORM_S2.md). Never null, never throws once
-	 * the platform is open; calling it before {@link #run} opens the platform then. After the end of the application it is the
-	 * null platform.
+	 * does nothing, unless a module brings another and {@link #run} opened it (doc/PLATFORM_S2.md). Never null, never throws. It
+	 * opens nothing: before {@link #run} opened the platform, and after the end of the application, it is the null platform.
 	 * @return the platform
-	 * @throws GaleStartException when {@code -Dgale.platform=NAME} asks for a platform that cannot open
 	 */
 	public static Platform platform() {
-		try {
-			return Platforms.current();
-		} catch (final IllegalArgumentException ex) {
-			throw new GaleStartException("Can not open the platform: " + ex.getMessage(), ex);
-		}
+		return Platforms.current();
 	}
 
 	private Gale() {}
