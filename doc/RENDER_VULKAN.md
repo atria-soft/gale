@@ -540,18 +540,22 @@ Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repl
   proche portée d'une itération à l'autre, mêmes valeurs ; filets GL à 0 px, `RENDER_R4_GAME.md` §9) : `night_fog_msaa` se dessine (bornes
   mesurées, scène activée dans les deux scripts), `smoke-vulkan.sh` passe avec les ombres `low` et `high` (600 images, 0 message), et son
   défaut est de nouveau les ombres du jeu. Le programme de reproduction reste pour un rapport en amont (Mesa, lavapipe / gallivm).
-- **Essai de l'utilisatrice sur son GPU (reste de R6.10 ; rien n'en a été lancé ici, seule lavapipe a tourné)** : le jeu sous Vulkan dans la fenêtre SDL3, depuis `dementia/`
-  à jour (`git pull`, puis une fois `tools/play.sh` pour compiler ; `JAVA_TOOL_OPTIONS` s'ajoute à celui qui existe déjà) :
+- **Essai de l'utilisatrice sur son GPU (reste de R6.10 ; rien n'en a été lancé ici, seule lavapipe a tourné)** : le jeu sous Vulkan dans la fenêtre SDL3. Depuis `jatria_soft/` :
   ```
-  JAVA_TOOL_OPTIONS="-Dgale.backend=vulkan -Dgale.window=sdl -Dgale.debug=true" tools/play.sh --no-build --keys=azerty 2>&1 | tee /tmp/dementia-vulkan.log
+  sudo pacman -S vulkan-validation-layers
+  island sync
+  dementia/tools/play.sh --build-all
+  JAVA_TOOL_OPTIONS="-Dgale.backend=vulkan -Dgale.window=sdl -Dgale.debug=true" dementia/tools/play.sh --no-build --keys=azerty 2>&1 | tee /tmp/dementia-vulkan.log
   ```
-  (`-Dgale.debug=true` = la couche de validation, plus lent ; une seconde fois sans lui pour juger la fluidité ; `-Dgale.vsync=false` pour voir les images sans frein.)
+  (`island sync` met à jour tous les modules ; `--build-all` compile et installe le moteur puis lance le jeu, une seule fois : le fermer. Ajouter `-Dgale.vsync=false` pour voir les images sans frein ;
+  une seconde fois sans `-Dgale.debug=true`, plus lent, pour juger la fluidité. `JAVA_TOOL_OPTIONS` s'ajoute à celui qui existe déjà.)
   **À regarder** : le menu (souris, flèches, Entrée), « New Game » ou `--mode=training`, la visée à la souris (la sensibilité, Q-S1-2 : brute), `z q s d`, la molette, `&` `é`,
   tir, Échap (pause), l'image (ombres, ciel, HUD comme sous GL, rien de noir ni de papillotant), redimensionner la fenêtre, la réduire et la rendre, perdre le focus, la fermer
   (le jeu doit finir sans erreur, code 0).
   **À rapporter, du journal** : la ligne `SDL window WxH pixels on the video driver '...'` (`wayland` ou `x11`), la ligne `Vulkan on <nom du GPU> ... presenting to the window 'sdl', validation layer on`,
-  `Vulkan swapchain WxH, N images, FIFO|MAILBOX|IMMEDIATE`, toute ligne `WARN` ou `ERROR` de `VkDebugMessenger` (validation ; les « Loader Message » ne comptent pas), toute ligne `WARN` de `Backends`
-  (« cannot run ... is used instead » : le repli sur GL) et toute exception. Pour `VkWindowDemo` (orientation, `MAILBOX` / `FIFO`), la commande est dans les faits de R6.7.
+  `Vulkan swapchain WxH, N images, FIFO|MAILBOX|IMMEDIATE`, toute ligne `WARN` ou `ERROR` de `VkDebugMessenger` (validation ; les « Loader Message » ne comptent pas), le `WARN`
+  « VK_LAYER_KHRONOS_validation is not installed … runs without validation » (la couche manque : la ligne `Vulkan on` dit alors « requested but not installed »), l'exception
+  `IllegalArgumentException` « cannot run, and no other is taken in its place » (Vulkan demandé par son nom ne se replie pas sur GL) et toute autre exception. Pour `VkWindowDemo` (orientation, `MAILBOX` / `FIFO`), la commande est dans les faits de R6.7.
   Restent aussi pour elle, sans urgence : le coût d'un dessin (§1.4, mesuré sur lavapipe seulement), les types de mémoire (lavapipe n'en a qu'un) et les réussites du cache de pipelines (second lancement plus rapide).
 - **Limites connues** : la fenêtre n'est cible d'un `blit` qu'**à un échantillon** (Vulkan ne blitte pas dans une image
   multi-échantillon ; GL seulement à la même taille) : R4 doit passer par une passe pleine fenêtre, ou `-Dgale.vk.windowSamples=1`.
