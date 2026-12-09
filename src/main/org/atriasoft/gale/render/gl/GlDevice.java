@@ -30,6 +30,7 @@ import org.atriasoft.gale.render.FrameFences;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.ImmediateUploads;
 import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.PipelineState;
 import org.atriasoft.gale.render.PixelData;
@@ -78,7 +79,7 @@ import org.slf4j.LoggerFactory;
  * with direct state access: creating or filling one never touches a binding point. The device writes
  * state only through its {@link GlStateCache}.
  */
-public final class GlDevice implements RenderDevice {
+public final class GlDevice implements RenderDevice, ImmediateUploads {
 	private static final Logger LOGGER = LoggerFactory.getLogger(GlDevice.class);
 	/** Frames recorded while the GPU works (RENDER_API.md section 2.10): two, in GL too. */
 	static final int FRAMES_IN_FLIGHT = 2;
@@ -608,6 +609,30 @@ public final class GlDevice implements RenderDevice {
 			}
 		}
 		return track(new GlResourceSet(this, "set" + layout.set(), layout, bindings));
+	}
+
+	/** The immediate uploads of gale's resources ({@link GlUploads#uploadTexture}). */
+	@Override
+	public void uploadTextureNow(final GpuTexture texture, final TextureRegion region, final MemorySegment pixels) {
+		GlUploads.uploadTexture(texture, region, pixels);
+	}
+
+	/** The size of a buffer made for updates ({@link GlUploads#capacityFor}). */
+	@Override
+	public long updatableBufferSize(final long bytes) {
+		return GlUploads.capacityFor(bytes);
+	}
+
+	/** Whether a buffer takes an update in place ({@link GlUploads#fitsInPlace}). */
+	@Override
+	public boolean fitsInPlace(final GpuBuffer buffer, final long bytes) {
+		return GlUploads.fitsInPlace(buffer, bytes);
+	}
+
+	/** The immediate update of a DYNAMIC buffer ({@link GlUploads#uploadBuffer}). */
+	@Override
+	public void uploadBufferNow(final GpuBuffer buffer, final MemorySegment data) {
+		GlUploads.uploadBuffer(buffer, data);
 	}
 
 	@Override

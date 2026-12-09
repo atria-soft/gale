@@ -12,16 +12,15 @@ import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.ImmediateUploads;
 import org.atriasoft.gale.render.RenderDevice;
 import org.atriasoft.gale.render.TextureRegion;
-import org.atriasoft.gale.render.gl.GlDevice;
-import org.atriasoft.gale.render.gl.GlUploads;
 
 /**
  * What the resources of gale need from the render device, in one place (RENDER_API.md section 8, lot R2.6): they make
- * their objects with the device of the context and give them back through its deferred destruction. On the OpenGL device
- * their uploads are immediate ({@link GlUploads}, lot R4.6h); a device of another backend (Vulkan, the null one of the
- * tests) takes them through its own {@code upload}.
+ * their objects with the device of the context and give them back through its deferred destruction. On a device that offers
+ * {@link ImmediateUploads} (the OpenGL one, lot R4.6h) their uploads are immediate; a device of another backend (Vulkan, the null
+ * one of the tests) takes them through its own {@code upload}.
  */
 final class DeviceObjects {
 	private DeviceObjects() {
@@ -36,25 +35,16 @@ final class DeviceObjects {
 	}
 
 	/**
-	 * Tell if the device is the OpenGL one, whose uploads of the resources are immediate.
-	 * @param device the device
-	 * @return true for the OpenGL device
-	 */
-	static boolean isGl(final RenderDevice device) {
-		return device instanceof GlDevice;
-	}
-
-	/**
-	 * Replace a region of a texture: on OpenGL at once, any number of times in a frame (
-	 * {@link GlUploads#uploadTexture}), elsewhere through the device.
+	 * Replace a region of a texture: at once, any number of times in a frame, on a device that offers it
+	 * ({@link ImmediateUploads#uploadTextureNow}, OpenGL), elsewhere through the device.
 	 * @param device the device that made the texture
 	 * @param texture the texture
 	 * @param region the texels written
 	 * @param pixels the pixels, rows tightly packed
 	 */
 	static void upload(final RenderDevice device, final GpuTexture texture, final TextureRegion region, final MemorySegment pixels) {
-		if (device instanceof GlDevice) {
-			GlUploads.uploadTexture(texture, region, pixels);
+		if (device instanceof final ImmediateUploads immediate) {
+			immediate.uploadTextureNow(texture, region, pixels);
 		} else {
 			device.upload(texture, region, pixels);
 		}
@@ -63,13 +53,14 @@ final class DeviceObjects {
 	/**
 	 * A buffer of the device holding the data of a resource: floats (a
 	 * {@code Vector2f} gives x, y; a {@code Vector3f} x, y, z; a {@code Color} r, g, b, a) or the bits of integers. STATIC,
-	 * of the size of the data; on the OpenGL device with {@code updatable}, a DYNAMIC buffer with headroom that
-	 * {@link #update} fills again in place.
+	 * of the size of the data; with {@code updatable}, on a device of {@link ImmediateUploads} (OpenGL), a DYNAMIC buffer with
+	 * headroom that {@link #update} fills again in place.
 	 * @param device the device
 	 * @param label name for the debug tools
 	 * @param data a float[], int[], Vector2f[], Vector3f[] or Color[]
 	 * @param usage what the buffer is for
-	 * @param updatable true when the content is going to change: the buffer is made to be updated in place (OpenGL device only)
+	 * @param updatable true when the content is going to change: the buffer is made to be updated in place (a device of
+	 *        {@link ImmediateUploads} only)
 	 * @return the buffer, null when the data is empty or of another type (journaled)
 	 */
 	static GpuBuffer buffer(final RenderDevice device, final String label, final Object data, final BufferUsage usage, final boolean updatable) {
@@ -82,7 +73,7 @@ final class DeviceObjects {
 	 * @param label name for the debug tools
 	 * @param content the bytes, null for none
 	 * @param usage what the buffer is for
-	 * @param updatable true when the content is going to change (OpenGL device only)
+	 * @param updatable true when the content is going to change (a device of {@link ImmediateUploads} only)
 	 * @return the buffer, null when the content is empty
 	 */
 	static GpuBuffer buffer(final RenderDevice device, final String label, final MemorySegment content, final BufferUsage usage,
@@ -90,32 +81,34 @@ final class DeviceObjects {
 		if (content == null || content.byteSize() == 0) {
 			return null;
 		}
-		if (updatable && isGl(device)) {
-			return device.createBuffer(new BufferDesc(label, GlUploads.capacityFor(content.byteSize()), EnumSet.of(usage), BufferUpdate.DYNAMIC),
-					content);
+		if (updatable && device instanceof final ImmediateUploads immediate) {
+			return device.createBuffer(
+					new BufferDesc(label, immediate.updatableBufferSize(content.byteSize()), EnumSet.of(usage), BufferUpdate.DYNAMIC), content);
 		}
 		return device.createBuffer(new BufferDesc(label, content.byteSize(), EnumSet.of(usage), BufferUpdate.STATIC), content);
 	}
 
 	/**
-	 * Tell if {@code content} can replace the content of {@code current} in place: on the OpenGL device, a buffer made
-	 * updatable and big enough (then {@link #update}: no new buffer, as {@code glBufferSubData}).
+	 * Tell if {@code content} can replace the content of {@code current} in place: on a device of {@link ImmediateUploads}
+	 * (OpenGL), a buffer made updatable and big enough (then {@link #update}: no new buffer, as {@code glBufferSubData}).
 	 * @param device the device
 	 * @param current the buffer held, null for none
 	 * @param content the new content, null for none
 	 * @return true when {@link #update} can be used
 	 */
 	static boolean fitsInPlace(final RenderDevice device, final GpuBuffer current, final MemorySegment content) {
-		return content != null && content.byteSize() > 0 && isGl(device) && GlUploads.fitsInPlace(current, content.byteSize());
+		return content != null && content.byteSize() > 0 && device instanceof final ImmediateUploads immediate
+				&& immediate.fitsInPlace(current, content.byteSize());
 	}
 
 	/**
 	 * Replace the content of a buffer that {@link #fitsInPlace}.
+	 * @param device the device that made the buffer, one of {@link ImmediateUploads}
 	 * @param buffer the buffer
 	 * @param content the new content
 	 */
-	static void update(final GpuBuffer buffer, final MemorySegment content) {
-		GlUploads.uploadBuffer(buffer, content);
+	static void update(final RenderDevice device, final GpuBuffer buffer, final MemorySegment content) {
+		((ImmediateUploads) device).uploadBufferNow(buffer, content);
 	}
 
 	/**

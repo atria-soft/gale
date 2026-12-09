@@ -245,7 +245,7 @@ public class ResourceVirtualArrayObject extends Resource {
 			}
 			for (int slot = 0; slot < held.length; slot++) {
 				if (inPlace[slot]) {
-					DeviceObjects.update(held[slot], content[slot]);
+					DeviceObjects.update(device, held[slot], content[slot]);
 				}
 			}
 		} catch (final RuntimeException | Error e) {
