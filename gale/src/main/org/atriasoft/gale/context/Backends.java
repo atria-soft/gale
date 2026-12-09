@@ -29,6 +29,10 @@ import org.slf4j.LoggerFactory;
  * exists) is skipped by the default choice, which takes the next one and announces it once in the log; asked for by name it is
  * refused with the reason, never replaced (RENDER_VULKAN.md section 2). An unknown name, or a window that cannot show the API
  * of the backend, is refused with the names available.
+ * <p>
+ * Each render backend is a module of its own (doc/RENDER_R5.md): {@code org.atriasoft:gale-gl}, {@code gale-vk} and
+ * {@code gale-null}, that an application takes at runtime scope. A backend of gale asked for by name whose module is not on the
+ * class path is refused with the name of the module to add, and so is a class path without any backend.
  */
 public final class Backends {
 	/** The system property that names the render backend. */
@@ -36,6 +40,19 @@ public final class Backends {
 	/** The system property that names the window. */
 	public static final String WINDOW_PROPERTY = "gale.window";
 	private static final Logger LOGGER = LoggerFactory.getLogger(Backends.class);
+
+	/**
+	 * A render backend of gale and the module that brings it (doc/RENDER_R5.md).
+	 * @param backend the name of the backend ({@code -Dgale.backend})
+	 * @param module the Maven coordinates of its module, without version
+	 * @param draws false for the null backend
+	 */
+	private record Module(String backend, String module, boolean draws) {
+	}
+
+	/** The render backends of gale, in the order of the messages. */
+	private static final List<Module> MODULES = List.of(new Module("gl", "org.atriasoft:gale-gl", true),
+			new Module("vulkan", "org.atriasoft:gale-vk", true), new Module("null", "org.atriasoft:gale-null", false));
 
 	/**
 	 * What was chosen.
@@ -137,7 +154,8 @@ public final class Backends {
 	private static Selection choose(final String backendName, final String windowName, final List<RenderBackendProvider> backends,
 			final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
 		if (backends.isEmpty()) {
-			throw new IllegalArgumentException("No render backend found on the class path: the service file META-INF/services/"
+			throw new IllegalArgumentException("No render backend found on the class path: add at runtime scope the modules of the ones "
+					+ "the application runs, " + Backends.modules(true) + " (doc/RENDER_R5.md of gale); or the service file META-INF/services/"
 					+ RenderBackendProvider.class.getName() + " is missing (a shaded or jlinked jar that dropped it?)");
 		}
 		if (windows.isEmpty()) {
@@ -164,8 +182,30 @@ public final class Backends {
 				return new Selection(backend, window);
 			}
 		}
+		for (final Module module : Backends.MODULES) {
+			if (module.backend().equals(wanted)) {
+				throw new IllegalArgumentException("The render backend '" + wanted + "' (-D" + Backends.BACKEND_PROPERTY
+						+ ") is not on the class path: add the module " + module.module() + " at runtime scope (doc/RENDER_R5.md of gale); available "
+						+ Backends.names(backends, RenderBackendProvider::name));
+			}
+		}
 		throw new IllegalArgumentException("Unknown render backend '" + backendName + "' (-D" + Backends.BACKEND_PROPERTY + "): available "
 				+ Backends.names(backends, RenderBackendProvider::name));
+	}
+
+	/**
+	 * The modules of the render backends of gale, with the name of each backend, for a message.
+	 * @param withNull whether the null backend is named
+	 * @return the list, as {@code org.atriasoft:gale-gl (gl), ...}
+	 */
+	private static String modules(final boolean withNull) {
+		final List<String> names = new ArrayList<>();
+		for (final Module module : Backends.MODULES) {
+			if (withNull || module.draws()) {
+				names.add(module.module() + " (" + module.backend() + ")");
+			}
+		}
+		return String.join(", ", names);
 	}
 
 	/**
@@ -206,7 +246,8 @@ public final class Backends {
 		}
 		if (!draws) {
 			throw new IllegalArgumentException("No render backend draws: available " + Backends.names(backends, RenderBackendProvider::name)
-					+ " (the null backend draws nothing: ask for it with -D" + Backends.BACKEND_PROPERTY + "=null)");
+					+ " (the null backend draws nothing: ask for it with -D" + Backends.BACKEND_PROPERTY + "=null; the modules "
+					+ Backends.modules(false) + " bring the ones that draw, at runtime scope)");
 		}
 		if (!probeFailed && windowRefused != null) {
 			// nothing was probed: the usual refusal of the window, for the backend of the highest priority
