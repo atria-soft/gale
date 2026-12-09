@@ -1,6 +1,6 @@
 # Lot R5 : gale découpé en modules Maven
 
-Date : 2026-12-09. Conception du lot R5 de `RENDER_BACKENDS.md` (§3), après la fin de R4 : plus aucun module hors de gale ne
+Date : 2026-12-09. **Fait le 2026-12-09** (faits au §6). Conception du lot R5 de `RENDER_BACKENDS.md` (§3), après la fin de R4 : plus aucun module hors de gale ne
 touche OpenGL (`FacadeBanTest` partout), `org.lwjgl` n'apparaît que dans `render.gl` (`RenderApiLwjglRatchetTest`), mais LWJGL
 reste en portée `compile` dans le `pom.xml` de gale, donc transitif vers tous les modules. R5 coupe cette fuite : **les natifs
 LWJGL ne sont tirés que par le backend qui s'en sert**. Les décisions D4 et D6 (§4) tiennent : modules quand l'API est figée,
@@ -78,8 +78,9 @@ Chaque test va dans le module qui le compile : la base garde les tests purs ; `g
 base qui ont besoin d'un périphérique (contexte, ressources, fenêtre headless, règles de frame : ils font un `NullDevice`) ;
 `gale-vk` `render.vk` ; `gale-gl` `render.gl` et ce qui veut les trois fournisseurs ensemble (`BackendsTest`, `GaleRunTest`, la
 vérification `test/apicheck`). Les fixtures partagées (`TransferScenarios`, `InterruptScenarios`, `MipReference`, `TestLayouts`,
-les shaders d'essai) restent dans la base et passent par son `test-jar` ; `gale-vk` publie le sien pour `VkValidationWatch`. Ordre
-du réacteur : `gale`, `gale-null`, `gale-vk`, `gale-gl`.
+les shaders d'essai) restent dans la base et passent par son `test-jar` ; `gale-vk` publie le sien pour `VkValidationWatch`. Ces
+dépendances `test-jar` vivent dans un profil `test-fixtures`, éteint par `-Dmaven.test.skip=true` (§6). Ordre du réacteur : `gale`,
+`gale-null`, `gale-vk`, `gale-gl`.
 
 Les cliquets deviennent des **frontières de modules** : la base, `gale-vk` et `gale-null` vérifient qu'aucune classe LWJGL n'est sur
 leur classpath de test (`Class.forName` échoue) ni aucun backend qu'ils ne déclarent pas ; `gale-gl` vérifie qu'il porte LWJGL ;
@@ -112,4 +113,55 @@ commentaires du pom racine décrivent les modules.
 
 ## 6. Faits
 
-(À remplir à la fin du lot.)
+**Commits** (2026-12-09). gale : `d199c02` (cette note), `92974d0` (`ImmediateUploads`), `2561b1b` (formats filtrés du périphérique
+GL), `a42fdfb` (le parent et les quatre modules, tout le code dans `gale`), `91edb70` (`render.gl` et LWJGL dans `gale-gl`),
+`f9f15ca` (`render.vk` dans `gale-vk`, vérifications Vulkan sur son classpath), `38fded4` (`render.nil` et les tests à `NullDevice`
+dans `gale-null`), `9848f2b` (isolation de deux tests), `436ec1f` (le message du module manquant), `cdeed6d` (les frontières),
+`0bf75cb` (le profil des test-jars), `2f7397b` (la doc). ege : `28dd2ac` (`DepthThumbnailDrawer` sans `GlDevice`), `fd71967`.
+ewol `9f4ed3e`, loader3d `23fa6fb`, eMapRender `f743355`, dementia `883bac9c`, eMapFactory `b88eaa1`, eMapFactoryZeroK `58569a3`, eFlora
+`aff5c80`, eArchi `369dd31`, eFauna `7e72cfe` (les dépendances du §3 ; les labs : `lab.sh` cherche aussi `gale-gl`, `gale-vk`,
+`gale-null`) ; manifeste `f62cedf`.
+
+**Les modules** : `gale` 188 sources principales et 57 de test (jar 444 Ko), `gale-null` 13 et 31 (32 Ko), `gale-vk` 169 et 35
+(456 Ko), `gale-gl` 33 et 23 (128 Ko, plus les 1,9 Mo de LWJGL qu'il tire). Tests : 353 (1 ignoré : `AwtIdentityTest` sans écran)
++ 198 + 147 + 95 = 793, contre 779 avant (les 14 de plus : `BackendsModulesTest` et les quatre tests de frontière).
+
+**Preuve par `dependency:tree`** : dans le réacteur de gale, `org.lwjgl` n'apparaît que sous `gale-gl` (6 entrées : `lwjgl`,
+`lwjgl-jawt`, `lwjgl-opengl`, les deux natifs, `lwjgl3-awt`), aucune sous `gale`, `gale-null`, `gale-vk`, tests compris. En portée
+`compile` comme `runtime`, ewol, ege, eMapRender, loader3d, ewolmaterialdesign, ephysics-skeleton, eFlora, eArchi, eFauna : 0
+`org.lwjgl`, 0 backend. dementia, eMapFactory, eMapFactoryZeroK : 0 en `compile`, 6 `org.lwjgl` et les 3 backends en `runtime` ;
+aucun `lwjgl-openal` (l'exclusion de dementia est tombée avec lui). Les tests de frontière (`org.atriasoft.gale.modules`) le
+vérifient à chaque `mvn test` par `Class.forName` sur le classpath de test de chaque module.
+
+**Écarts à la conception** :
+- **Les test-jars sous `-Dmaven.test.skip=true`** : `init-maven-repo.sh` et `play.sh --build-all` sautent les tests, le
+  test-jar de `gale` n'est pas empaqueté, et Maven résout quand même les dépendances de test de `gale-null` : échec sur un dépôt
+  qui ne l'a jamais eu. Les dépendances `test-jar` sont dans un profil actif quand `maven.test.skip` ne vaut pas `true`.
+- **Un test dépendait de l'ordre** : `InputModifiersTest` et `PeriodicLockTest` laissaient leur contexte comme contexte de gale ;
+  passés avant `GaleApplicationBeforeRunTest` (ordre du système de fichiers, que le déplacement a changé), ils lui faisaient
+  ignorer ses trois tests. Ils l'effacent après chaque test.
+- **Sorties périmées** : déplacer du code d'un module à l'autre sans `clean` laisse l'ancien `META-INF/services` dans
+  `target/classes` de la base (`ServiceConfigurationError: GlAwtSurfaceFactory not found` sur le classpath de `gale-vk`). Une
+  extraction neuve n'est pas touchée ; dans un checkout qui avait l'ancien gale, le `target/` à la racine du dépôt ne sert plus
+  et peut être effacé.
+- Les labs d'eFlora, d'eArchi et d'eFauna cherchent les modules dans `~/.m2` en dur : `lab-smoke.sh` ne passe qu'une fois les
+  nouveaux artefacts installés là (pas avec `-Dmaven.repo.local`).
+
+**Filets**, sur `develop` après le dernier commit de code :
+- GL, à 0 px (`REF_FUZZ=0 REF_MAX_PIXELS=0`) : ewol 24/24, ege 6/6 et la vérification `widgetoff`, dementia 9/9, eMapFactory
+  16/16, eMapFactoryZeroK 18/18 ; `render-api-check.sh` PASS.
+- Vulkan (lavapipe) : `ui-reference-vulkan.sh` 24/24, `scene-check --backend vulkan`, `reference-images compare --backend
+  vulkan`, `smoke-vulkan.sh` (335 images, 0 message de validation), les deux éditeurs `--backend vulkan`,
+  `render-api-check --backend vulkan` : PASS ; `vk-device-check.sh`, `vk-swapchain-check.sh`, `sdl-input-check.sh` sur le
+  classpath de `gale-vk` (sans aucun LWJGL), `vk-fallback-check.sh` : PASS.
+- SDL : dementia `REF_WINDOW=sdl` 9/9 à 0 px, les éditeurs en SDL 16/16 et 18/18, `render-api-check --window sdl` PASS.
+  `sdl-x11-input-check.sh` échoue sur deux pas (« the pointer enters the window », « the pointer leaves, then enters » :
+  l'entrée arrive à la position du premier mouvement, le script attend la dernière connue), à l'identique sur gale avant R5
+  (`04bff4f`), sous GL comme sous Vulkan : antérieur au lot (la correction d'entrée du pointeur SDL de R4.6i), pas corrigé ici.
+- `smoke.sh --lab` (deux captures, 0 exception), `showcase.sh` avec `LAB_COMPILE_ONLY=1`, `play.sh --build-all` (classpath :
+  `gale`, `gale-gl` et LWJGL, `gale-vk`, `gale-null`) : PASS.
+- Suites complètes, une fois chacune : gale 793 (1 ignoré), ewol 2079 (1 ignoré), loader3d 49, ege 348, eMapRender 92, dementia
+  3539, eMapFactory 61, eMapFactoryZeroK 52, labs d'eFlora 60, d'eArchi 78, d'eFauna 7, `ewol/samples` 12, `ege/samples` 2 : 0
+  échec.
+- Construction de zéro : le réacteur racine entier, `install -Dmaven.test.skip=true` (ce que fait `init-maven-repo.sh`) dans un
+  dépôt local vide, en ligne : SUCCESS, dans l'ordre du pom racine.

@@ -275,6 +275,12 @@ GL hors de `gale.render.gl` ».
 
 ### R5 : découper en modules Maven (petit)
 
+> **Fait le 2026-12-09** (`RENDER_R5.md`, faits au §6) : gale est le parent de `gale` (API, fenêtres, entrées, ressources, outils de
+> shaders, aucun LWJGL), `gale-gl` (le seul à tirer LWJGL et ses natifs), `gale-vk` (FFM) et `gale-null`. Les bibliothèques dépendent
+> de `gale` seul, les applications prennent les trois backends en `runtime` ; un backend demandé sans son module est refusé avec le
+> nom du module à ajouter. Aucun paquet n'a changé de nom. Vulkan n'a jamais tiré `lwjgl-vulkan`, `lwjgl-vma`, `lwjgl-shaderc` ni
+> `lwjgl-spvc` (D6 : FFM, outils de shaders par processus).
+
 `gale` (API, fenêtre, entrées, ressources) · `gale-gl` · `gale-vk` · `gale-null` ; les natives LWJGL
 spécifiques (`lwjgl-opengl`, `lwjgl-vulkan`, `lwjgl-vma`, `lwjgl-shaderc`, `lwjgl-spvc`) ne sont tirées que par
 le backend qui s'en sert. Mettre à jour l'ordre du `pom.xml` racine et le manifeste.
