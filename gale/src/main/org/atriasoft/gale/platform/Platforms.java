@@ -255,7 +255,9 @@ public final class Platforms {
 		final GuardedPlatform now = Platforms.current;
 		Platforms.current = null;
 		if (now != null) {
+			final String name = now.name();
 			now.close();
+			LOGGER.info("Platform: {} closed", name);
 		}
 	}
 }

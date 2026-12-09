@@ -233,6 +233,20 @@ class PlatformsTest {
 	}
 
 	@Test
+	void theClosingIsToldOnceAndNothingIsToldWhenNothingWasOpen() {
+		Platforms.reset();
+		try (LogWatch watch = new LogWatch(Platforms.class)) {
+			Platforms.close();
+			assertTrue(watch.lines(Level.INFO).isEmpty(), "nothing was open");
+			Platforms.reset();
+			Platforms.open();
+			Platforms.close();
+			Platforms.close();
+			assertEquals(List.of("Platform: null", "Platform: null closed"), watch.lines(Level.INFO));
+		}
+	}
+
+	@Test
 	void anOpenAfterTheClosingStartsAgainAndTheOneOpenIsClosedFirst() {
 		final RecordingPlatform first = new RecordingPlatform();
 		Platforms.install(first);
