@@ -13,10 +13,16 @@ import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
 import org.atriasoft.gale.key.KeyType;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /** An input event keeps the keys held when it happened, though it is handled later, on the GUI thread. */
 class InputModifiersTest {
+	/** A context sets itself as the context of gale: the next test of the JVM must not find it (GaleApplicationBeforeRunTest). */
+	@AfterEach
+	void forgetTheContext() {
+		GaleContext.setContext(null);
+	}
 
 	/** Records the keys held of each event it receives. */
 	private static final class RecordingApplication extends GaleApplication {

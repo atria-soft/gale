@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.atriasoft.gale.GaleApplication;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -19,6 +20,11 @@ import org.junit.jupiter.api.Test;
  * thread lays them out and draws them, the two must never overlap.
  */
 class PeriodicLockTest {
+	/** A context sets itself as the context of gale: the next test of the JVM must not find it (GaleApplicationBeforeRunTest). */
+	@AfterEach
+	void forgetTheContext() {
+		GaleContext.setContext(null);
+	}
 
 	/** Counts its periodic calls. */
 	private static final class CountingApplication extends GaleApplication {
