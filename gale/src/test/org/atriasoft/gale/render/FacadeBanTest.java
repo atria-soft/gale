@@ -17,13 +17,15 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * Ban on the facade that gale deleted (lot R4.6h of gale/doc/RENDER_R4_EDITORS.md): no source of the module, main or test, names it
- * again. It replaces the ratchet that counted its uses down to 0. Comments, strings and text blocks are left out, imports are not:
+ * Ban on the facade that gale deleted (lot R4.6h of gale/doc/RENDER_R4_EDITORS.md): no source of the modules of gale (gale,
+ * gale-null, gale-vk, gale-gl: doc/RENDER_R5.md), main or test, names it again. It replaces the ratchet that counted its uses down to 0. Comments, strings and text blocks are left out, imports are not:
  * a fully qualified name is found as well as an import. A name found here means a class that gale no longer has (the code would
  * not compile either): the draws go through the render API, {@code org.atriasoft.gale.render.RenderDevice}.
  */
 class FacadeBanTest {
-	/** The source folders scanned, relative to the module. */
+	/** The modules of gale, folders of the parent of this module. */
+	private static final List<String> MODULES = List.of("gale", "gale-null", "gale-vk", "gale-gl");
+	/** The source folders scanned in each module that has them. */
 	private static final List<String> SOURCE_FOLDERS = List.of("src/main", "src/test");
 
 	/** Anything of the package of the facade, written as an import or as a qualified name. */
@@ -95,20 +97,25 @@ class FacadeBanTest {
 	void noSourceNamesTheFacade() throws IOException {
 		final List<String> errors = new ArrayList<>();
 		int files = 0;
-		for (final String folder : FacadeBanTest.SOURCE_FOLDERS) {
-			final Path root = Paths.get(folder);
-			assertTrue(Files.isDirectory(root), "source folder not found: " + root.toAbsolutePath());
-			try (Stream<Path> walk = Files.walk(root)) {
-				for (final Path file : walk.filter(path -> path.toString().endsWith(".java")).toList()) {
-					files++;
-					final List<String> found = FacadeBanTest.bans(FacadeBanTest.code(Files.readString(file, StandardCharsets.UTF_8)));
-					if (!found.isEmpty()) {
-						errors.add(root.relativize(file) + " (" + folder + "): " + found);
+		assertTrue(Files.isDirectory(Paths.get("../gale/src/main")), "the modules of gale are not around: " + Paths.get("..").toAbsolutePath());
+		for (final String module : FacadeBanTest.MODULES) {
+			for (final String folder : FacadeBanTest.SOURCE_FOLDERS) {
+				final Path root = Paths.get("..", module, folder);
+				if (!Files.isDirectory(root)) {
+					continue;
+				}
+				try (Stream<Path> walk = Files.walk(root)) {
+					for (final Path file : walk.filter(path -> path.toString().endsWith(".java")).toList()) {
+						files++;
+						final List<String> found = FacadeBanTest.bans(FacadeBanTest.code(Files.readString(file, StandardCharsets.UTF_8)));
+						if (!found.isEmpty()) {
+							errors.add(root.relativize(file) + " (" + module + "/" + folder + "): " + found);
+						}
 					}
 				}
 			}
 		}
-		assertTrue(files > 450, "the scan must see the whole module, saw " + files + " files");
+		assertTrue(files > 450, "the scan must see every module of gale, saw " + files + " files");
 		assertTrue(errors.isEmpty(), "the facade of gale is gone, draw through the render API (org.atriasoft.gale.render.RenderDevice): " + errors);
 	}
 

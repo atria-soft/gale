@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Test;
  */
 class BackendSeamRatchetTest {
 	private static final Path MAIN = Path.of("src/main/org/atriasoft/gale");
+	/** The sources of the OpenGL backend, in the module gale-gl beside this one (doc/RENDER_R5.md). */
+	private static final Path GL_MAIN = Path.of("../gale-gl/src/main/org/atriasoft/gale");
 	private static final Pattern GL_OR_LWJGL = Pattern.compile("org\\.atriasoft\\.gale\\.render\\.gl\\b|org\\.lwjgl");
 	private static final Pattern VULKAN = Pattern.compile("org\\.atriasoft\\.gale\\.render\\.vk\\b");
 
@@ -55,7 +57,7 @@ class BackendSeamRatchetTest {
 	@Test
 	void theGlBackendDoesNotNameTheVulkanBackend() throws IOException {
 		final int[] files = { 0 };
-		final List<String> offenders = BackendSeamRatchetTest.offenders(BackendSeamRatchetTest.MAIN.resolve("render/gl"), BackendSeamRatchetTest.VULKAN, files);
+		final List<String> offenders = BackendSeamRatchetTest.offenders(BackendSeamRatchetTest.GL_MAIN.resolve("render/gl"), BackendSeamRatchetTest.VULKAN, files);
 		assertTrue(files[0] > 20, "the scan must see render.gl, saw " + files[0] + " files");
 		assertEquals(List.of(), offenders, "render.gl names render.vk");
 	}
