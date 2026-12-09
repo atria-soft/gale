@@ -22,6 +22,8 @@ import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
 import org.atriasoft.gale.key.KeyType;
+import org.atriasoft.gale.platform.Platform;
+import org.atriasoft.gale.platform.Platforms;
 import org.atriasoft.gale.render.Frame;
 import org.atriasoft.gale.render.FrameCapture;
 import org.atriasoft.gale.render.RenderDevice;
@@ -234,6 +236,14 @@ public abstract class GaleContext {
 	// Called by Consumer
 	public ActionToDoInAsyncLoop getAction() {
 		return this.msgSystemAsync.getElementWait();
+	}
+
+	/**
+	 * The services of the platform the game runs on: the same as {@link org.atriasoft.gale.Gale#platform()}.
+	 * @return the platform, never null
+	 */
+	public Platform getPlatform() {
+		return Platforms.current();
 	}
 
 	public GaleApplication getApplication() {
@@ -598,9 +608,14 @@ public abstract class GaleContext {
 				*/
 				if (this.application != null) {
 					if (this.applicationState == ApplicationState.RUNNING) {
+						// The platform (doc/PLATFORM_S2.md section 2.3): its writes applied, its callbacks read and its listeners told, on
+						// this thread and before the application regenerates its display, so a pause the overlay opens shows in this
+						// image. While its overlay is open an image is presented at each turn (no widget laid out again): the overlay
+						// draws at the swap of the frame.
+						final boolean overlayShown = Platforms.pump();
 						// Redraw all needed elements
 						this.application.onRegenerateDisplay(this);
-						needRedraw = this.application.isDrawingNeeded();
+						needRedraw = this.application.isDrawingNeeded() || overlayShown;
 					} else {
 						needRedraw = true;
 					}
@@ -996,6 +1011,8 @@ public abstract class GaleContext {
 				runLifeCycle("onStop", () -> appl.onStop(this));
 				runLifeCycle("onDestroy", () -> appl.onDestroy(this));
 			}
+			// The platform ends after onDestroy: what the last image unlocked leaves with it (never throws)
+			Platforms.close();
 			// No frame comes any more: what waits for the frames of the device is cleaned up by the updates below.
 			final RenderDevice device = detachRenderDevice();
 			if (hasGlContext) {

@@ -55,6 +55,7 @@ gale/gale/
 │   │   ├── GaleContext.java        # Abstract context (render loop, resources)
 │   │   ├── WindowContext.java      # Context of Gale.run: a window + a render backend
 │   │   └── Backends.java           # -Dgale.backend / -Dgale.window, ServiceLoader
+│   ├── platform/                   # Platform services (lot S2): Platform, PlatformProvider, Platforms, NullPlatform, GuardedPlatform, RecordingPlatform
 │   ├── window/                     # WindowBackend, FrameDriver, WindowListener, RenderSurface
 │   │   ├── awt/AwtWindow.java      # JFrame, input listeners, EDT loop (canvas from AwtSurfaceFactory)
 │   │   └── headless/HeadlessWindow.java # No screen: loop on the calling thread

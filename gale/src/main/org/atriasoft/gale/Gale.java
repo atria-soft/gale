@@ -5,6 +5,8 @@ import java.nio.file.Path;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
+import org.atriasoft.gale.platform.Platform;
+import org.atriasoft.gale.platform.Platforms;
 import org.atriasoft.gale.render.RenderSettings;
 import org.atriasoft.gale.window.WindowIdentity;
 import org.slf4j.Logger;
@@ -84,13 +86,40 @@ public class Gale {
 	 */
 	public static int run(final GaleApplication application, final String[] arg) {
 		init();
+		// the platform opens before the window and the render device (Steam wants it so for its overlay), and closes with the
+		// application (GaleContext.operatingSystemShutdown), or here when no window opens
+		try {
+			Platforms.open();
+		} catch (final IllegalArgumentException ex) {
+			throw new GaleStartException("Can not open the platform: " + ex.getMessage(), ex);
+		}
 		final GaleContext context;
 		try {
 			context = WindowContext.create(application, arg);
 		} catch (final IllegalArgumentException ex) {
+			Platforms.close();
 			throw new GaleStartException("Can not allocate the interface of the GUI: " + ex.getMessage(), ex);
+		} catch (final RuntimeException | Error ex) {
+			Platforms.close();
+			throw ex;
 		}
 		return context.run();
+	}
+
+	/**
+	 * The services of the platform the game runs on (achievements, overlay, user and language, device): the null platform, which
+	 * does nothing, unless a module brings another and {@link #run} opened it (doc/PLATFORM_S2.md). Never null, never throws once
+	 * the platform is open; calling it before {@link #run} opens the platform then. After the end of the application it is the
+	 * null platform.
+	 * @return the platform
+	 * @throws GaleStartException when {@code -Dgale.platform=NAME} asks for a platform that cannot open
+	 */
+	public static Platform platform() {
+		try {
+			return Platforms.current();
+		} catch (final IllegalArgumentException ex) {
+			throw new GaleStartException("Can not open the platform: " + ex.getMessage(), ex);
+		}
 	}
 
 	private Gale() {}

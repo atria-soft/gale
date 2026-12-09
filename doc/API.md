@@ -120,6 +120,29 @@ with a fake portal, skipped without the daemon), `ChainedScreenPickerTest`. A co
 | `markDrawingIsNeeded()` | Request next frame redraw |
 | `exit()` | Exit the application |
 
+## Platform services (lot S2)
+
+`Gale.platform()` (or `GaleContext.getPlatform()`) gives the services of the platform the game runs on, package
+`org.atriasoft.gale.platform`, Java only, no type of any store. Without a module that brings one it is the null platform, which
+opens nothing and never fails (the model of a silent sound output). Design and facts: `doc/PLATFORM_S2.md`; choice, fallback and
+properties: `doc/RUNTIME.md`, "The platform".
+
+```java
+final Platform platform = Gale.platform();               // never null, never throws once open
+platform.unlockAchievement("FIRST_BLOOD");               // idempotent, queued, applied on the loop thread at the next turn
+final Platform.Subscription s = platform.onOverlay(open -> { /* loop thread, before the frame */ });
+```
+
+| Method | Meaning |
+|---|---|
+| `name()`, `user()`, `formFactor()` | `null`/`steam`/... for the log; a `PlatformUser` (display name, `Locale`) and a `FormFactor` (`DESKTOP`, `HANDHELD`), snapshots taken at the opening |
+| `unlockAchievement(id)`, `isAchievementUnlocked(id)` | the write comes from any thread and is queued; the read is a snapshot refreshed by the loop |
+| `overlayActive()`, `onOverlay(listener)` | the overlay of the platform is open; the listener is called on the loop thread, before `onRegenerateDisplay`, once for each change |
+
+The rules: nothing throws, nothing blocks, **one thread calls the native library** (the loop's), the platform opens before the window and
+closes after `onDestroy`, an overlay that is open makes gale draw each turn. A game must never let the platform influence its
+simulation (doc/PLATFORM_S2.md section 4). `RecordingPlatform` (installed with `Platforms.install`) is the platform of the tests.
+
 ## Input System
 
 ### KeyKeyboard (keyboard keys)

@@ -24,6 +24,8 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 |---|---|---|
 | `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`, priority 100), `vulkan` (`render.vk.VkRenderDevice`, priority 50), `null` (`render.nil.NullDevice`, draws nothing) | the highest priority that draws (never `null`) and that can run here: `gl` until Vulkan becomes the default (R6bis) |
 | `-Dgale.window` | `awt`, `headless`, `sdl` (table below) | the highest priority that shows the API of the backend by default (`WindowBackendProvider.defaultFor`) |
+| `-Dgale.platform` | `null` (and `steam`, module `gale-steam`, lot S3) | the highest priority that can open: with gale alone, the null platform (below, "The platform") |
+| `-Dgale.platform.formFactor` | `desktop`, `handheld` | what the platform detects (the null one: `desktop`); forces it whatever the platform; another value is ignored with a `WARN` |
 | `-Dgale.vsync` | `true`, `false` | what the application asks (`GaleApplication.setVsync`, off by default); the property forces it (another value is ignored with a `WARN`) |
 | `-Dgale.debug` | `true` | off. Neutral (OpenGL and Vulkan; `-Dgale.glDebug` is its alias, either turns on the debug mode of whichever backend runs; `DebugSetting.enabled()`). On Vulkan: the validation layer (`VK_LAYER_KHRONOS_validation`; its synchronization validation is a setting of the layer, `VK_KHRONOS_VALIDATION_VALIDATE_SYNC=true`, which the checks set) and a debug messenger; the messages go to the log (errors and warnings counted, information at `debug`, the loader's at `trace`), the open debug groups and object names are added to them |
 | `-Dgale.pick.portal` | `false` | on. `false` skips the freedesktop portal in the pick of a color anywhere on the screen (the AWT `Robot` way is then the only one; doc/API.md, "Platform: pick a color anywhere on the screen"). Used by the checks under Xvfb, so that they do not show the picker of the user's own session |
@@ -92,6 +94,25 @@ nothing to probe.
   application (`stop(1)`).
 - `BackendsTest` makes the choice with fake providers (the `sdl` window is a fake there): `mvn test` never loads `libvulkan` or SDL3.
   `tools/vk-fallback-check.sh` runs the cases with the real probe.
+
+#### The platform (lot S2)
+
+`Gale.run` opens the platform of the process **before** the window and the render device (`Platforms.open()`: the platforms
+are `platform.PlatformProvider`s found by `ServiceLoader`, the choice of `Backends`' model, doc/PLATFORM_S2.md), writes one `INFO` line
+(`Platform: null`, or `Platform: NAME (form factor F, language L)`: never the name of the user), and closes it in
+`operatingSystemShutdown` after `onDestroy`. `Gale.platform()` gives it to the application (never null; the null platform after the
+end). The loop pumps it **once per turn, on its own thread, just before `onRegenerateDisplay`**: the queued writes are applied in
+order, the platform reads its callbacks, the listeners (`Platform.onOverlay`) are told. While the overlay of the platform is open
+gale draws an image each turn (`needRedraw`, no widget laid out again).
+
+| | The platform can open | It cannot |
+|---|---|---|
+| no `-Dgale.platform` | the highest priority | the next one, down to the null platform, and **one** `WARN` line of `org.atriasoft.gale.platform.Platforms` when something other than the null platform was passed over (`Platform: steam unavailable (REASON), the game runs without it`) |
+| `-Dgale.platform=NAME` | that one | no fallback: `Gale.run` throws a `GaleStartException` (`Can not open the platform: ...`); a known name whose module is missing names the module to add at runtime scope (`steam`: `org.atriasoft:gale-steam`) |
+
+A platform that fails on the way (an exception of any call) gives **one** `WARN` line and the null platform takes over for the rest of
+the process (`GuardedPlatform`); the listeners are told the overlay closed. `PlatformsTest`, `GuardedPlatformTest`, `NullPlatformTest`
+and `RecordingPlatformTest` (module `gale`, fake providers) and `PlatformLoopTest` (module `gale-null`) check it without any library.
 
 #### The Vulkan backend
 
@@ -239,7 +260,7 @@ ending the process (the thread gets its name back and the static context is clea
 the uncaught exception handler). With `-Dgale.backend=null` an application runs in `mvn test` (`HeadlessApiCheckTest`), .
 
 The `operatingSystemDraw()` call internally:
-1. Processes async message queue
+1. Processes async message queue; when the application runs, pumps the platform (`Platforms.pump()`) and calls `onRegenerateDisplay`; an open overlay of the platform counts as a request to draw
 2. Marks the render thread (`ResourceManager.enterRenderThread`)
 3. When something must be redrawn, begins a frame of the render device (`GaleContext.getFrame()`; the window size first
    when it changed): the clean-ups of the resources released two frames before run there
