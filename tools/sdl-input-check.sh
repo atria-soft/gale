@@ -38,7 +38,7 @@ gale_has_test_class org.atriasoft.gale.window.sdl.SdlInputRun || { echo "sdl-inp
 OUT=${OUTDIR:-target/sdl-input-check}
 rm -rf "$OUT"
 mkdir -p "$OUT"
-gale_classpath gale-gl sdl-input-check
+gale_classpath gale-vk sdl-input-check
 STATUS=0
 
 echo "=== constants and offsets against the headers of SDL3"

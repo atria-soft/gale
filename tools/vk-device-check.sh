@@ -48,7 +48,7 @@ LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
 gale_has_test_class org.atriasoft.gale.render.vk.VkDeviceSmoke || { echo "vk-device-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
 OUT=${OUTDIR:-target/vk-device-check}
 mkdir -p "$OUT"
-gale_classpath gale-gl vk-device-check
+gale_classpath gale-vk vk-device-check
 # The native shaders of the checks live in the test resources, so the build of the module did not make their outputs: build
 # them here, as gl-device-check.sh does.
 rm -rf "$OUT/shaders"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerates the Vulkan bindings, gale/src/main/org/atriasoft/gale/render/vk/ffi (doc/RENDER_VULKAN.md section 1), from the
+# Regenerates the Vulkan bindings, gale-vk/src/main/org/atriasoft/gale/render/vk/ffi (doc/RENDER_VULKAN.md section 1), from the
 # registry of the vulkan-headers package and the committed list tools/vk-subset.txt. VkBindgen (test sources, JDK only) is
 # compiled here with javac, so it runs even when the committed bindings do not compile. It computes the layout of every
 # structure, compiles a C program on the Vulkan headers that prints what the compiler sees (sizes, alignments, offsets,
@@ -20,8 +20,8 @@ WORK=target/vk-bindings
 rm -rf "$WORK"
 mkdir -p "$WORK/classes"
 "$JAVA_HOME/bin/javac" -J-Xmx256m -encoding UTF-8 -d "$WORK/classes" \
-	gale/src/test/org/atriasoft/gale/render/vk/gen/VkRegistry.java gale/src/test/org/atriasoft/gale/render/vk/gen/VkBindgen.java \
+	gale-vk/src/test/org/atriasoft/gale/render/vk/gen/VkRegistry.java gale-vk/src/test/org/atriasoft/gale/render/vk/gen/VkBindgen.java \
 	|| { echo "vk-bindings: VkBindgen does not compile" >&2; exit 2; }
 "$JAVA_HOME/bin/java" -Xmx256m -cp "$WORK/classes" org.atriasoft.gale.render.vk.gen.VkBindgen \
 	--registry "$REGISTRY" --subset tools/vk-subset.txt --include "$INCLUDE" --work "$WORK" \
-	--out gale/src/main/org/atriasoft/gale/render/vk/ffi
+	--out gale-vk/src/main/org/atriasoft/gale/render/vk/ffi

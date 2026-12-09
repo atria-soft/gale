@@ -15,5 +15,30 @@
 			<artifactId>gale</artifactId>
 			<version>${project.version}</version>
 		</dependency>
+		<!-- the shared fixtures of the tests of gale (TransferScenarios, InterruptScenarios, MipReference, the test shaders) -->
+		<dependency>
+			<groupId>org.atriasoft</groupId>
+			<artifactId>gale</artifactId>
+			<version>${project.version}</version>
+			<type>test-jar</type>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
+	<build>
+		<plugins>
+			<!-- VkValidationWatch, for the render API check of gale-gl under Vulkan (ApiCheckRun) -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-jar-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>test-fixtures</id>
+						<goals>
+							<goal>test-jar</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
 </project>

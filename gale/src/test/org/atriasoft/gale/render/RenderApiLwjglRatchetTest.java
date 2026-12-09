@@ -15,35 +15,39 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
- * LWJGL stays in the OpenGL backend (lot R4.6h of gale/doc/RENDER_R4_EDITORS.md): no class of gale outside render.gl mentions
- * org.lwjgl, source or compiled (the render API, the windows, the context, the resources: the AWT window asks the render backend
- * for its canvas). Only render.gl may. (The sources of the tests are not scanned: the check application of the OpenGL device opens an AWT
- * canvas of LWJGL itself.)
+ * LWJGL stays in the OpenGL backend, the module gale-gl (doc/RENDER_R5.md; lot R4.6h of gale/doc/RENDER_R4_EDITORS.md before): no
+ * source of the other modules of gale (gale, gale-vk, gale-null) mentions org.lwjgl, and no class of this module does once compiled
+ * (the render API, the windows, the context, the resources: the AWT window asks the render backend for its canvas). (The sources
+ * of the tests are not scanned: the check application of the OpenGL device, in gale-gl, opens an AWT canvas of LWJGL itself.)
  */
 class RenderApiLwjglRatchetTest {
+	/** The modules of gale without LWJGL, folders of the parent of this module. */
+	private static final List<String> MODULES = List.of("gale", "gale-vk", "gale-null");
 	private static final Path MAIN = Path.of("src/main/org/atriasoft/gale");
-	private static final List<Path> ROOTS = List.of(RenderApiLwjglRatchetTest.MAIN);
-	private static final Path GL_BACKEND = Path.of("src/main/org/atriasoft/gale/render/gl");
 	private static final Pattern LWJGL = Pattern.compile("org\\.lwjgl");
 
 	@Test
 	void noClassOutsideTheOpenGlBackendMentionsLwjgl() throws IOException {
 		final List<String> offenders = new ArrayList<>();
 		int files = 0;
-		for (final Path root : RenderApiLwjglRatchetTest.ROOTS) {
+		for (final String module : RenderApiLwjglRatchetTest.MODULES) {
+			final Path root = Path.of("..", module).resolve(RenderApiLwjglRatchetTest.MAIN);
+			if (!Files.isDirectory(root)) {
+				continue;
+			}
 			try (Stream<Path> walk = Files.walk(root)) {
-				for (final Path file : walk.filter(path -> path.toString().endsWith(".java") && !path.startsWith(GL_BACKEND)).toList()) {
+				for (final Path file : walk.filter(path -> path.toString().endsWith(".java")).toList()) {
 					files++;
 					final List<String> lines = Files.readAllLines(file);
 					for (int i = 0; i < lines.size(); i++) {
 						if (LWJGL.matcher(lines.get(i)).find()) {
-							offenders.add(MAIN.relativize(file) + ":" + (i + 1) + ": " + lines.get(i).trim());
+							offenders.add(module + "/" + root.relativize(file) + ":" + (i + 1) + ": " + lines.get(i).trim());
 						}
 					}
 				}
 			}
 		}
-		assertTrue(files > 250, "the scan must see the whole of gale, saw " + files + " files");
+		assertTrue(files > 300, "the scan must see gale, gale-vk and gale-null, saw " + files + " files");
 		assertEquals(List.of(), offenders, "LWJGL leaked out of the OpenGL backend");
 	}
 
@@ -57,8 +61,7 @@ class RenderApiLwjglRatchetTest {
 		final List<String> offenders = new ArrayList<>();
 		{
 			try (Stream<Path> walk = Files.walk(classes)) {
-				for (final Path file : walk.filter(path -> path.toString().endsWith(".class") && !path.startsWith(classes.resolve("render/gl")))
-						.toList()) {
+				for (final Path file : walk.filter(path -> path.toString().endsWith(".class")).toList()) {
 					if (contains(Files.readAllBytes(file), needle)) {
 						offenders.add(classes.relativize(file).toString());
 					}

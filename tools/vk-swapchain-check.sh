@@ -34,7 +34,7 @@ esac
 gale_has_test_class org.atriasoft.gale.render.vk.VkSwapchainRun || { echo "vk-swapchain-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
 OUT=${OUTDIR:-target/vk-swapchain-check}
 mkdir -p "$OUT"
-gale_classpath gale-gl vk-swapchain-check
+gale_classpath gale-vk vk-swapchain-check
 unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
 # Nothing of the session of the user (no session bus, no input method), the screensaver allowed: SDL talks to D-Bus for the screensaver
 # and the input methods. A runtime directory of its own, empty (the bus is also found at $XDG_RUNTIME_DIR/bus), and an address to a

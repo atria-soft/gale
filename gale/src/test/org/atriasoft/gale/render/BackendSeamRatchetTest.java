@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Test;
  */
 class BackendSeamRatchetTest {
 	private static final Path MAIN = Path.of("src/main/org/atriasoft/gale");
+	/** The sources of the Vulkan backend, in the module gale-vk beside this one (doc/RENDER_R5.md). */
+	private static final Path VK_MAIN = Path.of("../gale-vk/src/main/org/atriasoft/gale");
 	/** The sources of the OpenGL backend, in the module gale-gl beside this one (doc/RENDER_R5.md). */
 	private static final Path GL_MAIN = Path.of("../gale-gl/src/main/org/atriasoft/gale");
 	private static final Pattern GL_OR_LWJGL = Pattern.compile("org\\.atriasoft\\.gale\\.render\\.gl\\b|org\\.lwjgl");
@@ -48,7 +50,7 @@ class BackendSeamRatchetTest {
 	void theVulkanBackendAndTheSdlWindowNameNeitherTheGlBackendNorLwjgl() throws IOException {
 		final int[] files = { 0 };
 		final List<String> offenders = new ArrayList<>();
-		offenders.addAll(BackendSeamRatchetTest.offenders(BackendSeamRatchetTest.MAIN.resolve("render/vk"), BackendSeamRatchetTest.GL_OR_LWJGL, files));
+		offenders.addAll(BackendSeamRatchetTest.offenders(BackendSeamRatchetTest.VK_MAIN.resolve("render/vk"), BackendSeamRatchetTest.GL_OR_LWJGL, files));
 		offenders.addAll(BackendSeamRatchetTest.offenders(BackendSeamRatchetTest.MAIN.resolve("window/sdl"), BackendSeamRatchetTest.GL_OR_LWJGL, files));
 		assertTrue(files[0] > 100, "the scan must see render.vk and its bindings, saw " + files[0] + " files");
 		assertEquals(List.of(), offenders, "render.vk or window.sdl names render.gl or LWJGL");
