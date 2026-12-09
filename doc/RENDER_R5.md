@@ -165,3 +165,12 @@ vérifient à chaque `mvn test` par `Class.forName` sur le classpath de test de 
   échec.
 - Construction de zéro : le réacteur racine entier, `install -Dmaven.test.skip=true` (ce que fait `init-maven-repo.sh`) dans un
   dépôt local vide, en ligne : SUCCESS, dans l'ordre du pom racine.
+
+**R5 : corrections** (2026-12-09, après la relecture du lot). Un essai ciblé (`-Dtest=Foo`) lancé depuis la racine échouait dans
+`gale` (« No tests matching pattern ») et sautait les autres modules : le parent fixe `surefire.failIfNoSpecifiedTests=false`
+(vérifié depuis la racine et avec `-pl gale-gl -am` ; un vrai échec fait toujours échouer le build). `lab.sh` d'eFlora, d'eFauna
+et d'eArchi cherchaient les jars dans `${MAVEN_REPO:-~/.m2/repository}` alors que Maven suit `MAVEN_ARGS` / `localRepository` :
+ils reprennent la détection de `eMapFactory/tools/editor-reference.sh`. `maven-jar-plugin` est figé dans le `pluginManagement` du
+parent ; les tests de `InputModifiersTest` et `PeriodicLockTest` détachent leur contexte (`detachFromCaller`), le fil de
+surefire retrouve son nom ; ege, ewol et dementia disent dans leur `CLAUDE.md` qui dépend de quels modules de gale, et qu'aucune
+route n'apporte OpenAL.
