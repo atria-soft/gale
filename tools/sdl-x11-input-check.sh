@@ -340,10 +340,13 @@ K up CHARACTER U+0026 -" "xd key F8" "sleep 0.5" "xd key 10"
 # The pointer. The window is at 0,0, 320x240: a position of the window (x, y from the top) is (x, 240 - y) for gale. The pointer
 # starts outside the window (what the window did before is not part of any step).
 quiet "xd mousemove --window $WID 10 10" "sleep 0.3" "xd mousemove 700 500" "sleep 0.3"
-step "the pointer enters the window (at the last position known: SDL's enter has none) and moves" \
-	"P enter 0 319.0,1.0 -
+# SDL's enter event carries no position: SdlWindow reads the one SDL keeps for the pointer (SDL_GetMouseState), which is the real
+# position of the pointer, never the last one seen before it left (319, 1 here: that one would hover the wrong widget). The enter is
+# handled with SDL's state at that moment, so the first move is waited for (the enter then is at the point the pointer entered at).
+step "the pointer enters the window (at its real position, which SDL's enter does not carry) and moves" \
+	"P enter 0 100.0,160.0 -
 P move 0 100.0,160.0 -
-P move 0 120.0,150.0 -" "xd mousemove --window $WID 100 80 mousemove --window $WID 120 90"
+P move 0 120.0,150.0 -" "xd mousemove --window $WID 100 80" "sleep 0.3" "xd mousemove --window $WID 120 90"
 step "the buttons 1, 2, 3, the wheel 5 away from the user and 4 toward, the side buttons 6 and 7" \
 	"P down 1 120.0,150.0 -
 P up 1 120.0,150.0 -
@@ -370,10 +373,10 @@ step "Ctrl and a click give the modifiers to the pointer" \
 P down 1 130.0,140.0 C
 P up 1 130.0,140.0 C
 K up CTRL_LEFT - -" "xd keydown Control_L click 1 keyup Control_L"
-step "the pointer leaves, then enters" \
+step "the pointer leaves from where it was last seen, then enters at its real position" \
 	"P move 0 319.0,1.0 -
 P leave 0 319.0,1.0 -
-P enter 0 319.0,1.0 -
+P enter 0 50.0,190.0 -
 P move 0 50.0,190.0 -" "xd mousemove 700 500 mousemove --window $WID 50 50"
 
 # The grab: SDL's relative mouse mode, raw motions. SDL 3.4.20 on X11 (XInput2) sends no recentring motion when the grab starts or
