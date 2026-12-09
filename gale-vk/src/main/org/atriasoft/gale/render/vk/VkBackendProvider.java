@@ -30,6 +30,19 @@ public final class VkBackendProvider implements RenderBackendProvider {
 	public static final int PRIORITY = 50;
 	private static final Logger LOGGER = LoggerFactory.getLogger(VkBackendProvider.class);
 
+	/**
+	 * What the start-up line says of the validation layer: only what the instance really did.
+	 * @param requested whether the debug mode asked for the layer ({@code -Dgale.debug=true})
+	 * @param enabled whether the instance enabled it (it is not when it is not installed)
+	 * @return the text to append to the line: empty when not requested
+	 */
+	static String validationNote(final boolean requested, final boolean enabled) {
+		if (!requested) {
+			return "";
+		}
+		return enabled ? ", validation layer on" : ", validation layer requested but not installed";
+	}
+
 	@Override
 	public String name() {
 		return VkBackendProvider.NAME;
@@ -83,7 +96,7 @@ public final class VkBackendProvider implements RenderBackendProvider {
 			final boolean presents = owned != 0L;
 			final GpuInfo gpu = GpuChoice.choose(instance.describeDevices(owned), System.getProperty(GpuChoice.DEVICE_PROPERTY), presents);
 			LOGGER.info("Vulkan on {} ({}), {}{}", gpu.name(), gpu.type(), presents ? "presenting to the window '" + window.name() + "'" : "off screen",
-					debug ? ", validation layer on" : "");
+					VkBackendProvider.validationNote(debug, instance.layers().contains(VulkanInstance.VALIDATION_LAYER)));
 			final VulkanDevice device = new VulkanDevice(instance, gpu, presents);
 			try {
 				render = new VkRenderDevice(device, true);
