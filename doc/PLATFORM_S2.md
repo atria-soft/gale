@@ -323,7 +323,7 @@ mêmes contrôleurs, même partie, `DeterminismGuardTest`), les contrôleurs n'�
 2. **Rien de la plateforme n'entre dans une partie** : ni graine, ni nom (le combattant reste `"Player"`, `GameScene.java:368` ; un nom
    affiché sera substitué par le HUD et le tableau des scores, côté présentation), ni langue, ni appareil dans `MatchConfig`, `GameRules`,
    le niveau des robots ou la visée. Le Deck ne change que des valeurs par défaut de `DisplaySettings` et l'échelle de l'interface.
-3. **Le suivi des succès lit, n'écrit jamais** : abonné au bus après les autres écouteurs, il ne publie rien, ne garde que des
+3. **Le suivi des succès lit, n'écrit jamais** : abonné au bus à la construction de la partie (après les robots, la télémétrie et le son, avant l'écouteur de la scène de la fenêtre), il ne publie rien, ne garde que des
    compteurs à lui, fait un travail constant par événement, n'appelle la plateforme que par la file. Les ticks et le temps qu'il lit sont
    ceux de l'événement, jamais l'horloge. `PlatformDeterminismTest` : la même partie à graine fixe, robots seuls et un joueur
    scripté, avec et sans suivi branché sur une `RecordingPlatform`, donne les mêmes événements et le même état final (comme
@@ -335,7 +335,7 @@ mêmes contrôleurs, même partie, `DeterminismGuardTest`), les contrôleurs n'�
    plateforme, et rien n'est relu de la plateforme pour la partie.
 6. **Porte d'éligibilité** (`AchievementGate`, pure) : pas de succès sous `--capture`, `--debug-api` (l'`intent` pilote le joueur,
    `DebugCommands.java:184-200`), `--observe` (pas de joueur), au champ de tir, ni dans `HeadlessMatch` (pas de plateforme) ; mods et
-   fichiers de données du joueur : Q-S2-6.
+   fichiers de données du joueur : Q-S2-6 ; et, après la revue (§9, « S2 : corrections »), une carte que le jeu n'a pas faite et `--loadout`.
 7. **Vie privée** : le nom affiché et l'identifiant Steam ne vont jamais au journal, dans un rapport de plantage (`CrashReport`), dans la
    télémétrie ni dans l'API de débogage.
 
@@ -474,3 +474,38 @@ garde, enregistrement ; S2.1 `[FEAT]` ouverture, pompe, rendu forcé, fermeture 
 **Pour S3** : le pilote Steam implémente `PlatformDriver` (la pompe lit le dispatch manuel, `overlayActive()` rend le dernier état lu) ; il n'a ni file ni écouteurs
 à tenir. `unlockAchievement` du pilote ne reçoit que des identifiants uniques, sur le fil de la boucle. Le comportement de la pause à la fermeture de l'overlay reste à
 juger à l'essai.
+
+### S2 : corrections (2026-12-09)
+
+Revue du lot S2, onze points corrigés, chacun dans son commit avec son test (gale `219c2fa` à `536f023` et le point 10 ; dementia `5044629c` à `14c40a64`).
+
+**Un défaut**
+- **Les succès du lieu et des secrets comptaient dans tous les modes, et pour un robot.** `GameScene` installe le lieu de toute carte qui en a un :
+  une mêlée sur `k0_keep` débloquait `PLACE_COMPLETED` à la zone de sortie, et le ramassage d'un robot (`take:` joue pour tout combattant,
+  `GameWorld.publishTaken`) comptait pour `ALL_SECRETS` du joueur. `LevelLogic.Trigger` porte désormais le combattant qui l'a causé (`by`, hors
+  de l'égalité : les règles comparent le genre, le nom et l'état), les changements d'état de ses actions le transmettent, `SecretFound.finderId`
+  et `PlaceCompleted.finderId` le disent (-1 : un minuteur, une porte qui se referme seule). `AchievementTracker.start(…, campaign, gate)` ne
+  compte ces deux événements que dans la campagne et que pour le joueur ; `ALL_SECRETS` = les secrets que le joueur a trouvés lui-même. Les trois
+  autres (`FIRST_BLOOD`, `HEADSHOT`, `MATCH_WON`) étaient déjà ceux du joueur (le tueur ou le vainqueur est son combattant ou son équipe) : tests ajoutés.
+
+**Risques**
+- `Platforms.open()` garde la plateforme déjà ouverte et non finie (les tests partent de `reset()`) ; `current()` ne rouvre plus rien et rend la
+  nulle avant `open()` (`Gale.platform()` ne lève donc plus de `GaleStartException`, §2.4) ; `close()` marque `ended` avant d'oublier puis de fermer, un écouteur
+  de la fermeture qui appelle `Gale.platform()` trouve la nulle ; `providers()` passe par `ServiceLoader.stream()` : un fournisseur qui ne se charge
+  pas est passé avec un `WARN` donnant la raison, sauf si `-Dgale.platform` le nomme (échec dur comme avant, `IllegalArgumentException`, donc
+  `GaleStartException` dans `Gale.run`) ou si l'entrée en défaut ne dit pas laquelle elle est.
+- dementia, porte (Q-S2-6, « données du jeu seulement ») : `AchievementGate` refuse aussi une carte que le jeu n'a pas faite
+  (`GeneratedMaps.isGenerated` : le tag `generated` que tout générateur écrit ; les cartes livrées ne sont pas des fichiers, un générateur les écrit
+  dans `maps/` depuis les ressources, une carte de l'éditeur ou d'un joueur n'a pas le tag) et `--loadout`.
+
+**Détails**
+- `GuardedPlatform.fire()` attrape `Exception` ; une `Error` est journalisée, et rethrown si c'est une `VirtualMachineError` (mémoire, pile), contenue sinon.
+- `PlatformDeterminismTest` branche `OverlayPause` (le monde n'avance pas pendant la pause, puis le joueur reprend) et publie `SecretFound` et
+  `PlaceCompleted` avec un suivi de campagne ; la javadoc du dernier test de `PlatformIsolationTest` parlait de mods, elle dit les horloges ;
+  `RULES_PLATFORM.md` dit où le suivi est abonné (avant l'écouteur de la scène, pas après tous).
+- **Écart avec la décision Q-S2-3 (point ouvert pour S4, §7)** : `settings.json` dans Auto-Cloud embarque des réglages par appareil (fenêtre, ombres,
+  échelle de l'interface) ; format non changé, options décrites au §7.
+
+**Vérifications** : filets GL à 0 pixel, dementia 9 sur 9 ; `smoke.sh` GL + AWT (champ de tir, `--debug-api=0`, `stop`) : une ligne `Platform: null` à l'ouverture,
+une `Platform: null closed` à l'arrêt, aucun `hs_err` ; suites complètes une fois : gale **858** tests (406 + 207 + 150 + 95), 0 échec, 1 ignoré ; dementia
+**3594** tests, 0 échec (les trois `ShaderResourcesTest` sont réparés par l'autre session, `8095153f`).
