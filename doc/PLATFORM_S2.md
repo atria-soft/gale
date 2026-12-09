@@ -413,3 +413,53 @@ qu'avec les données du jeu, et jamais sous `--capture`, `--debug-api`, `--obser
 
 Chaque sous-lot écrit ici ses commits, ses écarts avec ce texte, ce que ses vérifications ont montré et ce que le suivant doit savoir,
 comme `SDL_S1.md` §7.
+
+### S2.0 à S2.4 : faits (2026-12-09)
+
+Faits des cinq sous-lots, écrits ensemble à la fin. Décisions Q-S2-1 à Q-S2-6 : les recommandations (§8). Commits gale : S2.0 `[FEAT]` API, nulle,
+garde, enregistrement ; S2.1 `[FEAT]` ouverture, pompe, rendu forcé, fermeture (+ `RUNTIME.md`, `API.md`, `CLAUDE.md`) ; `[FEAT]` une ligne
+`Platform: null closed`. Commits dementia : S2.2 `[FEAT]` pause de l'overlay ; S2.3 `[FEAT]` succès + `[DOC]` `RULES_PLATFORM.md` ; `[FEAT]` ligne
+`Achievements on` ; S2.4 `[DOC]` liste Auto-Cloud (`RUN.md`, `PLAYER_README.md`).
+
+**Écarts avec le texte, choix faits (le plus simple compatible avec le §2)**
+- `Platform.onOverlay` rend une `Platform.Subscription` (étend `AutoCloseable`, `close()` sans exception) plutôt qu'un `AutoCloseable` nu.
+- Le fournisseur ouvre un **`PlatformDriver`** (une `Platform` plus `pump()` et `close()`), pas une `Platform` : l'application ne voit jamais la
+  pompe ni la fermeture ; gale les appelle par `Platforms.pump()` / `Platforms.close()` (statiques publiques, pour gale) sur la `GuardedPlatform`.
+  Le pilote n'a ni file ni écouteurs : la garde tient la file des écritures, les écouteurs et compare `overlayActive()` à chaque pompe pour les appeler.
+- `GuardedPlatform` : un identifiant n'est demandé qu'une fois (ensemble), ce qui borne la file ; une écriture sur la nulle (défaut ou repli) va
+  droit à la ligne `DEBUG`, sans file ; après une défaillance la file est jetée et le pilote cassé est **fermé par la pompe suivante, sur le fil de la
+  boucle** (un appel natif ne part jamais d'un autre fil, même quand la défaillance vient d'une lecture) ; un identifiant nul ou vide est ignoré.
+- `Platforms` : `open()` ferme celle qui était ouverte et rouvre (plusieurs `Gale.run` dans un processus de test) ; après `close()`, `current()` rend la
+  nulle sans rouvrir ; `install(PlatformDriver)` (tests et outils) ; `-Dgale.platform` invalide fait lever `GaleStartException` aussi à
+  `Gale.platform()`. `Gale.run` ferme la plateforme quand aucune fenêtre ne s'ouvre. La pompe n'est appelée que dans l'état `RUNNING` ; la fermeture
+  de `operatingSystemShutdown` ne dépend pas de `wasRunning`.
+- Lignes de journal : `Platform: null` (ou `Platform: NOM (form factor F, language L)`) à l'ouverture, `Platform: NOM closed` à la fermeture
+  (ajoutée pour que `smoke.sh` montre la fermeture), jamais le nom de l'utilisateur (`PlatformUser.toString()` ne l'imprime pas).
+- `-Dgale.platform.formFactor` est lu par `FormFactor.effective` (garde et nulle) ; une valeur invalide : un `WARN`, ignorée.
+- dementia : `AchievementTracker` est créé dans `GameScene.buildMatch` (donc aussi par le banc 3D, qui prend la nulle) par
+  `AchievementTracker.start`, qui rend `null` (une ligne `INFO` `Achievements off: RAISON`) quand `AchievementGate` refuse ; sinon `Achievements on: the player
+  is combatant N`. Les cinq succès restent ceux de l'exemple du §3 : `FIRST_BLOOD`, `HEADSHOT`, `MATCH_WON`, `PLACE_COMPLETED`, `ALL_SECRETS`. Un tir
+  d'équipe et un suicide ne comptent pas ; `MATCH_WON` : `winnerId` = le joueur ou `winnerTeam` = `Team.name()` du joueur (nul : rien).
+- `AchievementGate.customData` vient de `GameData.customized()` = `DataFiles.hasOverridesIn(UserData.directory(), GameData.FILES)` : un des sept fichiers
+  de données existe dans un mod activé ou dans le dossier du joueur. **Un mod qui n'apporte que des fichiers `sounds/*.wav` n'est pas vu** (sans effet
+  sur la partie).
+- `OverlayPause` est créée par le constructeur de `GameScene` (sauf sous `--capture`, aucun abonnement) et fermée avec `MatchResources`. Un tour
+  `ENDED` (entre deux manches) se met en pause ; `MATCH_OVER` non. `PlatformIsolationTest` interdit aussi de lire `PlatformUser` hors de gale.
+
+**Ce que les vérifications ont montré**
+- Réseau : la construction a eu besoin de `javazoom:jlayer` (Maven Central) pour `rosetta`, absent du `~/.m2` du poste ; dépôt Maven privé, copie de `~/.m2`.
+- Filets GL à 0 px (`REF_FUZZ=0 REF_MAX_PIXELS=0`) : dementia 9 sur 9, ewol 24 sur 24, ege 6 sur 6 (et `widgetoff` contre `widget` dans sa borne habituelle).
+- `smoke.sh` GL + AWT (arène avec pause, champ de tir) et `--backend=vulkan --window=sdl` (arène avec pause, lavapipe) : une ligne `Platform: null` à l'ouverture,
+  une ligne `Platform: null closed` avant `Gale system Un-Init (END)` à l'arrêt propre (`stop` de l'API de débogage), aucun `hs_err`, aucune exception.
+  Sans `--debug-api`, `Achievements on` au journal.
+- Suites complètes, une fois chacune : gale **847** tests (395 + 207 + 150 + 95 : `gale`, `gale-null`, `gale-vk`, `gale-gl`), 0 échec, 1 ignoré (celui d'avant) ; dementia
+  **3579** tests, 3 échecs, **sans lien avec S2** : `ShaderResourcesTest` (`surface.frag`, `terrain.frag`, `lampPalette.frag` : « cascade by view depth ») attend la boucle
+  `cascadeFar = in_cascadeSplits[i]` de ege alors que `develop` d'ege (`d363d66`, `selectCascade` en ligne droite) écrit `cascadeFar = split2` : un test de dementia à
+  mettre à jour avec ege, pas touché ici.
+- Tests de S2 : gale 52 (`NullPlatformTest` 7, `RecordingPlatformTest` 4, `PlatformsTest` 19, `GuardedPlatformTest` 13, `PlatformLoopTest` 9), dementia 41
+  (`OverlayPauseTest` 8, `AchievementTrackerTest` 17, `AchievementGateTest` 7, `PlatformIsolationTest` 5, `PlatformDeterminismTest` 3, plus `AudioIsolationTest` inchangé).
+- Non lancés : `render-api-check.sh`, `sdl-input-check.sh` (aucun fichier de leur chemin n'est touché hors la boucle de `GaleContext`, couverte par `PlatformLoopTest`).
+
+**Pour S3** : le pilote Steam implémente `PlatformDriver` (la pompe lit le dispatch manuel, `overlayActive()` rend le dernier état lu) ; il n'a ni file ni écouteurs
+à tenir. `unlockAchievement` du pilote ne reçoit que des identifiants uniques, sur le fil de la boucle. Le comportement de la pause à la fermeture de l'overlay reste à
+juger à l'essai.
