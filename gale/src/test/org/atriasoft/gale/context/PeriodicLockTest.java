@@ -20,10 +20,14 @@ import org.junit.jupiter.api.Test;
  * thread lays them out and draws them, the two must never overlap.
  */
 class PeriodicLockTest {
-	/** A context sets itself as the context of gale: the next test of the JVM must not find it (GaleApplicationBeforeRunTest). */
+	/** A context sets itself as the context of gale: the next test of the JVM must not find it (GaleApplicationBeforeRunTest),
+	 * nor the thread named "galeThread": detachFromCaller clears the context and gives the thread its name back. */
 	@AfterEach
 	void forgetTheContext() {
-		GaleContext.setContext(null);
+		final GaleContext context = GaleContext.getContext();
+		if (context != null) {
+			context.detachFromCaller();
+		}
 	}
 
 	/** Counts its periodic calls. */

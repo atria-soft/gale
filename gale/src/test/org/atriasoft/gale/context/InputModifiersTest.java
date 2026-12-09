@@ -18,10 +18,14 @@ import org.junit.jupiter.api.Test;
 
 /** An input event keeps the keys held when it happened, though it is handled later, on the GUI thread. */
 class InputModifiersTest {
-	/** A context sets itself as the context of gale: the next test of the JVM must not find it (GaleApplicationBeforeRunTest). */
+	/** A context sets itself as the context of gale: the next test of the JVM must not find it (GaleApplicationBeforeRunTest),
+	 * nor the thread named "galeThread": detachFromCaller clears the context and gives the thread its name back. */
 	@AfterEach
 	void forgetTheContext() {
-		GaleContext.setContext(null);
+		final GaleContext context = GaleContext.getContext();
+		if (context != null) {
+			context.detachFromCaller();
+		}
 	}
 
 	/** Records the keys held of each event it receives. */
