@@ -300,6 +300,23 @@ class PlatformsTest {
 	}
 
 	@Test
+	void aListenerToldOfTheClosingMeetsTheNullPlatformAndNothingOpensAnother() {
+		final RecordingPlatform recording = new RecordingPlatform();
+		final Platform installed = Platforms.install(recording);
+		recording.setOverlay(true);
+		assertTrue(Platforms.pump());
+		final List<Platform> seen = new ArrayList<>();
+		installed.onOverlay(open -> seen.add(Platforms.current()));
+		try (LogWatch watch = new LogWatch(Platforms.class)) {
+			Platforms.close();
+			assertEquals(1, seen.size(), "the listener is told the overlay closed");
+			assertSame(NullPlatform.INSTANCE, seen.get(0), "not the platform that is closing, not a new one");
+			assertEquals(List.of("Platform: record closed"), watch.all(), "nothing opened during the closing");
+		}
+		assertSame(NullPlatform.INSTANCE, Platforms.current());
+	}
+
+	@Test
 	void pumpWithNothingOpenDoesNothing() {
 		Platforms.close();
 		assertFalse(Platforms.pump());

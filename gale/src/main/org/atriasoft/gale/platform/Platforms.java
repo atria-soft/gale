@@ -34,7 +34,7 @@ public final class Platforms {
 	private static final Object LOCK = new Object();
 	private static volatile GuardedPlatform current = null;
 	/** True after {@link #close()} until the next opening: what {@link #open()} replaces. */
-	private static boolean ended = false;
+	private static volatile boolean ended = false;
 
 	private Platforms() {
 	}
@@ -215,7 +215,7 @@ public final class Platforms {
 	 */
 	public static Platform current() {
 		final GuardedPlatform now = Platforms.current;
-		return now != null ? now : NullPlatform.INSTANCE;
+		return now != null && !Platforms.ended ? now : NullPlatform.INSTANCE;
 	}
 
 	/**
@@ -233,12 +233,14 @@ public final class Platforms {
 	 */
 	public static void close() {
 		synchronized (Platforms.LOCK) {
-			Platforms.closeCurrent();
+			// ended first, then the platform is forgotten, then closed: a listener that is told the overlay closed and calls
+			// Gale.platform() meets the null platform, never the one that is closing nor a new one
 			Platforms.ended = true;
+			Platforms.closeCurrent();
 		}
 	}
 
-	/** For the tests: close what is open and forget that a platform was ever closed, so that the next call opens again. */
+	/** For the tests: close what is open and forget that a platform was ever closed, so that the next {@link #open()} is a first one. */
 	static void reset() {
 		synchronized (Platforms.LOCK) {
 			Platforms.closeCurrent();
