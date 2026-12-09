@@ -493,7 +493,7 @@ Un lot = un ou deux commits dans gale, build vert, 5 scènes inchangées (GL n'e
 | **R6.7** fenêtre SDL3 minimale et swapchain | `SdlWindow` (§7), `VulkanSurface`, swapchain, acquisition tardive, sémaphores par image, `OUT_OF_DATE`, redimensionnement, réduction, `gale.vsync` | `tools/vk-swapchain-check.sh` : pilote `offscreen` + `VK_EXT_headless_surface`, lavapipe, sans X : 300 frames, 3 redimensionnements, 0 message, une capture égale à celle du hors écran ; essai à la main sur l'écran (NVIDIA), par l'utilisateur |
 | **R6.8** repli automatique | `unavailable()` avant la fenêtre, repli sur GL annoncé une fois si Vulkan n'est pas demandé, refus nommé s'il l'est | `BackendsTest` (fournisseurs factices) ; `VK_DRIVER_FILES` vers un fichier absent → GL et le message |
 | **R6.9** doc | `RUNTIME.md` (propriétés, choix, repli), `API.md`, `CLAUDE.md`, faits de chaque lot ici | relecture |
-| **R6.10** images et partie (**images faites** en R4.2i le 2026-12-08, partie complète **bloquée** par S1) | capture de dementia sous Vulkan headless ; tolérances par scène ; partie complète sous SDL3 | `reference-images.sh compare --backend vulkan` (8 scènes sur 9) ; `smoke-vulkan.sh` ; `smoke.sh` sous SDL3 reste ; ouvre R6bis (Vulkan par défaut) |
+| **R6.10** images et partie (**faite** : images en R4.2i le 2026-12-08, partie fenêtrée le 2026-12-09 ; reste l'essai de l'utilisatrice sur son GPU) | capture de dementia sous Vulkan headless ; tolérances par scène ; partie complète sous SDL3 | `reference-images.sh compare --backend vulkan` (9 scènes) ; `smoke-vulkan.sh` ; `smoke.sh --backend=vulkan` (entrées de la fenêtre, menus), `smoke-inputs.sh`, `smoke-window.sh` (swapchain, redimensionnement, réduction, plein écran) ; l'essai à la main ouvre R6bis (Vulkan par défaut) |
 
 Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est enregistré). Le banc du ciel (dementia, §8.4) après R6.5.
 
@@ -501,8 +501,7 @@ Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est en
 
 **Correction V7 (2026-12-04).** `gale.debug` est maintenant la propriété neutre pour de bon : `render/DebugSetting.enabled()` lit `gale.debug`, sinon l'alias `gale.glDebug` (journalisé une fois), pour `GlDevice`, `VulkanInstance` et `VkBackendProvider` ; avant, chaque backend ne lisait que la sienne. `gale.vk.validationFatal` exige toujours le debug.
 
-**État au 2026-12-04.** R6.0 à R6.9 sont faits ; R6.10 (images de référence de dementia sous Vulkan, partie complète, ouverture de R6bis)
-est **bloqué par R4** (la façade lève sous Vulkan, aucun shader hérité ne se charge) **et par S1** (les entrées de la fenêtre SDL3).
+**État au 2026-12-09.** R6.0 à R6.10 sont faits, sauf l'essai à la main de l'utilisatrice (ci-dessous), qui ouvre R6bis (R4 et S1 ont levé ce qui bloquait R6.10 le 2026-12-04).
 Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repli, cache, synchronisation verticale, fenêtres) et
 `API.md` (« Vulkan: what lot R6 added to the API »).
 
@@ -515,27 +514,50 @@ Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repl
   arêtes de la 3D ; aucun seau ouvert : un pixel à 255 échoue), quatre tirages égaux à l'octet par scène, chaque différence expliquée
   (ewol et le HUD à 0 ou 1 pixel près, sauf le connecteur des armes d'une même touche, décalé d'une rangée (comparé une rangée plus bas) ; la 3D : arêtes, arrondis de
   dégradés et de mélange) ; `night_fog_msaa` ne tournait pas (plantage de Mesa, comme le banc), elle tourne avec le contournement. **`smoke-vulkan.sh`** joue le terrain
-  d'entraînement 600 images sous Vulkan sans écran, le joueur piloté par l'API de débogage : état 0, 0 message. **Ce qui reste pour clore
-  R6.10** : le jeu **fenêtré** SDL3 + Vulkan (`smoke.sh` avec `-Dgale.backend=vulkan -Dgale.window=sdl` : clavier, souris, menus ouverts
-  par les événements d'une vraie fenêtre, swapchain, redimensionnement ; dépend de S1.7) ; **l'essai à la main de l'utilisateur** sur son
-  GPU (jamais lancé ici : seule lavapipe a tourné) ; `night_fog_msaa` et le jeu joué avec les ombres du soleil faisaient mourir le JVM sous
+  d'entraînement 600 images sous Vulkan sans écran, le joueur piloté par l'API de débogage : état 0, 0 message. **Partie fenêtrée faite (2026-12-09)**, sur lavapipe seule, Xvfb à soi, validation et synchronisation, 0 message :
+  `tools/smoke.sh --backend=vulkan` (option nouvelle, avec `--window` ; `-Dgale.backend=vulkan -Dgale.window=sdl`, pilote vidéo `x11` de SDL) ;
+  `SMOKE_BACKEND=vulkan tools/smoke-inputs.sh OUT sdl` (z, souris, molette, é et &, Échap deux fois : 15 contrôles verts, comme sous GL + SDL) ;
+  le menu ouvert par Bas et Entrée, le laboratoire (`--lab`), le terrain d'entraînement ; `tools/smoke-window.sh` : trois redimensionnements, plein écran
+  demandé au gestionnaire de fenêtres (awesome, `SMOKE_WM=1`) puis rendu, huit redimensionnements sans attente, deux réductions et restaurations : la
+  swapchain est refaite à chaque taille (`Vulkan swapchain made again: WxH`), rien n'est présenté pendant la réduction, aucune capture noire, 0 message.
+  Les filets : dementia à 0 px sous GL (9 scènes) et sous `REF_WINDOW=sdl`, `compare --backend vulkan` 9 scènes dans leurs bornes, `smoke-vulkan.sh` 600 images.
+  **Pas de champ de texte dans les menus de dementia** (ni `Entry` ni saisie : les touches sont lues une à une) : la saisie de texte sous Vulkan, `ê` par la
+  touche morte comprise, est prouvée par `tools/sdl-x11-input-check.sh --backend vulkan` (tout vert). Le plein écran du jeu n'a pas de touche (`SdlWindow.setFullScreen`
+  ne fait que journaliser) : c'est l'état du gestionnaire de fenêtres qui a été suivi.
+  **Le plantage de lavapipe revenait** (JVM mort, SIGSEGV à l'adresse 8, une fois sur deux dans `smoke-inputs.sh` sous SDL, jamais sans fenêtre) : le contournement du
+  2026-12-08 ne couvrait pas le chemin. La lecture fautive était `in_cascadeSplits[i]` à `i == 0` **en tête de la boucle** de `selectCascade` (`ecx` = 0xe0 = le mot 224 du bloc
+  `View`, le premier des découpages, dans les trois `hs_err`) : même défaut, même instruction (`cmp [rdx+8], ecx`, `rdx` nul). Correction dans ege (`csm_view.glsl` et `csm.glsl`) : plus de boucle ni de lecture
+  indicée, les trois découpages lus en ligne droite avec des indices constants, le plus petit étage dont la borne est dépassée gagne (mêmes valeurs, mêmes pixels : 0 px sous GL) ;
+  6 passages sur 6 du scénario d'entrées sous Vulkan, contre 4 échecs sur 7 avant ; `CascadeSelectionSourceTest` garde la forme (pas de boucle, indices constants, les deux fichiers égaux).
+  **Si un SIGSEGV à l'adresse 8 revient**, `smoke.sh` écrit `OUTDIR/hs_err.log` : `RCX` donne le mot du bloc lu (224 + 4 × i pour les découpages).
+  Détails du plantage et de son analyse (2026-12-08) :
+  `night_fog_msaa` et le jeu joué avec les ombres du soleil faisaient mourir le JVM sous
   lavapipe (SIGSEGV à l'adresse 8) : **un défaut du JIT de lavapipe (Mesa 26.3.1), pas de notre code** (cause trouvée
   le 2026-12-08, `RENDER_R4_GAME.md` §9). Une lecture du bloc `View` dans une branche qu'aucun pixel ne prend (`in_cascadeSplits[i - 1]`
   de `selectCascade` à `i == 0`) passe par le pointeur de descripteur du pixel 0, nul quand ce pixel n'est pas entré dans la boucle ;
   cela dépend des pixels qui prennent la branche des ombres (d'où le chemin), ni de la carte d'ombre ni du nombre d'échantillons, et un
-  vrai GPU n'exécute pas cette lecture. **Contournement de shader appliqué le 2026-12-08** (ege `csm_view.glsl` et `csm.glsl` : la borne
+  vrai GPU n'exécute pas cette lecture. **Contournement de shader appliqué le 2026-12-08, insuffisant, remplacé le 2026-12-09 (ci-dessus)** (ege `csm_view.glsl` et `csm.glsl` : la borne
   proche portée d'une itération à l'autre, mêmes valeurs ; filets GL à 0 px, `RENDER_R4_GAME.md` §9) : `night_fog_msaa` se dessine (bornes
   mesurées, scène activée dans les deux scripts), `smoke-vulkan.sh` passe avec les ombres `low` et `high` (600 images, 0 message), et son
   défaut est de nouveau les ombres du jeu. Le programme de reproduction reste pour un rapport en amont (Mesa, lavapipe / gallivm).
-- **À faire sur le GPU de l'utilisateur** (rien n'en a été lancé ici) : l'essai de `VkWindowDemo` (la commande est dans les faits de
-  R6.7 : orientation, redimensionnement, réduction, `MAILBOX` / `FIFO`, fermeture à 0) ; le coût d'un dessin (§1.4, mesuré sur
-  lavapipe seulement) ; le choix des types de mémoire (lavapipe n'en a qu'un pour tous les usages) ; les réussites du cache de
-  pipelines (second lancement plus rapide).
+- **Essai de l'utilisatrice sur son GPU (reste de R6.10 ; rien n'en a été lancé ici, seule lavapipe a tourné)** : le jeu sous Vulkan dans la fenêtre SDL3, depuis `dementia/`
+  à jour (`git pull`, puis une fois `tools/play.sh` pour compiler ; `JAVA_TOOL_OPTIONS` s'ajoute à celui qui existe déjà) :
+  ```
+  JAVA_TOOL_OPTIONS="-Dgale.backend=vulkan -Dgale.window=sdl -Dgale.debug=true" tools/play.sh --no-build --keys=azerty 2>&1 | tee /tmp/dementia-vulkan.log
+  ```
+  (`-Dgale.debug=true` = la couche de validation, plus lent ; une seconde fois sans lui pour juger la fluidité ; `-Dgale.vsync=false` pour voir les images sans frein.)
+  **À regarder** : le menu (souris, flèches, Entrée), « New Game » ou `--mode=training`, la visée à la souris (la sensibilité, Q-S1-2 : brute), `z q s d`, la molette, `&` `é`,
+  tir, Échap (pause), l'image (ombres, ciel, HUD comme sous GL, rien de noir ni de papillotant), redimensionner la fenêtre, la réduire et la rendre, perdre le focus, la fermer
+  (le jeu doit finir sans erreur, code 0).
+  **À rapporter, du journal** : la ligne `SDL window WxH pixels on the video driver '...'` (`wayland` ou `x11`), la ligne `Vulkan on <nom du GPU> ... presenting to the window 'sdl', validation layer on`,
+  `Vulkan swapchain WxH, N images, FIFO|MAILBOX|IMMEDIATE`, toute ligne `WARN` ou `ERROR` de `VkDebugMessenger` (validation ; les « Loader Message » ne comptent pas), toute ligne `WARN` de `Backends`
+  (« cannot run ... is used instead » : le repli sur GL) et toute exception. Pour `VkWindowDemo` (orientation, `MAILBOX` / `FIFO`), la commande est dans les faits de R6.7.
+  Restent aussi pour elle, sans urgence : le coût d'un dessin (§1.4, mesuré sur lavapipe seulement), les types de mémoire (lavapipe n'en a qu'un) et les réussites du cache de pipelines (second lancement plus rapide).
 - **Limites connues** : la fenêtre n'est cible d'un `blit` qu'**à un échantillon** (Vulkan ne blitte pas dans une image
   multi-échantillon ; GL seulement à la même taille) : R4 doit passer par une passe pleine fenêtre, ou `-Dgale.vk.windowSamples=1`.
   macOS n'est pas essayé (SDL doit tourner sur le fil principal : `-XstartOnFirstThread`).
-  Le cache de pipelines n'est vérifié qu'avec un dossier temporaire. La fenêtre SDL3 n'a pas d'entrées, de plein écran ni de
-  moniteurs (S1).
+  Le cache de pipelines n'est vérifié qu'avec un dossier temporaire. `SdlWindow.setFullScreen` et le choix du moniteur ne font que
+  journaliser (le jeu n'a pas de touche de plein écran).
 
 **R6.0, faits (2026-12-04).** GL n'a pas changé (`render-api-check.sh` : 0 px, deux passages) ; deux commits dans gale (le déménagement, puis le reste).
 
