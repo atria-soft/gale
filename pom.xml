@@ -25,6 +25,10 @@
 			</roles>
 		</developer>
 	</developers>
+	<properties>
+		<!-- a targeted run (-Dtest=Foo) from the root: the modules that do not hold the test match nothing and must not fail -->
+		<surefire.failIfNoSpecifiedTests>false</surefire.failIfNoSpecifiedTests>
+	</properties>
 	<modules>
 		<!-- the API, the windows, the inputs, the resources, the shader tools: no render backend, no LWJGL -->
 		<module>gale</module>
