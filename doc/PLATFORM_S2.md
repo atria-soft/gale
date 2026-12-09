@@ -403,6 +403,12 @@ S2.0 → S2.1 → S2.2 et S2.3 (en parallèle, deux fichiers différents de deme
 | Q-S2-5 | Prévoir d'autres boutiques (GOG Galaxy, Epic) dès maintenant ? | **(a) non, mais une API neutre** (aucun type de Steam) : une autre boutique sera un module de plus. (b) oui, concevoir aussi GOG Galaxy (SDK en C++ sans API C, à vérifier : il faudrait une cale native) et Epic (EOS, API en C, à vérifier). (c) une API taillée sur Steam (ses types, ses noms) : S3 plus simple, mais tout autre magasin la casse. |
 | Q-S2-6 | Les succès restent-ils possibles avec des mods ou des fichiers de données du joueur ? | **(a) non** : succès seulement avec les données du jeu ; aussi jamais sous `--capture`, `--debug-api`, `--observe` ni au champ de tir. (b) oui, avec les mêmes exclusions sinon : un mod qui rend une arme dix fois plus forte les rend triviaux. (c) oui, mais le menu dit « succès désactivés » quand un mod change les armes, les personnages ou les robots, pas pour les sons ni les cartes. |
 
+**Décisions (2026-12-09).** Les recommandations sont prises. Q-S2-1 (a) : le module vit dans gale, l'API et la nulle dans la base,
+Steam plus tard dans `gale-steam`. Q-S2-2 (a) : succès, overlay et appareil, plus utilisateur et langue. Q-S2-3 (a) : sauvegardes dans
+le nuage par Steam Auto-Cloud, sans code. Q-S2-4 (a) : la liste des succès est une énumération dans dementia. Q-S2-5 (a) : aucune autre
+boutique maintenant, l'API reste neutre. Q-S2-6 (a) : aucun succès avec des mods ou des fichiers de données du joueur ; ils ne comptent
+qu'avec les données du jeu, et jamais sous `--capture`, `--debug-api`, `--observe` ni au champ de tir.
+
 ## 9. Faits
 
 Chaque sous-lot écrit ici ses commits, ses écarts avec ce texte, ce que ses vérifications ont montré et ce que le suivant doit savoir,
