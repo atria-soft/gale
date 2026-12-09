@@ -2,6 +2,7 @@ package org.atriasoft.gale.platform;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -247,17 +248,44 @@ class PlatformsTest {
 	}
 
 	@Test
-	void anOpenAfterTheClosingStartsAgainAndTheOneOpenIsClosedFirst() {
+	void anOpenAfterTheClosingStartsAgainAndAResetClosesWhatIsOpen() {
 		final RecordingPlatform first = new RecordingPlatform();
 		Platforms.install(first);
 		Platforms.close();
+		assertTrue(first.isClosed());
 		assertSame(NullPlatform.INSTANCE, Platforms.current());
+		final Platform reopened = Platforms.open();
+		assertNotSame(NullPlatform.INSTANCE, reopened, "a platform of the process is open again");
+		assertSame(reopened, Platforms.current());
 		final RecordingPlatform second = new RecordingPlatform();
 		Platforms.install(second);
-		assertEquals("record", Platforms.current().name());
-		Platforms.open();
-		assertTrue(second.isClosed(), "the platform open before is closed");
-		assertEquals("null", Platforms.current().name());
+		Platforms.reset();
+		assertTrue(second.isClosed(), "reset closes the platform that is open");
+	}
+
+	@Test
+	void aSecondOpenKeepsThePlatformThatIsAlreadyOpen() {
+		final RecordingPlatform recording = new RecordingPlatform();
+		final Platform installed = Platforms.install(recording);
+		recording.setOverlay(true);
+		try (LogWatch watch = new LogWatch(Platforms.class)) {
+			assertSame(installed, Platforms.open());
+			assertSame(installed, Platforms.open());
+			assertFalse(recording.isClosed(), "the platform the loop pumps is not closed by another open");
+			assertSame(installed, Platforms.current());
+			assertTrue(Platforms.pump(), "and it is still the one pumped");
+			assertTrue(watch.all().isEmpty(), "nothing closed, nothing announced again: " + watch.all());
+		}
+	}
+
+	@Test
+	void anOpenOfAnEndedPlatformOpensAnotherOne() {
+		final RecordingPlatform recording = new RecordingPlatform();
+		final Platform installed = Platforms.install(recording);
+		Platforms.close();
+		final Platform again = Platforms.open();
+		assertNotSame(installed, again);
+		assertSame(again, Platforms.current());
 	}
 
 	@Test

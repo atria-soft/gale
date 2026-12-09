@@ -162,13 +162,18 @@ public final class Platforms {
 	}
 
 	/**
-	 * Open the platform of the process, the choice of the system properties, and announce it in the log. The one open before (a
-	 * second {@code Gale.run} in the same process, a test) is closed first.
+	 * Open the platform of the process, the choice of the system properties, and announce it in the log. A platform that is already
+	 * open and not ended is kept: a second call (a second {@code Gale.run} before the first ended, a library that opens it on its
+	 * own) never closes the one the loop pumps. After {@link #close()} it opens again.
 	 * @return the platform, never null
 	 * @throws IllegalArgumentException when the platform asked for cannot open
 	 */
 	public static Platform open() {
 		synchronized (Platforms.LOCK) {
+			final GuardedPlatform now = Platforms.current;
+			if (now != null && !Platforms.ended) {
+				return now;
+			}
 			Platforms.closeCurrent();
 			Platforms.ended = false;
 			return Platforms.install(Platforms.select());
