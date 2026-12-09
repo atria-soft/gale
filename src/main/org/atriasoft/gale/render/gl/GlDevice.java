@@ -239,8 +239,9 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 				GL11C.glGetInteger(GL31C.GL_MAX_UNIFORM_BLOCK_SIZE), GL11C.glGetInteger(GL31C.GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT),
 				Math.min(16, GL11C.glGetInteger(GL20C.GL_MAX_TEXTURE_IMAGE_UNITS)), true, lineRange[1] > 1f, biasClamp, maxAnisotropy, color,
 				depth, EnumSet.of(DepthResolve.ANY), DeviceCapabilities.powersOfTwoUpTo(maxSamples), color,
-				// glBlitFramebuffer reads and writes every format; a depth blit is NEAREST (FrameRules), the colour ones filter linearly
-				EnumSet.allOf(TextureFormat.class), EnumSet.allOf(TextureFormat.class), color);
+				// glBlitFramebuffer reads and writes every format; a depth blit is NEAREST (FrameRules), the colour ones filter linearly;
+				// every format is sampled linearly, a depth texture too when it is not compared (the thumbnails of ege's shadow maps)
+				EnumSet.allOf(TextureFormat.class), EnumSet.allOf(TextureFormat.class), EnumSet.allOf(TextureFormat.class));
 	}
 
 	/**

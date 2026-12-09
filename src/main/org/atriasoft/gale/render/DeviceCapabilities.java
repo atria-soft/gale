@@ -32,9 +32,10 @@ import java.util.TreeSet;
  *            FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND; see {@link #supportsBlend}, {@link RenderRules#checkBlendTarget}
  * @param blitSourceFormats the formats a blit may read (Vulkan: FORMAT_FEATURE_BLIT_SRC; GL and the null backend: all of them)
  * @param blitTargetFormats the formats a blit may write (Vulkan: FORMAT_FEATURE_BLIT_DST; GL and the null backend: all of them)
- * @param linearFilterFormats the formats a blit reads with {@link Filter#LINEAR}, and a mip chain is made of (Vulkan:
- *            FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR; GL and the null backend: every colour format, depth is always NEAREST); see
- *            {@link #supportsBlit}, {@link #supportsMipmaps}
+ * @param linearFilterFormats the formats a sampler reads with {@link Filter#LINEAR}, a blit reads with it and a mip chain is
+ *            made of (Vulkan: FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR; GL: every format, a depth texture is sampled linearly
+ *            when it is not compared; the null backend: every colour format); a depth blit and a depth mip chain are NEAREST
+ *            or refused whatever the device says, see {@link #supportsBlit}, {@link #supportsMipmaps}
  */
 public record DeviceCapabilities(String backend, String apiVersion, String deviceName, int framesInFlight,
 		int maxTextureSize, int maxSamples, int maxPushConstantBytes, int maxUniformBlockBytes,
