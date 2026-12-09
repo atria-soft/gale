@@ -117,6 +117,50 @@ class GuardedPlatformTest {
 	}
 
 	@Test
+	void aListenerThatThrowsACheckedExceptionOrANonFatalErrorDoesNotStopTheOthers() {
+		final RecordingPlatform recording = new RecordingPlatform();
+		final GuardedPlatform guarded = new GuardedPlatform(recording);
+		final AtomicInteger calls = new AtomicInteger();
+		guarded.onOverlay(open -> GuardedPlatformTest.<RuntimeException>sneaky(new java.io.IOException("checked, thrown by a lambda")));
+		guarded.onOverlay(open -> {
+			throw new NoClassDefFoundError("a class of the listener does not link");
+		});
+		guarded.onOverlay(open -> {
+			throw new AssertionError("a bug of the listener");
+		});
+		guarded.onOverlay(open -> calls.incrementAndGet());
+		try (LogWatch watch = new LogWatch(GuardedPlatform.class)) {
+			recording.setOverlay(true);
+			assertTrue(guarded.pump(), "the pump goes on");
+			assertEquals(1, calls.get(), "the last listener is still told");
+			assertEquals(3, watch.lines(Level.ERROR).size(), "each failure is logged");
+		}
+	}
+
+	@Test
+	void aListenerThatRunsOutOfMemoryOrOverflowsTheStackIsLoggedAndRethrown() {
+		for (final Error fatal : new Error[] { new OutOfMemoryError("listener"), new StackOverflowError(), new InternalError("jvm") }) {
+			final RecordingPlatform recording = new RecordingPlatform();
+			final GuardedPlatform guarded = new GuardedPlatform(recording);
+			final AtomicInteger calls = new AtomicInteger();
+			guarded.onOverlay(open -> {
+				throw fatal;
+			});
+			guarded.onOverlay(open -> calls.incrementAndGet());
+			try (LogWatch watch = new LogWatch(GuardedPlatform.class)) {
+				recording.setOverlay(true);
+				assertSame(fatal, org.junit.jupiter.api.Assertions.assertThrows(Error.class, guarded::pump));
+				assertEquals(1, watch.lines(Level.ERROR).size(), "logged before it goes out");
+			}
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static <T extends Throwable> void sneaky(final Throwable failure) throws T {
+		throw (T) failure;
+	}
+
+	@Test
 	void aFailureInThePumpWarnsOnceThenTheNullPlatformTakesOverAndTheListenersHearClosed() {
 		final RecordingPlatform recording = new RecordingPlatform();
 		final GuardedPlatform guarded = new GuardedPlatform(recording);

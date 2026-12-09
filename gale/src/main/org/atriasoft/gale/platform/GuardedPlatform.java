@@ -13,7 +13,8 @@ import org.slf4j.LoggerFactory;
  * Wraps the platform that is open (doc/PLATFORM_S2.md sections 2.3 and 2.5): it queues the writes of any thread and applies them
  * on the thread of the loop, keeps the listeners, and keeps every failure away from the game. The first time the wrapped
  * platform throws anything, one {@code WARN} line is logged and the null platform takes over for the rest of the process (the
- * model of the guarded sound output); the listeners are told the overlay is closed. Nothing ever leaves these methods.
+ * model of the guarded sound output); the listeners are told the overlay is closed. Nothing ever leaves these methods but an error of the
+ * machine ({@link VirtualMachineError}: out of memory, a stack overflow) thrown by a listener, which is logged and rethrown.
  * <p>
  * The native calls stay on the thread of the loop: a platform that failed on another thread (a read) is closed by the next pump.
  */
@@ -185,8 +186,17 @@ public final class GuardedPlatform implements Platform {
 		for (final Consumer<Boolean> listener : this.listeners) {
 			try {
 				listener.accept(open);
-			} catch (final RuntimeException e) {
+			} catch (final Exception e) {
+				// any exception, a checked one thrown by a lambda included
 				GuardedPlatform.LOGGER.error("A listener of the platform overlay failed", e);
+			} catch (final Error e) {
+				// An error of the machine (out of memory, a stack overflow, an internal error) says the process is no longer sound:
+				// it is logged and rethrown, the loop is not the one to hide it. Any other error (an assertion, a class that does not
+				// link) is a bug of that listener alone: contained, the others are still told and the game goes on.
+				GuardedPlatform.LOGGER.error("A listener of the platform overlay failed with an error", e);
+				if (e instanceof VirtualMachineError) {
+					throw e;
+				}
 			}
 		}
 	}
