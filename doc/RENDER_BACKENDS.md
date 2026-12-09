@@ -440,3 +440,5 @@ JRE `jlink`, natifs par plateforme, script de lancement, essai sur Steam Deck.
 > **Conception de S1 : `doc/SDL_S1.md`** (2026-12-06, à valider ; S1 passe avant R6bis, en parallèle de R4) : les entrées de SDL3
 > traduites dans l'API d'entrée de gale sans changer ewol ni dementia, la saisie de texte par `keyboardShow`, la capture relative,
 > un contexte GL dans la fenêtre SDL pour jouer dans SDL avant la fin de R4, la bascule du jeu, sous-lots S1.0-S1.7, Q-S1-1..4.
+
+> **Conception de S2 : `doc/PLATFORM_S2.md`** (2026-12-09, à valider) : l'API de services de plateforme dans la base de gale (paquet `platform`, nulle par défaut, `ServiceLoader` et `-Dgale.platform`, pompée à chaque tour, rendu forcé et pause sous l'overlay) et Steam dans un module `gale-steam` plutôt que `dementia-steam` (Q-S2-1), sous-lots S2.0-S2.4, Q-S2-1..6.
