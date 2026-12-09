@@ -192,7 +192,7 @@ sont **à prouver par la sonde** S1.0 (`setxkbmap fr` sur Xvfb).
 - **Molette** : `y` cumulé ; chaque cran entier → un appui + relâchement, **5 si `y > 0`** (vers l'avant, « away from the user »),
   **4 si `y < 0`**, à la position du pointeur ; `direction` (`FLIPPED`, défilement naturel) laissé tel que le système le donne,
   comme AWT ; `x` ignoré (personne ne défile à l'horizontale par la molette, ewol le fait par Maj).
-- **Entrée et sortie** : `SDL_EVENT_WINDOW_MOUSE_ENTER` / `LEAVE` → `enter` / `leave` sur 0, à la dernière position connue.
+- **Entrée et sortie** : `SDL_EVENT_WINDOW_MOUSE_ENTER` / `LEAVE` → `enter` / `leave` sur 0 ; `enter` est à la position réelle du pointeur (`SDL_GetMouseState`, lue quand la fenêtre a le focus de la souris, corrections de R4.6i), `leave` à la dernière position vue.
 - **Capture** : `grabPointer(true)` → `SDL_SetWindowRelativeMouseMode(fenêtre, true)` : curseur caché, confiné, mouvement relatif
   (X11 : XInput2 brut ; Wayland : `pointer-constraints` + `relative-pointer` ; Windows : entrée brute). Chaque `MOUSE_MOTION` envoie
   la position **`(-xrel, +yrel)`** (le signe d'AWT, ce que dementia attend), sans facteur de densité (un delta n'est pas une position),
@@ -567,7 +567,7 @@ Fait le 2026-12-06 (gale `c74db15`, `4bdffa3`, `5665592`, `6e09b62`) : les entr�
 4. **Pilote `offscreen`** : `SDL_SetWindowRelativeMouseMode` y échoue (« That operation is not supported ») : `sdl-input-check.sh` saute les deux étapes de capture (loguées
    `skip`) ; le fenêtrage a le focus à l'ouverture (`SDL_WINDOW_INPUT_FOCUS` vrai) ; `SDL_PushEvent` d'un `TEXT_INPUT` garde le pointeur de texte jusqu'au tirage suivant
    (la mémoire doit être celle de SDL, `SDL_strdup`, pas une arène Java : un test qui libère le texte lit des octets au hasard).
-5. **Écarts et réserves** : (a) `enter` est envoyé à la **dernière position connue** (SDL n'en donne pas) : sous x11 un `MOUSE_MOTION` le suit aussitôt (ewol efface le survol à
+5. **Écarts et réserves** : (a) l'événement `enter` de SDL ne porte **pas de position** : depuis les corrections de R4.6i (gale `fd1a073`) `SdlWindow` lit `SDL_GetMouseState` et envoie `enter` à la position réelle du pointeur (sans le focus de la souris : la dernière position vue, et rien avant la première motion) ; l'ancienne règle, la dernière position vue, donnait au survol d'ewol une position périmée (le bord par où le pointeur était sorti) ; sous x11 un `MOUSE_MOTION` suit aussitôt (ewol efface le survol à
    `enter` et le remet au mouvement) ; (b) `NUM_LOCK` : à l'allumage appui et relâchement portent `N`, à l'extinction l'appui porte `N` et le relâchement `-` (le `mod` de SDL
    pour la touche elle-même) ; (c) la touche morte hors d'un champ ne donne rien (S1.0), puis la lettre est elle-même ; (d) `-xrel` d'un delta nul
    donnait `-0.0` (`5665592`) ; (e) `Meta` et `AltGr` du `KeySpecial` sont ceux du `mod` de chaque événement.
