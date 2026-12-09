@@ -65,6 +65,16 @@
 			</resource>
 		</resources>
 		<testSourceDirectory>src/test</testSourceDirectory>
+		<pluginManagement>
+			<plugins>
+				<!-- the test-jars of gale and gale-vk (execution test-fixtures of their poms) -->
+				<plugin>
+					<groupId>org.apache.maven.plugins</groupId>
+					<artifactId>maven-jar-plugin</artifactId>
+					<version>3.5.1</version>
+				</plugin>
+			</plugins>
+		</pluginManagement>
 		<plugins>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
