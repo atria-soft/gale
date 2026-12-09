@@ -1,17 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-  <modelVersion>4.0.0</modelVersion>
-  <groupId>org.atriasoft</groupId>
-  <artifactId>gale</artifactId>
-  <version>0.1.0</version>
-	<properties>
-		<lwjgl.version>3.3.3</lwjgl.version>
-		<lwjgl3-awt.version>0.1.8</lwjgl3-awt.version>
-		<lwjgl.natives>natives-linux</lwjgl.natives>
-		<!-- The shader tools of the shader-build execution (mvn -Dgale.glslc=/path/glslc -Dgale.spirvcross=/path/spirv-cross) -->
-		<gale.glslc>glslc</gale.glslc>
-		<gale.spirvcross>spirv-cross</gale.spirvcross>
-	</properties>
+	<modelVersion>4.0.0</modelVersion>
+	<!-- The modules of gale (doc/RENDER_R5.md): gale (the render API, the windows, the inputs, the resources), and one module per
+		render backend, so that an application takes the backends it runs and a library needs gale alone. Each module is a folder
+		named after its artifact. -->
+	<groupId>org.atriasoft</groupId>
+	<artifactId>gale-parent</artifactId>
+	<version>0.1.0</version>
+	<packaging>pom</packaging>
 	<licenses>
 		<license>
 			<name>Mozilla Public License 2.0</name>
@@ -29,226 +25,24 @@
 			</roles>
 		</developer>
 	</developers>
+	<modules>
+		<!-- the API, the windows, the inputs, the resources, the shader tools: no render backend, no LWJGL -->
+		<module>gale</module>
+		<!-- the null backend (render.nil): draws nothing, for the tests and the headless runs -->
+		<module>gale-null</module>
+		<!-- the Vulkan backend (render.vk): FFM, no LWJGL, libvulkan comes from the driver -->
+		<module>gale-vk</module>
+		<!-- the OpenGL backend (render.gl), the only module of gale that pulls LWJGL and its natives -->
+		<module>gale-gl</module>
+	</modules>
 
-<!--
-	<profiles>
-		<profile>
-			<id>lwjgl-natives-linux-amd64</id>
-			<activation>
-				<os>
-					<family>unix</family>
-					<name>linux</name>
-					<arch>amd64</arch>
-				</os>
-			</activation>
-			<properties>
-				<lwjgl.natives>natives-linux</lwjgl.natives>
-			</properties>
-		</profile>
-		<profile>
-			<id>lwjgl-natives-linux-aarch64</id>
-			<activation>
-				<os>
-					<family>unix</family>
-					<name>linux</name>
-					<arch>aarch64</arch>
-				</os>
-			</activation>
-			<properties>
-				<lwjgl.natives>natives-linux-arm64</lwjgl.natives>
-			</properties>
-		</profile>
-		<profile>
-			<id>lwjgl-natives-linux-arm</id>
-			<activation>
-				<os>
-					<family>unix</family>
-					<name>linux</name>
-					<arch>arm</arch>
-				</os>
-			</activation>
-			<properties>
-				<lwjgl.natives>natives-linux-arm32</lwjgl.natives>
-			</properties>
-		</profile>
-		<profile>
-			<id>lwjgl-natives-linux-arm32</id>
-			<activation>
-				<os>
-					<family>unix</family>
-					<name>linux</name>
-					<arch>arm32</arch>
-				</os>
-			</activation>
-			<properties>
-				<lwjgl.natives>natives-linux-arm32</lwjgl.natives>
-			</properties>
-		</profile>
-		<profile>
-			<id>lwjgl-natives-macos-x86_64</id>
-			<activation>
-				<os>
-					<family>mac</family>
-					<arch>x86_64</arch>
-				</os>
-			</activation>
-			<properties>
-				<lwjgl.natives>natives-macos</lwjgl.natives>
-			</properties>
-		</profile>
-		<profile>
-			<id>lwjgl-natives-macos-aarch64</id>
-			<activation>
-				<os>
-					<family>mac</family>
-					<arch>aarch64</arch>
-				</os>
-			</activation>
-			<properties>
-				<lwjgl.natives>natives-macos-arm64</lwjgl.natives>
-			</properties>
-		</profile>
-		<profile>
-			<id>lwjgl-natives-windows-amd64</id>
-			<activation>
-				<os>
-					<family>windows</family>
-					<arch>amd64</arch>
-				</os>
-			</activation>
-			<properties>
-				<lwjgl.natives>natives-windows</lwjgl.natives>
-			</properties>
-		</profile>
-		<profile>
-			<id>lwjgl-natives-windows-x86</id>
-			<activation>
-				<os>
-					<family>windows</family>
-					<arch>x86</arch>
-				</os>
-			</activation>
-			<properties>
-				<lwjgl.natives>natives-windows-x86</lwjgl.natives>
-			</properties>
-		</profile>
-		<profile>
-			<id>lwjgl-natives-windows-aarch64</id>
-			<activation>
-				<os>
-					<family>windows</family>
-					<arch>aarch64</arch>
-				</os>
-			</activation>
-			<properties>
-				<lwjgl.natives>natives-windows-arm64</lwjgl.natives>
-			</properties>
-		</profile>
-	</profiles>
-	-->
-	<!--
-	<dependencyManagement>
-		<dependencies>
-			<dependency>
-				<groupId>org.lwjgl</groupId>
-				<artifactId>lwjgl-bom</artifactId>
-				<version>${lwjgl.version}</version>
-				<scope>import</scope>
-				<type>pom</type>
-			</dependency>
-		</dependencies>
-	</dependencyManagement>
-	-->
 	<dependencies>
-		<dependency>
-			<groupId>org.atriasoft</groupId>
-			<artifactId>etk</artifactId>
-			<version>0.1.0</version>
-		</dependency>
-		<!-- SVG support via TwelveMonkeys ImageIO + Batik -->
-		<dependency>
-			<groupId>com.twelvemonkeys.imageio</groupId>
-			<artifactId>imageio-batik</artifactId>
-			<version>3.12.0</version>
-		</dependency>
-		<!-- Batik transcoder: required at runtime by imageio-batik (declared as provided scope) -->
-		<dependency>
-			<groupId>org.apache.xmlgraphics</groupId>
-			<artifactId>batik-transcoder</artifactId>
-			<version>1.18</version>
-			<exclusions>
-				<exclusion>
-					<groupId>fop</groupId>
-					<artifactId>fop</artifactId>
-				</exclusion>
-			</exclusions>
-		</dependency>
-		<!-- Batik codec extensions for rasterization -->
-		<dependency>
-			<groupId>org.apache.xmlgraphics</groupId>
-			<artifactId>batik-codec</artifactId>
-			<version>1.18</version>
-		</dependency>
-
-		<!-- reflection files of the shader build (render.shader) -->
-		<dependency>
-			<groupId>com.fasterxml.jackson.core</groupId>
-			<artifactId>jackson-databind</artifactId>
-			<version>2.18.3</version>
-		</dependency>
-
-		<!-- D-Bus client of the screen color picker (window.pick.PortalScreenPicker): pure JDK unix sockets, no JNI; logs
-				through slf4j -->
-			<dependency>
-				<groupId>com.github.hypfvieh</groupId>
-				<artifactId>dbus-java-core</artifactId>
-				<version>5.2.2</version>
-			</dependency>
-			<dependency>
-				<groupId>com.github.hypfvieh</groupId>
-				<artifactId>dbus-java-transport-native-unixsocket</artifactId>
-				<version>5.2.2</version>
-			</dependency>
-
-			<!-- generate with https://www.lwjgl.org/customize -->
-		<dependency>
-			<groupId>org.lwjgl</groupId>
-			<artifactId>lwjgl</artifactId>
-			<version>${lwjgl.version}</version>
-		</dependency>
-		<dependency>
-			<groupId>org.lwjgl</groupId>
-			<artifactId>lwjgl-jawt</artifactId>
-			<version>${lwjgl.version}</version>
-		</dependency>
-		<dependency>
-			<groupId>org.lwjgl</groupId>
-			<artifactId>lwjgl-opengl</artifactId>
-			<version>${lwjgl.version}</version>
-		</dependency>
-		<dependency>
-			<groupId>org.lwjgl</groupId>
-			<artifactId>lwjgl</artifactId>
-			<version>${lwjgl.version}</version>
-			<classifier>${lwjgl.natives}</classifier>
-		</dependency>
-		<dependency>
-			<groupId>org.lwjgl</groupId>
-			<artifactId>lwjgl-opengl</artifactId>
-			<version>${lwjgl.version}</version>
-			<classifier>${lwjgl.natives}</classifier>
-		</dependency>
-		<dependency>
-			<groupId>org.lwjglx</groupId>
-			<artifactId>lwjgl3-awt</artifactId>
-			<version>${lwjgl3-awt.version}</version>
-		</dependency>
 		<!-- Test tools section-->
 		<dependency>
-		    <groupId>org.junit.jupiter</groupId>
-		    <artifactId>junit-jupiter-api</artifactId>
-		    <version>6.1.0-M1</version>
-		    <scope>test</scope>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter-api</artifactId>
+			<version>6.1.0-M1</version>
+			<scope>test</scope>
 		</dependency>
 		<!-- generic logger of SLF4J to console (in color) -->
 		<dependency>
@@ -257,7 +51,7 @@
 			<version>1.5.23</version>
 			<scope>test</scope>
 		</dependency>
-    </dependencies>
+	</dependencies>
 
 	<build>
 		<sourceDirectory>src/main</sourceDirectory>
@@ -276,95 +70,6 @@
 					<source>25</source>
 					<target>25</target>
 				</configuration>
-			</plugin>
-			<!-- Native shaders (#version 450): SPIR-V, reflection and GL source next to the source in target/classes.
-				Bound to the compile phase, after the compiler plugin (the plugins of a phase run in the order of the pom), so
-				that `mvn compile exec:java`, `mvn test` and every later phase find the outputs. The tool is a no-op, and
-				needs neither glslc nor spirv-cross, in a module whose main resources hold no native shader (gale's own sample
-				is a test resource): it then only removes the outputs of deleted shaders. Without the tools in a module that
-				has native shaders: gale's own build has none to build; `-Dexec.skip=true` skips it, but ege, ewol and eMapRender
-				ignore it (their pom sets skip=false). Another module copies this execution (see doc/RENDER_API.md
-				section 5.2). -->
-			<plugin>
-				<groupId>org.codehaus.mojo</groupId>
-				<artifactId>exec-maven-plugin</artifactId>
-				<version>3.6.3</version>
-				<executions>
-					<!-- Clear failure: without glslc or spirv-cross, a module that has native shaders in its main resources stops
-						here, and the missing tool and the way out end the Maven output (in the Failed to execute goal line) instead of
-						being buried in the output of the forked shader-build. gale itself holds none, so it never fails here; a module
-						that copies this execution binds it to validate to fail before its compilation (dementia does). exec:java runs
-						in the JVM of Maven, tiny: it only starts each tool with its version option. -->
-					<execution>
-						<id>shader-check</id>
-						<phase>compile</phase>
-						<goals>
-							<goal>java</goal>
-						</goals>
-						<configuration>
-							<mainClass>org.atriasoft.gale.render.shader.ShaderCheck</mainClass>
-							<classpathScope>compile</classpathScope>
-							<arguments>
-								<argument>--sources</argument>
-								<argument>${project.basedir}/src/resources</argument>
-							</arguments>
-							<systemProperties>
-								<systemProperty>
-									<key>gale.glslc</key>
-									<value>${gale.glslc}</value>
-								</systemProperty>
-								<systemProperty>
-									<key>gale.spirvcross</key>
-									<value>${gale.spirvcross}</value>
-								</systemProperty>
-							</systemProperties>
-						</configuration>
-					</execution>
-					<execution>
-						<id>shader-build</id>
-						<phase>compile</phase>
-						<goals>
-							<goal>exec</goal>
-						</goals>
-						<configuration>
-							<executable>${java.home}/bin/java</executable>
-							<classpathScope>compile</classpathScope>
-							<arguments>
-								<argument>-Xmx256m</argument>
-								<argument>-Dgale.glslc=${gale.glslc}</argument>
-								<argument>-Dgale.spirvcross=${gale.spirvcross}</argument>
-								<argument>-classpath</argument>
-								<classpath />
-								<argument>org.atriasoft.gale.render.shader.ShaderBuild</argument>
-								<argument>--sources</argument>
-								<argument>${project.basedir}/src/resources</argument>
-								<argument>--out</argument>
-								<argument>${project.build.outputDirectory}</argument>
-							</arguments>
-						</configuration>
-					</execution>
-					<!-- Not bound to a phase: mvn exec:exec@shader-lint (tools/shader-lint.sh) rewrites doc/SHADER_LINT.md -->
-					<execution>
-						<id>shader-lint</id>
-						<goals>
-							<goal>exec</goal>
-						</goals>
-						<configuration>
-							<executable>${java.home}/bin/java</executable>
-							<classpathScope>compile</classpathScope>
-							<arguments>
-								<argument>-Xmx256m</argument>
-								<argument>-classpath</argument>
-								<classpath />
-								<argument>org.atriasoft.gale.render.shader.ShaderLint</argument>
-								<argument>--root</argument>
-								<argument>${project.basedir}/..</argument>
-								<argument>--out</argument>
-								<argument>${project.basedir}/doc/SHADER_LINT.md</argument>
-							</arguments>
-						</configuration>
-					</execution>
-				</executions>
 			</plugin>
 			<!-- Create the source bundle -->
 			<plugin>
@@ -386,19 +91,6 @@
 				<artifactId>maven-surefire-plugin</artifactId>
 				<version>3.2.5</version>
 			</plugin>
-		    <plugin>
-				<artifactId>maven-assembly-plugin</artifactId>
-				<configuration>
-					<archive>
-						<manifest>
-							<mainClass>fully.qualified.MainClass</mainClass>
-						</manifest>
-					</archive>
-					<descriptorRefs>
-						<descriptorRef>jar-with-dependencies</descriptorRef>
-					</descriptorRefs>
-				</configuration>
-		    </plugin>
 			<!-- Java-doc generation for stand-alone site -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
@@ -424,5 +116,4 @@
 			</plugin>
 		</plugins>
 	</reporting>
-
 </project>

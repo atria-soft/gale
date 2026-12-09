@@ -18,6 +18,7 @@
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package, tool or build.
 set -u
 cd "$(dirname "$0")/.." || exit 2
+. tools/classpath.sh
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
 BACKEND=vulkan
 while [ $# -gt 0 ]; do
@@ -46,16 +47,13 @@ if [ "$BACKEND" = vulkan ]; then
 			|| { echo "sdl-x11-input-check: GALE_VK_ICD=$LAVAPIPE is not lavapipe (lvp_icd*.json): refused (GALE_VK_ALLOW_GPU=1 to allow)" >&2; exit 2; } ;;
 	esac
 fi
-[ -f target/test-classes/org/atriasoft/gale/window/sdl/SdlInputRun.class ] || { echo "sdl-x11-input-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
+gale_has_test_class org.atriasoft.gale.window.sdl.SdlInputRun || { echo "sdl-x11-input-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
 OUT=${OUTDIR:-target/sdl-x11-input-check}
 [ "$BACKEND" = gl ] && OUT=${OUTDIR:-target/sdl-x11-input-check-gl}
 rm -rf "$OUT"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
-	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
-		|| { echo "sdl-x11-input-check: the classpath could not be written" >&2; exit 2; }
-fi
+gale_classpath gale-gl sdl-x11-input-check
 LOG=$OUT/events.log
 APP_LOG=$OUT/app.log
 : > "$LOG"
@@ -143,7 +141,7 @@ export VK_DRIVER_FILES="$LAVAPIPE"
 export VK_LOADER_LAYERS_DISABLE='~implicit~'
 export LP_NUM_THREADS=${LP_NUM_THREADS:-4}
 setsid timeout -k 5 300 "$JAVA_HOME/bin/java" -Xmx256m "${APP_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \
-	-cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.window.sdl.SdlInputRun x11 "$LOG" > "$APP_LOG" 2>&1 &
+	-cp "$CP" org.atriasoft.gale.window.sdl.SdlInputRun x11 "$LOG" > "$APP_LOG" 2>&1 &
 GAME_PID=$!
 for _ in $(seq 150); do
 	grep -q "^I window " "$LOG" && break
@@ -461,7 +459,7 @@ fi
 # polling of the offscreen driver; no key is sent, the application only needs the display of this Xvfb (checked again).
 own_display || exit 2
 setsid timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m "${APP_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \
-	-cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.window.sdl.SdlPaceRun relaxed > "$OUT/pace.log" 2>&1 &
+	-cp "$CP" org.atriasoft.gale.window.sdl.SdlPaceRun relaxed > "$OUT/pace.log" 2>&1 &
 GAME_PID=$!
 wait "$GAME_PID"
 PACE_STATUS=$?

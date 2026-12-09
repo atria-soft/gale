@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<groupId>org.atriasoft</groupId>
+		<artifactId>gale-parent</artifactId>
+		<version>0.1.0</version>
+	</parent>
+	<!-- The OpenGL render backend of gale (render.gl, -Dgale.backend=gl), with the OpenGL canvas of the AWT window: the only module
+		of gale that pulls LWJGL and its natives. Its tests also run what needs every backend together (the choice of the
+		backends, the render API check), and its test class path is the one of gale's tools (tools/classpath.sh). -->
+	<artifactId>gale-gl</artifactId>
+	<dependencies>
+		<dependency>
+			<groupId>org.atriasoft</groupId>
+			<artifactId>gale</artifactId>
+			<version>${project.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.atriasoft</groupId>
+			<artifactId>gale</artifactId>
+			<version>${project.version}</version>
+			<type>test-jar</type>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.atriasoft</groupId>
+			<artifactId>gale-null</artifactId>
+			<version>${project.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.atriasoft</groupId>
+			<artifactId>gale-vk</artifactId>
+			<version>${project.version}</version>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+</project>

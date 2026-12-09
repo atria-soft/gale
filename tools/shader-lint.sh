@@ -5,8 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . ../.island/manifest/java-home.sh
 if command -v lourd > /dev/null; then
-	lourd mvn -q -o compile exec:exec@shader-lint
+	lourd mvn -q -o -pl gale compile exec:exec@shader-lint
 else
-	mvn -q -o compile exec:exec@shader-lint
+	mvn -q -o -pl gale compile exec:exec@shader-lint
 fi
 echo "doc/SHADER_LINT.md written"

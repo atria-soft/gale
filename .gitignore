@@ -16,4 +16,4 @@ build.number
 /out/
 /.settings/
 /junit/
-/target/
+target/

@@ -28,6 +28,7 @@
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package.
 set -u
 cd "$(dirname "$0")/.." || exit 2
+. tools/classpath.sh
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
 TOOLS=()
 [ -z "${GALE_GLSLC:-}" ] || TOOLS+=("-Dgale.glslc=$GALE_GLSLC")
@@ -44,19 +45,16 @@ LAVAPIPE=${GALE_VK_ICD:-/usr/share/vulkan/icd.d/lvp_icd.json}
 [ -f "$LAVAPIPE" ] || { echo "vk-device-check: $LAVAPIPE is missing (package vulkan-swrast)" >&2; exit 2; }
 [ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] \
 	|| { echo "vk-device-check: the validation layer is missing (package vulkan-validation-layers)" >&2; exit 2; }
-[ -d target/test-classes/org/atriasoft/gale/render/vk ] || { echo "vk-device-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
+gale_has_test_class org.atriasoft.gale.render.vk.VkDeviceSmoke || { echo "vk-device-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
 OUT=${OUTDIR:-target/vk-device-check}
 mkdir -p "$OUT"
-if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
-	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
-		|| { echo "vk-device-check: the classpath could not be written" >&2; exit 2; }
-fi
+gale_classpath gale-gl vk-device-check
 # The native shaders of the checks live in the test resources, so the build of the module did not make their outputs: build
 # them here, as gl-device-check.sh does.
 rm -rf "$OUT/shaders"
 "$JAVA_HOME/bin/java" -Xmx256m ${TOOLS[@]+"${TOOLS[@]}"} \
-	-cp "target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.shader.ShaderBuild \
-	--sources src/test/resources --out "$OUT/shaders" --work "$OUT/shader-work" > "$OUT/shader-build.log" 2>&1 \
+	-cp "$CP" org.atriasoft.gale.render.shader.ShaderBuild \
+	--sources gale/src/test/resources --out "$OUT/shaders" --work "$OUT/shader-work" > "$OUT/shader-build.log" 2>&1 \
 	|| { cat "$OUT/shader-build.log"; echo "vk-device-check: the native shaders could not be built (needs glslc and spirv-cross)" >&2; exit 2; }
 unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
 export VK_DRIVER_FILES="$LAVAPIPE"
@@ -68,13 +66,13 @@ STATUS=0
 for DEBUG in true false; do
 	echo "=== -Dgale.debug=$DEBUG"
 	timeout -k 5 300 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.debug=$DEBUG -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off --enable-native-access=ALL-UNNAMED \
-		-cp "$OUT/shaders:target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.vk.VkDeviceSmoke > "$OUT/debug-$DEBUG.log" 2>&1
+		-cp "$OUT/shaders:$CP" org.atriasoft.gale.render.vk.VkDeviceSmoke > "$OUT/debug-$DEBUG.log" 2>&1
 	RUN=$?
 	cat "$OUT/debug-$DEBUG.log"
 	[ "$RUN" -eq 0 ] || STATUS=1
 	echo "=== Gale.run headless, -Dgale.backend=vulkan, -Dgale.debug=$DEBUG"
 	timeout -k 5 60 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.debug=$DEBUG -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan -Dgale.window=headless \
-		--enable-native-access=ALL-UNNAMED -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.vk.VkClearRun \
+		--enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.render.vk.VkClearRun \
 		> "$OUT/gale-run-$DEBUG.log" 2>&1
 	RUN=$?
 	cat "$OUT/gale-run-$DEBUG.log"

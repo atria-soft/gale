@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<groupId>org.atriasoft</groupId>
+		<artifactId>gale-parent</artifactId>
+		<version>0.1.0</version>
+	</parent>
+	<!-- The Vulkan render backend of gale (render.vk, -Dgale.backend=vulkan): bindings generated in FFM, no LWJGL; libvulkan comes
+		from the driver of the machine (doc/RENDER_VULKAN.md). No dependency but gale. -->
+	<artifactId>gale-vk</artifactId>
+	<dependencies>
+		<dependency>
+			<groupId>org.atriasoft</groupId>
+			<artifactId>gale</artifactId>
+			<version>${project.version}</version>
+		</dependency>
+	</dependencies>
+</project>

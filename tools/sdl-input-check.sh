@@ -19,6 +19,7 @@
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package or build.
 set -u
 cd "$(dirname "$0")/.." || exit 2
+. tools/classpath.sh
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
 ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1' || [ -e /usr/lib/libvulkan.so.1 ] || [ -e /usr/lib64/libvulkan.so.1 ] \
 	|| { echo "sdl-input-check: libvulkan.so.1 is missing (package vulkan-icd-loader)" >&2; exit 2; }
@@ -33,15 +34,11 @@ case "$(basename "$LAVAPIPE")" in
 	*) [ "${GALE_VK_ALLOW_GPU:-}" = 1 ] \
 		|| { echo "sdl-input-check: GALE_VK_ICD=$LAVAPIPE is not lavapipe (lvp_icd*.json): refused (GALE_VK_ALLOW_GPU=1 to allow)" >&2; exit 2; } ;;
 esac
-[ -f target/test-classes/org/atriasoft/gale/window/sdl/SdlInputRun.class ] || { echo "sdl-input-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
+gale_has_test_class org.atriasoft.gale.window.sdl.SdlInputRun || { echo "sdl-input-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
 OUT=${OUTDIR:-target/sdl-input-check}
 rm -rf "$OUT"
 mkdir -p "$OUT"
-if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
-	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
-		|| { echo "sdl-input-check: the classpath could not be written" >&2; exit 2; }
-fi
-CP="target/test-classes:target/classes:$(cat target/cp-test.txt)"
+gale_classpath gale-gl sdl-input-check
 STATUS=0
 
 echo "=== constants and offsets against the headers of SDL3"

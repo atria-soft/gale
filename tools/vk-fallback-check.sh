@@ -20,6 +20,7 @@
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package or build.
 set -u
 cd "$(dirname "$0")/.." || exit 2
+. tools/classpath.sh
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
 ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1' || [ -e /usr/lib/libvulkan.so.1 ] || [ -e /usr/lib64/libvulkan.so.1 ] \
 	|| { echo "vk-fallback-check: libvulkan.so.1 is missing (package vulkan-icd-loader)" >&2; exit 2; }
@@ -31,13 +32,10 @@ case "$(basename "$LAVAPIPE")" in
 	*) [ "${GALE_VK_ALLOW_GPU:-}" = 1 ] \
 		|| { echo "vk-fallback-check: GALE_VK_ICD=$LAVAPIPE is not lavapipe (lvp_icd*.json): refused, it would load a GPU driver (GALE_VK_ALLOW_GPU=1 to allow)" >&2; exit 2; } ;;
 esac
-[ -d target/test-classes/org/atriasoft/gale/render/vk ] || { echo "vk-fallback-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
+gale_has_test_class org.atriasoft.gale.render.vk.VkFallbackRun || { echo "vk-fallback-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
 OUT=${OUTDIR:-target/vk-fallback-check}
 mkdir -p "$OUT"
-if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
-	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
-		|| { echo "vk-fallback-check: the classpath could not be written" >&2; exit 2; }
-fi
+gale_classpath gale-gl vk-fallback-check
 unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
 # Nothing of the session of the user (no session bus, no input method), the screensaver allowed: SDL talks to D-Bus for the screensaver
 # and the input methods. A runtime directory of its own, empty (the bus is also found at $XDG_RUNTIME_DIR/bus), and an address to a
@@ -59,7 +57,7 @@ run() {
 	shift 3
 	echo "=== $name"
 	SDL_VIDEO_DRIVER="${VIDEO:-$SDL_VIDEO_DRIVER}" VK_DRIVER_FILES="$driver" timeout -k 5 60 "$JAVA_HOME/bin/java" -Xmx256m --enable-native-access=ALL-UNNAMED \
-		-cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" "$@" > "$OUT/$name.log" 2>&1
+		-cp "$CP" "$@" > "$OUT/$name.log" 2>&1
 	local got=$?
 	cat "$OUT/$name.log"
 	if [ "$got" -ne "$expected" ]; then

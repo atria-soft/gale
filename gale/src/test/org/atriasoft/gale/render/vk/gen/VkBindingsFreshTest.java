@@ -29,7 +29,8 @@ import org.junit.jupiter.api.Test;
  * skips the last test: the bindings change only when regenerated on purpose.
  */
 class VkBindingsFreshTest {
-	private static final Path SUBSET = Path.of("tools/vk-subset.txt");
+	/** The list of the bindings, in the tools of the repository (the module is one folder down, doc/RENDER_R5.md). */
+	private static final Path SUBSET = Path.of("../tools/vk-subset.txt");
 	private static final Path BINDINGS = Path.of("src/main/org/atriasoft/gale/render/vk/ffi");
 	private static final Path REGISTRY = Path.of(System.getProperty("gale.vk.registry", "/usr/share/vulkan/registry/vk.xml"));
 	private static final String REGENERATE = "run tools/vk-bindings.sh and commit the output";

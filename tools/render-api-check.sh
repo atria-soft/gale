@@ -23,6 +23,7 @@
 # Exit status 0 when all passed, 1 when a check failed or the two runs differ, 2 for a missing tool.
 set -u
 cd "$(dirname "$0")/.." || exit 2
+. tools/classpath.sh
 BACKEND=gl
 WINDOW=awt
 while [ $# -gt 0 ]; do
@@ -63,14 +64,11 @@ if [ "$BACKEND" = vulkan ]; then
 fi
 OUT=${OUTDIR:-target/render-api-check}
 mkdir -p "$OUT"
-if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
-	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt \
-		-Dmdep.includeScope=test || { echo "render-api-check: the classpath could not be written" >&2; exit 2; }
-fi
+gale_classpath gale-gl render-api-check
 rm -rf "$OUT/shaders" "$OUT/run1" "$OUT/run2" "$OUT/mode1" "$OUT/mode2" "$OUT"/vulkan-s*
 "$JAVA_HOME/bin/java" -Xmx256m \
-	-cp "target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.shader.ShaderBuild \
-	--sources src/test/resources --out "$OUT/shaders" --work "$OUT/shader-work" \
+	-cp "$CP" org.atriasoft.gale.render.shader.ShaderBuild \
+	--sources gale/src/test/resources --out "$OUT/shaders" --work "$OUT/shader-work" \
 	|| { echo "render-api-check: the sample shader and the native twins could not be built (needs glslc and spirv-cross)" >&2; exit 2; }
 DISPLAY_FILE=$(mktemp)
 Xvfb -displayfd 3 -screen 0 "1280x720x24" -ac +extension GLX +render -noreset 3> "$DISPLAY_FILE" 2> "$OUT/xvfb.log" &
@@ -104,7 +102,7 @@ fi
 for RUN in run1 run2; do
 	echo "== $RUN"
 	timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m --enable-native-access=ALL-UNNAMED \
-		-cp "$OUT/shaders:target/test-classes:target/classes:$(cat target/cp-test.txt)" \
+		-cp "$OUT/shaders:$CP" \
 		org.atriasoft.gale.test.apicheck.RenderApiCheck "$OUT/$RUN" || STATUS=1
 done
 if [ -f "$OUT/run1/api.rgba" ] && [ -f "$OUT/run2/api.rgba" ] && cmp -s "$OUT/run1/api.rgba" "$OUT/run2/api.rgba"; then
@@ -117,10 +115,10 @@ fi
 for RUN in mode1 mode2; do
 	echo "== api mode $RUN"
 	timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m "${MODE_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \
-		-cp "$OUT/shaders:target/test-classes:target/classes:$(cat target/cp-test.txt)" \
+		-cp "$OUT/shaders:$CP" \
 		org.atriasoft.gale.test.apicheck.ApiCheckRun "$OUT/$RUN" > "$OUT/$RUN.log" 2>&1 || STATUS=1
 	cat "$OUT/$RUN.log"
-	"$JAVA_HOME/bin/java" -Xmx128m -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" \
+	"$JAVA_HOME/bin/java" -Xmx128m -cp "$CP" \
 		org.atriasoft.gale.test.apicheck.ApiCheckCompare "$OUT/run1/api.rgba" "$OUT/$RUN/api-mode.rgba" || STATUS=1
 done
 if [ -f "$OUT/mode1/api-mode.rgba" ] && [ -f "$OUT/mode2/api-mode.rgba" ] && cmp -s "$OUT/mode1/api-mode.rgba" "$OUT/mode2/api-mode.rgba"; then
@@ -141,7 +139,7 @@ if [ "$BACKEND" = vulkan ]; then
 			echo "== api mode on Vulkan (lavapipe), $SAMPLES sample(s) in the window, -Dgale.debug=$DEBUG"
 			timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.debug=$DEBUG -Dgale.backend=vulkan -Dgale.window=headless -Dgale.vk.device=cpu \
 				-Dgale.vk.windowSamples=$SAMPLES -Dgale.vk.pipelineCache=off --enable-native-access=ALL-UNNAMED \
-				-cp "$OUT/shaders:target/test-classes:target/classes:$(cat target/cp-test.txt)" \
+				-cp "$OUT/shaders:$CP" \
 				org.atriasoft.gale.test.apicheck.ApiCheckRun "$OUT/vulkan-s$SAMPLES-$DEBUG" || STATUS=1
 			if [ "$SAMPLES" = 1 ]; then
 				REFERENCE="$OUT/mode1/api-mode.rgba"
@@ -150,7 +148,7 @@ if [ "$BACKEND" = vulkan ]; then
 				REFERENCE="$OUT/vulkan-s1-$DEBUG/api-mode.rgba"
 				RULES=("${VULKAN_4_SAMPLES[@]}")
 			fi
-			"$JAVA_HOME/bin/java" -Xmx128m -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" \
+			"$JAVA_HOME/bin/java" -Xmx128m -cp "$CP" \
 				org.atriasoft.gale.test.apicheck.ApiCheckCompare "$REFERENCE" "$OUT/vulkan-s$SAMPLES-$DEBUG/api-mode.rgba" \
 				"${RULES[@]}" || STATUS=1
 		done

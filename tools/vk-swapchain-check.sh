@@ -16,6 +16,7 @@
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package or build.
 set -u
 cd "$(dirname "$0")/.." || exit 2
+. tools/classpath.sh
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
 ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1' || [ -e /usr/lib/libvulkan.so.1 ] || [ -e /usr/lib64/libvulkan.so.1 ] \
 	|| { echo "vk-swapchain-check: libvulkan.so.1 is missing (package vulkan-icd-loader)" >&2; exit 2; }
@@ -30,13 +31,10 @@ case "$(basename "$LAVAPIPE")" in
 esac
 [ -f /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json ] \
 	|| { echo "vk-swapchain-check: the validation layer is missing (package vulkan-validation-layers)" >&2; exit 2; }
-[ -f target/test-classes/org/atriasoft/gale/render/vk/VkSwapchainRun.class ] || { echo "vk-swapchain-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
+gale_has_test_class org.atriasoft.gale.render.vk.VkSwapchainRun || { echo "vk-swapchain-check: build the test classes first (mvn -o test-compile)" >&2; exit 2; }
 OUT=${OUTDIR:-target/vk-swapchain-check}
 mkdir -p "$OUT"
-if [ ! -f target/cp-test.txt ] || [ pom.xml -nt target/cp-test.txt ]; then
-	MAVEN_OPTS="-Xmx512m" /usr/bin/mvn -o -q dependency:build-classpath -Dmdep.outputFile=target/cp-test.txt -Dmdep.includeScope=test \
-		|| { echo "vk-swapchain-check: the classpath could not be written" >&2; exit 2; }
-fi
+gale_classpath gale-gl vk-swapchain-check
 unset DISPLAY WAYLAND_DISPLAY VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
 # Nothing of the session of the user (no session bus, no input method), the screensaver allowed: SDL talks to D-Bus for the screensaver
 # and the input methods. A runtime directory of its own, empty (the bus is also found at $XDG_RUNTIME_DIR/bus), and an address to a
@@ -59,7 +57,7 @@ run() {
 	echo "=== $name ($mode, -Dgale.debug=$debug)"
 	rm -f "$OUT/$name.rgba"
 	timeout -k 5 180 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.debug="$debug" -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan "$@" \
-		--enable-native-access=ALL-UNNAMED -cp "target/test-classes:target/classes:$(cat target/cp-test.txt)" org.atriasoft.gale.render.vk.VkSwapchainRun \
+		--enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.render.vk.VkSwapchainRun \
 		"$OUT/$name.rgba" "$mode" > "$OUT/$name.log" 2>&1
 	local got=$?
 	grep -E "^(frame |swapchain:|capture |0 validation|FAIL|vk-swapchain-run)|SDL window|Vulkan swapchain|Vulkan on|ERROR|WARN" "$OUT/$name.log" \
