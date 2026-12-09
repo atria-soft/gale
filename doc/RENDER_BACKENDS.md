@@ -442,3 +442,5 @@ JRE `jlink`, natifs par plateforme, script de lancement, essai sur Steam Deck.
 > un contexte GL dans la fenêtre SDL pour jouer dans SDL avant la fin de R4, la bascule du jeu, sous-lots S1.0-S1.7, Q-S1-1..4.
 
 > **Conception de S2 : `doc/PLATFORM_S2.md`** (2026-12-09, à valider) : l'API de services de plateforme dans la base de gale (paquet `platform`, nulle par défaut, `ServiceLoader` et `-Dgale.platform`, pompée à chaque tour, rendu forcé et pause sous l'overlay) et Steam dans un module `gale-steam` plutôt que `dementia-steam` (Q-S2-1), sous-lots S2.0-S2.4, Q-S2-1..6.
+
+> **Conception de S4 : `dementia/doc/PACKAGING_S4.md`** (2026-12-10, à valider) : JRE `jlink` depuis un JDK portable épinglé (celle d'Arch exige la glibc 2.38), natifs par chemin explicite (SDL3 livrée, jamais le chargeur Vulkan), lanceur qui garde l'environnement de l'overlay, conteneur *sniper*, `display.json` hors du nuage, sous-lots S4.0-S4.10, Q-S4-1..8.
