@@ -204,13 +204,14 @@ public final class SdlWindow implements WindowBackend {
 		}
 		final Sdl sdl = Sdl.get();
 		sdl.setHint(Sdl.HINT_NO_SIGNAL_HANDLERS, "1");
-		if (!sdl.init(Sdl.INIT_VIDEO)) {
-			throw new RenderException(SdlWindow.NAME, "SDL_Init(SDL_INIT_VIDEO) failed: " + sdl.error(), "");
-		}
-		// the identity of the application is read when the window is made: the class of an X11 window, the app id of Wayland
+		// the identity of the application (the class of an X11 window, the app id of Wayland) is a hint SDL may read while the video
+		// starts, so it is given before SDL_Init, beside the other hints
 		final String applicationName = WindowIdentity.applicationName();
 		if (applicationName != null) {
 			sdl.setHint(Sdl.HINT_APP_ID, applicationName);
+		}
+		if (!sdl.init(Sdl.INIT_VIDEO)) {
+			throw new RenderException(SdlWindow.NAME, "SDL_Init(SDL_INIT_VIDEO) failed: " + sdl.error(), "");
 		}
 		this.library = sdl;
 		Sdl.windowOpened();

@@ -186,7 +186,7 @@ daemon, one thread so the changes arrive in order) and handed to the window on t
   manifest of an executable jar; `JAVA_TOOL_OPTIONS` also works). Without it, or on a JDK that renamed the field, the class stays the
   JDK's, the application runs, and one `WARN` line names the option to add. Nothing is done, silently, when the toolkit is not
   `XToolkit` (headless, Windows, macOS, a Wayland toolkit).
-  The SDL3 window gives the name to SDL as `SDL_HINT_APP_ID` (`SDL_APP_ID`) before the window is made: SDL uses it as the class of an
+  The SDL3 window gives the name to SDL as `SDL_HINT_APP_ID` (`SDL_APP_ID`) before `SDL_Init`, beside the hint that keeps the JVM's signal handlers: SDL uses it as the class of an
   X11 window and the app id of a Wayland one; it needs no option of the JVM.
 
 **The SDL3 window** (`-Dgale.window=sdl`, lot R6.7; `window.sdl`): SDL3 3.2 or later from the system (`libSDL3.so.0`, or the file of `-Dgale.sdl.library`;
