@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -329,6 +330,40 @@ final class Sdl {
 	}
 
 	/**
+	 * One candidate of the library, loaded in an arena of its own. When it is rejected (it does not load, lacks a function, or is older
+	 * than {@link #MINIMUM_VERSION}) the arena is closed, so the library is unloaded ({@code dlclose}) before the next candidate is tried:
+	 * left loaded, a bundled library that is too old would be handed back by {@code dlopen} for the system's name too (the same
+	 * {@code SONAME}), and the fallback to the system's SDL3 would never run. An accepted library keeps its arena for the life of the
+	 * process.
+	 * @param entry an entry of {@link #libraryEntries}
+	 * @param arenas makes the arena of the candidate (it must be one that can be closed)
+	 * @param reasons receives why the candidate was rejected
+	 * @return the functions, null when the candidate is rejected
+	 */
+	static Sdl load(final String entry, final Supplier<Arena> arenas, final List<String> reasons) {
+		final Arena arena = arenas.get();
+		boolean accepted = false;
+		try {
+			final SymbolLookup lookup = Sdl.isPath(entry) ? SymbolLookup.libraryLookup(Path.of(entry), arena) : SymbolLookup.libraryLookup(entry, arena);
+			final Sdl sdl = new Sdl(lookup);
+			final int version = sdl.version();
+			if (version < Sdl.MINIMUM_VERSION) {
+				reasons.add(entry + ": SDL " + Sdl.versionText(version) + " is too old (3.2 or later is needed)");
+				return null;
+			}
+			accepted = true;
+			return sdl;
+		} catch (final IllegalArgumentException | IllegalStateException | UnsatisfiedLinkError e) {
+			reasons.add(entry + ": " + e.getMessage());
+			return null;
+		} finally {
+			if (!accepted) {
+				arena.close();
+			}
+		}
+	}
+
+	/**
 	 * SDL3, loaded and bound at the first call (once: a failure is kept). The entries of {@value #LIBRARY_PROPERTY} are tried in turn
 	 * (the library of the system without it); the first that loads and is of version 3.2 or later wins, and the reason each of the
 	 * others failed stays in the message of the failure. One {@code INFO} line tells the version and the entry taken.
@@ -341,20 +376,11 @@ final class Sdl {
 				final List<String> entries = Sdl.libraryEntries(System.getProperty(Sdl.LIBRARY_PROPERTY), System.getProperty("os.name"));
 				final List<String> reasons = new ArrayList<>();
 				for (final String entry : entries) {
-					try {
-						final SymbolLookup lookup = Sdl.isPath(entry) ? SymbolLookup.libraryLookup(Path.of(entry), Arena.global())
-								: SymbolLookup.libraryLookup(entry, Arena.global());
-						final Sdl sdl = new Sdl(lookup);
-						final int version = sdl.version();
-						if (version < Sdl.MINIMUM_VERSION) {
-							reasons.add(entry + ": SDL " + Sdl.versionText(version) + " is too old (3.2 or later is needed)");
-							continue;
-						}
+					final Sdl sdl = Sdl.load(entry, Arena::ofShared, reasons);
+					if (sdl != null) {
 						Sdl.loaded = sdl;
-						LOGGER.info("SDL3 {} loaded from {}", Sdl.versionText(version), entry);
+						LOGGER.info("SDL3 {} loaded from {}", Sdl.versionText(sdl.version()), entry);
 						break;
-					} catch (final IllegalArgumentException | IllegalStateException | UnsatisfiedLinkError e) {
-						reasons.add(entry + ": " + e.getMessage());
 					}
 				}
 				if (Sdl.loaded == null) {
