@@ -1,5 +1,6 @@
 package org.atriasoft.gale.window.sdl;
 
+import java.awt.image.BufferedImage;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -8,18 +9,36 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * The few functions of SDL3 the {@code sdl} window calls (RENDER_VULKAN.md section 7, lot R6.7), bound by hand through the
  * Foreign Function and Memory API: no LWJGL, no new Maven dependency. The library is the one of the system ({@code libSDL3.so.0}
- * on Linux, {@code SDL3.dll} on Windows, {@code libSDL3.0.dylib} on macOS), loaded at the first {@link #get()}: nothing is loaded
- * by the pure tests (decision V9). Every function returns what SDL returns; the window turns a failure into an exception with
+ * on Linux, {@code SDL3.dll} on Windows, {@code libSDL3.0.dylib} on macOS) unless {@code -Dgale.sdl.library} says otherwise (an
+ * application that ships its own SDL3 gives its path, see {@link #libraryEntries}), loaded at the first {@link #get()}: nothing is
+ * loaded by the pure tests (decision V9). Every function returns what SDL returns; the window turns a failure into an exception with
  * {@link #error()}. The main thread of SDL is the thread that runs the window.
  */
 final class Sdl {
+	/**
+	 * The system property that names the library, {@code ENTRY[:ENTRY...]} (separated by {@code ;} on Windows): an entry with a
+	 * slash is the path of a file, any other the name {@code dlopen} looks for. The first that loads and tells a version of 3.2 or
+	 * later is the one used.
+	 */
+	static final String LIBRARY_PROPERTY = "gale.sdl.library";
+	/** The oldest SDL3 the window needs, as {@code SDL_GetVersion} numbers it ({@code major * 1000000 + minor * 1000 + micro}). */
+	static final int MINIMUM_VERSION = 3_002_000;
+	/** {@code SDL_HINT_APP_ID}: the identity of the application for the window manager (the class of an X11 window, the app id of Wayland). */
+	static final String HINT_APP_ID = "SDL_APP_ID";
+	/** {@code SDL_PIXELFORMAT_ARGB8888}: a pixel is one 32-bit integer, alpha in the high byte (a Java {@code TYPE_INT_ARGB} image). */
+	static final int PIXELFORMAT_ARGB8888 = 0x16362004;
+	private static final Logger LOGGER = LoggerFactory.getLogger(Sdl.class);
 	/** {@code SDL_INIT_VIDEO}. */
 	static final int INIT_VIDEO = 0x00000020;
 	/** {@code SDL_WINDOW_RESIZABLE}. */
@@ -148,6 +167,11 @@ final class Sdl {
 	private static int openWindows;
 	private static String videoFailure;
 
+	private final MethodHandle getVersion;
+	private final MethodHandle createSurfaceFrom;
+	private final MethodHandle addSurfaceAlternateImage;
+	private final MethodHandle destroySurface;
+	private final MethodHandle setWindowIcon;
 	private final MethodHandle setHint;
 	private final MethodHandle init;
 	private final MethodHandle quitSubSystem;
@@ -197,6 +221,11 @@ final class Sdl {
 		final ValueLayout bool = ValueLayout.JAVA_BOOLEAN;
 		final ValueLayout int32 = ValueLayout.JAVA_INT;
 		final ValueLayout int64 = ValueLayout.JAVA_LONG;
+		this.getVersion = Sdl.link(library, "SDL_GetVersion", FunctionDescriptor.of(int32));
+		this.createSurfaceFrom = Sdl.link(library, "SDL_CreateSurfaceFrom", FunctionDescriptor.of(pointer, int32, int32, int32, pointer, int32));
+		this.addSurfaceAlternateImage = Sdl.link(library, "SDL_AddSurfaceAlternateImage", FunctionDescriptor.of(bool, pointer, pointer));
+		this.destroySurface = Sdl.link(library, "SDL_DestroySurface", FunctionDescriptor.ofVoid(pointer));
+		this.setWindowIcon = Sdl.link(library, "SDL_SetWindowIcon", FunctionDescriptor.of(bool, pointer, pointer));
 		this.setHint = Sdl.link(library, "SDL_SetHint", FunctionDescriptor.of(bool, pointer, pointer));
 		this.init = Sdl.link(library, "SDL_Init", FunctionDescriptor.of(bool, int32));
 		this.quitSubSystem = Sdl.link(library, "SDL_QuitSubSystem", FunctionDescriptor.ofVoid(int32));
@@ -259,18 +288,77 @@ final class Sdl {
 	}
 
 	/**
-	 * SDL3, loaded and bound at the first call (once: a failure is kept).
+	 * The libraries to try, in order, for a value of {@value #LIBRARY_PROPERTY}.
+	 * @param property the value of the property, null or blank when it is not given
+	 * @param osName the value of {@code os.name}
+	 * @return its entries (the separator is {@code ;} on Windows, {@code :} elsewhere; empty ones are dropped), the name of the library of
+	 *         the system when it is not given
+	 */
+	static List<String> libraryEntries(final String property, final String osName) {
+		final List<String> entries = new ArrayList<>();
+		if (property != null && !property.isBlank()) {
+			final boolean windows = osName != null && osName.toLowerCase(Locale.ROOT).contains("win");
+			for (final String entry : property.split(windows ? ";" : ":")) {
+				if (!entry.isBlank()) {
+					entries.add(entry.strip());
+				}
+			}
+		}
+		if (entries.isEmpty()) {
+			entries.add(Sdl.libraryName(osName));
+		}
+		return entries;
+	}
+
+	/**
+	 * Whether an entry of {@link #libraryEntries} is the path of a file (it has a slash) rather than a name for {@code dlopen}.
+	 * @param entry the entry
+	 * @return true for a path
+	 */
+	static boolean isPath(final String entry) {
+		return entry.indexOf('/') >= 0 || entry.indexOf('\\') >= 0;
+	}
+
+	/**
+	 * {@code SDL_GetVersion} as text.
+	 * @param version the number, {@code major * 1000000 + minor * 1000 + micro}
+	 * @return for example {@code 3.4.22}
+	 */
+	static String versionText(final int version) {
+		return version / 1_000_000 + "." + version / 1_000 % 1_000 + "." + version % 1_000;
+	}
+
+	/**
+	 * SDL3, loaded and bound at the first call (once: a failure is kept). The entries of {@value #LIBRARY_PROPERTY} are tried in turn
+	 * (the library of the system without it); the first that loads and is of version 3.2 or later wins, and the reason each of the
+	 * others failed stays in the message of the failure. One {@code INFO} line tells the version and the entry taken.
 	 * @return the functions
-	 * @throws IllegalStateException when the library cannot be loaded or lacks a function
+	 * @throws IllegalStateException when no library can be loaded or lacks a function
 	 */
 	static Sdl get() {
 		synchronized (Sdl.LOCK) {
 			if (Sdl.loaded == null && Sdl.failure == null) {
-				final String name = Sdl.libraryName(System.getProperty("os.name"));
-				try {
-					Sdl.loaded = new Sdl(SymbolLookup.libraryLookup(name, Arena.global()));
-				} catch (final IllegalArgumentException | IllegalStateException | UnsatisfiedLinkError e) {
-					Sdl.failure = "SDL3 cannot be loaded (" + name + "): " + e.getMessage();
+				final List<String> entries = Sdl.libraryEntries(System.getProperty(Sdl.LIBRARY_PROPERTY), System.getProperty("os.name"));
+				final List<String> reasons = new ArrayList<>();
+				for (final String entry : entries) {
+					try {
+						final SymbolLookup lookup = Sdl.isPath(entry) ? SymbolLookup.libraryLookup(Path.of(entry), Arena.global())
+								: SymbolLookup.libraryLookup(entry, Arena.global());
+						final Sdl sdl = new Sdl(lookup);
+						final int version = sdl.version();
+						if (version < Sdl.MINIMUM_VERSION) {
+							reasons.add(entry + ": SDL " + Sdl.versionText(version) + " is too old (3.2 or later is needed)");
+							continue;
+						}
+						Sdl.loaded = sdl;
+						LOGGER.info("SDL3 {} loaded from {}", Sdl.versionText(version), entry);
+						break;
+					} catch (final IllegalArgumentException | IllegalStateException | UnsatisfiedLinkError e) {
+						reasons.add(entry + ": " + e.getMessage());
+					}
+				}
+				if (Sdl.loaded == null) {
+					Sdl.failure = "SDL3 cannot be loaded (" + String.join("; ", reasons) + ")";
 				}
 			}
 			if (Sdl.loaded == null) {
@@ -429,6 +517,62 @@ final class Sdl {
 	String error() {
 		try {
 			return Sdl.string((MemorySegment) this.getError.invokeExact());
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetVersion}.
+	 * @return the version of the library, {@code major * 1000000 + minor * 1000 + micro}
+	 */
+	int version() {
+		try {
+			return (int) this.getVersion.invokeExact();
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * Set the icon of a window from images, the first one standing for the 100 % display and the others as alternates for high
+	 * density screens ({@code SDL_AddSurfaceAlternateImage}). SDL keeps its own copy: nothing is held after the call.
+	 * @param window the window
+	 * @param images the images, the first is the base
+	 * @return false when SDL refuses (the error is in {@link #error()}); true for no image (nothing to set)
+	 */
+	boolean setWindowIcon(final MemorySegment window, final List<BufferedImage> images) {
+		if (images.isEmpty()) {
+			return true;
+		}
+		try (Arena call = Arena.ofConfined()) {
+			final List<MemorySegment> surfaces = new ArrayList<>();
+			try {
+				for (final BufferedImage image : images) {
+					final int width = image.getWidth();
+					final int height = image.getHeight();
+					final int[] pixels = image.getRGB(0, 0, width, height, null, 0, width);
+					final MemorySegment memory = call.allocate((long) pixels.length * Integer.BYTES, Integer.BYTES);
+					MemorySegment.copy(pixels, 0, memory, ValueLayout.JAVA_INT, 0, pixels.length);
+					final MemorySegment surface = (MemorySegment) this.createSurfaceFrom.invokeExact(width, height, Sdl.PIXELFORMAT_ARGB8888, memory,
+							width * Integer.BYTES);
+					if (surface.address() == 0) {
+						return false;
+					}
+					surfaces.add(surface);
+				}
+				for (int i = 1; i < surfaces.size(); i++) {
+					if (!(boolean) this.addSurfaceAlternateImage.invokeExact(surfaces.get(0), surfaces.get(i))) {
+						return false;
+					}
+				}
+				return (boolean) this.setWindowIcon.invokeExact(window, surfaces.get(0));
+			} finally {
+				// the alternates are referenced by the base one, and destroyed with it
+				for (final MemorySegment surface : surfaces) {
+					this.destroySurface.invokeExact(surface);
+				}
+			}
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

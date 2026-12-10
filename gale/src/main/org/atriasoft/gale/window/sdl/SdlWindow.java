@@ -1,5 +1,6 @@
 package org.atriasoft.gale.window.sdl;
 
+import java.awt.image.BufferedImage;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -19,6 +20,7 @@ import org.atriasoft.gale.window.RenderSurface;
 import org.atriasoft.gale.window.VulkanSurface;
 import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowConfig;
+import org.atriasoft.gale.window.WindowIdentity;
 import org.atriasoft.gale.window.WindowListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -205,6 +207,11 @@ public final class SdlWindow implements WindowBackend {
 		if (!sdl.init(Sdl.INIT_VIDEO)) {
 			throw new RenderException(SdlWindow.NAME, "SDL_Init(SDL_INIT_VIDEO) failed: " + sdl.error(), "");
 		}
+		// the identity of the application is read when the window is made: the class of an X11 window, the app id of Wayland
+		final String applicationName = WindowIdentity.applicationName();
+		if (applicationName != null) {
+			sdl.setHint(Sdl.HINT_APP_ID, applicationName);
+		}
 		this.library = sdl;
 		Sdl.windowOpened();
 		try {
@@ -223,6 +230,7 @@ public final class SdlWindow implements WindowBackend {
 		final MemorySegment made = this.api == RenderApi.OPENGL ? this.createGlWindow(config.title(), width, height, sdl)
 				: this.createVulkanWindow(config.title(), width, height, sdl);
 		this.window = made;
+		this.setIcons(config.icons());
 		this.windowId = sdl.windowId(made);
 		this.arena = Arena.ofConfined();
 		this.event = Sdl.allocateEvent(this.arena);
@@ -636,6 +644,21 @@ public final class SdlWindow implements WindowBackend {
 		if (!this.laterLogged) {
 			this.laterLogged = true;
 			LOGGER.info("The SDL window does not handle {} yet (lot S1): ignored, as everything of S1", what);
+		}
+	}
+
+	@Override
+	public boolean usesIcons() {
+		return true;
+	}
+
+	@Override
+	public void setIcons(final List<BufferedImage> icons) {
+		if (this.window == null || icons == null || icons.isEmpty()) {
+			return;
+		}
+		if (!this.sdl().setWindowIcon(this.window, icons)) {
+			LOGGER.warn("SDL_SetWindowIcon failed: {}", this.sdl().error());
 		}
 	}
 

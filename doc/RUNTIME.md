@@ -35,6 +35,7 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 | `-Dgale.vk.pipelineCache` | `off` (any case), or a folder | the folder of the application (`Gale.setPipelineCacheDirectory`), else the platform's (below) |
 | `-Dgale.vk.windowSamples` | `N` | 4. **A test knob**: the samples of the window of the Vulkan device (the closest count the device has), read by `VkRenderDevice` itself; the checks use 1 (what the GL window of Xvfb has, to compare to the pixel). An application does not set it |
 | `-Dgale.gl.samples` | `N` | 4. The samples the OpenGL context of the `sdl` window asks (1 or less: none). A visual that has none makes SDL refuse the window: it is made again without, one `INFO` line. Xvfb gives 4 to SDL where AWT's canvas has 1: the checks that compare to AWT's pictures set 1 |
+| `-Dgale.sdl.library` | `ENTRY[:ENTRY...]` (`;` on Windows) | `libSDL3.so.0` (`SDL3.dll`, `libSDL3.0.dylib`). The SDL3 the `sdl` window loads, for an application that ships its own (lot S4 of dementia, `dementia/doc/PACKAGING_S4.md`): an entry with a slash is the path of a file, any other a name for `dlopen`; the first that loads **and** tells a version of 3.2 or later (`SDL_GetVersion`) wins, one `INFO` line says which; when none does the message names the reason of each (`SDL3 cannot be loaded (/opt/x/libSDL3.so.0: ...; libSDL3.so.0: ...)`). Pure parsing: `Sdl.libraryEntries` |
 | `-Dorg.lwjgl.opengl.explicitInit` | none | **Never passed**: the OpenGL backend sets it itself, when it takes the `sdl` window's context (LWJGL's `GL` must not load the library of the platform: its functions come from `SDL_GL_GetProcAddress`), and puts it back, with LWJGL's own library, when that window closes. On the command line it breaks the AWT window, whose canvas needs LWJGL to load OpenGL by itself |
 | `-Dgale.glDebug` | `true` | alias of `gale.debug` (same effect on both backends; the first use of the alias alone is logged once, suggesting `gale.debug`). On OpenGL: the checks that cost a synchronisation of the driver, see "OpenGL checks" below. A debug context turns them on too |
 | `-Dgale.glslc`, `-Dgale.spirvcross` | a path | the tools of the shader build, found on the `PATH` (`render.shader.ShaderTools`) |
@@ -169,7 +170,7 @@ Both are static and called before `Gale.run`, because the window opens before th
 it, it replaces the icon of the open window (`WindowBackend.setIcons`, a no-op by default; an empty list, from `setIcon(null)` or a
 file that fails, gives back the default icon). The two values belong to one run: `WindowIdentity.clear()` forgets them when a run
 that ended on the calling thread (headless) returns, so a later run in the same JVM does not inherit them.
-A window that shows no icon (`WindowBackend.usesIcons()` false: headless, SDL for now) never has the file read, so it does not pay for
+A window that shows no icon (`WindowBackend.usesIcons()` false: headless) never has the file read, so it does not pay for
 batik. For the AWT window the first icon is rendered before it opens; a change while it runs is rendered by a worker thread (`galeIcons`,
 daemon, one thread so the changes arrive in order) and handed to the window on the GUI thread.
 
@@ -177,7 +178,7 @@ daemon, one thread so the changes arrive in order) and handed to the window on t
   bilinear, centred in a transparent square, never enlarged: a 64 px file gives 16, 32, 48 and 64). The sizes are 16, 32, 48, 64, 128 and
   256 (`WindowIcons.SIZES`). The AWT window gives them to `Frame.setIconImages` (X11 writes `_NET_WM_ICON`) and the largest to
   `Taskbar.setIconImage` where the platform supports it (macOS Dock, Windows). A file that cannot be read, or that batik fails on (a `LinkageError`, a stack overflow), gives no icon and one `WARN`: an icon never stops `Gale.run`.
-  The SDL3 and headless windows ignore the icon for now.
+  The SDL3 window sets it by `SDL_SetWindowIcon` (the first size as the base, the others as alternate images for high density screens, `SDL_AddSurfaceAlternateImage`; ARGB pixels); the headless window ignores it.
 - Class (X11 `WM_CLASS`, what a taskbar and a launcher group the windows by; the `.desktop` file names it as `StartupWMClass`):
   AWT builds it from the main class name (`sample.atriasoft.ewol.Showcase` gives `sample-atriasoft-ewol-Showcase`). The name is put
   by reflection into the private field `sun.awt.X11.XToolkit.awtAppClassName` before the first frame is created, which needs
@@ -185,8 +186,10 @@ daemon, one thread so the changes arrive in order) and handed to the window on t
   manifest of an executable jar; `JAVA_TOOL_OPTIONS` also works). Without it, or on a JDK that renamed the field, the class stays the
   JDK's, the application runs, and one `WARN` line names the option to add. Nothing is done, silently, when the toolkit is not
   `XToolkit` (headless, Windows, macOS, a Wayland toolkit).
+  The SDL3 window gives the name to SDL as `SDL_HINT_APP_ID` (`SDL_APP_ID`) before the window is made: SDL uses it as the class of an
+  X11 window and the app id of a Wayland one; it needs no option of the JVM.
 
-**The SDL3 window** (`-Dgale.window=sdl`, lot R6.7; `window.sdl`): SDL3 3.2 or later from the system (`libSDL3.so.0`,
+**The SDL3 window** (`-Dgale.window=sdl`, lot R6.7; `window.sdl`): SDL3 3.2 or later from the system (`libSDL3.so.0`, or the file of `-Dgale.sdl.library`;
 `SDL3.dll`, `libSDL3.0.dylib`), bound by hand through FFM, loaded only when Vulkan asks for its default window or `sdl` is named
 (never for OpenGL unless asked: `-Dgale.window=sdl -Dgale.backend=gl`). It shows Vulkan: a window `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE` of the size asked, placed where asked
 (else where the window system puts it), its loop on the thread of `Gale.run` (`SdlLoop`, lot S1.3): a turn that drew waits for the rest
