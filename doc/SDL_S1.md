@@ -766,3 +766,37 @@ déjà sur ewol `30b7d17`, avant R4.2c (`RENDER_R4_EWOL.md`, filets de R4.2c). V
 5. **Pour l'essai de S1.6.** Sans le correctif, à Échap, **sans toucher la souris**, la ligne de la pause sous la position que SDL a gardée (celle d'avant la prise plus les mouvements de la visée) aurait été surlignée et aurait
    pris le curseur du menu : Échap puis Entrée aurait lancé cette ligne (« Restart », « Quit »…) au lieu de « Resume ». Pas à chaque fois : seulement quand ce point tombe sur une ligne. Mesuré sous x11 seulement ; sous
    Wayland (labwc) ce mouvement n'a pas été observé : à regarder à l'essai (la ligne `DEBUG` dit quand il est jeté ; un mouvement de fin de capture qui bouge passerait encore).
+
+### L'essai SDL + OpenGL du 2026-12-12 : la visée morte : faits
+
+Fait le 2026-12-12 (gale `e35e5a5` vérification, `22cc258` correctif, `be19a6c` traces). L'essai à la main de l'utilisatrice (`JAVA_TOOL_OPTIONS="-Dgale.window=sdl" dementia/tools/play.sh --no-build --keys=azerty` :
+Framework, AMD Phoenix, Arch, labwc, **XWayland** : SDL 3.4.20 a pris le pilote `x11`) : « quand je commence par avancer, la souris ne marche plus ; si je bouge d'abord la souris, puis j'avance, les deux marchent ».
+Sous AWT, jamais vu. Vérifié sur gale `0449168` + ces commits, dementia `6288fa71`, Xvfb à soi (`-displayfd`, `ss -xlp`), llvmpipe, `lourd -c` ; sources de SDL `release-3.4.20` lues.
+1. **Ce que dit son journal** (`dementia.log`, DEBUG, 09:56-09:58). Le compteur de la ligne `Input latency` compte les événements d'entrée qui passent le filtre de fenêtre de `SdlWindow.handleInput`. Après la reprise de
+   09:58:17.7 : 60 entrées en 1,1 s, puis 41 en 2,5 s, **2 en 1,8 s**, 39 en 4,9 s ; le flot normal (90 à 120 par seconde, souris en mouvement) ne revient qu'après un nouveau « Motion dropped, the recentring » à 09:58:27.4, sans
+   relâchement journalisé entre les deux (une capture reprise ou un focus revenu). Aucune ligne « Motion ignored, grabbed without focus ». Pendant les trous, **les mouvements n'atteignaient pas `SdlInput`** : la perte est
+   sous le traducteur (SDL, XWayland, ou le filtre de fenêtre), pas dans ewol ni dans dementia. Sous XWayland non plus, le premier mouvement de chaque prise n'est pas un recentrage : (0, 1), (-11, 18), (-6, 18), (-12, 4), (43, -1),
+   de vrais mouvements jetés (le jet de S1.2, fait 3, reste à trancher ; il n'est pas en cause : il ne jette qu'un mouvement).
+2. **Le traducteur.** Une touche n'arme ni ne garde rien : `SdlInput.key` ne touche ni `dropNextMotion` ni `releaseWarp` ; seuls `grab(true)` et `focus(true)` sous capture arment le jet, le premier mouvement le consomme.
+3. **Pas reproduit sous Xvfb.** Ni dans gale (étape de `sdl-x11-input-check.sh`, `e35e5a5` : prise, `z` tapée, puis tenue pendant que la souris bouge, avant tout mouvement : le premier mouvement est jeté, les autres
+   passent), ni dans le jeu (`smoke.sh --window=sdl`, sans clic ni mouvement d'amorce : `z` tenue 150 ticks d'abord, 17 m parcourus, puis quatre fois -40 px : lacet -0,6, trois mouvements comptés, le premier jeté).
+   Ce qui diffère sous XWayland : le pointeur est au compositeur ; la prise confinée de SDL avec le curseur caché devient un verrou (`zwp_pointer_constraints`, émulateur de warp de XWayland), les mouvements bruts viennent
+   du périphérique `xwayland-relative-pointer`, et un `wl_pointer.leave` du compositeur fait sortir le pointeur X de la fenêtre. Rien de cela n'existe sous Xvfb ; un compositeur sans tête n'a pas été lancé (hors du cadre de l'essai).
+4. **Ce que fait SDL 3.4.20 quand il perd sa souris.** En mode relatif il envoie les mouvements bruts à la fenêtre du focus clavier, mais **les nomme d'après son focus souris** (`SDL_x11xinput2.c:139-140`, `SDL_mouse.c:835`) ;
+   ce focus, son pilote x11 l'efface sur un `LeaveNotify` de mode `NotifyNormal` **même en mode relatif** (`SDL_x11events.c:1539-1567`). Les mouvements arrivent alors avec `windowID = 0` et `SdlWindow.handleInput` les
+   jetait tous ; les boutons aussi sont perdus, dans SDL même (il ignore le bouton d'un périphérique pour une fenêtre qui n'est pas son focus souris, `SDL_x11xinput2.c:683-690`), et il montre son curseur par défaut
+   (`SDL_RedrawCursor`, `SDL_mouse.c:1800-1813`). Les touches gardent leur fenêtre (focus clavier). Le focus souris revient par un `EnterNotify`, le retour du focus clavier, le mode relatif remis, ou un cran de molette
+   (`SDL_SendMouseWheel`, `SDL_mouse.c:1036-1039`). Montré sous Xvfb avec `SDL_EVENT_LOGGING=2` et un `LeaveNotify` envoyé à la fenêtre pendant la capture : `WINDOW_MOUSE_LEAVE`, puis `MOUSE_MOTION windowid=0`, le clic
+   n'arrive pas, rien jusqu'au relâchement : la souris morte, les touches vivantes, **exactement le symptôme**.
+5. **Ce qui n'est pas prouvé.** Tant que la prise X de SDL tient (`XGrabPointer`, `owner_events` faux, sans `LeaveWindowMask`), le serveur X ne lui livre pas de `LeaveNotify` : pour que ce chemin joue sous XWayland, la
+   prise doit être perdue ou pas encore prise, et ce que la touche y fait n'est pas établi. Seconde hypothèse : XWayland cesse d'envoyer les mouvements bruts (le verrou du compositeur) ; gale n'y peut rien. L'essai suivant tranche (fait 7).
+6. **Correctif (`22cc258`).** Sous capture, un événement de souris (mouvement, bouton, molette) qui ne nomme aucune fenêtre est pris (`SdlWindow.isWindowlessMouseOfGrab` : la fenêtre est la seule de SDL), et après les
+   événements du tour SDL reçoit de nouveau son focus souris par son mode relatif remis (éteint puis rallumé : à l'allumage SDL prend la fenêtre du focus clavier), au plus une fois par seconde ; ce qui attend dans la file de SDL
+   est servi avant (le mode relatif remis jette les mouvements en attente). Étape de `sdl-x11-input-check.sh` : `tools/x11-leave.c` envoie le `LeaveNotify` (un événement synthétique, que SDL lit comme celui du serveur) ;
+   avant le correctif plus rien n'arrive, après le mouvement, le clic et le mouvement suivant arrivent. `SdlWindowWindowlessMouseTest` (4). Traces (`be19a6c`, DEBUG) : prise et relâchement, focus clavier, focus souris
+   de SDL qui part ou revient sous capture, événements d'une autre fenêtre (au premier et à chaque puissance de dix).
+7. **Pour l'essai suivant** (même commande, journal DEBUG). La visée meurt encore ? Si le journal dit « SDL's mouse focus left the window while the pointer is grabbed » puis « SDL sends the mouse events of the grab without a
+   window », c'est le chemin du fait 4 et le correctif doit la ramener aussitôt. Sans ces lignes et sans entrée comptée pendant que la souris bouge, c'est XWayland qui n'envoie plus rien (fait 5) : un cran de molette ne
+   la ramènera pas, Échap deux fois oui. Une flèche apparue sur le jeu au moment de la perte désigne aussi le fait 4.
+8. **Fait de passage : la latence des mouvements bruts.** SDL passe l'heure du serveur X (`rawev->time`, en millisecondes) comme horodatage en nanosecondes (`SDL_x11xinput2.c:140`) : sous capture, `InputLatency` mesure pour
+   ces mouvements le temps écoulé depuis le démarrage de SDL (33 888 ms à 09:56:41, 34 s après l'ouverture ; 130 933 ms à 09:58:18). C'est la cause exacte des chiffres aberrants du fait 4 de S1.3 ; à écarter de la mesure plus tard.
