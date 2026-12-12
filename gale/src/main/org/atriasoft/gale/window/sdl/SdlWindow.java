@@ -156,6 +156,8 @@ public final class SdlWindow implements WindowBackend {
 	/** When SDL was last given its mouse focus back ({@code System.nanoTime}), valid once {@link #mouseFocusGivenBack} is true. */
 	private long mouseFocusGivenBackAt;
 	private boolean mouseFocusGivenBack;
+	/** The input events of another window, or of none, dropped so far ({@link #foreignInput}). */
+	private long foreignInputs;
 	private final InputLatency latency = new InputLatency();
 	/** The type of event {@link #wakeUp} pushes (registered at the opening), 0 when SDL had none left: the wait then ends by its own timeout. */
 	private volatile int wakeType;
@@ -596,8 +598,18 @@ public final class SdlWindow implements WindowBackend {
 					this.listener.resized(new Vector2f(data1, data2));
 				}
 			}
-			case Sdl.EVENT_WINDOW_MOUSE_ENTER -> this.enterPointer();
-			case Sdl.EVENT_WINDOW_MOUSE_LEAVE -> this.input.leave();
+			case Sdl.EVENT_WINDOW_MOUSE_ENTER -> {
+				if (this.input.isGrabbed()) {
+					LOGGER.debug("SDL's mouse focus is on the window again while the pointer is grabbed");
+				}
+				this.enterPointer();
+			}
+			case Sdl.EVENT_WINDOW_MOUSE_LEAVE -> {
+				if (this.input.isGrabbed()) {
+					LOGGER.debug("SDL's mouse focus left the window while the pointer is grabbed: its mouse events name no window until it comes back");
+				}
+				this.input.leave();
+			}
 			case Sdl.EVENT_WINDOW_FOCUS_GAINED -> this.input.focus(true);
 			case Sdl.EVENT_WINDOW_FOCUS_LOST -> this.input.focus(false);
 			case Sdl.EVENT_WINDOW_MOVED -> this.listener.moved(new Vector2f(data1, data2));
@@ -628,6 +640,7 @@ public final class SdlWindow implements WindowBackend {
 		final int target = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID);
 		if (target != this.windowId) {
 			if (!SdlWindow.isWindowlessMouseOfGrab(type, target, this.input.isGrabbed())) {
+				this.foreignInput(type, target);
 				return;
 			}
 			if (!this.mouseFocusLost) {
@@ -734,6 +747,32 @@ public final class SdlWindow implements WindowBackend {
 	 */
 	static boolean isWindowlessMouseOfGrab(final int type, final int eventWindowId, final boolean grabbed) {
 		return grabbed && eventWindowId == 0 && type >= Sdl.EVENT_MOUSE_MOTION && type <= Sdl.EVENT_MOUSE_WHEEL;
+	}
+
+	/**
+	 * An input event of another window, or of none, is dropped: a DEBUG line at the first one and at each power of ten, so that a trial
+	 * says whether SDL still sent the inputs that did not come (the keys, the text and the mouse; the other events of the range name no
+	 * window).
+	 */
+	private void foreignInput(final int type, final int target) {
+		final boolean mouse = type >= Sdl.EVENT_MOUSE_MOTION && type <= Sdl.EVENT_MOUSE_WHEEL;
+		if (!mouse && type != Sdl.EVENT_KEY_DOWN && type != Sdl.EVENT_KEY_UP && type != Sdl.EVENT_TEXT_INPUT) {
+			return;
+		}
+		this.foreignInputs++;
+		if (LOGGER.isDebugEnabled() && SdlWindow.isPowerOfTen(this.foreignInputs)) {
+			LOGGER.debug("SDL input event 0x{} for the window {}, not this one ({}): dropped ({} so far; the pointer is {})", Integer.toHexString(type),
+					target, this.windowId, this.foreignInputs, this.input.isGrabbed() ? "grabbed" : "free");
+		}
+	}
+
+	/** 1, 10, 100... */
+	static boolean isPowerOfTen(final long value) {
+		long rest = value;
+		while (rest >= 10 && rest % 10 == 0) {
+			rest /= 10;
+		}
+		return rest == 1;
 	}
 
 	/**

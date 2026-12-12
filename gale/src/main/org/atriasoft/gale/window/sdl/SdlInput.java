@@ -104,6 +104,7 @@ public final class SdlInput {
 			return;
 		}
 		this.focused = status;
+		LOGGER.debug("Keyboard focus {}{}", status ? "gained" : "lost", this.grabbed ? " while the pointer is grabbed" : "");
 		if (status) {
 			// SDL gives the grab back with the focus and recentres the pointer: that jump is not a move of the aim
 			this.dropNextMotion = this.grabbed;
@@ -149,6 +150,7 @@ public final class SdlInput {
 		this.grabbed = status;
 		this.dropNextMotion = status;
 		this.releaseWarp = !status;
+		LOGGER.debug(status ? "Pointer grabbed: the next motion is dropped" : "Pointer released");
 	}
 
 	/**
