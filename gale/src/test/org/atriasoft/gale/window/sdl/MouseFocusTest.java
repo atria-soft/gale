@@ -98,6 +98,21 @@ class MouseFocusTest {
 	}
 
 	@Test
+	void theMouseEnteringOrTheFocusReturningWhileLostGivesNothing() {
+		this.focus.lost();
+		this.focus.regained();
+		assertFalse(turn(true), "SDL got its focus back on its own");
+	}
+
+	@Test
+	void aLossAfterTheEnterIsGivenBackAgain() {
+		this.focus.lost();
+		this.focus.regained();
+		this.focus.lost();
+		assertTrue(turn(true));
+	}
+
+	@Test
 	void aLossBroughtByTheEventsServedBeforeTheGiftIsCleared() {
 		this.focus.lost();
 		assertTrue(this.focus.due(true, true));

@@ -40,6 +40,11 @@ final class MouseFocus {
 		return news;
 	}
 
+	/** SDL's mouse focus is on the window again (the mouse enters, or the keyboard focus returns), it got it back on its own: nothing to give. */
+	void regained() {
+		this.lost = false;
+	}
+
 	/**
 	 * Whether SDL's mouse focus is to be given back now. A grab released or a window closed since the loss clears it: nothing to
 	 * give. A gift still too close to the previous one waits: the loss stays known and the answer is true once the second is over.

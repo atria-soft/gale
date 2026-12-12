@@ -597,6 +597,8 @@ public final class SdlWindow implements WindowBackend {
 				if (this.input.isGrabbed()) {
 					LOGGER.debug("SDL's mouse focus is on the window again while the pointer is grabbed");
 				}
+				// SDL got its mouse focus back on its own: no off and on of its relative mode is needed
+				this.mouseFocus.regained();
 				this.enterPointer();
 			}
 			case Sdl.EVENT_WINDOW_MOUSE_LEAVE -> {
@@ -605,7 +607,11 @@ public final class SdlWindow implements WindowBackend {
 				}
 				this.input.leave();
 			}
-			case Sdl.EVENT_WINDOW_FOCUS_GAINED -> this.input.focus(true);
+			case Sdl.EVENT_WINDOW_FOCUS_GAINED -> {
+				// the return of the keyboard focus gives SDL its mouse focus back too (doc/SDL_S1.md section 7, fact 4)
+				this.mouseFocus.regained();
+				this.input.focus(true);
+			}
 			case Sdl.EVENT_WINDOW_FOCUS_LOST -> this.input.focus(false);
 			case Sdl.EVENT_WINDOW_MOVED -> this.listener.moved(new Vector2f(data1, data2));
 			case Sdl.EVENT_WINDOW_MINIMIZED -> {
