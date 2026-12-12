@@ -33,8 +33,8 @@ case "$BACKEND" in
 	gl) APP_FLAGS=(-Dgale.backend=gl -Dgale.window=sdl -Djava.awt.headless=true) ;;
 	*) echo "sdl-x11-input-check: unknown backend '$BACKEND' (vulkan or gl)" >&2; exit 2 ;;
 esac
-for TOOL in Xvfb xdotool setxkbmap xev ss; do
-	command -v "$TOOL" > /dev/null || { echo "sdl-x11-input-check: $TOOL is missing (packages xorg-server-xvfb, xdotool, xorg-setxkbmap, xorg-xev, iproute2)" >&2; exit 2; }
+for TOOL in Xvfb xdotool setxkbmap xev ss cc; do
+	command -v "$TOOL" > /dev/null || { echo "sdl-x11-input-check: $TOOL is missing (packages xorg-server-xvfb, xdotool, xorg-setxkbmap, xorg-xev, iproute2, gcc)" >&2; exit 2; }
 done
 ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
 	|| { echo "sdl-x11-input-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }
@@ -53,6 +53,9 @@ OUT=${OUTDIR:-target/sdl-x11-input-check}
 rm -rf "$OUT"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
+# x11-leave sends the window a LeaveNotify, as the X server does when the pointer leaves it (the step of the lost mouse focus)
+cc -O1 -o "$OUT/x11-leave" tools/x11-leave.c -lX11 2> "$OUT/x11-leave.log" \
+	|| { echo "sdl-x11-input-check: tools/x11-leave.c does not build (the headers of libX11, package libx11; see $OUT/x11-leave.log)" >&2; exit 2; }
 gale_classpath gale-gl sdl-x11-input-check
 LOG=$OUT/events.log
 APP_LOG=$OUT/app.log
@@ -411,6 +414,19 @@ K up CHARACTER U+007A -
 P move 0 -2.0,2.0 -" "xd key F5" "sleep 0.5" "xd key 25" "xd keydown 25 mousemove_relative -- 3 1 mousemove_relative -- 4 1 keyup 25" \
 	"xd mousemove_relative -- 2 2"
 step "the grab ends after the keys: nothing is sent" "" "xd key F6" "sleep 0.5"
+# SDL's x11 driver clears its mouse focus on a LeaveNotify even in relative mode, and its mouse events (motions, buttons) then name no
+# window: gale took none of them, the aim and the trigger were dead until the grab was taken again (doc/SDL_S1.md section 7, the trial of
+# 2026-12-12: under XWayland the pointer may leave for the compositor). x11-leave sends the window that LeaveNotify (a synthetic event,
+# which SDL reads as the server's) while grabbed, once the drop of the grab is used by (1, 1): the motion that follows is taken, SDL is
+# given its focus back (its relative mode set again), and the click and the move after it come as before. The click is at the position
+# SDL keeps for the pointer, as above: where the release of the grab before left it (19, 12 from the top), and (1, 1) and (4, 2) since.
+step "SDL loses its mouse focus while the pointer is grabbed (a LeaveNotify): the aim and the buttons go on" \
+	"P move 0 -4.0,2.0 -
+P down 1 24.0,225.0 -
+P up 1 24.0,225.0 -
+P move 0 -3.0,3.0 -" "xd key F5" "sleep 0.5" "xd mousemove_relative -- 1 1" "own_display || exit 2" "\"$OUT/x11-leave\" $WID" \
+	"sleep 0.3" "xd mousemove_relative -- 4 2" "sleep 0.3" "xd click 1" "xd mousemove_relative -- 3 3"
+step "the grab ends after the lost focus: nothing is sent" "" "xd key F6" "sleep 0.5"
 
 # The focus.
 step "a key held when the focus goes is released, what is typed in the other window is not seen" \

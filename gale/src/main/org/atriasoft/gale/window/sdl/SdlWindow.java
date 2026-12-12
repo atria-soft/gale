@@ -135,6 +135,10 @@ public final class SdlWindow implements WindowBackend {
 	static final int GL_SAMPLES = 4;
 	/** {@code -Dgale.gl.samples=N}: the samples the OpenGL window asks ({@value #GL_SAMPLES} by default; 0 or 1 asks none). */
 	static final String GL_SAMPLES_PROPERTY = "gale.gl.samples";
+	/** The shortest time between two gifts of its mouse focus to SDL ({@link #giveMouseFocusBack}): a focus SDL keeps losing does not make the pointer flicker. */
+	static final long MOUSE_FOCUS_INTERVAL_NS = 1_000_000_000L;
+	/** The most events served before SDL is given its mouse focus back (its relative mode set again flushes the motions still queued). */
+	static final int MOUSE_FOCUS_DRAIN_MAX = 1024;
 	private Sdl library;
 	private RenderApi api = RenderApi.VULKAN;
 	private MemorySegment glContext;
@@ -147,6 +151,11 @@ public final class SdlWindow implements WindowBackend {
 	private Arena arena;
 	private MemorySegment event;
 	private SdlInput input;
+	/** SDL sent mouse events of the grab without a window (it lost its mouse focus): its focus is given back after the events of the turn. */
+	private boolean mouseFocusLost;
+	/** When SDL was last given its mouse focus back ({@code System.nanoTime}), valid once {@link #mouseFocusGivenBack} is true. */
+	private long mouseFocusGivenBackAt;
+	private boolean mouseFocusGivenBack;
 	private final InputLatency latency = new InputLatency();
 	/** The type of event {@link #wakeUp} pushes (registered at the opening), 0 when SDL had none left: the wait then ends by its own timeout. */
 	private volatile int wakeType;
@@ -460,7 +469,7 @@ public final class SdlWindow implements WindowBackend {
 				public long vsyncPeriodNanos() {
 					return SdlWindow.this.vsyncPeriodNanos();
 				}
-			}, frames, this::inputsDelivered).run();
+			}, frames, this::afterEvents).run();
 		} catch (final Throwable ex) {
 			driver.frameFailed(ex);
 		}
@@ -499,6 +508,12 @@ public final class SdlWindow implements WindowBackend {
 		}
 		final float hertz = this.sdl().windowRefreshRate(this.window);
 		return hertz > 1.0f ? Math.round(1e9 / hertz) : 0L;
+	}
+
+	/** The events of the turn were served and the actions of the application ran. */
+	private void afterEvents() {
+		this.giveMouseFocusBack();
+		this.inputsDelivered();
 	}
 
 	/** The actions of the application ran: the inputs read since the last time have reached it. */
@@ -610,8 +625,15 @@ public final class SdlWindow implements WindowBackend {
 	 * 2.1) and given to {@link SdlInput}. The key code of a key event is never read: the layout is asked for the character.
 	 */
 	private void handleInput(final int type, final MemorySegment current) {
-		if (current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID) != this.windowId) {
-			return;
+		final int target = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID);
+		if (target != this.windowId) {
+			if (!SdlWindow.isWindowlessMouseOfGrab(type, target, this.input.isGrabbed())) {
+				return;
+			}
+			if (!this.mouseFocusLost) {
+				LOGGER.debug("SDL sends the mouse events of the grab without a window (it lost its mouse focus): they are taken, and its focus is given back");
+			}
+			this.mouseFocusLost = true;
 		}
 		this.latency.stamped(current.get(ValueLayout.JAVA_LONG, Sdl.EVENT_TIMESTAMP));
 		switch (type) {
@@ -697,6 +719,60 @@ public final class SdlWindow implements WindowBackend {
 	@Override
 	public void setVsync(final boolean status) {
 		this.vsync = status;
+	}
+
+	/**
+	 * Whether an input event that does not name this window is ours all the same: a mouse event (motion, button, wheel) that names no
+	 * window while the pointer is grabbed. In its relative mode SDL gives the raw motions to the window that has the keyboard focus, but
+	 * names in every mouse event its mouse focus, which its x11 driver clears on a {@code LeaveNotify} even then (SDL 3.4.20,
+	 * {@code SDL_x11events.c}): the events then name no window, and the aim would be dead until the grab is taken again
+	 * (doc/SDL_S1.md section 7, the trial of 2026-12-12). This window is the only one of SDL.
+	 * @param type the type of the event
+	 * @param eventWindowId the window it names
+	 * @param grabbed whether the pointer is grabbed
+	 * @return true to take it
+	 */
+	static boolean isWindowlessMouseOfGrab(final int type, final int eventWindowId, final boolean grabbed) {
+		return grabbed && eventWindowId == 0 && type >= Sdl.EVENT_MOUSE_MOTION && type <= Sdl.EVENT_MOUSE_WHEEL;
+	}
+
+	/**
+	 * Give SDL its mouse focus back once it lost it while the pointer is grabbed ({@link #isWindowlessMouseOfGrab}): without it SDL also
+	 * drops the buttons (its XInput2 path ignores the button of a device for a window that is not its mouse focus) and shows its default
+	 * cursor. SDL offers one way: its relative mode set again, which takes the window of the keyboard focus as its mouse focus when it
+	 * turns on. Turning it off and on flushes the motions waiting in SDL's queue: the events still queued are served first. At most once
+	 * in {@link #MOUSE_FOCUS_INTERVAL_NS}; the events without a window are taken meanwhile all the same.
+	 */
+	private void giveMouseFocusBack() {
+		if (!this.mouseFocusLost) {
+			return;
+		}
+		final long now = System.nanoTime();
+		if (this.window == null || !this.input.isGrabbed()) {
+			this.mouseFocusLost = false;
+			return;
+		}
+		if (this.mouseFocusGivenBack && now - this.mouseFocusGivenBackAt < SdlWindow.MOUSE_FOCUS_INTERVAL_NS) {
+			return;
+		}
+		final Sdl sdl = this.sdl();
+		// what is queued is served before the flush (a bound: a mouse that never stops does not hold the loop here)
+		for (int served = 0; served < SdlWindow.MOUSE_FOCUS_DRAIN_MAX && sdl.pollEvent(this.event); served++) {
+			this.handle(this.event);
+		}
+		this.mouseFocusLost = false;
+		this.mouseFocusGivenBack = true;
+		this.mouseFocusGivenBackAt = now;
+		if (!sdl.setWindowRelativeMouseMode(this.window, false)) {
+			LOGGER.warn("SDL_SetWindowRelativeMouseMode(false) failed: {} (SDL's mouse focus stays lost, the buttons may not come)", sdl.error());
+			return;
+		}
+		if (!sdl.setWindowRelativeMouseMode(this.window, true)) {
+			LOGGER.warn("SDL_SetWindowRelativeMouseMode(true) failed: {} (the pointer is free)", sdl.error());
+			this.input.grab(false);
+			return;
+		}
+		LOGGER.debug("SDL's mouse focus given back: its relative mode set again");
 	}
 
 	@Override
