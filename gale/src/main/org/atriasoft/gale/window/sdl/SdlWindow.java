@@ -149,6 +149,8 @@ public final class SdlWindow implements WindowBackend {
 	private Arena arena;
 	private MemorySegment event;
 	private SdlInput input;
+	/** What the loop drives: the actions of the application run through it ({@link #giveMouseFocusBack}), null before {@link #run}. */
+	private FrameDriver frames;
 	/** SDL sent mouse events of the grab without a window (it lost its mouse focus): its focus is given back after the events of the turn. */
 	private final MouseFocus mouseFocus = new MouseFocus(System::nanoTime);
 	/** The input events of another window, or of none, dropped so far ({@link #foreignInput}). */
@@ -427,6 +429,7 @@ public final class SdlWindow implements WindowBackend {
 				: null;
 		this.presenter = presenter;
 		final FrameDriver frames = presenter != null ? presenter : driver;
+		this.frames = frames;
 		try {
 			if (this.api == RenderApi.OPENGL) {
 				this.makeContextCurrent();
@@ -788,8 +791,17 @@ public final class SdlWindow implements WindowBackend {
 		}
 		final Sdl sdl = this.sdl();
 		// what is queued is served before the flush (a bound: a mouse that never stops does not hold the loop here)
-		for (int served = 0; served < SdlWindow.MOUSE_FOCUS_DRAIN_MAX && sdl.pollEvent(this.event); served++) {
+		int served = 0;
+		while (served < SdlWindow.MOUSE_FOCUS_DRAIN_MAX && sdl.pollEvent(this.event)) {
 			this.handle(this.event);
+			served++;
+		}
+		if (served > 0 && this.frames != null) {
+			// Served as the loop serves its own events, so that the drain leaves nothing the loop would not: the actions the drained
+			// inputs posted run now (not at the next event or deadline), and run before inputsDelivered counts those inputs delivered;
+			// a wake-up event the drain caught has reset wakePending, and the actions another thread posted before it are run by this
+			// call, as the loop does after any event. Not re-posting the wake: the actions it stood for are done.
+			this.frames.processEvents();
 		}
 		this.mouseFocus.givenBack();
 		if (!sdl.setWindowRelativeMouseMode(this.window, false)) {
