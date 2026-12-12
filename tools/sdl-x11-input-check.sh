@@ -398,6 +398,19 @@ step "the grab taken with the pointer in the corner of the window: the same, no 
 	"P move 0 5.0,235.0 -
 P move 0 -2.0,2.0 -" "xd mousemove --window $WID 5 5" "sleep 0.3" "xd key F5" "sleep 0.5" "xd mousemove_relative -- 3 1 mousemove_relative -- 2 2"
 step "the grab ends again: nothing is sent" "" "xd key F6" "sleep 0.5"
+# The trial of 2026-12-12 (SDL and OpenGL on XWayland, labwc): the aim died when the first input of the grab was a key that walks. Here
+# the grab is taken, then a key (z of the AZERTY keyboard) is tapped, then held while the mouse moves, all before any motion: a key arms
+# and keeps nothing, the first motion is the one dropped (3, 1), the others are seen. One xdotool call holds the key and moves the mouse,
+# well within the delay of the auto-repeat.
+step "a key before the first motion of the grab, then held while the mouse moves: the aim moves" \
+	"K down CHARACTER U+007A -
+K up CHARACTER U+007A -
+K down CHARACTER U+007A -
+P move 0 -4.0,1.0 -
+K up CHARACTER U+007A -
+P move 0 -2.0,2.0 -" "xd key F5" "sleep 0.5" "xd key 25" "xd keydown 25 mousemove_relative -- 3 1 mousemove_relative -- 4 1 keyup 25" \
+	"xd mousemove_relative -- 2 2"
+step "the grab ends after the keys: nothing is sent" "" "xd key F6" "sleep 0.5"
 
 # The focus.
 step "a key held when the focus goes is released, what is typed in the other window is not seen" \
