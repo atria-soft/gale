@@ -392,7 +392,7 @@ The application may name how its user picks the OpenGL backend (`Diagnostics.set
 `-Dgale.backend=gl`), listen for the render device (`Diagnostics.onRender`: a `SessionMarker`, a crash report), and give
 `Diagnostics.summary()` (the `System:`, `Power:`, `Session:` and `Render:` lines) to its crash reports. The session marker and the
 check at the next start are the application's (they need its folder of journals): `SessionMarker.start(folder, name, version)`
-writes `session-<PID>.running` and deletes it when the JVM ends through Java (a shutdown hook); `LastSession.check(folder)` tells
+writes `session-<PID>.running` and deletes it when the JVM ends through Java, as late as Java allows (`File.deleteOnExit`, which runs after every shutdown hook: a native crash in the exit handlers, the window and the device closed by a hook, still leaves the marker and is told at the next start; only a crash of the JVM's last steps, and `Runtime.halt`, escape); `LastSession.check(folder)` tells
 the markers whose process is gone (a pid taken again by a later process counts as gone, this process's own pid too: a marker with it that was written before this process started is an earlier session's, as in a PID namespace such as Flatpak or a container, where the pids start again), looks for `hs_err_pid<PID>.log` in the
 folder, the current folder and the temporary one (a file older than the start of the session is another process's, a pid is taken again), and deletes the markers. The application should start the JVM with
 `-XX:ErrorFile=<folder>/hs_err_pid%p.log`, so that the fatal error file lands beside the journal.

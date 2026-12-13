@@ -22,9 +22,12 @@ import org.slf4j.LoggerFactory;
 /**
  * A small file that says a session runs (doc/RUNTIME.md, "Diagnostics"): {@code session-<PID>.running} in the folder of the journal,
  * with the pid, the start time, the version of the application, then the backend, the device and the driver once the render device
- * is made. It is deleted when the JVM ends through Java (a normal exit, {@code System.exit}, SIGTERM: a shutdown hook); a native crash,
- * a kill -9, the out of memory killer or a power loss leave it, and {@link LastSession} finds it at the next start. One file per
- * process, so that two sessions side by side do not mix.
+ * is made. It is deleted when the JVM ends through Java (a normal exit, {@code System.exit}, SIGTERM), as late as Java allows:
+ * {@link java.io.File#deleteOnExit}, which runs after every shutdown hook of the application has finished, so that a native crash in
+ * the exit handlers (the window and the device closed by a hook) still leaves the marker and is told at the next start. A native
+ * crash, a kill -9, the out of memory killer or a power loss leave it too, and {@link LastSession} finds it at the next start. One
+ * file per process, so that two sessions side by side do not mix. Only a crash of the JVM's own last steps (after the hooks and
+ * the deletion of the files) escapes, and {@code Runtime.halt}, which skips them all.
  */
 public final class SessionMarker {
 	static final String PREFIX = "session-";
@@ -89,7 +92,9 @@ public final class SessionMarker {
 			marker.values.put("version", SystemProbe.clean(version));
 			marker.write();
 		}
-		Runtime.getRuntime().addShutdownHook(new Thread(marker::close, "session-marker"));
+		// the file goes at the very end of the exit (DeleteOnExitHook runs after all the shutdown hooks); the hook only stops the writes
+		marker.file.toFile().deleteOnExit();
+		Runtime.getRuntime().addShutdownHook(new Thread(marker::stopWriting, "session-marker"));
 		return marker;
 	}
 
@@ -114,6 +119,11 @@ public final class SessionMarker {
 		}
 		this.values.put(key, SystemProbe.clean(value));
 		this.write();
+	}
+
+	/** The JVM is exiting: nothing is written again (the file is deleted at the very end of the exit, {@code deleteOnExit}). */
+	private synchronized void stopWriting() {
+		this.closed = true;
 	}
 
 	/** The session ends cleanly: the marker is deleted. */

@@ -88,6 +88,36 @@ class LastSessionTest {
 		assertFalse(Files.exists(marker.file()), "nothing written once closed");
 	}
 
+	/** A JVM that writes a marker, then runs a slow shutdown hook that looks at it: what the exit handlers of an application see. */
+	public static final class ExitChild {
+		public static void main(final String[] args) {
+			final SessionMarker marker = SessionMarker.start(Path.of(args[0]), "child", "1");
+			Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+				System.out.println("hook begins: marker " + Files.exists(marker.file()));
+				try {
+					// long enough for the hook of the marker, which runs at the same time, to have finished
+					Thread.sleep(500);
+				} catch (final InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+				System.out.println("hook ends: marker " + Files.exists(marker.file()));
+			}, "exit-handler"));
+		}
+	}
+
+	@Test
+	void theMarkerOutlivesTheShutdownHooksSoACrashInTheExitHandlersIsTold() throws IOException, InterruptedException {
+		final Path launcher = Path.of(System.getProperty("java.home"), "bin", "java");
+		final Process child = new ProcessBuilder(launcher.toString(), "-Xmx64m", "-cp", System.getProperty("java.class.path"), ExitChild.class.getName(), this.logs.toString())
+				.redirectError(ProcessBuilder.Redirect.DISCARD).start();
+		final String out = new String(child.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+		assertEquals(0, child.waitFor(), out);
+		assertTrue(out.contains("hook begins: marker true") && out.contains("hook ends: marker true"), "still there while the exit handlers run: " + out);
+		try (java.util.stream.Stream<Path> left = Files.list(this.logs)) {
+			assertEquals(List.of(), left.toList(), "deleted once every hook has run");
+		}
+	}
+
 	@Test
 	void aMarkerOfALiveProcessIsNoLeftover() throws IOException {
 		Files.writeString(this.logs.resolve("session-1234.running"), "pid=1234\nstarted=2026-12-13T10:00:00Z\n");
