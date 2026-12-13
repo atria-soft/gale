@@ -252,7 +252,7 @@ Wayland natif, la position n'est ni lue ni posée (`SDL_S1.md` §5). Densité in
   S1.7 : une partie ne doit pas s'éteindre). Les scripts gardent `SDL_VIDEO_ALLOW_SCREENSAVER=1`.
 - `Gale.run` rend le code pour toute fenêtre (sa javadoc perd le cas d'AWT). Les `main` qui l'ignorent sortent quand leurs fils
   s'arrêtent : un fil non démon qu'AWT masquait par son `System.exit` les tiendrait en vie. S5.4 le vérifie sur chaque éditeur (fermé
-  par `xdotool windowclose`, le processus doit finir seul) ; `System.exit(Ewol.run(…))` reste le choix de chaque `main`.
+  par `tools/exit-check.sh`, qui envoie `WM_DELETE_WINDOW` avec `tools/x11-close.c`, le processus doit finir seul) ; `System.exit(Ewol.run(…))` reste le choix de chaque `main`.
 
 ### 2.7 Fil d'exécution
 
@@ -621,7 +621,7 @@ Contrôles : `tools/sdl-input-check.sh` (nouvelle section 4 : `SdlParityRun offs
   chaîne vide : rien n'est collé), et plus, comme avant la revue, l'ancien texte du processus. Le pilote `offscreen` garde les deux tampons dans SDL même.
 - **Fin du processus** : `Gale.run` rend le code et la JVM s'arrête seule quand ses fils s'arrêtent (`-Dparity.nohalt` dans la
   seconde exécution de `sdl-input-check.sh` : `main` rend sans `halt`, la JVM finit seule, sans le délai du script). Pour les éditeurs, c'est
-  S5.4 (`xdotool windowclose` sur chacun). Titre et icône existaient déjà (`SDL_SetWindowTitle`, `SDL_SetWindowIcon`) : rien à changer.
+  S5.4 (`tools/exit-check.sh` sur chacun). Titre et icône existaient déjà (`SDL_SetWindowTitle`, `SDL_SetWindowIcon`) : rien à changer.
 - **Pour S5.2 et la suite** : la grille n'est pas à 0 px sous `offscreen` (cellule 4) ; le choix de pilote vidéo reste à SDL (Q-S5-4) ;
   le genre d'un dépôt est inconnu pendant le glissement ; `Backends.java` et le choix de fenêtre n'ont pas été touchés.
 
@@ -660,8 +660,24 @@ Faits et choix (interprétation du design, à relire) :
   (le design §2.8 final, appliqué dès S5.4 et non à S5.6). dementia sans SDL3 ne retombe donc plus sur AWT tout seul.
 - Les deux `EMapFactory.main` et `LabApplication` (ege) ne fixent plus `gale.backend=gl` (décision Q-S5-3) : sous llvmpipe/lavapipe le défaut est OpenGL
   (le Vulkan par défaut est refusé car logiciel, WARN `not taken by default`), avec un GPU c'est Vulkan. Leurs scripts de filets gardent `-Dgale.backend=gl`.
-- Sortie propre sans le `System.exit` d'AWT (xvfb à soi, fenêtre fermée par le message `WM_DELETE_WINDOW`, que `tools/x11-close.c` envoie : sur un Xvfb
+- Sortie propre sans le `System.exit` d'AWT (xvfb à soi, fenêtre fermée par le message `WM_DELETE_WINDOW`, que `tools/x11-close.c` envoie (script `tools/exit-check.sh`, voir la revue plus bas) : sur un Xvfb
   sans gestionnaire de fenêtres `xdotool windowquit` ne fait rien et `windowclose` détruit la fenêtre sans prévenir SDL) : eMapFactory, eMapFactoryZeroK et
-  le labo d'ege (par `dementia --lab=weapon`) **se terminent seuls, code 0, sans exception**, au défaut, avec `-Dgale.backend=vulkan -Dgale.vk.device=cpu` et
+  les labos d'ege (eFlora, eArchi, eFauna ; au départ par `dementia --lab=weapon`) **se terminent seuls, code 0, sans exception**, au défaut, avec `-Dgale.backend=vulkan -Dgale.vk.device=cpu` et
   avec `-Dgale.backend=gl`.
 - Tests : `BackendsTest` (49), `SdlWindowProviderTest`, `WindowContextFallbackTest`, `BackendsModulesTest` ; suite complète de gale : 578 + 217 + 167 + 139 tests, 0 échec.
+
+### Corrections de la revue de S5.2 à S5.4 et de la garde GPU (2026-12-14)
+
+- **Labos** : `ege/tools/lab-smoke.sh` (et ses trois enveloppes, eFlora, eArchi, eFauna) pose `VK_DRIVER_FILES` (lavapipe), `VK_LOADER_LAYERS_DISABLE=~implicit~`,
+  l'environnement de S5.3 (`SDL_VIDEO_DRIVER=x11`, adresse D-Bus à soi, `-Dgale.gl.samples=1`) : depuis ege 25bbdf4 le labo ne fixe plus `gl` et sondait
+  tous les pilotes Vulkan installés ; sous ce script il dessine maintenant OpenGL dans SDL sur llvmpipe. La garde GPU (surefire + `GpuGuardTest`) couvre aussi
+  les modules `lab` d'eFlora, eArchi, eFauna (11 dépôts) et exclut de l'environnement des tests `VK_ADD_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_INSTANCE_LAYERS`
+  et `VK_LOADER_LAYERS_ENABLE` (`excludedEnvironmentVariables`), ce que `GpuGuardTest` vérifie.
+- **Refus sans SDL3** : quand aucun backend qui dessine n'a de fenêtre par défaut (SDL3 inutilisable, AWT jamais par défaut), `Backends` donne un message
+  unique qui nomme les backends, la raison de SDL3 et la sortie jusqu'à S5.6 (`-Dgale.window=awt -Dgale.backend=gl`), au lieu du refus de Vulkan seul qui
+  proposait `headless`. `vk-fallback-check.sh` : A4, C et E attendent GL dans SDL quand SDL3 est là, ce refus sinon (comme A2 et A3).
+- **Sortie propre rejouable** : `tools/exit-check.sh CLASSPATH MAIN` (Xvfb à soi, lavapipe et llvmpipe forcés, fermeture par `x11-close`, exige l'arrêt seul, code 0,
+  aucune exception, un périphérique logiciel dans le journal). `tools/x11-close.c` prend l'écran en argument obligatoire (jamais `$DISPLAY`) et refuse un écran dont
+  la racine porte `_NET_SUPPORTING_WM_CHECK` (un gestionnaire de fenêtres : ce n'est pas un Xvfb nu). Rejoué : eMapFactory, eMapFactoryZeroK et les labos d'eFlora,
+  eArchi, eFauna, au défaut, en `-Dgale.backend=gl` et en `-Dgale.backend=vulkan -Dgale.vk.device=cpu` : 15 / 15, code 0.
+- `WindowContextFallbackTest` couvre le cas de S5.4 où le repli est le même fournisseur SDL (Vulkan qui ne s'ouvre pas, OpenGL dans une nouvelle fenêtre SDL).
