@@ -71,6 +71,23 @@ class LastSessionTest {
 	}
 
 	@Test
+	void aCrashInTheVulkanLoaderOrAnIcdBeforeTheBackendIsKnownAdvisesOpenGlLikeUnderVulkan() {
+		// the probe of the default choice creates a Vulkan instance before any render device: the marker has no backend yet
+		for (final String library : List.of("libvulkan.so.1", "libvulkan_radeon.so", "libvulkan_lvp.so", "libvk_swiftshader.so")) {
+			final HsErrSummary crash = new HsErrSummary("SIGSEGV", "C [" + library + "+0x1]", library, "main", List.of(), "");
+			assertEquals("a native crash in the graphics driver (" + library + ") under Vulkan: play with the OpenGL backend (--backend=gl), and update the driver",
+					crash.advice("", "--backend=gl"));
+			assertTrue(crash.inVulkanDriver());
+		}
+		// another driver library, backend unknown: the hint stays, as a try
+		final HsErrSummary glx = new HsErrSummary("SIGSEGV", "C [libGLX_mesa.so.0+0x1]", "libGLX_mesa.so.0", "main", List.of(), "");
+		assertFalse(glx.inVulkanDriver());
+		assertTrue(glx.advice("", "--backend=gl").contains("try the OpenGL backend (--backend=gl)"), glx.advice("", "--backend=gl"));
+		// the session that knew OpenGL keeps its own advice
+		assertFalse(new HsErrSummary("SIGSEGV", "C [libvulkan.so.1+0x1]", "libvulkan.so.1", "", List.of(), "").advice("gl", "--backend=gl").contains("play with"));
+	}
+
+	@Test
 	void aMarkerIsWrittenUpdatedAndDeletedAtACleanEnd() {
 		final SessionMarker marker = SessionMarker.start(this.logs, "test", "1.2.3");
 		assertTrue(Files.isRegularFile(marker.file()));

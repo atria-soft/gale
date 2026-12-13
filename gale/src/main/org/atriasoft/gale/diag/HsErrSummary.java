@@ -131,6 +131,16 @@ public record HsErrSummary(String signal, String problematicFrame, String librar
 	}
 
 	/**
+	 * Whether the crash is in the Vulkan loader or in an ICD ({@code libvulkan*}, {@code libvk_*}): the probe of the default choice
+	 * (R6bis) loads them before the session knows its backend, so a crash there leaves a marker without backend and is Vulkan's all the same.
+	 * @return true for a Vulkan library
+	 */
+	public boolean inVulkanDriver() {
+		final String name = this.library.toLowerCase(Locale.ROOT);
+		return name.contains("libvulkan") || name.contains("libvk_");
+	}
+
+	/**
 	 * What to do after this crash.
 	 * @param backend the backend of the session that crashed ({@code vulkan}, {@code gl}), empty when unknown
 	 * @param backendHint how the user picks the OpenGL backend
@@ -138,7 +148,7 @@ public record HsErrSummary(String signal, String problematicFrame, String librar
 	 */
 	public String advice(final String backend, final String backendHint) {
 		if (this.inGraphicsDriver()) {
-			if (backend.equals("vulkan")) {
+			if (backend.equals("vulkan") || backend.isEmpty() && this.inVulkanDriver()) {
 				return "a native crash in the graphics driver (" + this.library + ") under Vulkan: play with the OpenGL backend (" + backendHint
 						+ "), and update the driver";
 			}
