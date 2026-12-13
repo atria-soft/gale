@@ -227,11 +227,11 @@ daemon, one thread so the changes arrive in order) and handed to the window on t
 (never for OpenGL unless asked: `-Dgale.window=sdl -Dgale.backend=gl`). It shows Vulkan: a window `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE` of the size asked, placed where asked
 (else where the window system puts it), its loop on the thread of `Gale.run` (`SdlLoop`, lot S1.3): a turn that drew waits for the rest
 of its frame budget (the frame limit, "Frame Rate Control": `display` by default, 16.67 ms for a fixed 60: AWT's pacing, so a loop that asks a redraw each turn does not run at 100 % of a
-core; no budget at all, the next frame at once, when the limit is `unlimited` or follows the display with the present blocking), scheduled absolutely (no drift: 60.0 images a second on average), and serves each event as it arrives; with the vsync on (a FIFO
+core; no budget at all, the next frame at once, when the limit is `unlimited` and the window presents; a limit that follows the display takes the refresh period as its budget, so the floor below applies to it, counted from the start of the frame), scheduled absolutely (no drift: 60.0 images a second on average), and serves each event as it arrives; with the vsync on (a FIFO
 present, an OpenGL swap interval the context says it has) and a target at or above the display's refresh rate (SDL says it) the loop waits only for a
 **floor**, until 1.5 ms before the end of its budget: a swap that really blocks has spent it already, so nothing is waited on top of it, and a swap that returns
 at once (GLX gives back the interval asked whatever Mesa's `vblank_mode=0`, `__GL_SYNC_TO_VBLANK=0` or a compositor do) cannot make the loop free-run at 100 % of
-a core, it keeps to the target rate; a lower target, a faster
+a core, it keeps to the target rate (a limit that follows the display included: a driver that reports a swap interval of 1 and does not block, Mesa `vblank_mode=0`, NVIDIA sync off, still gets 60 images a second at most on a 60 Hz display, not thousands); a lower target, a faster
 display, the vsync off or a display of unknown rate keep the whole wait; a turn that drew nothing waits for an event 10 ms at most. An action
 posted to the GUI queue from another thread (`WindowBackend.wakeUp`, one event of SDL's own type for all the posts) ends either wait at once. It follows the closing (`onKillDemand`), the size in pixels (`resized`), the moves, the
 minimisation (nothing is presented while minimised, the frames are still drawn and submitted) and what asks to draw again (exposed,
@@ -336,18 +336,20 @@ long frameMs = context.getTargetFrameTimeMs();  // the same in ms (at least 1)
 The frame limit (`FrameLimit`, any thread, default `display`) says what the loop sleeps to; it is read at each frame, and **follows the state of
 the device**: the vertical sync (`setVsync`, also at run time) and the refresh rate of the display (`WindowBackend.displayHertz()`, read when
 the device is made, when the application changes the vsync, when the window reports another monitor and then once a second, so a window moved to
-another display follows it).
+another display follows it; under AWT the rate is read again only when the window changes display (its graphics configuration), as `getDisplayMode()` may probe the outputs of an X server, so a change of mode of the same display is not followed there).
 
 | Limit | Vsync on | Vsync off |
 |---|---|---|
-| `display` (default) | **no sleep limiter**: the present (FIFO swapchain, swap interval) paces the loop at the refresh rate; a sleep at the display's rate would miss blanks and hold frames two or three blanks (60 on a 165 Hz display) | sleeps to the refresh period of the display, 60 images a second when it does not say it |
+| `display` (default) | **no sleep limiter**: the present (FIFO swapchain, swap interval) paces the loop at the refresh rate; a sleep at the display's rate would miss blanks and hold frames two or three blanks (60 on a 165 Hz display). The loop keeps only the **floor** (1.5 ms before the end of a refresh period, from the start of the frame): a swap that blocks has spent it, a swap that returns at once is held to the period instead of free-running | sleeps to the refresh period of the display, 60 images a second when it does not say it |
 | `unlimited` | no sleep limiter; the vsync still paces | no sleep limiter |
 | `fixed(N)` (`setTargetFps(N)`, 1-1000) | sleeps to N images a second | sleeps to N images a second |
 
 `display` with the vsync on and a display of **unknown** rate keeps the 60 images a second (nothing proves the present paces). The SDL
 window keeps its own limit at the frame time (the refresh period, else 60) when the limit follows the display and the present is not reported
-to block: a minimised window, an OpenGL swap that did not take the interval (`SdlLoop.paceBudget`); the AWT window cannot know it and
-trusts the swap. A loop with no sleep limiter that drew goes on to the next frame at once; one that drew nothing still waits one frame time
+to block: an OpenGL swap that did not take the interval (`SdlLoop.paceBudget`); AWT cannot know it, and applies the floor of a refresh period
+(`AwtPacing.holdNanos`). Whatever the limit (`unlimited` included), a window that presents nothing (SDL minimised, AWT iconified or not showing)
+waits the frame time, so that the loop never spins. A loop with no sleep limiter that drew and presents goes on to the next frame at once (after
+the floor above when it follows the display); one that drew nothing still waits one frame time
 (`FrameDriver.frameTimeNanos()`, never 0: the limit's sleep, else the refresh period of the display, else 60) for an event. An application that
 calls `setTargetFps` (the editors) has a fixed limit, as before; one that never calls it follows the display.
 
@@ -395,7 +397,7 @@ and when the application changes the vsync; `WindowBackend.displayHertz()`, 0 wh
 target (`target 60, vsync on, display 50.0 Hz`; nothing with the vsync off). The target is the **effective** frame limit (`FramePerf.setPacing(vsync, hertz, limit)`, from `GaleContext`, which
 recomputes it at each change of the limit, the vsync or the display): a fixed rate `60`, `165 (display)` when the limit follows the display (the
 frame budget is then the refresh period, 6.06 ms at 165 Hz), `unlimited` (no sleep: the budget the frames are judged against is the refresh
-period of the display, 60 images a second when unknown, and the vsync, when on, still paces). A change of it ends the window. With the vsync on, the
+period of the display, 60 images a second when unknown, and the vsync, when on, still paces). A change of the limit, the vsync, the display or the effective target (a fixed 60 to a fixed 120) ends the window. With the vsync on, the
 wait is no `GPU-bound` by itself: when the CPU time of the frames (update, draw, compilations) is over their budget (the period of
 the display when it is slower than the target) the verdict is the CPU part that took the most, whatever the wait that follows, unless a frame waits more than one period of the display, which only the GPU explains (the part of the wait beyond a period counts as GPU: a software device with 30 ms of CPU and 700 ms of wait is `GPU-bound`) (9 ms of
 game and 9 ms of draw, then the wait for the blank, give 30 frames a second and `CPU-bound game`, not `GPU-bound`); under the budget
