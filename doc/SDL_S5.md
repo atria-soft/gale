@@ -24,21 +24,21 @@ SDL3 3.4.20, Mesa 26.3.1, libglvnd 1.7.0 (`/usr/include/GL/glcorearb.h`), LWJGL 
   `ColorPickerDialog` ; **sous SDL elle est absente même quand le portail existe** : `SdlWindow` ne surcharge pas
   `canPickScreenColor`), la liste des écrans (aucun appelant hors de gale), l'économiseur d'écran laissé libre (SDL le bloque par
   défaut), la fenêtre centrée à l'ouverture. Le presse-papiers système **n'existe dans aucune fenêtre** (`ClipBoard` est un bouchon,
-  ewol copie dans son processus) : rien à perdre, une option (Q-S5-2).
+  ewol copie dans son processus) : rien à perdre ; décidé : texte par SDL (Q-S5-2, §2.4).
 - **Deux pertes sans remède propre** : pendant un glisser, SDL ne dit pas le genre (fichiers ou texte) et ne transmet pas le refus de
-  l'application ; la pipette sans portail (X11 sans portail, Windows, macOS) n'a plus de chemin (Q-S5-1).
+  l'application ; la pipette sans portail (X11 sans portail, Windows, macOS) n'a plus de chemin (Q-S5-1 : décidé, le portail seul).
 - **Filets** : dementia (9 scènes) et les éditeurs (16 et 18) ont déjà joué sous SDL + GL à 0 px contre les références d'AWT (S1.7,
   R4.6i) ; **ewol (24) et ege (6) jamais** (`RENDER_R4_EWOL.md:1065`) : S5.0 les joue avant tout code. Aucun réenregistrement prévu ;
   s'il en fallait un, il attend l'accord de l'utilisatrice.
 - **OpenGL par FFM** : `render.gl` appelle **120 fonctions C distinctes** (+ 7 dans ses tests) et lit **176 constantes** ; LWJGL y
   sert aussi `GLCapabilities` (4.5, 4.6, trois extensions), `MemoryStack` (un endroit), le chargement explicite (`GlContextLoader`) et
-  l'intervalle d'échange d'AWT (`GlSwapInterval`). Un générateur sur le modèle de `VkBindgen` lit `glcorearb.h` (Q-S5-5), vérifie chaque
+  l'intervalle d'échange d'AWT (`GlSwapInterval`). Un générateur sur le modèle de `VkBindgen` lit `glcorearb.h` (Q-S5-5, décidé), vérifie chaque
   constante et chaque prototype par `cc`, écrit `render.gl.ffi` (committé, test de fraîcheur) ; les fonctions viennent de
   `SDL_GL_GetProcAddress`, une table par appareil.
 - **Sans écran** : sonde de ce jour (§8) : le pilote `offscreen` de SDL fait un contexte **OpenGL 4.6 de compatibilité sur llvmpipe,
   par EGL, sans serveur X**. Les filets restent sous Xvfb + pilote `x11` (références faites par GLX, `xdotool` nécessaire) ; les
   contrôles de gale peuvent passer sur `offscreen` s'ils y donnent 0 px (S5.2).
-- **Sous-lots** S5.0 à S5.11 (§5) ; **questions** Q-S5-1 à Q-S5-5 (§7).
+- **Sous-lots** S5.0 à S5.11 (§5) ; **questions** Q-S5-1 à Q-S5-5, toutes décidées le 2026-12-13 (§7).
 
 ## 1. Inventaire
 
@@ -165,7 +165,7 @@ déjà `AWTGLCanvas`. La condition de D1 est fausse : les éditeurs peuvent quit
 R6bis (gale `f0dd1f3`) : Vulkan (200) d'abord, `gl` (100) en repli ; jamais un périphérique logiciel par défaut ; `awt` épinglé ou
 préféré fait prendre `gl` ; `vulkan` + `awt` refusé ; une fenêtre `sdl` préférée qui échoue à l'ouverture donne `gl` + `awt`
 (`Backends.Selection.fallbackBackend`) ; les éditeurs posent `gale.backend=gl` avant `Gale.run` ; les scripts aux filets GL l'épinglent.
-**S5 change** : (1) les éditeurs quittent AWT ; leur `gale.backend=gl` reste ou part (Q-S5-3) ; (2) la règle « `awt` fait prendre
+**S5 change** : (1) les éditeurs quittent AWT ; leur `gale.backend=gl` part à la bascule (S5.4, Q-S5-3 (b) : ils suivent le défaut, Vulkan) ; (2) la règle « `awt` fait prendre
 `gl` » et le refus `vulkan` + `awt` n'ont plus d'objet ; (3) la chaîne finit en `vulkan` + `sdl` → `gl` + `sdl` → échec nommé, plus
 de `gl` + `awt` : `fallbackBackend` rouvre **une fenêtre SDL pour GL** (§2.8) ; (4) le défaut de GL devient `sdl` : toute application
 non épinglée sous Xvfb (logiciel seul, donc GL) passe dans SDL, d'où les filets mis sous SDL **avant** la bascule (S5.3, S5.4).
@@ -212,9 +212,13 @@ non épinglée sous Xvfb (logiciel seul, donc GL) passe dans SDL, d'où les file
 sur ses propres fils, aucun appel SDL : n'importe quel fil). Cela corrige aussi l'écart d'aujourd'hui (le jeu sous SDL n'a pas de
 pipette). Sans portail (`unsupported()`), ewol cache l'œil (`ColorPickerDialog.java:552`). `-Dgale.pick.portal=false` des contrôles
 veut alors dire « pas de pipette ». Sur la session de l'utilisatrice, le portail de labwc (`labwc-portals.conf`, `wlr.portal`
-implémente `Screenshot`) : `PickColor` à essayer en S5.5. Le chemin par `Robot` : Q-S5-1.
+implémente `Screenshot`) : `PickColor` à essayer en S5.5. **Décidé (Q-S5-1 (a))** : le portail seul ; aucune capture X11, et
+`AwtScreenPicker` part avec AWT (S5.6). Sous Wayland seul, une application ne peut pas lire l'écran : le portail est la seule voie
+(et le seul filet sans portail est de cacher l'œil). **Non vérifié** : que `xdg-desktop-portal-wlr` (labwc, sway) implémente
+`Screenshot.PickColor` ; il ne l'implémente peut-être pas (seulement `Screenshot`, la capture), auquel cas l'œil est caché sous
+labwc comme sous tout portail sans `PickColor` : à constater en S5.5 et à écrire au §8.
 
-### 2.4 Presse-papiers (si Q-S5-2 (a))
+### 2.4 Presse-papiers (décidé, Q-S5-2 (a) : texte par SDL, STD et SELECTION, dans son propre commit de S5.1)
 
 Un `ClipboardBackend` dans `context` (lire, écrire un texte par `ClipboardList`), posé par `WindowContext` à l'ouverture, retiré à la
 fermeture ; `ClipBoard.set` / `get` / `request` passent par lui : `CLIPBOARD_STD` ↔ `SDL_SetClipboardText` / `SDL_GetClipboardText`,
@@ -270,7 +274,7 @@ les événements de dépôt et d'écran sont lus dans `handle` ; la pipette ne t
    l'application.
 3. **`tools/sdl-x11-input-check.sh`** (Xvfb à soi, `x11`) : chaque curseur posé sans erreur ; un Xvfb `+xinerama` à deux écrans :
    `monitors()` en donne 2, `setMonitor(1)` déplace la fenêtre (`xdotool getwindowgeometry`) ; presse-papiers aller-retour avec
-   `xclip -display` sur son propre Xvfb si Q-S5-2 (a).
+   `xclip -display` sur son propre Xvfb (Q-S5-2 (a)).
 4. **Filets** (§5) et **l'essai à la main** (S5.5) pour ce que Xvfb ne montre pas : un vrai dépôt depuis le gestionnaire de fichiers,
    la méthode de saisie, les thèmes de curseurs, la pipette du portail, une session Wayland native si elle existe.
 
@@ -392,11 +396,11 @@ dementia.
 | Lot | Dépôts, commits, taille | Contenu | Prouvé par | En parallèle |
 |---|---|---|---|---|
 | **S5.0** sonde | aucun commit ; faits au §8 | (1) ewol 24 et ege 6 sous `-Dgale.window=sdl -Dgale.backend=gl -Dgale.gl.samples=1` et l'environnement d'`editor-reference.sh` (copies de scratch des scripts) : 0 px, sinon la cause ; (2) la grille de `render-api-check.sh` sous `offscreen` + EGL contre GLX ; (3) les 20 curseurs système et un curseur en couleur sous `x11` ; (4) la source de SDL 3.4.20 pour le dépôt (§2.2) ; (5) le presse-papiers sous Xvfb si Q-S5-2 (a) | les sorties ; un écart change ce texte avant S5.1 | S5.7 |
-| **S5.1** parité SDL | gale 3–4 (curseurs ; dépôt ; pipette, écrans, centrage, économiseur ; presse-papiers à part si Q-S5-2 (a)) ; ≈ 1 000 lignes avec les tests, ≈ 17 fonctions SDL de plus (49 liées aujourd'hui) | §2.1 à §2.7 | tests purs, `sdl-input-check.sh`, `sdl-x11-input-check.sh` (Vulkan et `--backend gl`), `vk-swapchain-check.sh` ; AWT inchangé : filet rapide | S5.7 |
+| **S5.1** parité SDL | gale 3–4 (curseurs ; dépôt ; pipette, écrans, centrage, économiseur ; presse-papiers dans son propre commit, Q-S5-2 (a)) ; ≈ 1 000 lignes avec les tests, ≈ 17 fonctions SDL de plus (49 liées aujourd'hui) | §2.1 à §2.7 | tests purs, `sdl-input-check.sh`, `sdl-x11-input-check.sh` (Vulkan et `--backend gl`), `vk-swapchain-check.sh` ; AWT inchangé : filet rapide | S5.7 |
 | **S5.2** contrôles GL de gale sans AWT | gale 2 ; ≈ 300 lignes | `GlDeviceSmoke` et `RenderApiCheck` dans une `SdlWindow` (`x11` sur Xvfb, ou `offscreen` si S5.0 le permet) ; `render-api-check.sh` : `sdl` par défaut, `awt` gardé jusqu'à S5.6 | la grille et `gl-device-check.sh` (31 PASS) à 0 px contre le passage AWT d'avant, deux fois | S5.7, S5.3 |
 | **S5.3** filets sous SDL | scripts seuls : ewol 1, ege 1, dementia 1, eMF 1, ZK 1, eFlora / eArchi / eFauna 1 chacun ; petit | épingler `sdl`, `-Dgale.gl.samples=1`, l'environnement de SDL, le pointeur garé ; `REF_WINDOW` de dementia et `k1smoke.sh` en `sdl` par défaut (`awt` gardé pour comparer jusqu'à S5.6) | filet GL complet sous SDL : 73 scènes à 0 px ; `lab-smoke.sh` à 0 ; vues K1 regardées | par dépôt, chacun sa session |
-| **S5.4** bascule | gale 1 (+ `RUNTIME.md`) ; petit | `SdlWindowProvider.defaultFor(OPENGL)` vrai | `BackendsTest` ; éditeurs 25 s sous Xvfb (`in the window 'sdl'`), fermés par `xdotool windowclose`, le processus finit seul ; `Showcase` d'ewol ; `smoke.sh` ; les `lab-smoke.sh` ; filet rapide | S5.7 |
-| **S5.5** essai à la main | aucun ; faits au §8 | l'utilisatrice, sur son écran : les deux éditeurs (curseurs des panneaux et séparateurs, champs avec touches mortes et méthode de saisie, pipette, molette avec modificateurs, glisser au milieu et à droite, plein écran, fermeture), le `Showcase` d'ewol (pages Curseurs, Glisser-déposer avec un fichier du gestionnaire de fichiers), une partie ; le pilote vidéo dit par le journal | son verdict ; ouvre S5.6 | S5.7 |
+| **S5.4** bascule | gale 1 (+ `RUNTIME.md`) ; eMapFactory 1 et eMapFactoryZeroK 1 (Q-S5-3 (b)) ; petit | `SdlWindowProvider.defaultFor(OPENGL)` vrai ; les éditeurs retirent leur `gale.backend=gl` et suivent le défaut (Vulkan, GL en repli), **sans essai à la main préalable** ; leurs filets (`editor-reference.sh`) gardent GL épinglé | `BackendsTest` ; éditeurs 25 s sous Xvfb (`in the window 'sdl'`), fermés par `xdotool windowclose`, le processus finit seul (sous Vulkan sur lavapipe, puis `--backend gl`) ; `Showcase` d'ewol ; `smoke.sh` ; les `lab-smoke.sh` ; filet rapide | S5.7 |
+| **S5.5** essai à la main | aucun ; faits au §8 | l'utilisatrice, sur son écran : les deux éditeurs (curseurs des panneaux et séparateurs, champs avec touches mortes et méthode de saisie, pipette, molette avec modificateurs, glisser au milieu et à droite, plein écran, fermeture), le `Showcase` d'ewol (pages Curseurs, Glisser-déposer avec un fichier du gestionnaire de fichiers), une partie ; le pilote vidéo dit par le journal ; les éditeurs sont alors jugés sous Vulkan, leur défaut depuis S5.4 | son verdict ; ouvre S5.6 | S5.7 |
 | **S5.6** suppression d'AWT | gale 3 (paquet et tests ; `gale-gl` et pom ; choix, messages, cliquet), dementia 2 (code ; outils et docs) ; ≈ −3 500 lignes | §4, lignes AWT | `mvn test` complet de gale et de dementia ; filet GL complet ; `smoke.sh`, `smoke-inputs.sh` ; éditeurs compilés et lancés | S5.7 |
 | **S5.7** générateur GL | gale 2 (générateur, liste, script, test de fraîcheur ; puis les liaisons générées, sans appelant) ; ≈ 700 lignes + le code généré | §3.1, §3.2 | `tools/gl-bindings.sh` (0 écart avec `cc`), `GlBindingsFreshTest` | dès S5.0 |
 | **S5.8** `gale-gl` en FFM | gale 4–6 : (a) `GlFunctions` chargées à la création de l'appareil, `GlCaps`, `GlScratch`, `GlDrawCost` ; (b–d) les classes par groupes (états et écrivain ; programmes ; passes, frames, envois, cibles, formats), LWJGL et FFM côte à côte sur le même contexte courant ; (e) LWJGL retiré, cliquets inversés | §3.3 à §3.5, §3.8 | chaque commit : filet rapide ; (a) et (e) : filet GL complet, `mvn test` complet, coût d'un dessin | non : tout `render.gl` ; prévenir l'autre session |
@@ -409,8 +413,8 @@ dementia.
 - **XWayland ou Wayland natif.** Sous labwc SDL a pris `x11` (S1.6). Ailleurs (GNOME, KDE) SDL peut prendre Wayland natif (sa règle
   exacte n'est pas vérifiée ici) : position ni lue ni posée (`setMonitor` et le centrage inertes), icône par `xdg-toplevel-icon` ou par
   le fichier `.desktop` de l'identifiant, curseurs par `cursor-shape-v1`, souris relative par les protocoles du compositeur,
-  presse-papiers lié au focus, échelle fractionnaire agrandie par le compositeur (floue). AWT passait toujours par XWayland. Q-S5-4.
-- **Presse-papiers sous Wayland** (si Q-S5-2 (a)) : une écriture sans focus peut échouer sans bruit ; lu au collage seulement. Sous X11,
+  presse-papiers lié au focus, échelle fractionnaire agrandie par le compositeur (floue). AWT passait toujours par XWayland. Décidé (Q-S5-4 (a)) : SDL choisit, `SDL_VIDEO_DRIVER` est l'échappatoire.
+- **Presse-papiers sous Wayland** (Q-S5-2 (a)) : une écriture sans focus peut échouer sans bruit ; lu au collage seulement. Sous X11,
   le contenu part avec l'application sans gestionnaire de presse-papiers, comme pour tout client X.
 - **Saisie de texte dans les éditeurs.** Sous SDL, les champs d'ewol ont les touches mortes et la méthode de saisie (AWT n'avait ni
   l'une ni l'autre) ; sans `SDL_SetTextInputArea`, la fenêtre des candidats se place au coin de la fenêtre ; la composition en cours
@@ -430,18 +434,20 @@ dementia.
 - **SDL3 obligatoire** pour les éditeurs et les exemples : paquet `sdl3` sur les postes (déjà là pour le jeu) ; sans lui, un échec
   clair au lieu du repli sur AWT.
 - **Fin des éditeurs** sans le `System.exit` d'AWT (§2.6) ; **économiseur d'écran** (§2.6) ; **pertes du dépôt** (§2.2) ; **pipette**
-  sans portail (Q-S5-1).
+  sans portail (Q-S5-1 (a) : l'œil est caché).
 - **Deux sessions** dans gale et dementia : S5.6 touche le choix et `window`, S5.8 tout `render.gl` ; petits commits, prévenir avant.
 
 ## 7. Questions
 
-| # | Question | Options (recommandation d'abord) |
+Décidées par l'utilisatrice le 2026-12-13 ; les sous-lots (§5) et les sections citées en tiennent compte.
+
+| # | Question | Réponse (2026-12-13) |
 |---|---|---|
-| Q-S5-1 | La pipette d'écran sans portail (X11 sans `xdg-desktop-portal`, Windows et macOS plus tard) ? | **(a) le portail seul** : `AwtScreenPicker` part avec AWT ; là où le portail manque, ewol cache l'œil (`ColorPickerDialog`), la saisie de la couleur reste. Linux de bureau (GNOME, KDE, wlroots dont labwc) a le portail. (b) porter le sélecteur sur SDL : une capture X11 par FFM (`XGetImage` de `libX11`), une fenêtre SDL sans bordure par écran avec la loupe ; ≈ 400 lignes et une liaison de plus, pour X11 seul. (c) garder `AwtScreenPicker` (`Robot` et `JWindow`) : la dernière fenêtre AWT, contraire à la décision. |
-| Q-S5-2 | Le presse-papiers système (aucune fenêtre ne l'a aujourd'hui) ? | **(a) oui, en texte, dans S5.1 et dans son propre commit** (§2.4) : copier-coller avec les autres programmes dans les éditeurs, sans toucher ewol (`AppClipboard` préfère déjà le texte système) ; la session ewol est prévenue. (b) non : ewol garde son presse-papiers interne ; un lot plus tard. |
-| Q-S5-3 | Les éditeurs gardent-ils `gale.backend=gl` (posé par R6bis parce qu'ils étaient dans AWT) ? | **(a) oui, jusqu'à un essai à la main sous Vulkan** : S5 change la fenêtre, pas le backend ; leurs références sont en GL, leur passage Vulkan est prouvé avec tolérances (R4.6i). (b) le retirer à la bascule (S5.4) : Vulkan par défaut, GL en repli, comme le jeu ; leurs filets épinglent déjà GL. |
-| Q-S5-4 | Pilote vidéo : laisser SDL choisir, ou préférer `x11` ? | **(a) laisser SDL choisir** (ce que fait le jeu depuis S1.7 : `x11` sous labwc), `SDL_VIDEO_DRIVER` en échappatoire, documenté dans `RUNTIME.md` ; un essai Wayland natif dès qu'une session le donne. (b) gale demande `x11,wayland` (`SDL_HINT_VIDEO_DRIVER`) tant que Wayland natif n'est pas éprouvé : toujours XWayland, comme AWT ; Wayland seulement sans XWayland. |
-| Q-S5-5 | Source des liaisons OpenGL ? | **(a) `/usr/include/GL/glcorearb.h`** (libglvnd, installé, généré par Khronos depuis `gl.xml`) : prototypes et constantes lus directement, vérifiés par `cc` sur le même en-tête (§3.2). (b) un `gl.xml` épinglé dans `tools/` (absent du poste et de ses paquets), lu comme `vk.xml` : registre complet (versions, alias), ≈ 2 Mo de plus dans le dépôt et un lecteur de registre. |
+| Q-S5-1 | La pipette d'écran sans portail (X11 sans `xdg-desktop-portal`, Windows et macOS plus tard) ? | **(a) le portail seul** (`Screenshot.PickColor` du portail xdg) : `AwtScreenPicker` part avec AWT, aucune capture X11 ; sans portail, ewol cache l'œil (`ColorPickerDialog`), la saisie de la couleur reste. Sous Wayland seul, une application ne peut pas lire l'écran : le portail est la seule voie. Que `xdg-desktop-portal-wlr` implémente `PickColor` n'est **pas vérifié** (§2.3, S5.5). Écartés : (b) un sélecteur SDL sur capture X11 par FFM ; (c) garder `AwtScreenPicker`. |
+| Q-S5-2 | Le presse-papiers système (aucune fenêtre ne l'a aujourd'hui) ? | **(a) oui**, en texte, `CLIPBOARD_STD` et `CLIPBOARD_SELECTION` par SDL, **dans son propre commit de S5.1** (§2.4) ; la session ewol est prévenue avant le commit. Écarté : (b) non. |
+| Q-S5-3 | Les éditeurs gardent-ils `gale.backend=gl` (posé par R6bis parce qu'ils étaient dans AWT) ? | **(b) non** : les éditeurs retirent `gale.backend=gl` à la bascule (S5.4) et suivent le défaut (Vulkan, GL en repli), **sans essai à la main préalable** ; leurs filets épinglent déjà GL. Écarté : (a) garder GL jusqu'à un essai sous Vulkan. |
+| Q-S5-4 | Pilote vidéo : laisser SDL choisir, ou préférer `x11` ? | **(a) laisser SDL choisir** (ce que fait le jeu depuis S1.7), `SDL_VIDEO_DRIVER` en échappatoire, documenté dans `RUNTIME.md` ; un essai Wayland natif dès qu'une session le donne. Écarté : (b) `x11,wayland` demandé par gale. |
+| Q-S5-5 | Source des liaisons OpenGL ? | **(a) `/usr/include/GL/glcorearb.h`** (libglvnd, installé), vérifié par `cc` sur le même en-tête (§3.2) ; décidé par la session principale (`gl.xml` n'est pas installé). Écarté : (b) un `gl.xml` épinglé dans `tools/`. |
 
 ## 8. Faits
 
