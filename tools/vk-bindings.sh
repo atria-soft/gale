@@ -9,10 +9,11 @@
 #   VK_INCLUDE   the folder that holds vulkan/vulkan.h (default /usr/include)
 # Exit status 0 on success, 1 on a difference with the compiler, 2 for a missing tool.
 set -u
+# Absolute before the cd: a relative VK_REGISTRY or VK_INCLUDE is read from the folder the script is run in.
+REGISTRY=$(realpath -m -- "${VK_REGISTRY:-/usr/share/vulkan/registry/vk.xml}")
+INCLUDE=$(realpath -m -- "${VK_INCLUDE:-/usr/include}")
 cd "$(dirname "$0")/.." || exit 2
 [ -n "${JAVA_HOME:-}" ] || . ../.island/manifest/java-home.sh
-REGISTRY=${VK_REGISTRY:-/usr/share/vulkan/registry/vk.xml}
-INCLUDE=${VK_INCLUDE:-/usr/include}
 [ -f "$REGISTRY" ] || { echo "vk-bindings: $REGISTRY is missing (package vulkan-headers)" >&2; exit 2; }
 [ -f "$INCLUDE/vulkan/vulkan.h" ] || { echo "vk-bindings: $INCLUDE/vulkan/vulkan.h is missing (package vulkan-headers)" >&2; exit 2; }
 command -v cc > /dev/null || { echo "vk-bindings: no C compiler (cc)" >&2; exit 2; }
