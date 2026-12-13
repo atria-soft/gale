@@ -12,19 +12,19 @@ import org.atriasoft.gale.window.awt.AwtWindowProvider;
 import org.junit.jupiter.api.Test;
 
 /**
- * The SDL3 window as a provider (lots R6.7 and S1.4), without loading SDL (decision V9): it shows Vulkan and OpenGL, is the default
- * of Vulkan only (the question does not load SDL for another API), and names the library of each system.
+ * The SDL3 window as a provider (lots R6.7, S1.4 and S5.4), without loading SDL (decision V9): it shows Vulkan and OpenGL, is the default
+ * of both when SDL3 loads (the question does not load SDL for another API), and names the library of each system.
  */
 class SdlWindowProviderTest {
 	@Test
-	void itShowsVulkanAndOpenGlAndIsTheDefaultOfVulkanOnly() {
+	void itShowsVulkanAndOpenGlAndIsTheDefaultOfNeitherForTheNullBackend() {
 		final SdlWindowProvider provider = new SdlWindowProvider();
 		assertEquals("sdl", provider.name());
 		assertTrue(provider.supports(RenderApi.VULKAN));
 		assertTrue(provider.supports(RenderApi.OPENGL));
 		assertFalse(provider.supports(RenderApi.NONE));
-		// answered before SDL is looked for: the default window of OpenGL stays AWT (S1.7 changes it by a preference of the application)
-		assertFalse(provider.defaultFor(RenderApi.OPENGL));
+		// the default of Vulkan and of OpenGL (lot S5.4) when SDL3 loads and starts its video: that probe loads SDL, never made here; the
+		// question about an API it does not show is answered before SDL is looked for
 		assertFalse(provider.defaultFor(RenderApi.NONE));
 		assertNull(provider.unavailable(RenderApi.NONE));
 		assertTrue(provider.priority() > new AwtWindowProvider().priority());

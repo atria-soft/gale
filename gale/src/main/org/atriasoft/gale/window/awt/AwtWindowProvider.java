@@ -4,7 +4,11 @@ import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowBackendProvider;
 
-/** The AWT window ({@code -Dgale.window=awt}), the default one: it shows every API a render backend gives a canvas for. */
+/**
+ * The AWT window ({@code -Dgale.window=awt}): it shows every API a render backend gives a canvas for. It is never a default window
+ * since lot S5.4 (doc/SDL_S5.md: the SDL3 window is the one of every API): it opens when it is asked for by name, until lot S5.6
+ * removes it.
+ */
 public final class AwtWindowProvider implements WindowBackendProvider {
 	/** Its name. */
 	public static final String NAME = "awt";
@@ -22,6 +26,12 @@ public final class AwtWindowProvider implements WindowBackendProvider {
 	@Override
 	public boolean supports(final RenderApi api) {
 		return AwtSurfaceFactory.find(api) != null;
+	}
+
+	/** Never: only {@code -Dgale.window=awt} (or a preference of the application) opens it. */
+	@Override
+	public boolean defaultFor(final RenderApi api) {
+		return false;
 	}
 
 	@Override

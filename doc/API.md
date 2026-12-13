@@ -15,7 +15,7 @@
 ### Starting the application
 
 `Gale.run(application, args)` opens the window and the render backend that `-Dgale.window` and `-Dgale.backend` choose
-(AWT and OpenGL by default; `-Dgale.backend=null` runs without a screen in a headless window; `-Dgale.backend=vulkan` in the
+(Vulkan in the SDL3 window by default, OpenGL in the same window as its fallback; AWT only by `-Dgale.window=awt`, until S5.6 removes it; `-Dgale.backend=null` runs without a screen in a headless window; `-Dgale.backend=vulkan` in the
 SDL3 window): see `RUNTIME.md#startup-the-window-and-the-render-backend`. Size, position, monitor and vertical sync set on the
 application before `Gale.run` are those of the window when it opens (the SDL window opens hidden, is placed, centred on the monitor asked or the primary one when no position is given, then shown; `monitors()` lists SDL's displays, the primary one first; `setMonitor(i)` centres the window on one). `GaleApplication.setScreenSaverAllowed(boolean)` (and, from a `main` that holds no application, `Gale.setScreenSaverAllowed`) says whether the screen saver may start while the window is open: true by default, as AWT always allowed it; only the SDL window acts on it, because SDL stops the screen saver unless told (a game says false). `onCreate` may run before the render device exists (the AWT window makes
 it at its first paint): objects of the device are made from the first `onDraw` on (`context.getRenderDevice()`).

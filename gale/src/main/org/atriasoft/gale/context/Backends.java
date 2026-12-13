@@ -22,9 +22,10 @@ import org.slf4j.LoggerFactory;
  * that draws (Vulkan, then OpenGL, since R6bis), never the null one; Vulkan on a software device alone is passed over for OpenGL
  * ({@link RenderBackendProvider#unsuitableByDefault()});</li>
  * <li>{@code -Dgale.window=NAME} ({@code awt}, {@code headless}, {@code sdl}); without it the window of the highest priority
- * that is a default for the API of the backend ({@link WindowBackendProvider#defaultFor}): AWT for OpenGL, headless for the
- * null backend, SDL3 for Vulkan when SDL3 is installed (lot R6.7; without it Vulkan has no default window and is skipped);
- * {@code -Dgale.window=headless} draws Vulkan off screen. A window that shows OpenGL only ({@code awt}), pinned or preferred, makes the
+ * that is a default for the API of the backend ({@link WindowBackendProvider#defaultFor}): SDL3 for Vulkan and, since lot S5.4, for
+ * OpenGL when SDL3 is installed and its video starts (lot R6.7; without it neither has a default window: Vulkan is skipped, OpenGL is refused
+ * with the reasons), headless for the null backend; {@code -Dgale.window=headless} draws Vulkan off screen. AWT is never a default (it opens
+ * when it is asked for by name, until lot S5.6 removes it); a window that shows OpenGL only ({@code awt}), pinned or preferred, makes the
  * default choice take OpenGL: Vulkan never runs in AWT;</li>
  * <li>the preference of the application ({@code GaleApplication.setPreferredWindow}, lot S1.7): without {@code -Dgale.window}, the
  * window it names when it shows the API of the backend and its probe ({@link WindowBackendProvider#unavailable}) says nothing,
@@ -69,8 +70,9 @@ public final class Backends {
 	 *        of the API), only when {@code window} is the application's preference or the default window of the backend and nothing
 	 *        pinned it with {@code -Dgale.window}; null otherwise (a window that was asked for is never replaced)
 	 * @param fallbackBackend the render backend that goes with {@code fallback} when it is not {@code backend}: the default choice took
-	 *        Vulkan for the window {@code sdl} (preferred, or the default one), no other window shows Vulkan, so a window that fails to open is replaced by the
-	 *        default window of the next backend that can run (OpenGL in AWT); null when {@code backend} stays (never Vulkan in AWT)
+	 *        Vulkan for the window {@code sdl} (preferred, or the default one), no other window shows Vulkan, so a window that fails to open is replaced by a
+	 *        new one of the default window of the next backend that can run (OpenGL, in a new SDL3 window since lot S5.4: {@code fallback} is then
+	 *        the provider of the window that failed, which makes another window; never Vulkan in AWT); null when {@code backend} stays
 	 */
 	public record Selection(RenderBackendProvider backend, WindowBackendProvider window, WindowBackendProvider fallback,
 			RenderBackendProvider fallbackBackend) {
@@ -387,19 +389,22 @@ public final class Backends {
 		if (pick.fallback() == null && (pick.preferred() || Backends.isBlank(windowName))) {
 			// a window nobody pinned (the preference of the application, or the default window of the backend) shows this backend alone
 			// (Vulkan in SDL): if it fails to open, the next backend takes its default window
-			fallbackBackend = Backends.nextBackendWithDefaultWindow(backend, pick.window(), laterBackends, windows);
+			fallbackBackend = Backends.nextBackendWithDefaultWindow(backend, laterBackends, windows);
 		}
 		if (fallbackBackend != null) {
-			return new Selection(backend, pick.window(), Backends.defaultWindow(fallbackBackend, pick.window(), windows), fallbackBackend);
+			// the window of the failed one may be the default window of the next backend too (SDL3 shows both): it makes a new window,
+			// nothing of the first one stays
+			return new Selection(backend, pick.window(), Backends.defaultWindow(fallbackBackend, null, windows), fallbackBackend);
 		}
 		return new Selection(backend, pick.window(), pick.fallback());
 	}
 
 	/**
-	 * The backend below {@code chosen} that can run, is suitable as a default, and has a default window other than {@code window}: the
-	 * one that takes the place of a preferred window that fails to open when no other window shows the API of {@code chosen}.
+	 * The backend below {@code chosen}, of another API, that can run, is suitable as a default, and has a default window (the window of the
+	 * choice included: SDL3 shows OpenGL as well as Vulkan, and a new window of it is opened): the one that takes the place of a window that
+	 * fails to open when no other window shows the API of {@code chosen}.
 	 */
-	private static RenderBackendProvider nextBackendWithDefaultWindow(final RenderBackendProvider chosen, final WindowBackendProvider window,
+	private static RenderBackendProvider nextBackendWithDefaultWindow(final RenderBackendProvider chosen,
 			final List<RenderBackendProvider> backends, final List<WindowBackendProvider> windows) {
 		boolean below = false;
 		for (final RenderBackendProvider backend : backends) {
@@ -410,7 +415,7 @@ public final class Backends {
 			if (!below || backend.api() == RenderApi.NONE || backend.api() == chosen.api()) {
 				continue;
 			}
-			if (Backends.defaultWindow(backend, window, windows) != null && Backends.probe(backend) == null
+			if (Backends.defaultWindow(backend, null, windows) != null && Backends.probe(backend) == null
 					&& Backends.unsuitableByDefault(backend) == null) {
 				return backend;
 			}
@@ -555,8 +560,8 @@ public final class Backends {
 	}
 
 	/**
-	 * The default window of the API of the backend other than {@code chosen}, that no probe says it cannot open: the one that takes the
-	 * place of a preferred window which opens badly. Null when there is none.
+	 * The default window of the API of the backend other than {@code chosen} (null for any), that no probe says it cannot open: the one that
+	 * takes the place of a preferred window which opens badly. Null when there is none.
 	 */
 	private static WindowBackendProvider defaultWindow(final RenderBackendProvider backend, final WindowBackendProvider chosen,
 			final List<WindowBackendProvider> windows) {
