@@ -80,6 +80,8 @@ public abstract class GaleContext {
 	/** The frame limit and the state of the device it follows (the vertical sync, the display), as one value: the loop reads it every frame. */
 	private final Object pacingLock = new Object();
 	private volatile FramePacing framePacing = FramePacing.of(FrameLimit.display(), false, 0.0);
+	/** Whether the frame monitor was told the pacing (guarded by {@link #pacingLock}): the first call tells it, even when the state is the initial one. */
+	private boolean pacingTold = false;
 
 	private final Lock msgSystemAsyncLock = new ReentrantLock();
 	private final MessageSystem msgSystemAsync = new MessageSystem();
@@ -1315,8 +1317,12 @@ public abstract class GaleContext {
 	 * @param limit the limit, not null
 	 */
 	public void setFrameLimit(final FrameLimit limit) {
-		final FramePacing current = this.framePacing;
-		pace(Objects.requireNonNull(limit, "limit"), current.vsync(), current.displayHertz());
+		Objects.requireNonNull(limit, "limit");
+		// the state is read and written under the one lock: the refresh of the display (render thread) must not undo this change
+		synchronized (this.pacingLock) {
+			final FramePacing current = this.framePacing;
+			pace(limit, current.vsync(), current.displayHertz());
+		}
 	}
 
 	/**
@@ -1326,23 +1332,35 @@ public abstract class GaleContext {
 	 * @param displayHertz the refresh rate of the display, 0 or less when unknown
 	 */
 	void setDisplayPacing(final boolean vsync, final double displayHertz) {
-		pace(this.framePacing.limit(), vsync, displayHertz > 1.0 ? displayHertz : 0.0);
+		synchronized (this.pacingLock) {
+			pace(this.framePacing.limit(), vsync, displayHertz > 1.0 ? displayHertz : 0.0);
+		}
 	}
 
+	/** Under {@link #pacingLock}. The frame monitor is told at the first call, whether or not the state differs from the initial one. */
 	private void pace(final FrameLimit limit, final boolean vsync, final double displayHertz) {
-		synchronized (this.pacingLock) {
-			final FramePacing current = this.framePacing;
-			if (current.limit().equals(limit) && current.vsync() == vsync && current.displayHertz() == displayHertz) {
-				return;
-			}
-			this.framePacing = FramePacing.of(limit, vsync, displayHertz);
-			final String said = switch (limit.kind()) {
-				case DISPLAY -> FramePerf.LIMIT_DISPLAY;
-				case UNLIMITED -> FramePerf.LIMIT_UNLIMITED;
-				case FIXED -> "";
-			};
-			Diagnostics.perf().setPacing(vsync, displayHertz, said);
+		final FramePacing current = this.framePacing;
+		if (this.pacingTold && current.limit().equals(limit) && current.vsync() == vsync && current.displayHertz() == displayHertz) {
+			return;
 		}
+		this.pacingTold = true;
+		this.framePacing = FramePacing.of(limit, vsync, displayHertz);
+		final String said = switch (limit.kind()) {
+			case DISPLAY -> FramePerf.LIMIT_DISPLAY;
+			case UNLIMITED -> FramePerf.LIMIT_UNLIMITED;
+			case FIXED -> "";
+		};
+		tellFramePerf(vsync, displayHertz, said);
+	}
+
+	/**
+	 * Tell the frame monitor what paces the frames now.
+	 * @param vsync whether the vertical sync is on
+	 * @param displayHertz the refresh rate of the display, 0 when unknown
+	 * @param limit how the monitor says the limit ({@link FramePerf#LIMIT_DISPLAY}, {@link FramePerf#LIMIT_UNLIMITED}, empty for a fixed one)
+	 */
+	void tellFramePerf(final boolean vsync, final double displayHertz, final String limit) {
+		Diagnostics.perf().setPacing(vsync, displayHertz, limit);
 	}
 
 	/**

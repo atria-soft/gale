@@ -7,8 +7,8 @@ import java.util.Objects;
  * How the render loop limits its frame rate (doc/RUNTIME.md, "Frame Rate Control"): {@link #display()} (the default), {@link #unlimited()}
  * or {@link #fixed(int)}. Pure: the effective values follow the state of the device ({@link #sleepNanos}, {@link #budgetNanos}).
  * <ul>
- * <li><b>display</b>: with the vertical sync on, the present paces the loop at the refresh rate of the display, so the loop sleeps
- * not at all (a sleep at the display's rate would miss blanks); with it off, the loop keeps to the refresh rate (60 when the display
+ * <li><b>display</b>: with the vertical sync on, the present paces the loop at the refresh rate of the display, so the loop has no
+ * sleep of its own, only a floor of one refresh period (a sleep at the display's rate would miss blanks); with it off, the loop keeps to the refresh rate (60 when the display
  * does not say it).</li>
  * <li><b>unlimited</b>: the loop never sleeps; the vertical sync, when on, still paces it.</li>
  * <li><b>fixed N</b>: the loop sleeps to N images a second, as it always did.</li>
