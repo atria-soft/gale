@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
@@ -46,10 +47,19 @@ class WindowContextFallbackTest {
 	private static final class Made {
 		final AtomicInteger opened = new AtomicInteger();
 		final AtomicInteger closed = new AtomicInteger();
+		final AtomicInteger created = new AtomicInteger();
 		final AtomicReference<WindowBackend> window = new AtomicReference<>();
+		final List<WindowBackend> windows = new ArrayList<>();
+		/** False: the window opens without a surface (the headless one has none for OpenGL), for a test that only looks at which window opens. */
+		boolean surface = true;
 	}
 
 	private static WindowBackendProvider provider(final String name, final RuntimeException failure, final Made made) {
+		return WindowContextFallbackTest.numberedProvider(name, number -> failure, made);
+	}
+
+	/** @param failures the failure of the opening of the window number n (0 for the first one made), null for none */
+	private static WindowBackendProvider numberedProvider(final String name, final IntFunction<RuntimeException> failures, final Made made) {
 		return new WindowBackendProvider() {
 			@Override
 			public String name() {
@@ -68,6 +78,7 @@ class WindowContextFallbackTest {
 
 			@Override
 			public WindowBackend create() {
+				final RuntimeException failure = failures.apply(made.created.getAndIncrement());
 				final HeadlessWindow real = new HeadlessWindow();
 				final WindowBackend window = (WindowBackend) Proxy.newProxyInstance(WindowBackend.class.getClassLoader(),
 						new Class<?>[] { WindowBackend.class }, (proxy, method, args) -> {
@@ -78,6 +89,9 @@ class WindowContextFallbackTest {
 								made.opened.incrementAndGet();
 								if (failure != null) {
 									throw failure;
+								}
+								if (!made.surface) {
+									return null;
 								}
 								break;
 							case "close":
@@ -93,6 +107,7 @@ class WindowContextFallbackTest {
 							}
 						});
 				made.window.set(window);
+				made.windows.add(window);
 				return window;
 			}
 		};
@@ -201,6 +216,57 @@ class WindowContextFallbackTest {
 			assertEquals(0, context.run());
 		}
 		assertEquals(1, sdl.closed.get());
+	}
+
+	@Test
+	void aVulkanWindowThatFailsToOpenIsRetriedInAnotherWindowOfTheSameSdlProviderWithOpenGl() {
+		// the S5.4 case: the default window of Vulkan and the default window of OpenGL are the same provider (SDL3's), so the fallback
+		// is that provider again, a new window, with the backend of OpenGL in place of Vulkan
+		final Made sdl = new Made();
+		sdl.surface = false;
+		final RenderBackendProvider vulkan = WindowContextFallbackTest.fakeBackend("vulkan", 200, RenderApi.VULKAN);
+		final RenderBackendProvider gl = WindowContextFallbackTest.fakeBackend("gl", 100, RenderApi.OPENGL);
+		final WindowBackendProvider provider = WindowContextFallbackTest.numberedProvider("sdl",
+				number -> number == 0 ? new RenderException("sdl", "SDL_CreateWindow failed: no Vulkan surface", "") : null, sdl);
+		final Backends.Selection selection = new Backends.Selection(vulkan, provider, provider, gl);
+		final WindowContext context;
+		try (Watch warnings = new Watch(WindowContext.class)) {
+			context = WindowContext.create(new StopApplication(), new String[0], preferred -> selection);
+			assertEquals(1, warnings.lines(Level.WARN).size(), warnings.lines(Level.WARN).toString());
+			final String line = warnings.lines(Level.WARN).get(0);
+			assertTrue(line.contains("window 'sdl' failed to open") && line.contains("no Vulkan surface") && line.contains("the window 'sdl' (OPENGL) is used instead")
+					&& line.contains("with the render backend 'gl' in place of 'vulkan'"), line);
+			assertEquals(List.of(), warnings.lines(Level.ERROR));
+		}
+		assertEquals(2, sdl.created.get(), "a new window of the same provider");
+		assertEquals(2, sdl.opened.get());
+		assertEquals(1, sdl.closed.get(), "the failed window is closed before the new one opens");
+		assertNotSame(sdl.windows.get(0), sdl.windows.get(1));
+		assertSame(sdl.windows.get(1), context.getWindow());
+	}
+
+	private static RenderBackendProvider fakeBackend(final String name, final int priority, final RenderApi api) {
+		return new RenderBackendProvider() {
+			@Override
+			public String name() {
+				return name;
+			}
+
+			@Override
+			public int priority() {
+				return priority;
+			}
+
+			@Override
+			public RenderApi api() {
+				return api;
+			}
+
+			@Override
+			public org.atriasoft.gale.render.RenderDevice create(final WindowBackend window) {
+				throw new AssertionError("no device is made here");
+			}
+		};
 	}
 
 	@Test
