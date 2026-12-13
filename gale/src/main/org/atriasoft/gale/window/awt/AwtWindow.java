@@ -126,6 +126,19 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	}
 
 	@Override
+	public double displayHertz() {
+		if (GraphicsEnvironment.isHeadless()) {
+			return 0.0;
+		}
+		final JFrame shown = this.frame;
+		GraphicsConfiguration configuration = shown == null ? null : shown.getGraphicsConfiguration();
+		if (configuration == null) {
+			configuration = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration();
+		}
+		return Math.max(0, configuration.getDevice().getDisplayMode().getRefreshRate());
+	}
+
+	@Override
 	public RenderSurface surface() {
 		return this.surface;
 	}

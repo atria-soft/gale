@@ -152,6 +152,65 @@ class FramePerfTest {
 	}
 
 	@Test
+	void withTheVsyncOnTheWaitOfThePresentIsNoGpuWaitWhenTheCpuIsOverTheBudget() {
+		// 9 ms of game and 9 ms of draw against a budget of 16.7 ms, then the wait for the next blank: 30 frames a second, and the CPU is the cause
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(true, 0.0);
+		for (int i = 0; i < 310; i++) {
+			frame(perf, 9 * FramePerfTest.MS, 9 * FramePerfTest.MS, 0, 0, 15 * FramePerfTest.MS, 33_333_333L);
+		}
+		final String line = perfLines(this.info).get(0);
+		assertTrue(line.contains("30.0 fps (target 60, vsync on, display unknown)") && line.contains("GPU wait 15.00"), line);
+		assertTrue(line.endsWith("verdict CPU-bound game"), line);
+	}
+
+	@Test
+	void aDisplayThatIsSlowerThanTheTargetPacesTheFramesWhateverTheGpu() {
+		// 50 Hz with the vsync on and 4 ms of CPU: 50 frames a second, and the wait is the display's
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(true, 50.0);
+		for (int i = 0; i < 520; i++) {
+			frame(perf, 2 * FramePerfTest.MS, 2 * FramePerfTest.MS, 0, 0, 16 * FramePerfTest.MS, 20 * FramePerfTest.MS);
+		}
+		final String line = perfLines(this.info).get(0);
+		assertTrue(line.contains("50.0 fps (target 60, vsync on, display 50.0 Hz)"), line);
+		assertTrue(line.endsWith("verdict display-paced"), line);
+	}
+
+	@Test
+	void withTheVsyncOnAndTheCpuUnderTheBudgetFramesThatMissTheBlanksAreGpuBound() {
+		// 60 Hz, 3 ms of CPU, 36 ms frames: the present waits for two blanks, the GPU does not finish in time
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(true, 60.0);
+		for (int i = 0; i < 300; i++) {
+			frame(perf, FramePerfTest.MS, 2 * FramePerfTest.MS, 0, 0, 33 * FramePerfTest.MS, 33_333_333L);
+		}
+		assertTrue(perfLines(this.info).get(0).endsWith("verdict GPU-bound"), this.info.toString());
+	}
+
+	@Test
+	void withTheVsyncOffTheWaitIsTheGpuWhateverTheDisplay() {
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(false, 50.0);
+		for (int i = 0; i < 310; i++) {
+			frame(perf, 2 * FramePerfTest.MS, 3 * FramePerfTest.MS, 28 * FramePerfTest.MS, 0, 0, 33 * FramePerfTest.MS);
+		}
+		final String line = perfLines(this.info).get(0);
+		assertTrue(line.contains("(target 60), frame") && line.endsWith("verdict GPU-bound"), "vsync off: nothing of the pacing in the line: " + line);
+	}
+
+	@Test
+	void aChangeOfTheVsyncEndsTheWindow() {
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(false, 0.0);
+		frames(perf, 120, FramePerfTest.MS, FramePerfTest.MS, 0, FramePerfTest.TARGET);
+		perf.setPacing(true, 60.0);
+		frames(perf, 10, FramePerfTest.MS, FramePerfTest.MS, 0, FramePerfTest.TARGET);
+		assertEquals(1, perfLines(this.info).size(), this.info.toString());
+		assertTrue(this.info.get(0).startsWith("Perf: app, 2.0 s, 120 frames") && !this.info.get(0).contains("vsync"), this.info.get(0));
+	}
+
+	@Test
 	void aTurnThatDrawsNothingIsNoFrame() {
 		final FramePerf perf = perf(FramePerf.Mode.INFO);
 		for (int i = 0; i < 700; i++) {
@@ -227,17 +286,17 @@ class FramePerfTest {
 		for (int i = 0; i < 200; i++) {
 			all.add(FramePerfTest.TARGET, 2 * FramePerfTest.MS, 3 * FramePerfTest.MS, 10 * FramePerfTest.MS, 0, 0);
 		}
-		assertEquals(FramePerf.Verdict.SMOOTH, FramePerf.verdict(all, hitches, FramePerfTest.TARGET, FramePerfTest.TARGET, FramePerfTest.TARGET),
+		assertEquals(FramePerf.Verdict.SMOOTH, FramePerf.verdict(all, hitches, FramePerfTest.TARGET, FramePerfTest.TARGET, FramePerfTest.TARGET, FramePerf.Pacing.FREE),
 				"waiting for the vertical sync at 60 frames a second is not GPU-bound");
 		hitches.add(60 * FramePerfTest.MS, 50 * FramePerfTest.MS, FramePerfTest.MS, FramePerfTest.MS, 0, 0);
 		all.add(60 * FramePerfTest.MS, 50 * FramePerfTest.MS, FramePerfTest.MS, FramePerfTest.MS, 0, 0);
-		assertEquals(FramePerf.Verdict.SMOOTH, FramePerf.verdict(all, hitches, FramePerfTest.TARGET, FramePerfTest.TARGET, FramePerfTest.TARGET),
+		assertEquals(FramePerf.Verdict.SMOOTH, FramePerf.verdict(all, hitches, FramePerfTest.TARGET, FramePerfTest.TARGET, FramePerfTest.TARGET, FramePerf.Pacing.FREE),
 				"one hitch in 201 frames");
 		for (int i = 0; i < 3; i++) {
 			hitches.add(60 * FramePerfTest.MS, 50 * FramePerfTest.MS, FramePerfTest.MS, FramePerfTest.MS, 0, 0);
 		}
-		assertEquals(FramePerf.Verdict.GAME, FramePerf.verdict(all, hitches, FramePerfTest.TARGET, FramePerfTest.TARGET, FramePerfTest.TARGET));
-		assertEquals(FramePerf.Verdict.LOOP, FramePerf.dominant(sums(40 * FramePerfTest.MS, FramePerfTest.MS, FramePerfTest.MS, FramePerfTest.MS), FramePerfTest.TARGET),
+		assertEquals(FramePerf.Verdict.GAME, FramePerf.verdict(all, hitches, FramePerfTest.TARGET, FramePerfTest.TARGET, FramePerfTest.TARGET, FramePerf.Pacing.FREE));
+		assertEquals(FramePerf.Verdict.LOOP, FramePerf.dominant(sums(40 * FramePerfTest.MS, FramePerfTest.MS, FramePerfTest.MS, FramePerfTest.MS), FramePerfTest.TARGET, FramePerf.Pacing.FREE),
 				"time outside the frame: events, waits");
 	}
 

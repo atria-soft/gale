@@ -184,6 +184,15 @@ public interface WindowBackend extends AutoCloseable {
 	}
 
 	/**
+	 * The refresh rate of the display the window is on, for the verdict of the {@code Perf:} lines (with the vertical sync on, the frame
+	 * rate follows it: {@code FramePerf}). Render thread.
+	 * @return hertz, 0 when the window system does not say or there is no display
+	 */
+	default double displayHertz() {
+		return 0.0;
+	}
+
+	/**
 	 * Whether the window shows on a screen: false for a window that draws off screen (headless, SDL's {@code offscreen} video
 	 * driver), where a software device is no surprise.
 	 * @return true on a screen

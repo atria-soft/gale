@@ -351,11 +351,27 @@ public final class WindowContext extends GaleContext {
 	protected void setVsyncThreadGUI(final boolean status) {
 		final boolean effective = WindowContext.vsync(status);
 		this.window.setVsync(effective);
+		this.reportPacing(effective);
 		final Boolean said = this.vsyncSaid;
 		if (said != null && said.booleanValue() != effective) {
 			this.vsyncSaid = effective;
 			LOGGER.info("Render: vsync {} (the application changed it)", effective ? "on" : "off");
 		}
+	}
+
+	/**
+	 * Tell the frame monitor whether the present waits for the blank of the display, and how fast the display goes: a wait of the
+	 * present is no GPU wait then ({@code FramePerf#setPacing}).
+	 * @param vsync whether the vertical sync is on
+	 */
+	private void reportPacing(final boolean vsync) {
+		double hertz = 0.0;
+		try {
+			hertz = this.window.displayHertz();
+		} catch (final RuntimeException ex) {
+			LOGGER.debug("The refresh rate of the display is unknown: {}", ex.toString());
+		}
+		Diagnostics.perf().setPacing(vsync, hertz);
 	}
 
 	@Override
@@ -456,6 +472,7 @@ public final class WindowContext extends GaleContext {
 				final boolean vsync = said != null ? said.booleanValue()
 						: VsyncSetting.effective(getApplication().isVsync(), System.getProperty(VsyncSetting.PROPERTY));
 				WindowContext.this.vsyncSaid = vsync;
+				WindowContext.this.reportPacing(vsync);
 				Diagnostics.renderReady(shown.describe(), shown.onScreen(), getRenderDevice().report(), vsync);
 			} catch (final RuntimeException ex) {
 				LOGGER.debug("The render device could not be described: {}", ex.toString());

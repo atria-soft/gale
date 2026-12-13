@@ -344,7 +344,7 @@ few stable prefixes, one subject each, so that `grep` finds them in a journal:
 | `Session:` | INFO | the first render device (`Diagnostics.renderReady`, from `WindowContext`) | `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP` (as short words), the window: SDL's version and video driver, or AWT's toolkit, the refresh rate and the scale of the display (`WindowBackend.describe()`) |
 | `Render:` | INFO | each render device made | the backend, the device and its type, the driver and its version (Vulkan: `driverName` and `driverInfo` of `VkPhysicalDeviceVulkan12Properties`, `Mesa 26.3.1`; OpenGL: `GL_RENDERER`, `GL_VENDOR`, `GL_VERSION`), the API version, validation or debug output, the vertical sync then (`Render: vsync on (the application changed it)` when it changes later); under Vulkan a second line: the optional features and the extensions enabled, the driver workarounds (`RenderDevice.report()`, a `RenderReport`). The present mode stays on the line `Vulkan swapchain WxH, N images, MODE (vsync ...)` |
 | `Advice:` | WARN | after `Power:` and `Render:` | one line per thing that makes it slow or crash, with what to do (`PowerState.advice`, `RenderAdvice`): a software device (a device of type CPU, or llvmpipe, lavapipe, softpipe, swrast in its name) with the package that likely misses for the card of `/sys/class/drm` (AMD: `vulkan-radeon` or `mesa-vulkan-drivers`; Intel: `vulkan-intel`; NVIDIA: `nvidia-utils` or the driver of the distribution; the variables that force a software driver, `VK_DRIVER_FILES`, `LIBGL_ALWAYS_SOFTWARE`...), and under Vulkan the OpenGL backend; a driver of the table `RenderAdvice.KNOWN_ISSUES` (first entry: RADV of Mesa 26.3.0 and 26.3.1, Mesa issue 16948, whether gale's workaround `mesa-16948` is on); the battery, a power saver profile or energy preference, the `powersave` governor of a passive frequency driver; the validation layer or the debug output. A software device in a window off screen (headless, SDL's `offscreen`), or with `-Dgale.diag.softwareExpected=true`, is said at INFO |
-| `Perf:` | INFO in a match, DEBUG in the menus (`-Dgale.diag.perf`) | every 10 s with frames drawn, at a change of activity, and `Perf: session` at the end (INFO) | the activity, the frames, the frame rate and its target, the frame time p50 / p95 / p99 / max, the hitches (frames over twice the frame budget, at most 50 ms), the time per frame of the game (`onRegenerateDisplay`: the game and the layout), of the draw (the frame of the device, `onDraw`, the submission: CPU only), of the GPU wait, of the GC pauses and of the compilations, the shaders compiled, the swapchains made again, and a verdict (`FramePerf`) |
+| `Perf:` | INFO in a match, DEBUG in the menus (`-Dgale.diag.perf`) | every 10 s with frames drawn, at a change of activity, and `Perf: session` at the end (INFO) | the activity, the frames, the frame rate and its target (and the vertical sync with the display's rate when it is on), the frame time p50 / p95 / p99 / max, the hitches (frames over twice the frame budget, at most 50 ms), the time per frame of the game (`onRegenerateDisplay`: the game and the layout), of the draw (the frame of the device, `onDraw`, the submission: CPU only), of the GPU wait, of the GC pauses and of the compilations, the shaders compiled, the swapchains made again, and a verdict (`FramePerf`) |
 | `Hitch:` | as `Perf:` | a frame over 100 ms, at most one a second and five per window (the `Perf:` line counts the others) | its time, its biggest part, the split |
 | `Crash:` | WARN | the next start, when the application checks (`LastSession.check`) | the session that did not end cleanly (its `SessionMarker`: pid, start, version, backend, device, driver), and when the JVM wrote `hs_err_pid<PID>.log` its signal, problematic frame, thread and first Java frames (`HsErrSummary`), then the advice |
 
@@ -363,8 +363,20 @@ The verdict of a window: `smooth` when the median frame holds the budget (15 % o
 it and at most 1 % of the frames are hitches; otherwise the part that took the most time, over every frame when the frame time is
 slow, over the hitches only when they alone spoil it: `GC` when the pauses are at least half the time over the budget (a pause
 stops whatever runs, so it is inside the other parts too), else the largest of `CPU-bound game` (the update), `CPU-bound draw`
-(recording the draw), `GPU-bound` (the waits on the GPU or the presentation; with the vsync on, a frame that misses the blank also
-waits there), `shader compile`, and `loop` (the rest: events, the waits of the loop).
+(recording the draw), `GPU-bound` (the waits on the GPU or the presentation), `display-paced` (see below), `shader compile`, and
+`loop` (the rest: events, the waits of the loop).
+
+The vertical sync changes what a wait is: the present then waits for the next blank of the display whatever the GPU does, so
+`FramePerf` is told whether it is on and the refresh rate of the display (`setPacing`, from `WindowContext` when the device is made
+and when the application changes the vsync; `WindowBackend.displayHertz()`, 0 when unknown), and the `Perf:` line says it after the
+target (`target 60, vsync on, display 50.0 Hz`; nothing with the vsync off). A change of it ends the window. With the vsync on, the
+wait is no `GPU-bound` by itself: when the CPU time of the frames (update, draw, compilations) is over their budget (the period of
+the display when it is slower than the target) the verdict is the CPU part that took the most, whatever the wait that follows (9 ms of
+game and 9 ms of draw, then the wait for the blank, give 30 frames a second and `CPU-bound game`, not `GPU-bound`); under the budget
+the wait is `display-paced` (a 50 Hz display and 4 ms of CPU give 50 frames a second, which is the display's), and `GPU-bound` only
+when the frames take more than a period of the display (the blanks are missed: the GPU does not finish in time), or, the display
+unknown, more than the threshold of a hitch. With the vsync off, a wait is the GPU's. To tell the display from a slow GPU on a
+window that is `display-paced`, run once with `-Dgale.vsync=false`.
 
 The application may name how its user picks the OpenGL backend (`Diagnostics.setBackendHint("--backend=gl")`, by default
 `-Dgale.backend=gl`), listen for the render device (`Diagnostics.onRender`: a `SessionMarker`, a crash report), and give

@@ -19,6 +19,11 @@ import org.slf4j.LoggerFactory;
  * shaders and pipelines they compile ({@link #compiled}) and the swapchains made again ({@link #swapchainRecreated}); the garbage
  * collector's pauses are read from its beans. A frame is closed at the next turn, so the swap after it counts.
  * <p>
+ * The vertical sync changes what a wait means: with it on, the present waits for the next blank of the display, whatever the GPU does.
+ * The context says it ({@link #setPacing}, with the refresh rate of the display when the window knows it) and the verdict then judges
+ * by the CPU time of the frame (the update, the draw, the compilations) against its budget: over it the frames are CPU-bound, under it
+ * the wait is the display's ({@link Verdict#DISPLAY}), and only frames that miss the blanks of a known display are GPU-bound.
+ * <p>
  * Every {@value #WINDOW_SECONDS} s with frames drawn, one {@code Perf:} line: the frame rate, the percentiles of the frame time, the
  * hitches, the split per frame and a verdict ({@link Verdict}); one {@code Hitch:} line for a frame over 100 ms (at most one a second,
  * {@value #MAX_HITCH_LINES} a window), naming its biggest part; a {@code Perf: session} line at the end. The lines are INFO while the
@@ -72,6 +77,8 @@ public final class FramePerf {
 		SMOOTH("smooth", "nothing"),
 		/** The frames wait for the GPU or the presentation (acquire, fence, present, swap): the device is too slow for the frame. */
 		GPU("GPU-bound", "GPU wait"),
+		/** The vertical sync is on and the CPU holds the budget: the frames wait for the blank of the display, which sets the frame rate. */
+		DISPLAY("display-paced", "display wait (vsync)"),
 		/** The update of the application (the game, the layout of the widgets) takes the time. */
 		GAME("CPU-bound game", "game"),
 		/** Recording the draw (the passes, the commands, the uploads) takes the time. */
@@ -121,6 +128,34 @@ public final class FramePerf {
 	/** What the application is doing, as it said ({@link #setActivity}). */
 	private record Activity(String name, boolean important) {}
 
+	/**
+	 * What paces the frames: the vertical sync and the refresh period of the display ({@link #setPacing}).
+	 * @param vsync whether the present waits for the blank of the display
+	 * @param displayNanos the refresh period of the display, 0 when unknown
+	 */
+	record Pacing(boolean vsync, long displayNanos) {
+		/** No vertical sync: nothing but the GPU makes the frames wait. */
+		static final Pacing FREE = new Pacing(false, 0L);
+
+		/**
+		 * The time a frame may take on the CPU before it is the CPU that holds the frame rate: the period of the display when it is
+		 * known and slower than the target, else the target.
+		 * @param target the frame budget of the loop
+		 * @return nanoseconds
+		 */
+		long budget(final long target) {
+			return Math.max(target, this.displayNanos);
+		}
+
+		/** @return the words of the {@code Perf:} line, empty without the vertical sync */
+		String text() {
+			if (!this.vsync) {
+				return "";
+			}
+			return this.displayNanos > 0 ? String.format(Locale.ROOT, ", vsync on, display %.1f Hz", 1e9 / this.displayNanos) : ", vsync on, display unknown";
+		}
+	}
+
 	/** The sums of a set of frames, nanoseconds. Mutable, reused: no allocation per frame. */
 	static final class Sums {
 		int frames;
@@ -157,6 +192,7 @@ public final class FramePerf {
 	private final Sink sink;
 	private final Mode mode;
 	private volatile Activity activity = new Activity("app", false);
+	private volatile Pacing pacing = Pacing.FREE;
 
 	// the turn in progress (render thread)
 	private Thread renderThread;
@@ -179,6 +215,7 @@ public final class FramePerf {
 	private long lastGcMillis = -1;
 	private long frameNumber;
 	private Activity windowActivity;
+	private Pacing windowPacing;
 
 	// the window of WINDOW_SECONDS
 	private final long[] intervals = new long[FramePerf.CAPACITY];
@@ -287,6 +324,20 @@ public final class FramePerf {
 		final Activity current = this.activity;
 		if (!current.name().equals(name) || current.important() != important) {
 			this.activity = new Activity(name, important);
+		}
+	}
+
+	/**
+	 * Whether the present waits for the blank of the display, and the refresh rate of that display: the verdict does not call the wait of
+	 * the present a GPU wait while the vertical sync is on. The window in progress ends at a change. Any thread.
+	 * @param vsync whether the vertical sync is on
+	 * @param displayHertz the refresh rate of the display, 0 or less when it is not known
+	 */
+	public void setPacing(final boolean vsync, final double displayHertz) {
+		final long period = displayHertz > 1.0 ? Math.round(1e9 / displayHertz) : 0L;
+		final Pacing current = this.pacing;
+		if (current.vsync() != vsync || current.displayNanos() != period) {
+			this.pacing = new Pacing(vsync, period);
 		}
 	}
 
@@ -424,7 +475,7 @@ public final class FramePerf {
 		final long p95 = this.sessionPercentile(95);
 		final long p99 = this.sessionPercentile(99);
 		final double seconds = Math.max(1e-9, (now - this.sessionStart) / 1e9);
-		final Verdict verdict = FramePerf.verdict(this.session, this.sessionHitchSums, this.targetNanos, p50, p95);
+		final Verdict verdict = FramePerf.verdict(this.session, this.sessionHitchSums, this.targetNanos, p50, p95, this.pacing);
 		final StringBuilder windows = new StringBuilder();
 		for (final Verdict each : Verdict.values()) {
 			if (this.verdicts[each.ordinal()] > 0) {
@@ -452,6 +503,7 @@ public final class FramePerf {
 		this.lastGcMillis = gcNow;
 		if (this.windowActivity == null) {
 			this.windowActivity = this.activity;
+			this.windowPacing = this.pacing;
 		}
 		if (this.windowStart < 0) {
 			this.windowStart = this.turnStart;
@@ -460,11 +512,13 @@ public final class FramePerf {
 			this.record(now - this.turnStart, Math.max(0L, this.update - this.gpuInUpdate - this.compileInUpdate),
 					Math.max(0L, this.drawWall - this.gpuInDraw - this.compileInDraw), gcNanos);
 		}
-		// the turn ran under the activity of the window: a new activity starts a new window
+		// the turn ran under the activity and the pacing of the window: a new one starts a new window
 		final Activity current = this.activity;
-		if (current != this.windowActivity) {
+		final Pacing paced = this.pacing;
+		if (current != this.windowActivity || paced != this.windowPacing) {
 			this.endWindow(now);
 			this.windowActivity = current;
+			this.windowPacing = paced;
 		} else if (now - this.windowStart >= FramePerf.WINDOW_NANOS) {
 			this.endWindow(now);
 		}
@@ -504,7 +558,7 @@ public final class FramePerf {
 		}
 		this.frame.clear();
 		this.frame.add(interval, updateCpu, drawCpu, this.gpu, gcNanos, this.compile);
-		final Verdict biggest = FramePerf.dominant(this.frame, this.targetNanos);
+		final Verdict biggest = FramePerf.dominant(this.frame, this.targetNanos, this.windowPacing == null ? this.pacing : this.windowPacing);
 		this.hitchLines++;
 		this.hitchLogged = true;
 		this.lastHitchLine = this.turnStart;
@@ -525,14 +579,15 @@ public final class FramePerf {
 			final long p95 = FramePerf.percentile(this.sorted, n, 95);
 			final long p99 = FramePerf.percentile(this.sorted, n, 99);
 			final double seconds = Math.max(1e-9, (now - this.windowStart) / 1e9);
-			final Verdict verdict = FramePerf.verdict(this.window, this.windowHitchSums, this.targetNanos, p50, p95);
+			final Pacing paced = this.windowPacing == null ? this.pacing : this.windowPacing;
+			final Verdict verdict = FramePerf.verdict(this.window, this.windowHitchSums, this.targetNanos, p50, p95, paced);
 			this.verdicts[verdict.ordinal()]++;
 			final Activity shown = this.windowActivity == null ? this.activity : this.windowActivity;
 			final int frames = this.window.frames;
 			this.sink.log(this.info(), String.format(Locale.ROOT,
-					"Perf: %s, %.1f s, %d frames, %.1f fps (target %.0f), frame p50 %.1f / p95 %.1f / p99 %.1f / max %.1f ms, %d hitches over %.1f ms;"
+					"Perf: %s, %.1f s, %d frames, %.1f fps (target %.0f%s), frame p50 %.1f / p95 %.1f / p99 %.1f / max %.1f ms, %d hitches over %.1f ms;"
 							+ " per frame game %.2f, draw %.2f, GPU wait %.2f, GC %.2f, compile %.2f ms; %d shaders compiled, %d swapchain remakes; verdict %s%s",
-					shown.name(), seconds, frames, frames / seconds, 1e9 / this.targetNanos, FramePerf.ms(p50), FramePerf.ms(p95), FramePerf.ms(p99),
+					shown.name(), seconds, frames, frames / seconds, 1e9 / this.targetNanos, paced.text(), FramePerf.ms(p50), FramePerf.ms(p95), FramePerf.ms(p99),
 					FramePerf.ms(this.windowMax), this.windowHitches, FramePerf.ms(FramePerf.hitchThreshold(this.targetNanos)),
 					FramePerf.perFrame(this.window.update, frames), FramePerf.perFrame(this.window.draw, frames), FramePerf.perFrame(this.window.gpu, frames),
 					FramePerf.perFrame(this.window.gc, frames), FramePerf.perFrame(this.window.compile, frames), this.windowCompiles, this.windowSwapchains,
@@ -567,26 +622,33 @@ public final class FramePerf {
 	 * @param target the frame budget, nanoseconds
 	 * @param p50 the median frame time
 	 * @param p95 the 95th percentile
+	 * @param pacing the vertical sync and the display
 	 * @return the verdict
 	 */
-	static Verdict verdict(final Sums all, final Sums hitches, final long target, final long p50, final long p95) {
+	static Verdict verdict(final Sums all, final Sums hitches, final long target, final long p50, final long p95, final Pacing pacing) {
 		final boolean slow = p50 > target + target * 15 / 100 || p95 > target + target / 2;
 		final boolean hitchy = hitches.frames * 100L > all.frames;
 		if (all.frames == 0 || !slow && !hitchy) {
 			return Verdict.SMOOTH;
 		}
-		return FramePerf.dominant(slow ? all : hitches, target);
+		return FramePerf.dominant(slow ? all : hitches, target, pacing);
 	}
 
 	/**
 	 * The part that took the most time in a set of frames: the GC when its pauses are at least half the time over the budget (they
 	 * stop whatever runs, so they are also inside the other parts); else the largest of the update, the draw, the GPU wait, the
 	 * compilation and what is left (the loop: events, waits).
+	 * <p>
+	 * With the vertical sync on, the wait of the present is the display's, whatever the GPU does, so it is not a GPU wait by itself:
+	 * when the CPU time of the frames (update, draw, compilation) is over their budget, the wait is left out and the CPU is the cause;
+	 * under it the wait is {@link Verdict#DISPLAY}, or {@link Verdict#GPU} when the frames take more than one period of the display
+	 * (the blanks are missed: the GPU does not finish in time), the display unknown more than a hitch.
 	 * @param sums the frames
 	 * @param target the frame budget
+	 * @param pacing the vertical sync and the display
 	 * @return the part
 	 */
-	static Verdict dominant(final Sums sums, final long target) {
+	static Verdict dominant(final Sums sums, final long target, final Pacing pacing) {
 		final long excess = Math.max(1L, sums.total - sums.frames * target);
 		if (sums.gc > 0 && sums.gc * 2 >= excess) {
 			return Verdict.GC;
@@ -598,18 +660,34 @@ public final class FramePerf {
 			best = Verdict.DRAW;
 			most = sums.draw;
 		}
-		if (sums.gpu > most) {
-			best = Verdict.GPU;
-			most = sums.gpu;
-		}
 		if (sums.compile > most) {
 			best = Verdict.COMPILE;
 			most = sums.compile;
+		}
+		final boolean cpuOver = pacing.vsync() && sums.update + sums.draw + sums.compile > sums.frames * pacing.budget(target);
+		if (sums.gpu > most && !cpuOver) {
+			best = pacing.vsync() ? FramePerf.waitVerdict(sums, target, pacing) : Verdict.GPU;
+			most = sums.gpu;
 		}
 		if (loop > most) {
 			best = Verdict.LOOP;
 		}
 		return best;
+	}
+
+	/**
+	 * What a wait of the present is while the vertical sync is on and the CPU holds the budget: the display's, unless the frames miss
+	 * its blanks.
+	 * @param sums the frames
+	 * @param target the frame budget
+	 * @param pacing the vertical sync and the display
+	 * @return {@link Verdict#DISPLAY} or {@link Verdict#GPU}
+	 */
+	private static Verdict waitVerdict(final Sums sums, final long target, final Pacing pacing) {
+		final long mean = sums.frames == 0 ? 0L : sums.total / sums.frames;
+		final long period = pacing.displayNanos();
+		final long limit = period > 0 ? period + period * 15 / 100 : FramePerf.hitchThreshold(target);
+		return mean > limit ? Verdict.GPU : Verdict.DISPLAY;
 	}
 
 	/**

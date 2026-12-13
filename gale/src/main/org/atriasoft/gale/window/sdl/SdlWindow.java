@@ -188,6 +188,14 @@ public final class SdlWindow implements WindowBackend {
 				sdl.currentVideoDriver(), hertz > 0.0f ? String.format(Locale.ROOT, "%.1f Hz", hertz) : "refresh rate unknown", sdl.windowPixelDensity(this.window));
 	}
 
+	@Override
+	public double displayHertz() {
+		if (this.library == null || this.window == null) {
+			return 0.0;
+		}
+		return Math.max(0.0, this.sdl().windowRefreshRate(this.window));
+	}
+
 	/** Not on a screen under SDL's {@code offscreen} and {@code dummy} video drivers. */
 	@Override
 	public boolean onScreen() {
