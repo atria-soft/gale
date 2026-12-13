@@ -15,9 +15,9 @@ import org.atriasoft.gale.render.RenderException;
  */
 public final class Vk {
 	/** Fingerprint of tools/vk-subset.txt and of the sources of the generator (VkBindingsFreshTest). */
-	public static final String BINDINGS_FINGERPRINT = "b91d10be6a40b47f";
+	public static final String BINDINGS_FINGERPRINT = "7788392560d1d468";
 	/** Hash of the content of the generated files, without this line (VkBindingsFreshTest). */
-	public static final String BINDINGS_CONTENT_HASH = "b42e09d8429b74c7";
+	public static final String BINDINGS_CONTENT_HASH = "13c995a4fbfd133b";
 	/** VK_HEADER_VERSION of the vk.xml these bindings come from. */
 	public static final int HEADER_VERSION = 363;
 	/** Version of the vk.xml these bindings come from. */
@@ -66,6 +66,8 @@ public final class Vk {
 	public static final String VK_EXT_MEMORY_BUDGET_EXTENSION_NAME = "VK_EXT_memory_budget";
 	public static final int VK_EXT_HEADLESS_SURFACE_SPEC_VERSION = 1;
 	public static final String VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME = "VK_EXT_headless_surface";
+	public static final int VK_EXT_EXTENDED_DYNAMIC_STATE_SPEC_VERSION = 1;
+	public static final String VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME = "VK_EXT_extended_dynamic_state";
 	public static final int VK_NV_EXTERNAL_MEMORY_RDMA_SPEC_VERSION = 1;
 	public static final String VK_NV_EXTERNAL_MEMORY_RDMA_EXTENSION_NAME = "VK_NV_external_memory_rdma";
 	public static final int VK_KHR_PORTABILITY_ENUMERATION_SPEC_VERSION = 1;
@@ -1022,6 +1024,7 @@ public final class Vk {
 	public static final int VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT = 1000128003;
 	public static final int VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT = 1000128004;
 	public static final int VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT = 1000237000;
+	public static final int VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT = 1000267000;
 
 	// VkSubmitFlagBits
 	public static final int VK_SUBMIT_PROTECTED_BIT = 0x00000001;

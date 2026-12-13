@@ -15,6 +15,7 @@ extension VK_AMD_device_coherent_memory
 extension VK_NV_external_memory_rdma
 extension VK_EXT_headless_surface
 extension VK_KHR_portability_enumeration
+extension VK_EXT_extended_dynamic_state
 
 # Loader, instance (15)
 function vkGetInstanceProcAddr
@@ -148,6 +149,7 @@ function vkCmdBlitImage
 # Chained structures (pNext) and the callback of the debug messenger
 struct VkPhysicalDeviceVulkan12Features
 struct VkPhysicalDeviceVulkan13Features
+struct VkPhysicalDeviceExtendedDynamicStateFeaturesEXT
 struct VkPhysicalDeviceVulkan12Properties
 struct VkPhysicalDeviceMemoryBudgetPropertiesEXT
 struct VkMemoryDedicatedRequirements
