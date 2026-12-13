@@ -24,6 +24,11 @@ import org.slf4j.LoggerFactory;
  * by the CPU time of the frame (the update, the draw, the compilations) against its budget: over it the frames are CPU-bound, under it
  * the wait is the display's ({@link Verdict#DISPLAY}), and only frames that miss the blanks of a known display are GPU-bound.
  * <p>
+ * A gap where the loop does not turn (a debugger stop, a suspended process, a load in an event handler) is no frame: a turn that drew
+ * and spent more than {@value #PAUSE_SECONDS} s outside the update, the draw and the waits of the device is a pause, logged apart
+ * ({@code Perf: pause}) and left out of the frames, the frame rate, the percentiles and the hitches. A long frame, one whose update or
+ * draw took the time (a synchronous load inside the frame), stays a frame, and a hitch.
+ * <p>
  * Every {@value #WINDOW_SECONDS} s with frames drawn, one {@code Perf:} line: the frame rate, the percentiles of the frame time, the
  * hitches, the split per frame and a verdict ({@link Verdict}); one {@code Hitch:} line for a frame over 100 ms (at most one a second,
  * {@value #MAX_HITCH_LINES} a window), naming its biggest part; a {@code Perf: session} line at the end. The lines are INFO while the
@@ -43,6 +48,9 @@ public final class FramePerf {
 	/** At most one {@code Hitch:} line in this time. */
 	static final long HITCH_LINE_GAP_NANOS = 1_000_000_000L;
 	static final int MAX_HITCH_LINES = 5;
+	/** The time outside the frame (the loop, the events) over which a turn is a pause, not a frame. */
+	static final int PAUSE_SECONDS = 2;
+	static final long PAUSE_NANOS = FramePerf.PAUSE_SECONDS * 1_000_000_000L;
 	/** The frames of a window whose times are sorted for the percentiles (the last ones when more were drawn). */
 	static final int CAPACITY = 8192;
 	private static final long DEFAULT_TARGET_NANOS = 16_666_667L;
@@ -243,6 +251,8 @@ public final class FramePerf {
 	private long sessionMax;
 	private int sessionCompiles;
 	private int sessionSwapchains;
+	private int sessionPauses;
+	private long sessionPauseNanos;
 	private boolean ended;
 
 	/**
@@ -474,7 +484,7 @@ public final class FramePerf {
 		final long p50 = this.sessionPercentile(50);
 		final long p95 = this.sessionPercentile(95);
 		final long p99 = this.sessionPercentile(99);
-		final double seconds = Math.max(1e-9, (now - this.sessionStart) / 1e9);
+		final double seconds = Math.max(1e-9, (now - this.sessionStart - this.sessionPauseNanos) / 1e9);
 		final Verdict verdict = FramePerf.verdict(this.session, this.sessionHitchSums, this.targetNanos, p50, p95, this.pacing);
 		final StringBuilder windows = new StringBuilder();
 		for (final Verdict each : Verdict.values()) {
@@ -484,19 +494,20 @@ public final class FramePerf {
 		}
 		this.sink.log(true, String.format(Locale.ROOT,
 				"Perf: session, %.1f s, %d frames, %.1f fps, frame p50 %.1f / p95 %.1f / p99 %.1f / max %.1f ms, %d hitches; per frame game %.2f, draw %.2f,"
-						+ " GPU wait %.2f, GC %.2f, compile %.2f ms; %d shaders compiled, %d swapchain remakes; verdict %s; windows: %s",
+						+ " GPU wait %.2f, GC %.2f, compile %.2f ms; %d shaders compiled, %d swapchain remakes; verdict %s; windows: %s%s",
 				seconds, this.session.frames, this.session.frames / seconds, FramePerf.ms(p50), FramePerf.ms(p95), FramePerf.ms(p99), FramePerf.ms(this.sessionMax),
 				this.sessionHitchSums.frames, FramePerf.perFrame(this.session.update, this.session.frames), FramePerf.perFrame(this.session.draw, this.session.frames),
 				FramePerf.perFrame(this.session.gpu, this.session.frames), FramePerf.perFrame(this.session.gc, this.session.frames),
 				FramePerf.perFrame(this.session.compile, this.session.frames), this.sessionCompiles, this.sessionSwapchains, verdict.word(),
-				windows.isEmpty() ? "none" : windows));
+				windows.isEmpty() ? "none" : windows, this.sessionPauses == 0 ? ""
+						: String.format(Locale.ROOT, "; %d pause%s, %.1f s, left out", this.sessionPauses, this.sessionPauses == 1 ? "" : "s", this.sessionPauseNanos / 1e9)));
 	}
 
 	private boolean onRenderThread() {
 		return this.mode != Mode.OFF && Thread.currentThread() == this.renderThread;
 	}
 
-	/** Close the turn in progress: a frame when it drew, and the window when it is due or the activity changed. */
+	/** Close the turn in progress: a frame when it drew (a pause when the loop did not turn), and the window when it is due or the activity changed. */
 	private void commit(final long now) {
 		final long gcNow = this.gcMillis.getAsLong();
 		final long gcNanos = this.lastGcMillis < 0 ? 0L : Math.max(0L, gcNow - this.lastGcMillis) * 1_000_000L;
@@ -509,8 +520,16 @@ public final class FramePerf {
 			this.windowStart = this.turnStart;
 		}
 		if (this.drawn) {
-			this.record(now - this.turnStart, Math.max(0L, this.update - this.gpuInUpdate - this.compileInUpdate),
-					Math.max(0L, this.drawWall - this.gpuInDraw - this.compileInDraw), gcNanos);
+			final long span = now - this.turnStart;
+			// what the frame itself did: the update, the draw, and the waits and compilations of the device after it (the swap)
+			final long framed = this.update + this.drawWall + Math.max(0L, this.gpu - this.gpuInUpdate - this.gpuInDraw)
+					+ Math.max(0L, this.compile - this.compileInUpdate - this.compileInDraw);
+			if (span - framed > FramePerf.PAUSE_NANOS) {
+				this.pause(span);
+			} else {
+				this.record(span, Math.max(0L, this.update - this.gpuInUpdate - this.compileInUpdate),
+						Math.max(0L, this.drawWall - this.gpuInDraw - this.compileInDraw), gcNanos);
+			}
 		}
 		// the turn ran under the activity and the pacing of the window: a new one starts a new window
 		final Activity current = this.activity;
@@ -522,6 +541,22 @@ public final class FramePerf {
 		} else if (now - this.windowStart >= FramePerf.WINDOW_NANOS) {
 			this.endWindow(now);
 		}
+	}
+
+	/**
+	 * A turn that spent more than {@value #PAUSE_SECONDS} s outside the frame: the loop did not turn (a debugger stop, a suspended
+	 * process, a synchronous load in an event handler). Not a frame: the window before it ends where the turn began, the next one
+	 * starts after the pause, and the pause is logged apart and counted in the session.
+	 * @param span the time of the turn
+	 */
+	private void pause(final long span) {
+		this.endWindow(this.turnStart);
+		this.windowStart = this.turnStart + span;
+		this.sessionPauses++;
+		this.sessionPauseNanos += span;
+		this.sink.log(this.info(), String.format(Locale.ROOT,
+				"Perf: pause of %.1f s, the loop did not turn (a debugger stop, a suspended process, a load in an event handler): left out of the frames, the frame rate and the hitches",
+				span / 1e9));
 	}
 
 	private void record(final long interval, final long updateCpu, final long drawCpu, final long gcNanos) {

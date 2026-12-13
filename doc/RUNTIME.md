@@ -378,6 +378,16 @@ when the frames take more than a period of the display (the blanks are missed: t
 unknown, more than the threshold of a hitch. With the vsync off, a wait is the GPU's. To tell the display from a slow GPU on a
 window that is `display-paced`, run once with `-Dgale.vsync=false`.
 
+A gap where the loop does not turn is no frame: a debugger stop, a process suspended (`SIGSTOP`), a load that blocks in an event
+handler. The line is the time outside the frame: a turn that drew, and in which more than 2 s went neither in the update, nor in the
+draw, nor in the waits and compilations of the device (the swap after the draw included), is a **pause**. It is logged apart,
+`Perf: pause of 30.0 s, the loop did not turn (...)` (the level of the `Perf:` lines), the window before it ends where the turn began,
+the next one starts when it ends, and the pause is left out of the frames, the frame rate, the percentiles and the hitches (the
+`Perf: session` line ends with `; 1 pause, 30.0 s, left out`, and its rate does not count it). A turn whose own time is long stays a
+frame, and a hitch: a synchronous load inside the update or the draw, a pipeline compiled in the frame, a swap that blocks (a frame
+with recorded game or draw time is a hitch, an idle gap outside the frame is a pause). A stop in the middle of the update or the draw
+cannot be told from such a load: it is a hitch. A gap of under 2 s outside the frame is a hitch of the `loop`.
+
 The application may name how its user picks the OpenGL backend (`Diagnostics.setBackendHint("--backend=gl")`, by default
 `-Dgale.backend=gl`), listen for the render device (`Diagnostics.onRender`: a `SessionMarker`, a crash report), and give
 `Diagnostics.summary()` (the `System:`, `Power:`, `Session:` and `Render:` lines) to its crash reports. The session marker and the

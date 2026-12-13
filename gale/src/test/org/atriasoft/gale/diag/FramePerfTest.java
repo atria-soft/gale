@@ -211,6 +211,51 @@ class FramePerfTest {
 	}
 
 	@Test
+	void aGapWhereTheLoopDoesNotTurnIsAPauseNotAHitch() {
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		frames(perf, 100, 3 * FramePerfTest.MS, 4 * FramePerfTest.MS, 0, FramePerfTest.TARGET);
+		// a debugger stop: 30 s between two turns, the frame itself took 7 ms
+		frame(perf, 3 * FramePerfTest.MS, 4 * FramePerfTest.MS, 0, 0, 0, 30_016_700_000L);
+		frames(perf, 610, 3 * FramePerfTest.MS, 4 * FramePerfTest.MS, 0, FramePerfTest.TARGET);
+		perf.sessionEnd();
+		assertTrue(this.info.stream().noneMatch(line -> line.startsWith("Hitch: ")), "no hitch of 30 s: " + this.info);
+		final List<String> pauses = this.info.stream().filter(line -> line.startsWith("Perf: pause")).toList();
+		assertEquals(1, pauses.size(), this.info.toString());
+		assertTrue(pauses.get(0).startsWith("Perf: pause of 30.0 s"), pauses.get(0));
+		final List<String> windows = perfLines(this.info).stream().filter(line -> !line.startsWith("Perf: pause")).toList();
+		assertTrue(windows.get(0).startsWith("Perf: app, 1.7 s, 100 frames, 60.0 fps") && windows.get(0).contains("max 16.7 ms, 0 hitches"), windows.get(0));
+		assertTrue(windows.get(1).contains(" 610 frames, 61.0 fps") || windows.get(1).contains(" 600 frames, 60.0 fps"), "the pause is not in the rate: " + windows.get(1));
+		final String session = this.info.stream().filter(line -> line.startsWith("Perf: session")).findFirst().orElseThrow();
+		assertTrue(session.contains(" 710 frames, 6") && session.contains("max 16.7 ms, 0 hitches;") && session.endsWith("; 1 pause, 30.0 s, left out"), session);
+	}
+
+	@Test
+	void aLongFrameWithItsOwnTimeInTheUpdateOrTheDrawStaysAHitch() {
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		frames(perf, 10, 3 * FramePerfTest.MS, 4 * FramePerfTest.MS, 0, FramePerfTest.TARGET);
+		// a synchronous load inside the update: 5 s, over the pause line, and it is a frame
+		frame(perf, 5_000 * FramePerfTest.MS, 4 * FramePerfTest.MS, 0, 0, 0, 5_010 * FramePerfTest.MS);
+		// a pipeline compiled in the draw, the swap after it blocking 3 s: also frames
+		frame(perf, 3 * FramePerfTest.MS, 4 * FramePerfTest.MS, 0, 3_000 * FramePerfTest.MS, 0, 3_010 * FramePerfTest.MS);
+		frame(perf, 3 * FramePerfTest.MS, 4 * FramePerfTest.MS, 0, 0, 2_500 * FramePerfTest.MS, 2_510 * FramePerfTest.MS);
+		perf.sessionEnd();
+		assertTrue(this.info.stream().noneMatch(line -> line.startsWith("Perf: pause")), this.info.toString());
+		assertTrue(this.info.stream().anyMatch(line -> line.startsWith("Hitch: frame 11 took 5010.0 ms") && line.contains("mostly game")), this.info.toString());
+		final String session = this.info.stream().filter(line -> line.startsWith("Perf: session")).findFirst().orElseThrow();
+		assertTrue(session.contains(" 13 frames, ") && session.contains("max 5010.0 ms, 3 hitches;") && !session.contains("pause"), session);
+	}
+
+	@Test
+	void anIdleGapUnderTheLimitOutsideTheFrameIsStillAHitchOfTheLoop() {
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		frames(perf, 10, 3 * FramePerfTest.MS, 4 * FramePerfTest.MS, 0, FramePerfTest.TARGET);
+		frame(perf, 3 * FramePerfTest.MS, 4 * FramePerfTest.MS, 0, 0, 0, 1_900 * FramePerfTest.MS);
+		perf.sessionEnd();
+		assertTrue(this.info.stream().noneMatch(line -> line.startsWith("Perf: pause")), this.info.toString());
+		assertTrue(this.info.stream().anyMatch(line -> line.startsWith("Hitch: frame 11 took 1900.0 ms") && line.contains("mostly loop")), this.info.toString());
+	}
+
+	@Test
 	void aTurnThatDrawsNothingIsNoFrame() {
 		final FramePerf perf = perf(FramePerf.Mode.INFO);
 		for (int i = 0; i < 700; i++) {
