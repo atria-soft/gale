@@ -172,16 +172,53 @@ public final class LastSession {
 	}
 
 	/**
-	 * A path for the journal: the home folder written {@code ~} (the name of the user never shows).
+	 * A path for the journal, never more than the journal may say: under the home folder it is written {@code ~} (the name of the user
+	 * never shows), anywhere else only its file name (a path such as {@code /run/media/<user>/...} or a mount under a user's name
+	 * tells who and what the machine is). The home folder and the path are compared as the real paths they lead to, so a home reached
+	 * through a symbolic link ({@code /home} that links to {@code /var/home}) still gives {@code ~}.
 	 * @param path the path
 	 * @param home the home folder
 	 * @return the text
 	 */
 	static String tilde(final Path path, final String home) {
-		final String text = path.toAbsolutePath().normalize().toString();
-		if (!home.isEmpty() && (text.equals(home) || text.startsWith(home.endsWith("/") ? home : home + "/"))) {
-			return "~" + text.substring(home.endsWith("/") ? home.length() - 1 : home.length());
+		final Path absolute = path.toAbsolutePath().normalize();
+		if (!home.isEmpty()) {
+			final Path root = Path.of(home).toAbsolutePath().normalize();
+			final String written = LastSession.under(absolute, root);
+			if (written != null) {
+				return written;
+			}
+			final String resolved = LastSession.under(LastSession.real(absolute), LastSession.real(root));
+			if (resolved != null) {
+				return resolved;
+			}
 		}
-		return text;
+		final Path name = absolute.getFileName();
+		return name == null ? "(a path outside the home folder)" : name.toString();
+	}
+
+	/** {@code ~} followed by what {@code path} adds to {@code root}, null when it is not under it. */
+	private static String under(final Path path, final Path root) {
+		if (!path.startsWith(root)) {
+			return null;
+		}
+		final String rest = root.relativize(path).toString();
+		return rest.isEmpty() ? "~" : "~/" + rest;
+	}
+
+	/** The path with its symbolic links resolved as far as it exists, then the rest of it as written. */
+	private static Path real(final Path path) {
+		Path existing = path;
+		while (existing != null && !Files.exists(existing)) {
+			existing = existing.getParent();
+		}
+		if (existing == null) {
+			return path;
+		}
+		try {
+			return existing.toRealPath().resolve(existing.relativize(path)).normalize();
+		} catch (final IOException | RuntimeException e) {
+			return path;
+		}
 	}
 }

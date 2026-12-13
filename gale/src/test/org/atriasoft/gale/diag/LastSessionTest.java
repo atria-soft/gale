@@ -188,9 +188,26 @@ class LastSessionTest {
 	}
 
 	@Test
-	void aPathUnderTheHomeIsWrittenWithATilde() {
+	void aPathUnderTheHomeIsWrittenWithATildeAndAnyOtherWithItsFileNameOnly() {
 		assertEquals("~/.local/share/dementia/logs/hs_err_pid1.log", LastSession.tilde(Path.of("/home/someone/.local/share/dementia/logs/hs_err_pid1.log"), "/home/someone"));
-		assertEquals("/tmp/hs_err_pid1.log", LastSession.tilde(Path.of("/tmp/hs_err_pid1.log"), "/home/someone"));
-		assertEquals("/home/someoneelse/x", LastSession.tilde(Path.of("/home/someoneelse/x"), "/home/someone"));
+		assertEquals("hs_err_pid1.log", LastSession.tilde(Path.of("/tmp/hs_err_pid1.log"), "/home/someone"));
+		assertEquals("x", LastSession.tilde(Path.of("/home/someoneelse/x"), "/home/someone"));
+		assertEquals("hs_err_pid1.log", LastSession.tilde(Path.of("/run/media/someone/USB/games/hs_err_pid1.log"), "/home/someone"), "a mount under the name of the user");
+		assertEquals("hs_err_pid1.log", LastSession.tilde(Path.of("/tmp/hs_err_pid1.log"), ""), "no home known");
+		assertEquals("~", LastSession.tilde(Path.of("/home/someone"), "/home/someone/"));
+	}
+
+	@Test
+	void aHomeReachedThroughASymbolicLinkIsStillTheHome(@TempDir final Path base) throws IOException {
+		final Path real = Files.createDirectories(base.resolve("var/home/someone/.local/share/game/logs"));
+		final Path link = Files.createSymbolicLink(base.resolve("home"), base.resolve("var/home"));
+		final Path file = Files.writeString(real.resolve("hs_err_pid1.log"), "x");
+		final String home = link.resolve("someone").toString();
+		assertEquals("~/.local/share/game/logs/hs_err_pid1.log", LastSession.tilde(file, home), "the file by its real path, the home by the link");
+		assertEquals("~/.local/share/game/logs/hs_err_pid1.log", LastSession.tilde(link.resolve("someone/.local/share/game/logs/hs_err_pid1.log"), base.resolve("var/home/someone").toString()),
+				"the file by the link, the home by its real path");
+		assertEquals("~/.local/share/game/logs/missing.log", LastSession.tilde(link.resolve("someone/.local/share/game/logs/missing.log"), base.resolve("var/home/someone").toString()),
+				"a file that does not exist yet is resolved by its folder");
+		assertEquals("hs_err_pid1.log", LastSession.tilde(file, base.resolve("elsewhere").toString()));
 	}
 }

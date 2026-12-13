@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory;
  * What the journal says so that a crash or a lag can be understood (doc/RUNTIME.md, "Diagnostics"). Stable prefixes, one subject
  * each: {@code System:} and {@code Power:} once when {@code Gale.run} starts, {@code Session:} and {@code Render:} when the render
  * device is made, {@code Advice:} (WARN) for what will be slow or crash, {@code Perf:} and {@code Hitch:} from {@link FramePerf}, and
- * {@code Crash:} from {@link LastSession}. The lines never hold the name of the user or of the host, nor a path of the home folder.
+ * {@code Crash:} from {@link LastSession}. The lines never hold the name of the user or of the host, nor a path: a file under the home folder is written {@code ~/...}, any other by its name alone.
  * <p>
  * The application may say how its user picks the OpenGL backend ({@link #setBackendHint}, {@code --backend=gl} for dementia), and
  * listen for the render device ({@link #onRender}: the session marker, the crash reports). {@code -Dgale.diag.softwareExpected=true}
