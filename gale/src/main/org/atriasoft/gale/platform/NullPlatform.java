@@ -8,8 +8,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * No platform: opens nothing, keeps nothing, never throws (the model of the silent sound output). The user has no name and the
- * language of the system, the device is a desktop (a handheld when the environment says {@code SteamDeck=1}: Steam sets it on the Deck for any game it starts), nothing is ever unlocked or open. An achievement asked for is only told to
- * the log at the debug level, to see the tracking of the game work during the development.
+ * language of the system, the device is a desktop (a handheld when the environment says {@code SteamDeck=1}: Steam sets it on the
+ * Deck for any game it starts), nothing is ever unlocked or open. An achievement asked for is only told to the log at the debug
+ * level, to see the tracking of the game work during the development.
  */
 public final class NullPlatform implements PlatformDriver {
 	/** The one null platform: it holds no state. */

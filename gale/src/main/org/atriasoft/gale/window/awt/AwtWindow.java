@@ -85,6 +85,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	/** The character of each key, the same from its press to its release (Control does not make it a control code). */
 	private final TypedCharacters typedCharacters = new TypedCharacters();
 	private JFrame frame;
+	/** Whether the frame fills its screen, as {@link #setFullScreen} left it. */
+	private boolean fullScreen = false;
 	private AwtSurface surface;
 	private WindowListener listener;
 	/** What draws the frames, given by {@link #run}: the surface calls it back from its first frame on. */
@@ -821,14 +823,21 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		}
 	}
 
+	/**
+	 * Full screen: the window handed to its screen ({@link AwtFullScreen}), never made undecorated (a shown frame cannot be). The
+	 * state reached is reported; a refusal changes nothing and is logged.
+	 */
 	@Override
 	public void setFullScreen(final boolean status) {
-		if (status) {
-			this.frame.setExtendedState(Frame.MAXIMIZED_BOTH);
-			this.frame.setUndecorated(true);
-		} else {
-			this.frame.setExtendedState(Frame.NORMAL);
-			this.frame.setUndecorated(false);
+		if (this.frame == null || GraphicsEnvironment.isHeadless()) {
+			LOGGER.warn("Full screen {} asked of an AWT window that is not shown: nothing changes", status ? "on" : "off");
+			return;
+		}
+		final boolean before = this.fullScreen;
+		final boolean now = AwtFullScreen.apply(AwtFullScreen.of(this.frame.getGraphicsConfiguration().getDevice(), this.frame), status);
+		if (now != before || now == status) {
+			this.fullScreen = now;
+			this.listener.fullScreenChanged(now);
 		}
 	}
 
