@@ -84,7 +84,8 @@ unset WAYLAND_DISPLAY
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=${LP_NUM_THREADS:-4}
 STATUS=0
 # The window of the API mode: AWT (the default of OpenGL), or the SDL3 window with its own OpenGL context.
-MODE_FLAGS=()
+# lavapipe and llvmpipe on purpose: their advice is an INFO line, not the WARN a player would get (doc/RUNTIME.md, "Diagnostics")
+MODE_FLAGS=(-Dgale.diag.softwareExpected=true)
 if [ "$WINDOW" = sdl ]; then
 	ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
 		|| { echo "render-api-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }
@@ -97,7 +98,7 @@ if [ "$WINDOW" = sdl ]; then
 	export SDL_VIDEO_DRIVER=x11 SDL_VIDEO_ALLOW_SCREENSAVER=1 __GLX_VENDOR_LIBRARY_NAME=mesa
 	# SDL may choose EGL: Mesa's vendor file only (the NVIDIA one is installed on this machine)
 	[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
-	MODE_FLAGS=(-Dgale.window=sdl -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true)
+	MODE_FLAGS+=(-Dgale.window=sdl -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true)
 fi
 for RUN in run1 run2; do
 	echo "== $RUN"
@@ -137,7 +138,7 @@ if [ "$BACKEND" = vulkan ]; then
 	for SAMPLES in 1 4; do
 		for DEBUG in true false; do
 			echo "== api mode on Vulkan (lavapipe), $SAMPLES sample(s) in the window, -Dgale.debug=$DEBUG"
-			timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.debug=$DEBUG -Dgale.backend=vulkan -Dgale.window=headless -Dgale.vk.device=cpu \
+			timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.debug=$DEBUG -Dgale.backend=vulkan -Dgale.window=headless -Dgale.vk.device=cpu -Dgale.diag.softwareExpected=true \
 				-Dgale.vk.windowSamples=$SAMPLES -Dgale.vk.pipelineCache=off --enable-native-access=ALL-UNNAMED \
 				-cp "$OUT/shaders:$CP" \
 				org.atriasoft.gale.test.apicheck.ApiCheckRun "$OUT/vulkan-s$SAMPLES-$DEBUG" || STATUS=1

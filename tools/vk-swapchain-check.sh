@@ -56,7 +56,7 @@ run() {
 	shift 3
 	echo "=== $name ($mode, -Dgale.debug=$debug)"
 	rm -f "$OUT/$name.rgba"
-	timeout -k 5 180 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.debug="$debug" -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan "$@" \
+	timeout -k 5 180 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.debug="$debug" -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan -Dgale.diag.softwareExpected=true "$@" \
 		--enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.render.vk.VkSwapchainRun \
 		"$OUT/$name.rgba" "$mode" > "$OUT/$name.log" 2>&1
 	local got=$?
