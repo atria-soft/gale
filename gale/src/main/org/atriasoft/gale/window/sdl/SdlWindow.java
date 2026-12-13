@@ -502,6 +502,11 @@ public final class SdlWindow implements WindowBackend {
 				public long vsyncPeriodNanos() {
 					return SdlWindow.this.vsyncPeriodNanos();
 				}
+
+				@Override
+				public boolean presenting() {
+					return !SdlWindow.this.minimized;
+				}
 			}, frames, this::afterEvents).run();
 		} catch (final Throwable ex) {
 			driver.frameFailed(ex);

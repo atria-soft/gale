@@ -18,9 +18,12 @@ import org.atriasoft.gale.window.FrameDriver;
  * would show a frame twice every few seconds); a swap that returns at once, because the driver ignores the interval it reports
  * (GLX answers {@code SDL_GL_GetSwapInterval} with the value asked whatever Mesa's {@code vblank_mode=0}, the NVIDIA
  * {@code __GL_SYNC_TO_VBLANK=0} or a compositor do), cannot free-run: the loop keeps to the target rate. A target rate under the
- * refresh rate (30 images a second on a 60 Hz display) waits the whole budget. With <b>no budget</b> (0: the frame limit is off, or
- * follows the display and the present blocks on it) a turn that drew goes on to the next frame at once, the events of the next turn
- * polled as usual.</li>
+ * refresh rate (30 images a second on a 60 Hz display) waits the whole budget. A limit that <b>follows the display</b> has no sleep
+ * of its own ({@link FrameDriver#paceNanos()} is 0) and takes the refresh period as its budget: the floor above applies, counted
+ * from the start of the frame (not accumulated: a display a little off the period it reports cannot drift the wait into the next
+ * blank). With <b>no budget</b> (0: the frame limit is off) a turn that drew goes on to the next frame at once, the events of the
+ * next turn polled as usual, unless nothing is presented ({@link Source#presenting()}: a minimised window): whatever the limit, the
+ * loop then waits the frame time, so that it never spins.</li>
  * <li>a turn that drew nothing waits for an event at most {@value #IDLE_SLICE_MS} ms (less when the frame time is shorter); an event of
  * SDL, or the wake-up another thread pushes when it posts an action ({@code WindowBackend.wakeUp}), ends the wait at once.</li>
  * </ul>
@@ -37,7 +40,7 @@ final class SdlLoop {
 	 * How long before the end of its budget a frame whose presentation is reported to block on the vertical sync may start the next
 	 * one: 1.5 ms, the floor of the wait of such a frame.
 	 */
-	static final long VSYNC_FLOOR_NANOS = 1_500_000L;
+	static final long VSYNC_FLOOR_NANOS = FrameDriver.VSYNC_FLOOR_NANOS;
 	private static final long NANOS_PER_MS = 1_000_000L;
 	private static final long NOT_SCHEDULED = Long.MIN_VALUE;
 
@@ -76,6 +79,13 @@ final class SdlLoop {
 		default long vsyncPeriodNanos() {
 			return 0L;
 		}
+
+		/**
+		 * @return false when the window presents nothing (a minimised window): the loop then keeps to the frame time whatever the limit
+		 */
+		default boolean presenting() {
+			return true;
+		}
 	}
 
 	private final Source source;
@@ -105,16 +115,25 @@ final class SdlLoop {
 				// every event pending
 			}
 			processEvents();
+			final long frameStart = this.source.nanoTime();
 			final boolean drawn = this.driver.drawFrame();
 			processEvents();
 			if (this.driver.isStopRequested()) {
 				return;
 			}
 			if (drawn) {
-				final long budget = paceBudget();
+				final long pace = this.driver.paceNanos();
+				final long budget = paceBudget(pace);
 				if (budget == 0L) {
-					// no sleep limiter (the frame limit is off, or follows the display and the present blocks on it): the next frame at once
+					// no sleep limiter (the frame limit is off) and something is presented: the next frame at once
 					schedule = SdlLoop.NOT_SCHEDULED;
+					continue;
+				}
+				if (pace == 0L && presentationPaces(budget)) {
+					// the limit follows the display: the present paces the loop, which only keeps the floor of a refresh period from the
+					// start of this frame (a truly blocking swap has spent it; a swap that returns at once is held to the period)
+					schedule = SdlLoop.NOT_SCHEDULED;
+					paceUntil(frameStart + budget - SdlLoop.VSYNC_FLOOR_NANOS);
 					continue;
 				}
 				schedule += budget;
@@ -131,16 +150,25 @@ final class SdlLoop {
 	}
 
 	/**
-	 * The frame time the loop sleeps to after a frame that drew: the driver's, 0 for none. A limit that follows the display, with
-	 * nothing reported to block on the vertical sync (a minimised window, a swap that does not take the interval, a display of unknown
-	 * rate), keeps the frame time of the driver: a loop with neither limiter nor blocking present would run free.
+	 * The frame time the loop waits after a frame that drew: the sleep of the driver ({@code pace}), 0 for none. With no sleep: nothing
+	 * is presented (a minimised window) and the frame time of the driver keeps the loop from spinning, whatever the limit; a limit that
+	 * follows the display takes the refresh period when the present is reported to block on it, else the frame time (a swap that does
+	 * not take the interval, a display of unknown rate: a loop with neither limiter nor blocking present would run free).
+	 * @param pace the sleep of the driver
+	 * @return nanoseconds, 0 for the next frame at once
 	 */
-	private long paceBudget() {
-		final long budget = this.driver.paceNanos();
-		if (budget == 0L && this.driver.followsDisplay() && this.source.vsyncPeriodNanos() == 0L) {
+	private long paceBudget(final long pace) {
+		if (pace != 0L) {
+			return pace;
+		}
+		if (!this.source.presenting()) {
 			return this.driver.frameTimeNanos();
 		}
-		return budget;
+		if (this.driver.followsDisplay()) {
+			final long period = this.source.vsyncPeriodNanos();
+			return period > 0L ? period : this.driver.frameTimeNanos();
+		}
+		return 0L;
 	}
 
 	/** Whether the vertical sync is said to pace the frames (the swap blocks, the display's period is known): the budget is not longer than a refresh period (1 % of slack for a rate given as 59.94 or 60.00). */

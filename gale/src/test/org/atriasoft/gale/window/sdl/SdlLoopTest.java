@@ -29,6 +29,8 @@ class SdlLoopTest {
 		/** The times (clock) at which an event reaches SDL, ascending. */
 		final List<Long> arrivals = new ArrayList<>();
 		final List<Integer> waits = new ArrayList<>();
+		/** The clock when each wait of {@link #waits} began. */
+		final List<Long> waitStarts = new ArrayList<>();
 		final List<Long> sleeps = new ArrayList<>();
 		final List<Long> handledAt = new ArrayList<>();
 		/** How late a wait ends, nanoseconds (the real waits and sleeps end a little after their time); 0 by default. */
@@ -36,10 +38,17 @@ class SdlLoopTest {
 		private final Random jitter = new Random(11);
 		/** The refresh period of the display when the presentation blocks on the vertical sync, 0 when it does not. */
 		long vsyncPeriod;
+		/** False for a minimised window: nothing is presented. */
+		boolean presenting = true;
 
 		@Override
 		public long vsyncPeriodNanos() {
 			return this.vsyncPeriod;
+		}
+
+		@Override
+		public boolean presenting() {
+			return this.presenting;
 		}
 
 		private long overshoot() {
@@ -59,6 +68,7 @@ class SdlLoopTest {
 		@Override
 		public boolean waitEvent(final int timeoutMs) {
 			this.waits.add(timeoutMs);
+			this.waitStarts.add(this.now);
 			final long end = this.now + timeoutMs * SdlLoopTest.MS;
 			if (!this.arrivals.isEmpty() && this.arrivals.get(0) <= end) {
 				this.now = Math.max(this.now, this.arrivals.remove(0));
@@ -241,7 +251,7 @@ class SdlLoopTest {
 	 * An application whose swap really blocks on the vertical sync: a frame ends at the first vertical blank after its drawing, the
 	 * blanks every {@code period} from {@code phase} on. The instants the swaps returned are in {@link #presentedAt}.
 	 */
-	private static final class BlockingDriver extends FakeDriver {
+	private static class BlockingDriver extends FakeDriver {
 		final long period;
 		final long phase;
 		final List<Long> presentedAt = new ArrayList<>();
@@ -424,15 +434,83 @@ class SdlLoopTest {
 		assertTrue(source.waits.isEmpty() && source.sleeps.isEmpty());
 	}
 
+	/** {@link BlockingDriver} whose frame limit follows the display (no sleep of its own). */
+	private static final class BlockingNoLimitDriver extends BlockingDriver {
+		BlockingNoLimitDriver(final FakeSource source, final long drawNs, final int frames, final long period, final long phase) {
+			super(source, drawNs, frames, period, phase);
+		}
+
+		@Override
+		public long paceNanos() {
+			return 0L;
+		}
+
+		@Override
+		public boolean followsDisplay() {
+			return true;
+		}
+	}
+
 	@Test
-	void aLimitThatFollowsTheDisplayDoesNotSleepWhileThePresentBlocks() {
-		final FakeSource source = new FakeSource();
-		source.vsyncPeriod = 6_060_606L;
-		final NoLimitDriver driver = new NoLimitDriver(source, 2 * SdlLoopTest.MS, 8, true);
-		new SdlLoop(source, driver, () -> {
+	void aLimitThatFollowsTheDisplayAndASwapThatReturnsAtOnceWhileReportedBlockingKeepsTheDisplayPeriod() {
+		// the context says it has an interval of 1, the driver ignores it (Mesa vblank_mode=0, NVIDIA sync off, a compositor): the
+		// swap does not wait. 165 Hz, 60 Hz, 50 Hz.
+		for (final long period : new long[] { 6_060_606L, SdlLoopTest.FRAME_NS, 20_000_000L }) {
+			final FakeSource source = new FakeSource();
+			source.vsyncPeriod = period;
+			source.overshootBound = 300_000L;
+			final int frames = 200;
+			final NoLimitDriver driver = new NoLimitDriver(source, 2 * SdlLoopTest.MS, frames, true);
+			new SdlLoop(source, driver, () -> {
+			}).run();
+			for (int i = 0; i < frames - 1; i++) {
+				assertTrue(SdlLoopTest.gapOf(driver.frameStarts, i) >= period - SdlLoop.VSYNC_FLOOR_NANOS - 1,
+						"period " + period + " ns, frame " + i + ": a frame is at least a refresh period minus the floor after the previous one: no free run");
+			}
+			assertTrue(SdlLoopTest.gapOf(driver.frameStarts, 0) < period, "period " + period + " ns: the floor is waited, not the whole period");
+		}
+	}
+
+	@Test
+	void aLimitThatFollowsTheDisplayAddsNoWaitOnTopOfASwapThatReallyBlocks() {
+		// 165 Hz, 60.00 Hz, 59.94 Hz and 50 Hz displays, the first blank at different phases, a short and a long drawing
+		for (final long period : new long[] { 6_060_606L, SdlLoopTest.FRAME_NS, 16_683_350L, 20_000_000L }) {
+			for (final long phase : new long[] { 0L, 2 * SdlLoopTest.MS, 5 * SdlLoopTest.MS }) {
+				for (final long drawMs : new long[] { 1L, 4L }) {
+					final FakeSource source = new FakeSource();
+					source.vsyncPeriod = period;
+					final int frames = 400;
+					final BlockingNoLimitDriver driver = new BlockingNoLimitDriver(source, drawMs * SdlLoopTest.MS, frames, period, source.now + phase);
+					new SdlLoop(source, driver, () -> {
+					}).run();
+					for (int i = 1; i < frames; i++) {
+						assertEquals(period, driver.presentedAt.get(i) - driver.presentedAt.get(i - 1), "period " + period + " ns, phase " + phase + ", drawing " + drawMs
+								+ " ms: frame " + i + " is shown at the very next blank, none is held");
+					}
+					// the loop starts out of phase with the blanks and locks on them, 1.5 ms of floor a frame: it waits during that, never after
+					final long locked = driver.presentedAt.get(0) + (period / SdlLoop.VSYNC_FLOOR_NANOS + 2) * period;
+					assertTrue(source.waitStarts.stream().allMatch(at -> at < locked), "period " + period + " ns, phase " + phase
+							+ ": the swap spent the period, the loop adds no wait of its own once locked on the blanks: " + source.waitStarts);
+				}
+			}
+		}
+	}
+
+	@Test
+	void anUnlimitedLoopOfAMinimisedWindowKeepsTheFrameTimeButAPresentedOneNeverWaits() {
+		final FakeSource hidden = new FakeSource();
+		hidden.presenting = false;
+		final NoLimitDriver minimised = new NoLimitDriver(hidden, 2 * SdlLoopTest.MS, 8, false);
+		new SdlLoop(hidden, minimised, () -> {
 		}).run();
-		assertEquals(2 * SdlLoopTest.MS, SdlLoopTest.gapOf(driver.frameStarts, 0), "165 Hz: the present paces the loop, which adds no wait to the blank");
-		assertTrue(source.waits.isEmpty() && source.sleeps.isEmpty());
+		for (int i = 0; i < 6; i++) {
+			assertEquals(SdlLoopTest.FRAME_NS, SdlLoopTest.gapOf(minimised.frameStarts, i), "nothing is presented: no spin, whatever the limit");
+		}
+		final FakeSource shown = new FakeSource();
+		final NoLimitDriver presented = new NoLimitDriver(shown, 2 * SdlLoopTest.MS, 8, false);
+		new SdlLoop(shown, presented, () -> {
+		}).run();
+		assertEquals(2 * SdlLoopTest.MS, SdlLoopTest.gapOf(presented.frameStarts, 0), "presented: unlimited goes on at once");
 	}
 
 	@Test

@@ -6,6 +6,13 @@ package org.atriasoft.gale.window;
  */
 public interface FrameDriver {
 	/**
+	 * How long before the end of a display period a loop whose frames follow the display may start the next frame: 1.5 ms. A swap that
+	 * really blocks on the vertical sync has spent the period already; a swap that returns at once (a driver that ignores the interval it
+	 * reports) is held to the period by this floor of wait instead of free-running.
+	 */
+	long VSYNC_FLOOR_NANOS = 1_500_000L;
+
+	/**
 	 * The surface has a new context (the first one, or a new one when the window made its surface again): the render device
 	 * is made on it, the one of the old context abandoned. When no device can be made, the application stops and nothing is
 	 * drawn any more ({@link #canDraw()} is false). Render thread, context current.
@@ -61,8 +68,9 @@ public interface FrameDriver {
 	}
 
 	/**
-	 * Whether the frame limit follows the display (it is the present that paces the frames when {@link #paceNanos()} is 0): a loop that
-	 * knows the present does not block (a minimised window) keeps its own limit at {@link #frameTimeNanos()} then.
+	 * Whether the frame limit follows the display (it is the present that paces the frames when {@link #paceNanos()} is 0): the loop
+	 * then keeps only a floor of one refresh period ({@link #VSYNC_FLOOR_NANOS}) from the start of its frame, and its own limit at
+	 * {@link #frameTimeNanos()} when it knows the present does not block.
 	 * @return true when the limit follows the display
 	 */
 	default boolean followsDisplay() {
