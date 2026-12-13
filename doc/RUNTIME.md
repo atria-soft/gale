@@ -39,6 +39,8 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 | `-Dorg.lwjgl.opengl.explicitInit` | none | **Never passed**: the OpenGL backend sets it itself, when it takes the `sdl` window's context (LWJGL's `GL` must not load the library of the platform: its functions come from `SDL_GL_GetProcAddress`), and puts it back, with LWJGL's own library, when that window closes. On the command line it breaks the AWT window, whose canvas needs LWJGL to load OpenGL by itself |
 | `-Dgale.glDebug` | `true` | alias of `gale.debug` (same effect on both backends; the first use of the alias alone is logged once, suggesting `gale.debug`). On OpenGL: the checks that cost a synchronisation of the driver, see "OpenGL checks" below. A debug context turns them on too |
 | `-Dgale.glslc`, `-Dgale.spirvcross` | a path | the tools of the shader build, found on the `PATH` (`render.shader.ShaderTools`) |
+| `-Dgale.diag.perf` | `auto`, `info`, `debug`, `off` | `auto`: the `Perf:` and `Hitch:` lines at `INFO` while the application says its activity matters (`Diagnostics.perf().setActivity(name, true)`, a match), at `DEBUG` otherwise; `info` and `debug` force the level, `off` measures nothing (below, "Diagnostics") |
+| `-Dgale.diag.softwareExpected` | `true` | off. The advice of a software device (llvmpipe, lavapipe) is logged at `INFO` with "(expected here)" instead of `WARN`: the checks that draw on Xvfb with llvmpipe or lavapipe on purpose set it |
 
 Environment, none of it read by an application at run time but the loader's and SDL's:
 
@@ -312,6 +314,49 @@ long frameMs = context.getTargetFrameTimeMs();  // e.g. 16ms for 60 FPS
 ```
 
 The frame rate limiter uses `Thread.sleep()` for the remaining frame budget. Events are processed in batches before each frame, preventing event accumulation during drag operations.
+
+### Diagnostics: why it crashes, why it lags
+
+Package `org.atriasoft.gale.diag` of the base module, for every application of gale (the game, the editors). Its lines start with a
+few stable prefixes, one subject each, so that `grep` finds them in a journal:
+
+| Prefix | Level | When | What |
+|---|---|---|---|
+| `System:` | INFO | `Gale.run`, before the window (`Diagnostics.logSystem`) | two lines: the distribution (`/etc/os-release` `PRETTY_NAME`), the kernel and the architecture, the model of the processor and its threads, the memory; Java, its vendor and VM, the largest heap, the garbage collectors (`SystemProbe`) |
+| `Power:` | INFO | same | on AC or on battery (`/sys/class/power_supply`, the batteries of devices such as a mouse left out), the platform profile (`/sys/firmware/acpi/platform_profile`), the governor, the frequency driver and the energy preference of the processor (`PowerState`) |
+| `Session:` | INFO | the first render device (`Diagnostics.renderReady`, from `WindowContext`) | `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP` (as short words), the window: SDL's version and video driver, or AWT's toolkit, the refresh rate and the scale of the display (`WindowBackend.describe()`) |
+| `Render:` | INFO | each render device made | the backend, the device and its type, the driver and its version (Vulkan: `driverName` and `driverInfo` of `VkPhysicalDeviceVulkan12Properties`, `Mesa 26.3.1`; OpenGL: `GL_RENDERER`, `GL_VENDOR`, `GL_VERSION`), the API version, validation or debug output, the vertical sync then (`Render: vsync on (the application changed it)` when it changes later); under Vulkan a second line: the optional features and the extensions enabled, the driver workarounds (`RenderDevice.report()`, a `RenderReport`). The present mode stays on the line `Vulkan swapchain WxH, N images, MODE (vsync ...)` |
+| `Advice:` | WARN | after `Power:` and `Render:` | one line per thing that makes it slow or crash, with what to do (`PowerState.advice`, `RenderAdvice`): a software device (a device of type CPU, or llvmpipe, lavapipe, softpipe, swrast in its name) with the package that likely misses for the card of `/sys/class/drm` (AMD: `vulkan-radeon` or `mesa-vulkan-drivers`; Intel: `vulkan-intel`; NVIDIA: `nvidia-utils` or the driver of the distribution; the variables that force a software driver, `VK_DRIVER_FILES`, `LIBGL_ALWAYS_SOFTWARE`...), and under Vulkan the OpenGL backend; a driver of the table `RenderAdvice.KNOWN_ISSUES` (first entry: RADV of Mesa 26.3.0 and 26.3.1, Mesa issue 16948, whether gale's workaround `mesa-16948` is on); the battery, a power saver profile or energy preference, the `powersave` governor of a passive frequency driver; the validation layer or the debug output. A software device in a window off screen (headless, SDL's `offscreen`), or with `-Dgale.diag.softwareExpected=true`, is said at INFO |
+| `Perf:` | INFO in a match, DEBUG in the menus (`-Dgale.diag.perf`) | every 10 s with frames drawn, at a change of activity, and `Perf: session` at the end (INFO) | the activity, the frames, the frame rate and its target, the frame time p50 / p95 / p99 / max, the hitches (frames over twice the frame budget, at most 50 ms), the time per frame of the game (`onRegenerateDisplay`: the game and the layout), of the draw (the frame of the device, `onDraw`, the submission: CPU only), of the GPU wait, of the GC pauses and of the compilations, the shaders compiled, the swapchains made again, and a verdict (`FramePerf`) |
+| `Hitch:` | as `Perf:` | a frame over 100 ms, at most one a second and five per window (the `Perf:` line counts the others) | its time, its biggest part, the split |
+| `Crash:` | WARN | the next start, when the application checks (`LastSession.check`) | the session that did not end cleanly (its `SessionMarker`: pid, start, version, backend, device, driver), and when the JVM wrote `hs_err_pid<PID>.log` its signal, problematic frame, thread and first Java frames (`HsErrSummary`), then the advice |
+
+What `FramePerf` measures: `GaleContext` marks each turn of the loop (`turnBegin`, with the frame budget `1 / getTargetFps()`),
+the update and the draw; the backends report the time they block (`gpuWait`): `VulkanDevice.awaitTimeline` (the fence of a
+frame), `vkAcquireNextImageKHR`, `vkQueuePresentKHR`, OpenGL's swap (`GlPresenter` under SDL, `GlAwtSurface` under AWT); the
+compilations (`compiled`): `VkPipelines` (`vkCreateGraphicsPipelines`) and `GlDevice.loadProgram`; the swapchains made again
+(`swapchainRecreated`). The GC pauses are the deltas of the `GarbageCollectorMXBean`s that count pauses (those named `Pauses`
+when there are, else all but the concurrent ones). A frame is closed at the next turn, so the swap after it is its own; a turn
+that draws nothing is no frame. The GPU waits and the compilations inside the update or the draw are taken out of them. Render
+thread only (a call of another thread is ignored); no allocation per frame: primitive arrays, sorted in place every 10 s; a
+histogram of the frame times for the session. Cost measured on this machine (Ryzen 7 7840HS, Java 27): about 140 ns a frame
+for the monitor, plus about 120 ns for the six clock reads of the backends' waits, 0 bytes allocated a frame.
+
+The verdict of a window: `smooth` when the median frame holds the budget (15 % of slack), the 95th percentile is under 1.5 times
+it and at most 1 % of the frames are hitches; otherwise the part that took the most time, over every frame when the frame time is
+slow, over the hitches only when they alone spoil it: `GC` when the pauses are at least half the time over the budget (a pause
+stops whatever runs, so it is inside the other parts too), else the largest of `CPU-bound game` (the update), `CPU-bound draw`
+(recording the draw), `GPU-bound` (the waits on the GPU or the presentation; with the vsync on, a frame that misses the blank also
+waits there), `shader compile`, and `loop` (the rest: events, the waits of the loop).
+
+The application may name how its user picks the OpenGL backend (`Diagnostics.setBackendHint("--backend=gl")`, by default
+`-Dgale.backend=gl`), listen for the render device (`Diagnostics.onRender`: a `SessionMarker`, a crash report), and give
+`Diagnostics.summary()` (the `System:`, `Power:`, `Session:` and `Render:` lines) to its crash reports. The session marker and the
+check at the next start are the application's (they need its folder of journals): `SessionMarker.start(folder, name, version)`
+writes `session-<PID>.running` and deletes it when the JVM ends through Java (a shutdown hook); `LastSession.check(folder)` tells
+the markers whose process is gone (a pid taken again by a later process counts as gone), looks for `hs_err_pid<PID>.log` in the
+folder, the current folder and the temporary one, and deletes the markers. The application should start the JVM with
+`-XX:ErrorFile=<folder>/hs_err_pid%p.log`, so that the fatal error file lands beside the journal.
 
 ## URI System
 

@@ -144,6 +144,22 @@ The rules: nothing throws, nothing blocks, **one thread calls the native library
 closes after `onDestroy`, an overlay that is open makes gale draw each turn. A game must never let the platform influence its
 simulation (doc/PLATFORM_S2.md section 4). `RecordingPlatform` (installed with `Platforms.install`) is the platform of the tests.
 
+## Diagnostics
+
+The journal says why an application crashes or lags without anything to call (doc/RUNTIME.md, "Diagnostics"): `Gale.run` logs
+the `System:` and `Power:` lines, each render device its `Session:`, `Render:` and `Advice:` lines, the loop its `Perf:` and
+`Hitch:` lines. What an application may add (`org.atriasoft.gale.diag`):
+
+```java
+Diagnostics.setBackendHint("--backend=gl");            // how its user picks OpenGL, in the advice
+Diagnostics.perf().setActivity("match", true);         // the Perf: lines at INFO while it matters
+Diagnostics.perf().setActivity("menu", false);         // at DEBUG again
+final SessionMarker marker = SessionMarker.start(logs, "name", version);  // deleted at a clean end
+Diagnostics.onRender(marker::render);                  // the backend, device and driver in it
+LastSession.check(logs);                               // Crash: lines for the last session that did not end cleanly
+Diagnostics.summary();                                 // System:, Power:, Session:, Render: lines for a crash report
+```
+
 ## Input System
 
 ### KeyKeyboard (keyboard keys)
