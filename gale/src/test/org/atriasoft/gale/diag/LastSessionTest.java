@@ -99,6 +99,23 @@ class LastSessionTest {
 	}
 
 	@Test
+	void aDeadMarkerWithThePidOfThisProcessIsALeftoverNotItsOwn() throws IOException {
+		// a PID namespace (Flatpak, a container) gives the same pid to every launch: told apart by the start of the session
+		final long own = ProcessHandle.current().pid();
+		final Path file = this.logs.resolve("session-" + own + ".running");
+		Files.writeString(file, "pid=" + own + "\nstarted=2000-01-01T00:00:00Z\nbackend=vulkan\n");
+		final List<LastSession.Crash> crashes = LastSession.find(this.logs, own, SessionMarker::processAlive, List.of(this.logs), "x", "");
+		assertEquals(1, crashes.size(), "written long before this process started: the session of an earlier launch");
+		assertEquals(own, crashes.get(0).marker().pid());
+		assertEquals(1, SessionMarker.leftovers(this.logs, own, Instant.now(), (pid, started) -> false).size());
+		Files.writeString(file, "pid=" + own + "\nstarted=" + Instant.now().minusSeconds(5) + "\n");
+		assertTrue(SessionMarker.leftovers(this.logs, own, Instant.now().minusSeconds(60), (pid, started) -> false).isEmpty(), "written since this process started: its own");
+		assertTrue(SessionMarker.leftovers(this.logs, own, (Instant) null, (pid, started) -> false).isEmpty(), "the start of this process unknown: its own");
+		assertTrue(SessionMarker.beforeProcess(Instant.parse("2026-12-13T10:00:00Z"), Instant.parse("2026-12-13T10:00:02Z")));
+		assertFalse(SessionMarker.beforeProcess(Instant.parse("2026-12-13T10:00:00Z"), Instant.parse("2026-12-13T10:00:01Z")), "the marker is written to the second: a second of slack");
+	}
+
+	@Test
 	void aPidTakenAgainByALaterProcessIsDead() {
 		assertTrue(SessionMarker.processAlive(ProcessHandle.current().pid(), Instant.now().plusSeconds(60)));
 		assertFalse(SessionMarker.processAlive(ProcessHandle.current().pid(), Instant.parse("2000-01-01T00:00:00Z")),

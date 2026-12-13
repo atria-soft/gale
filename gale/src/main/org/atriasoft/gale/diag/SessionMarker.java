@@ -158,13 +158,27 @@ public final class SessionMarker {
 
 	/**
 	 * The markers of the sessions that did not end cleanly: every {@code session-<PID>.running} of the folder but this process's,
-	 * whose process is gone.
+	 * whose process is gone. A marker with this process's pid is this process's own when it was written since this process
+	 * started; one written before is a dead session's, whose pid this process took (a PID namespace: Flatpak, a container, where the
+	 * pids start again), and it is a leftover.
 	 * @param directory the folder of the journal
 	 * @param ownPid the pid of this process
 	 * @param liveness whether a process still runs
 	 * @return the markers, oldest pid first
 	 */
 	public static List<Leftover> leftovers(final Path directory, final long ownPid, final Liveness liveness) {
+		return SessionMarker.leftovers(directory, ownPid, ProcessHandle.current().info().startInstant().orElse(null), liveness);
+	}
+
+	/**
+	 * {@link #leftovers(Path, long, Liveness)} with the start of this process given.
+	 * @param directory the folder of the journal
+	 * @param ownPid the pid of this process
+	 * @param ownStart when this process started, null when unknown (a marker with its pid is then its own)
+	 * @param liveness whether a process still runs
+	 * @return the markers, oldest pid first
+	 */
+	static List<Leftover> leftovers(final Path directory, final long ownPid, final Instant ownStart, final Liveness liveness) {
 		final List<Leftover> found = new ArrayList<>();
 		final List<Path> files = new ArrayList<>();
 		try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory, SessionMarker.PREFIX + "*" + SessionMarker.SUFFIX)) {
@@ -183,15 +197,27 @@ public final class SessionMarker {
 			} catch (final NumberFormatException e) {
 				continue;
 			}
-			if (pid == ownPid) {
+			final Map<String, String> values = SessionMarker.parse(SystemProbe.readLines(file));
+			final Instant started = SessionMarker.instant(values.get("started"));
+			if (pid == ownPid && !SessionMarker.beforeProcess(started, ownStart)) {
 				continue;
 			}
-			final Map<String, String> values = SessionMarker.parse(SystemProbe.readLines(file));
-			if (!liveness.alive(pid, SessionMarker.instant(values.get("started")))) {
+			if (!liveness.alive(pid, started)) {
 				found.add(new Leftover(file, pid, values));
 			}
 		}
 		return found;
+	}
+
+	/**
+	 * Whether a marker was written before a process started: not the process's own, the pid is another session's. Written at the
+	 * start of its session, to the second, so a second of slack.
+	 * @param started when the session of the marker started, null when unknown
+	 * @param processStart when the process started, null when unknown
+	 * @return true when the marker is older than the process
+	 */
+	static boolean beforeProcess(final Instant started, final Instant processStart) {
+		return started != null && processStart != null && started.isBefore(processStart.minusSeconds(1));
 	}
 
 	/**
