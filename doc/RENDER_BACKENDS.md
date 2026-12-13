@@ -440,6 +440,10 @@ JRE `jlink`, natifs par plateforme, script de lancement, essai sur Steam Deck.
 > **Conception de S1 : `doc/SDL_S1.md`** (2026-12-06, à valider ; S1 passe avant R6bis, en parallèle de R4) : les entrées de SDL3
 > traduites dans l'API d'entrée de gale sans changer ewol ni dementia, la saisie de texte par `keyboardShow`, la capture relative,
 > un contexte GL dans la fenêtre SDL pour jouer dans SDL avant la fin de R4, la bascule du jeu, sous-lots S1.0-S1.7, Q-S1-1..4.
+>
+> **État de S1 (2026-12-13) : S1.0-S1.7 faits.** L'essai à la main de l'utilisatrice (S1.6) est passé ; **le jeu joue par défaut dans la fenêtre SDL3** (S1.7 : `Gale.setPreferredWindow("sdl")` dans le `main` de dementia, repli sur AWT avec un
+> `WARN` si SDL3 ou l'écran manque, `--window=awt|sdl` pour revenir à AWT à la main, `-Dgale.window` toujours prioritaire) ; les éditeurs ne demandent rien et restent en AWT + GL. **S4.7 n'attend plus rien. R6.10 sous `vulkan` + `sdl`
+> et R6bis** (Vulkan par défaut : la chaîne `vulkan` + `sdl` → `gl` + `sdl` → `gl` + `awt`, `RUNTIME.md`) sont ce qui reste de la voie Vulkan.
 
 > **Conception de S2 : `doc/PLATFORM_S2.md`** (2026-12-09, à valider) : l'API de services de plateforme dans la base de gale (paquet `platform`, nulle par défaut, `ServiceLoader` et `-Dgale.platform`, pompée à chaque tour, rendu forcé et pause sous l'overlay) et Steam dans un module `gale-steam` plutôt que `dementia-steam` (Q-S2-1), sous-lots S2.0-S2.4, Q-S2-1..6.
 

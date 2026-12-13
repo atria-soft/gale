@@ -313,6 +313,11 @@ selon que GL reste le repli livré (Q-S1-1, option c).
 - **Chaîne de repli** aujourd'hui : `gl` + `sdl` → `gl` + `awt`. Après R6bis : `vulkan` + `sdl` → `gl` + `sdl` → `gl` + `awt`.
 - **Éditeurs** : ne demandent rien, restent en AWT + GL ; rien n'est touché chez eux.
 - **Quand** : après l'essai à la main de l'utilisatrice (S1.6), dans S1.7.
+- **Fait en S1.7 (2026-12-13)** : tout ce qui précède, plus `Gale.setPreferredWindow(String)` (statique, le jumeau de `Gale.setIcon`) :
+  `Ewol.run` fait lui-même son `GaleApplication` (`EwolContext`), le `main` de dementia n'en tient pas avant `Gale.run`, et `onCreate`
+  vient quand la fenêtre est déjà ouverte ; la préférence de l'application, si elle en a une, passe devant la statique. Le `WARN` n'est
+  dit que pour une fenêtre qui montre l'API mais ne peut pas s'ouvrir ici (ou dont le nom est inconnu) ; une fenêtre préférée qui ne
+  montre pas l'API (SDL avec le backend `null`) donne la fenêtre par défaut de l'API sans bruit. Détails et faits : §7, « S1.6 » et « S1.7 ».
 
 ## 3. Vérifications
 
@@ -366,8 +371,8 @@ S1.5 ; S1.7 après S1.6.
 | **S1.3** boucle | gale 1 | cadence d'AWT (§2.6), `WindowBackend.wakeUp` et l'événement utilisateur ; latence mesurée (horodatage SDL → `onPointer`, en `DEBUG`) | `sdl-input-check.sh` : une action postée d'un autre fil servie en moins de 2 ms (au lieu de 10), la boucle sous 60 images/s vsync coupé ; `vk-swapchain-check.sh` | oui |
 | **S1.4** GL dans SDL | gale 1–2 | `GlContextSurface`, `SdlWindow` sous `OPENGL`, `GlBackendProvider` par `FunctionProvider`, intervalle par SDL | `gl-device-check.sh` et `render-api-check.sh` avec la fenêtre `sdl` (0 px contre AWT) ; `reference-images.sh compare` sous `sdl` : 6 × 0 px ; `sdl-x11-input-check.sh` sous GL | oui (le jeu n'est que lu ; `render.gl` touché à peine : prévenir si R4 y commet) |
 | **S1.5** `smoke.sh` sous SDL | dementia 1 (outils) | `SMOKE_WINDOW`, `SMOKE_XKB`, variables de Mesa, scénario d'entrées vérifié par l'API de débogage (§3.4) | `smoke.sh` AWT et SDL : même état ; `HumanControllerTest`, `AutoRepeatFilterTest`, `KeyPressFilterTest`, `ObserverDeterminismTest` inchangés | oui, autre fichier du même dépôt : se rebaser |
-| **S1.6** essai à la main | aucun ; faits au §7 | l'utilisatrice, sur son écran (NVIDIA, Wayland labwc) : une partie sous `gl` + `sdl` (visée, AZERTY, Échap, un champ de texte avec `ê`, molette, perte de focus), puis la démo d'entrées sous Vulkan ; sensibilité jugée (Q-S1-2) ; le pilote vidéo que SDL a pris (`SDL window … on the video driver`) | son verdict | — |
-| **S1.7** bascule | gale 1, dementia 1 | `setPreferredWindow`, repli et `WARN`, `RUNTIME.md` ; dementia : préférence `sdl`, `--window`, `RUN.md`, `CLAUDE.md` | `BackendsTest` ; `smoke.sh` par défaut sous SDL, `--window=awt` sous AWT ; éditeurs inchangés (compilés, AWT au journal) | oui |
+| **S1.6** essai à la main (**fait le 2026-12-13**) | aucun ; faits au §7 | l'utilisatrice, sur son écran (NVIDIA, Wayland labwc) : une partie sous `gl` + `sdl` (visée, AZERTY, Échap, un champ de texte avec `ê`, molette, perte de focus), puis la démo d'entrées sous Vulkan ; sensibilité jugée (Q-S1-2) ; le pilote vidéo que SDL a pris (`SDL window … on the video driver`) | son verdict | — |
+| **S1.7** bascule (**faite le 2026-12-13**) | gale 1, dementia 1 | `setPreferredWindow`, repli et `WARN`, `RUNTIME.md` ; dementia : préférence `sdl`, `--window`, `RUN.md`, `CLAUDE.md` | `BackendsTest` ; `smoke.sh` par défaut sous SDL, `--window=awt` sous AWT ; éditeurs inchangés (compilés, AWT au journal) | oui |
 
 Après S1 : R6.10 lance `smoke.sh` sous `vulkan` + `sdl` dès que R4 est fini (`RENDER_R4_GAME.md` §4.1), puis R6bis.
 
@@ -721,7 +726,7 @@ Vérifié sur gale `819c9ba`, dementia `8db36419` puis `4382c3dd`, Xvfb à soi (
 5. **Captures d'écran, AWT contre SDL** (menu, « New Game » dans le menu, laboratoire avec `t` : `smoke.sh` complet 1280x720, `compare -fuzz 2 %`) : menu et partie **0 px**, laboratoire 86 px de 921 600 (une animation, pas la fenêtre). Les captures de `reference-images.sh`
    (6 puis 8 scènes à 0 px, S1.4) restent la preuve des pixels ; ici seulement « même écran ». Le laboratoire (`--lab`) joue sous SDL comme sous AWT.
 6. **Hors de la fenêtre** : `pgrep -u $USER dbus-daemon` : aucun avant, aucun après chaque passage. Un `SMOKE_WINDOW=foo` sort en 2 avant de lancer quoi que ce soit.
-7. **Pour S1.6 et S1.7** : `SMOKE_WINDOW` reste `awt` par défaut (la bascule est S1.7 : alors `smoke.sh` donnera `sdl` par défaut et `--window=awt` ici `SMOKE_WINDOW=awt`) ; `reference-images.sh` garde son `REF_WINDOW`. Pour R6.10 (`vulkan` + `sdl`) : `SMOKE_WINDOW`
+7. **Pour S1.6 et S1.7** (S1.7 l'a fait, voir sa section plus bas : `SMOKE_WINDOW` vaut `sdl` par défaut) : `SMOKE_WINDOW` reste `awt` par défaut (la bascule est S1.7 : alors `smoke.sh` donnera `sdl` par défaut et `--window=awt` ici `SMOKE_WINDOW=awt`) ; `reference-images.sh` garde son `REF_WINDOW`. Pour R6.10 (`vulkan` + `sdl`) : `SMOKE_WINDOW`
    ne sait que GL (`-Dgale.backend=gl`) ; un `SMOKE_BACKEND` serait l'étape suivante.
 
 ### AWT jette le premier mouvement de la capture : faits
@@ -804,3 +809,44 @@ Sous AWT, jamais vu. Vérifié sur gale `0449168` + ces commits, dementia `6288f
    de la fenêtre, à un `MOUSE_ENTER` et au retour du focus clavier (SDL a repris son focus seul : pas de mode relatif remis pour rien). **Si SDL reperd son focus souris moins d'une seconde après une relance, il laisse tomber les boutons (fait 4) jusqu'à la relance suivante**, due
    une seconde après la précédente ; les mouvements sans fenêtre, eux, sont pris pendant ce temps. Le seuil évite qu'un focus que SDL perd sans cesse fasse clignoter le pointeur (le mode relatif éteint puis rallumé le montre un instant) ; c'est la constante `MouseFocus.INTERVAL_NS`.
    Les événements servis avant la relance (ce qui attendait dans la file de SDL) le sont comme ceux de la boucle : leurs actions s'exécutent aussitôt, avant le compte des entrées livrées, et un réveil que cette lecture attrape ne laisse pas sans service les actions postées d'un autre fil.
+
+### S1.6 : l'essai à la main de l'utilisatrice : faits
+
+Fait le 2026-12-13, **passé** (verdict de l'utilisatrice, sur son écran, labwc).
+1. **Le pilote vidéo.** SDL a pris le pilote **`x11`** sous labwc (la ligne `SDL window … on the video driver 'x11'` du journal) : la fenêtre passe par XWayland, pas par Wayland natif. Les risques du §5 propres à
+   Wayland natif (`pointer-constraints` et `relative-pointer` du compositeur, position de la fenêtre non lue) n'ont donc pas été éprouvés sur son poste ; ils restent à regarder sur une session qui donnerait `wayland`.
+2. **Le problème de souris n'était pas un défaut du jeu.** Il venait du `disable-while-typing` de libinput sur son pavé tactile (le pavé est coupé pendant la frappe) ; corrigé dans **sa configuration de labwc**, rien à
+   changer dans gale ni dans dementia. Cela ferme l'essai du 2026-12-12 (section précédente), dont le symptôme n'était donc pas celui que gale corrigeait.
+3. **Ce qui a été gardé.** Le correctif de cette section (`22cc258`, `MouseFocus` : les mouvements sans fenêtre pris sous capture, le mode relatif remis une fois par seconde au plus) **est gardé** : il couvre le chemin de SDL
+   décrit au fait 4 (un focus souris perdu sous capture), prouvé sous Xvfb, et ne coûte rien ailleurs ; le jet du premier mouvement de la capture (S1.1, fait 3) aussi.
+4. **Ce que ça ouvre.** La bascule (S1.7), puis S4.7 (`dementia/doc/PACKAGING_S4.md`).
+
+### S1.7 : faits
+
+Fait le 2026-12-13 (gale : `GaleApplication.setPreferredWindow`, `Gale.setPreferredWindow`, `Backends`, `BackendsTest` ; dementia : `LaunchWindow`, `--window=awt|sdl`, `smoke.sh`, `reference-images.sh`, `RUN.md`, `CLAUDE.md`).
+1. **Le choix.** `Backends.select` : `-Dgale.window` d'abord ; sinon la fenêtre préférée si elle montre l'API du backend et que `unavailable(api)` ne dit rien ; sinon la fenêtre par défaut de l'API et **une** ligne `WARN`
+   (`the preferred window 'sdl' cannot open (REASON); the window 'awt' (OPENGL) is used instead (ask for one with -Dgale.window=NAME to refuse any replacement)`), jointe à celle du repli des backends quand les deux arrivent. Un nom
+   inconnu fait de même. Un backend nommé (`-Dgale.backend=gl`) prend la préférence comme le choix par défaut. Chaîne : `gl` + `sdl` → `gl` + `awt` ; après R6bis `vulkan` + `sdl` → `gl` + `sdl` → `gl` + `awt` (`RUNTIME.md`).
+2. **Un écart avec le §2.10 : `Gale.setPreferredWindow` statique.** Le texte dit « `GaleApplication.setPreferredWindow` dans le `main` de dementia », mais ce `main` n'a aucune `GaleApplication` à qui la dire : `Ewol.run` fait
+   son `EwolContext` lui-même, et `onCreate` vient quand la fenêtre est déjà ouverte. Ajout, sur le modèle de `Gale.setIcon` / `GaleApplication.setIcon` : la méthode statique (dans `WindowIdentity`, vidée à la fin de la
+   course) ; celle de l'application, quand elle en a une, passe devant. Ewol n'est pas touché.
+3. **Un écart de plus : le silence pour une API que la fenêtre ne montre pas.** La fenêtre préférée qui ne montre pas l'API du backend (SDL avec `-Dgale.backend=null`, ou avant S1.4 avec GL) n'est pas une panne de la
+   machine : fenêtre par défaut de l'API, une ligne `DEBUG`, pas de `WARN` (un test sur le périphérique nul ne doit pas avertir).
+4. **dementia.** `LaunchWindow` (comme `LaunchBackend`, répondu par `main` avant le moteur) : `--window=awt|sdl`, une valeur qui n'est ni l'une ni l'autre sort en **2** (`dementia: unknown window 'glfw' in --window=glfw (awt or sdl)`) ;
+   `Gale.setPreferredWindow` avec `sdl` sans l'option, avec ce qu'elle dit sinon, **après** la branche `--lab=weapon` (la vitrine d'armes est une fenêtre du laboratoire d'ege, pas le jeu : elle garde la fenêtre par défaut de gale).
+   Une ligne d'`OptionHelp` ; `OptionHelpTest` l'a rangée parmi les options de `main`. `LaunchWindowTest` (4).
+5. **Les outils.** `smoke.sh` : `SMOKE_WINDOW` vaut `sdl` par défaut (avant : `awt`, sauf sous `--backend=vulkan`), `awt` **épingle** `-Dgale.window=awt`, et une troisième valeur, **`game`**, n'épingle rien (l'environnement de SDL et
+   `-Dgale.gl.samples` sont posés, pas `java.awt.headless`) : le jeu choisit seul, c'est elle qui prouve la bascule et `--window=awt` du jeu. `reference-images.sh` : `REF_WINDOW=awt` (le défaut) épingle `-Dgale.window=awt`, sans quoi les
+   références d'AWT seraient jouées sous SDL ; `scene-bench.sh`, `smoke-vulkan.sh` et la voie Vulkan de `reference-images.sh` épinglent déjà `headless`, `smoke-inputs.sh` et `dist-smoke.sh` passent `SMOKE_WINDOW` en clair : rien à changer.
+6. **Le lanceur de paquet (S4).** Rien à ajouter : il ne choisit ni la fenêtre ni le backend, passe `-Dgale.sdl.library=NOTRE:libSDL3.so.0` (la sonde de gale charge la même SDL3 que la fenêtre), ne passe pas
+   `-Djava.awt.headless`, et laisse l'environnement tel quel ; `--window=awt` dans les options de lancement de Steam suffit pour revenir à AWT. Pas de paquet reconstruit ici (`dist-smoke.sh` demande Docker et `--online`).
+7. **Éditeurs** (eMapFactory, eMapFactoryZeroK) : compilés contre ce gale (`mvn -o compile`, verts) ; ils ne demandent rien : AWT + GL, ce que `BackendsTest` prouve sans préférence (AWT pour GL) et le journal
+   d'eMapFactory sous un Xvfb à soi, GL sur llvmpipe, 25 s : `Render backend 'gl' (OPENGL) in the window 'awt'`.
+8. **Preuves.** gale : suite complète 895 tests, 0 échec (1 ignoré), dont `BackendsTest` 33 (6 nouveaux : préférence honorée, préférence indisponible avec un seul `WARN`, un `WARN` joint à celui des backends, `-Dgale.window`
+   qui l'emporte dans les deux sens, une API que la fenêtre ne montre pas, un nom inconnu) et `GaleApplicationBeforeRunTest` (1 nouveau). dementia : suite complète 3 629 tests, 0 échec (3 625 avant, 4 nouveaux : `LaunchWindowTest`). `smoke.sh` sans option : `Render backend 'gl' (OPENGL) in the window 'sdl'`
+   et `SDL window 800x600 pixels on the video driver 'x11'` ; `--window=awt` : `in the window 'awt'` ; `SMOKE_WINDOW=game` : `sdl`, et avec `--window=awt` dans les arguments du jeu : `awt` ; `SMOKE_WINDOW=game
+   SMOKE_GALE_OPTS=-Dgale.sdl.library=/nonexistent/libSDL3.so.0` (SDL3 introuvable) : **une** ligne `WARN` (`the preferred window 'sdl' cannot open (SDL3 cannot be loaded (/nonexistent/libSDL3.so.0: ...)); the window 'awt' (OPENGL) is used instead`),
+   le jeu joue sous AWT. `smoke-inputs.sh both` : 31 contrôles, `PASS` (même état sous AWT et SDL). Images : `REF_FUZZ=0 REF_MAX_PIXELS=0 reference-images.sh compare` **9 scènes à 0 px, 0 niveau** (AWT épinglé), **9 à 0 px** avec
+   `REF_WINDOW=sdl`, et `compare --backend vulkan` sur lavapipe : 45 contrôles `PASS`, 0 `FAIL`, dans les bornes exactes du script, jamais une référence réenregistrée.
+9. **Ce que ça ouvre.** `S4.7` (présentation du Deck : plein écran sans bordure de la fenêtre SDL, `display.json` `HANDHELD`, pause à la perte du focus) n'attend plus rien. R6.10 sous `vulkan` + `sdl` attend R6bis, qui dit quel backend
+   gale prend par défaut ; `--backend=vulkan` joue déjà dans la fenêtre SDL. Reste à l'utilisatrice : rien pour S1.
