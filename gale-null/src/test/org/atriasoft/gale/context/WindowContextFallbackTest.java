@@ -152,7 +152,7 @@ class WindowContextFallbackTest {
 			context = WindowContext.create(new StopApplication(), new String[0], preferred -> selection);
 			assertEquals(1, warnings.lines(Level.WARN).size(), warnings.lines(Level.WARN).toString());
 			final String line = warnings.lines(Level.WARN).get(0);
-			assertTrue(line.contains("preferred window 'sdl' failed to open") && line.contains("no OpenGL here")
+			assertTrue(line.contains("window 'sdl' failed to open") && line.contains("no OpenGL here")
 					&& line.contains("the window 'headless'") && line.contains("-Dgale.window=NAME"), line);
 			assertEquals(List.of(), warnings.lines(Level.ERROR));
 		}
@@ -195,7 +195,7 @@ class WindowContextFallbackTest {
 			final WindowContext context = WindowContext.create(new StopApplication(), new String[0], preferred -> selection);
 			assertEquals(1, warnings.lines(Level.WARN).size(), warnings.lines(Level.WARN).toString());
 			final String line = warnings.lines(Level.WARN).get(0);
-			assertTrue(line.contains("preferred window 'sdl' failed to open") && line.contains("the window 'headless' (NONE) is used instead")
+			assertTrue(line.contains("window 'sdl' failed to open") && line.contains("the window 'headless' (NONE) is used instead")
 					&& line.contains("with the render backend 'null' in place of 'vulkan'"), line);
 			assertSame(fallback.window.get(), context.getWindow());
 			assertEquals(0, context.run());

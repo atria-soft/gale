@@ -236,7 +236,7 @@ class BackendsTest {
 		assertEquals("vulkan", selection.backend().name());
 		assertEquals("sdl", selection.window().name());
 		assertEquals(1, vulkan.probes);
-		assertEquals(0, gl.probes);
+		assertEquals(1, gl.probes, "OpenGL is probed once, to know that it can stand behind the window of Vulkan if that fails to open");
 		assertEquals(List.of(), announced);
 		// without SDL3: vulkan is skipped unprobed, gl in the AWT window, announced
 		final Backends.Selection fallback = Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(false), announced::add);
@@ -727,8 +727,9 @@ class BackendsTest {
 		assertNull(BackendsTest.preference(null, "sdl", "sdl", sdl, announced).fallback());
 		assertNull(BackendsTest.preference(null, "sdl", null, sdl, announced).fallback());
 		assertNull(BackendsTest.preference("gl", "sdl", "awt", sdl, announced).fallback());
-		// no preference, or the default window itself: nothing to fall back to
-		assertNull(BackendsTest.preference(null, null, null, sdl, announced).fallback());
+		// the default window of OpenGL itself: nothing to fall back to (and no other backend below it)
+		assertNull(Backends.select(null, null, null, List.of(new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null), BackendsTest.nullBackend()),
+				BackendsTest.windows(sdl), announced::add).fallback());
 		assertNull(Backends.select(null, null, "awt", List.of(new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null), BackendsTest.nullBackend()),
 				BackendsTest.windows(sdl), announced::add).fallback());
 		// the window that replaces a preference that cannot open has no fallback either
@@ -794,7 +795,7 @@ class BackendsTest {
 		}
 	}
 
-	private static final String SOFTWARE = "the only Vulkan device it would take is a software one (llvmpipe, cpu)";
+	private static final String SOFTWARE = "the Vulkan device it would take is a software one (llvmpipe, cpu)";
 
 	private static FakeBackend softwareVulkan() {
 		return new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null, () -> BackendsTest.SOFTWARE);
@@ -939,8 +940,46 @@ class BackendsTest {
 				announced::add).fallbackBackend());
 		assertNull(Backends.select("vulkan", null, "sdl", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(new FakeSdlWindow(true, null, true)),
 				announced::add).fallbackBackend());
-		// no preference: the default window of Vulkan, nothing behind it
-		assertNull(Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add).fallbackBackend());
+	}
+
+	@Test
+	void theDefaultWindowOfVulkanHasOpenGlInAwtBehindItWhenNobodyPinnedAWindow() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		// an application that never calls setPreferredWindow (the samples of ewol and ege): SDL3 passes its probe and SDL_CreateWindow may still fail
+		final Backends.Selection taken = Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add);
+		assertEquals("vulkan", taken.backend().name());
+		assertEquals("sdl", taken.window().name());
+		assertEquals("awt", taken.fallback().name());
+		assertEquals("gl", taken.fallbackBackend().name());
+		assertEquals(List.of(), announced);
+		// a window pinned, or a backend named: refused, never replaced
+		assertNull(Backends.select(null, "sdl", null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add).fallbackBackend());
+		assertNull(Backends.select("vulkan", null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add).fallbackBackend());
+		// Vulkan alone, or with OpenGL that cannot run: nothing behind it
+		assertNull(Backends.select(null, null, null, List.of(vulkan, BackendsTest.nullBackend()), BackendsTest.windows(true), announced::add).fallbackBackend());
+		final FakeBackend brokenGl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> "no OpenGL 4.5");
+		assertNull(Backends.select(null, null, null, BackendsTest.preferred(vulkan, brokenGl), BackendsTest.windows(true), announced::add).fallbackBackend());
+		// OpenGL taken by default in AWT: no Vulkan behind it
+		assertNull(Backends.select(null, null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(false), announced::add).fallbackBackend());
+	}
+
+	@Test
+	void aSoftwareVulkanOnTheHeadlessWindowIsTakenWithoutAWarning() {
+		final FakeBackend vulkan = BackendsTest.softwareVulkan();
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection headless = Backends.select(null, "headless", null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add);
+		assertEquals("vulkan", headless.backend().name());
+		assertEquals("headless", headless.window().name());
+		assertEquals(List.of(), announced, "OpenGL was never a candidate for the headless window: nothing to say");
+		// OpenGL that cannot run is news, though: it is the reason the software device is taken
+		final FakeBackend brokenGl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> "no OpenGL 4.5");
+		final Backends.Selection sdl = Backends.select(null, null, null, BackendsTest.preferred(vulkan, brokenGl), BackendsTest.windows(true), announced::add);
+		assertEquals("vulkan", sdl.backend().name());
+		assertEquals(1, announced.size(), announced.toString());
+		assertTrue(announced.get(0).contains("the render backend 'gl' cannot run (no OpenGL 4.5)"), announced.get(0));
 	}
 
 	@Test

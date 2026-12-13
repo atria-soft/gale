@@ -101,7 +101,7 @@ public final class WindowContext extends GaleContext {
 	}
 
 	/**
-	 * Open the window of the choice. A window that was only preferred (nothing pinned it) and that fails to open, after its probe said
+	 * Open the window of the choice. A window that was only preferred or taken by default (nothing pinned it) and that fails to open, after its probe said
 	 * nothing, is closed and replaced by the default window of the API with one {@code WARN} that gives the reason: the window opens
 	 * before any render device or resource exists, so nothing but the window itself is to give back ({@code SdlWindow.open} quits SDL's
 	 * video and, for the last window, SDL itself when it fails). A window that was asked for ({@code -Dgale.window}, no fallback in the
@@ -119,7 +119,7 @@ public final class WindowContext extends GaleContext {
 			}
 			// Vulkan in the preferred SDL window, which fails to open: no other window shows Vulkan, the next backend takes its own (never Vulkan in AWT)
 			final RenderBackendProvider backend = selection.fallbackBackend() != null ? selection.fallbackBackend() : selection.backend();
-			LOGGER.warn("The preferred window '{}' failed to open ({}): the window '{}' ({}) is used instead{} (ask for one with -D{}=NAME to refuse any replacement)",
+			LOGGER.warn("The window '{}' failed to open ({}): the window '{}' ({}) is used instead{} (ask for one with -D{}=NAME to refuse any replacement)",
 					selection.window().name(), WindowContext.reason(first), fallback.name(), backend.api(),
 					backend == selection.backend() ? "" : ", with the render backend '" + backend.name() + "' in place of '" + selection.backend().name() + "'",
 					Backends.WINDOW_PROPERTY);
