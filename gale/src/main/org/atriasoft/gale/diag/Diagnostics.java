@@ -97,7 +97,7 @@ public final class Diagnostics {
 	public static void renderReady(final String window, final boolean onScreen, final RenderReport report, final boolean vsync) {
 		try {
 			if (Diagnostics.sessionLine == null) {
-				Diagnostics.sessionLine = "Session: " + SystemProbe.session(System.getenv()) + ", window " + window;
+				Diagnostics.sessionLine = "Session: " + SystemProbe.session(System.getenv(), window) + ", window " + window;
 				Diagnostics.LOGGER.info(Diagnostics.sessionLine);
 			}
 			final List<String> lines = Diagnostics.renderLines(report, vsync);
@@ -193,7 +193,7 @@ public final class Diagnostics {
 		}
 		lines.addAll(system);
 		final String session = Diagnostics.sessionLine;
-		lines.add(session != null ? session : "Session: " + SystemProbe.session(System.getenv()) + ", no window yet");
+		lines.add(session != null ? session : "Session: " + SystemProbe.session(System.getenv(), "") + ", no window yet");
 		final List<String> rendered = Diagnostics.renderLines;
 		lines.addAll(rendered.isEmpty() ? List.of("Render: no device yet") : rendered);
 		return lines;

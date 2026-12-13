@@ -73,17 +73,31 @@ public final class SystemProbe {
 	}
 
 	/**
-	 * The session of the desktop: {@code XDG_SESSION_TYPE} and {@code XDG_CURRENT_DESKTOP}, each as short words.
+	 * The session of the desktop: {@code XDG_SESSION_TYPE} and {@code XDG_CURRENT_DESKTOP}, each as short words. A wayland session
+	 * whose window is an X11 client ({@code XWayland}: the video driver of SDL is {@code x11}, or the toolkit of AWT is
+	 * {@code XToolkit}) says so: it is not the native Wayland the word alone suggests, and it changes the input, the scale and the
+	 * presentation.
 	 * @param environment the environment
-	 * @return for example {@code x11, desktop KDE}
+	 * @param window the window in words ({@code WindowBackend.describe()}), empty before it is open
+	 * @return for example {@code x11, desktop KDE} or {@code wayland (XWayland), desktop KDE}
 	 */
-	static String session(final Map<String, String> environment) {
+	static String session(final Map<String, String> environment, final String window) {
 		String type = environment.get("XDG_SESSION_TYPE");
 		if (type == null || type.isBlank()) {
 			type = environment.containsKey("WAYLAND_DISPLAY") ? "wayland" : environment.containsKey("DISPLAY") ? "x11" : "none";
 		}
 		final String desktop = environment.get("XDG_CURRENT_DESKTOP");
-		return SystemProbe.word(type) + ", desktop " + (desktop == null || desktop.isBlank() ? "none" : SystemProbe.word(desktop));
+		final String shown = SystemProbe.word(type) + (type.equals("wayland") && SystemProbe.x11Window(window) ? " (XWayland)" : "");
+		return shown + ", desktop " + (desktop == null || desktop.isBlank() ? "none" : SystemProbe.word(desktop));
+	}
+
+	/**
+	 * Whether a window is an X11 client: SDL's {@code video driver x11}, AWT's {@code XToolkit}.
+	 * @param window the window in words, as {@code WindowBackend.describe()} gives it
+	 * @return true for an X11 window
+	 */
+	static boolean x11Window(final String window) {
+		return window.contains("video driver x11") || window.contains("XToolkit");
 	}
 
 	/**
