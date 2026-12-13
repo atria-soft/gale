@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.diag.RenderAdvice;
+import org.atriasoft.gale.diag.RenderReport;
 import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
 import org.atriasoft.gale.render.BufferUsage;
@@ -242,6 +244,47 @@ public final class VkRenderDevice implements RenderDevice {
 	@Override
 	public DeviceCapabilities capabilities() {
 		return this.caps;
+	}
+
+	/**
+	 * The device for the journal: its type, its driver (driverName, driverInfo of {@code VkPhysicalDeviceVulkan12Properties}), the
+	 * Vulkan version, the validation layer, the optional features and the extensions enabled, the driver workarounds.
+	 * @return the report
+	 */
+	@Override
+	public RenderReport report() {
+		return VkRenderDevice.report(this.device.gpu(), this.device.features(), this.device.extensions(),
+				this.device.instance().layers().contains(VulkanInstance.VALIDATION_LAYER));
+	}
+
+	/**
+	 * The report of a Vulkan device. Pure.
+	 * @param gpu the physical device
+	 * @param features the features enabled
+	 * @param extensions the device extensions enabled
+	 * @param validation whether the validation layer is on
+	 * @return the report
+	 */
+	static RenderReport report(final GpuInfo gpu, final Set<GpuFeature> features, final Set<String> extensions, final boolean validation) {
+		final List<String> optional = new ArrayList<>();
+		for (final GpuFeature feature : GpuFeature.values()) {
+			if (!feature.required() && features.contains(feature)) {
+				optional.add(feature.vkName());
+			}
+		}
+		final List<String> details = List.of("optional features " + (optional.isEmpty() ? "none" : String.join(" ", optional)),
+				"extensions " + (extensions.isEmpty() ? "none" : String.join(" ", extensions.stream().sorted().toList())));
+		final Set<String> workarounds = extensions.contains(Vk.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) ? Set.of(RenderAdvice.WORKAROUND_MESA_16948)
+				: Set.of();
+		final String type = switch (gpu.type()) {
+			case DISCRETE -> "discrete GPU";
+			case INTEGRATED -> "integrated GPU";
+			case VIRTUAL -> "virtual GPU";
+			case CPU -> "CPU";
+			case OTHER -> "other";
+		};
+		return new RenderReport("vulkan", gpu.name(), type, "", gpu.driverName(), gpu.driverInfo(), "Vulkan " + Vk.versionText(gpu.apiVersion()), validation, details,
+				workarounds);
 	}
 
 	/**

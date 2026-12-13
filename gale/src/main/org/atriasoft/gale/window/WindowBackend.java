@@ -174,6 +174,25 @@ public interface WindowBackend extends AutoCloseable {
 	boolean isPointerGrabbed();
 
 	/**
+	 * The window and its display in words for the {@code Session:} line of the journal (doc/RUNTIME.md, "Diagnostics"): the
+	 * toolkit, its version and video driver, the refresh rate and the scale of the display. Render thread, once the window is
+	 * open.
+	 * @return for example {@code sdl (SDL 3.2.24, video driver x11), display 60.0 Hz, pixel density 1.00}
+	 */
+	default String describe() {
+		return name();
+	}
+
+	/**
+	 * Whether the window shows on a screen: false for a window that draws off screen (headless, SDL's {@code offscreen} video
+	 * driver), where a software device is no surprise.
+	 * @return true on a screen
+	 */
+	default boolean onScreen() {
+		return true;
+	}
+
+	/**
 	 * The monitors of the system.
 	 * @return the monitors, index 0 is the primary one; empty when the window system has none
 	 */

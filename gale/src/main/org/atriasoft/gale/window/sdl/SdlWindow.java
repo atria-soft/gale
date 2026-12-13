@@ -5,6 +5,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -173,6 +174,28 @@ public final class SdlWindow implements WindowBackend {
 	@Override
 	public String name() {
 		return SdlWindow.NAME;
+	}
+
+	/** SDL's version and video driver, the refresh rate and the pixel density of the display (the Session: line). */
+	@Override
+	public String describe() {
+		if (this.library == null || this.window == null) {
+			return SdlWindow.NAME;
+		}
+		final Sdl sdl = this.sdl();
+		final float hertz = sdl.windowRefreshRate(this.window);
+		return String.format(Locale.ROOT, "%s (SDL %s, video driver %s), display %s, pixel density %.2f", SdlWindow.NAME, Sdl.versionText(sdl.version()),
+				sdl.currentVideoDriver(), hertz > 0.0f ? String.format(Locale.ROOT, "%.1f Hz", hertz) : "refresh rate unknown", sdl.windowPixelDensity(this.window));
+	}
+
+	/** Not on a screen under SDL's {@code offscreen} and {@code dummy} video drivers. */
+	@Override
+	public boolean onScreen() {
+		if (this.library == null) {
+			return true;
+		}
+		final String driver = this.library.currentVideoDriver();
+		return !"offscreen".equals(driver) && !"dummy".equals(driver);
 	}
 
 	private Sdl sdl() {

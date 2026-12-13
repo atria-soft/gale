@@ -113,6 +113,17 @@ public final class HeadlessWindow implements WindowBackend {
 		return HeadlessWindowProvider.NAME;
 	}
 
+	@Override
+	public String describe() {
+		return HeadlessWindowProvider.NAME + " (off screen)";
+	}
+
+	/** Off screen: nothing is shown. */
+	@Override
+	public boolean onScreen() {
+		return false;
+	}
+
 	/**
 	 * Open the window: its size is reported at once (the application gets it with its first events).
 	 * @throws IllegalArgumentException for OpenGL: a headless window has no context to give

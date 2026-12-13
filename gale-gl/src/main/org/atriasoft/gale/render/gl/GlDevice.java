@@ -17,6 +17,7 @@ import java.util.function.IntConsumer;
 import java.util.function.LongConsumer;
 
 import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.diag.RenderReport;
 import org.atriasoft.gale.render.PixelRect;
 import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.BufferUpdate;
@@ -125,6 +126,8 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	 * checks nothing and labels nothing.
 	 */
 	private final boolean checks;
+	/** GL_VENDOR, for the journal ({@link #report()}). */
+	private final String vendor;
 	private int windowWidth;
 	private int windowHeight;
 	private GlWindowTarget window;
@@ -186,6 +189,8 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 		this.caps = queryCapabilities(this.anisotropy);
 		this.maxLabelLength = GL11C.glGetInteger(GL43C.GL_MAX_LABEL_LENGTH);
 		this.checks = GlDevice.wantsChecks(DebugSetting.enabled(), GL11C.glGetInteger(GL30C.GL_CONTEXT_FLAGS));
+		final String vendorName = GL11C.glGetString(GL11C.GL_VENDOR);
+		this.vendor = vendorName == null ? "" : vendorName;
 		// OpenGL starts with dithering on and the pipelines of the API do not model it: it is off once for the context (no caller asks for it),
 		// instead of every frame
 		GL11C.glDisable(GL11C.GL_DITHER);
@@ -318,6 +323,37 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	 */
 	static boolean wantsChecks(final boolean debug, final int contextFlags) {
 		return debug || (contextFlags & GL43C.GL_CONTEXT_FLAG_DEBUG_BIT) != 0;
+	}
+
+	/**
+	 * The device for the journal: GL_RENDERER, GL_VENDOR, GL_VERSION and the driver's part of it, the debug output.
+	 * @return the report of this device
+	 */
+	@Override
+	public RenderReport report() {
+		final String version = this.caps.apiVersion() == null ? "" : this.caps.apiVersion();
+		return new RenderReport("gl", this.caps.deviceName(), "", this.vendor, "", GlDevice.driverInfo(version), "OpenGL " + version, this.checks, List.of(),
+				Set.of());
+	}
+
+	/**
+	 * The driver's part of GL_VERSION: what follows the version number and the profile ({@code 4.6 (Core Profile) Mesa 26.3.1} gives
+	 * {@code Mesa 26.3.1}, {@code 4.6.0 NVIDIA 550.54.14} gives {@code NVIDIA 550.54.14}).
+	 * @param version GL_VERSION
+	 * @return the driver's part, empty when there is none
+	 */
+	static String driverInfo(final String version) {
+		String rest = version.strip();
+		final int space = rest.indexOf(' ');
+		if (space < 0) {
+			return "";
+		}
+		rest = rest.substring(space + 1).strip();
+		if (rest.startsWith("(")) {
+			final int close = rest.indexOf(')');
+			rest = close < 0 ? "" : rest.substring(close + 1).strip();
+		}
+		return rest;
 	}
 
 	/** @return whether the creations check the OpenGL errors and label their objects (debug only) */

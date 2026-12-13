@@ -33,6 +33,8 @@ case "$BACKEND" in
 	gl) APP_FLAGS=(-Dgale.backend=gl -Dgale.window=sdl -Djava.awt.headless=true) ;;
 	*) echo "sdl-x11-input-check: unknown backend '$BACKEND' (vulkan or gl)" >&2; exit 2 ;;
 esac
+# lavapipe and llvmpipe on purpose: their advice is an INFO line, not the WARN the check would count (doc/RUNTIME.md, "Diagnostics").
+APP_FLAGS+=(-Dgale.diag.softwareExpected=true)
 for TOOL in Xvfb xdotool setxkbmap xev ss cc; do
 	command -v "$TOOL" > /dev/null || { echo "sdl-x11-input-check: $TOOL is missing (packages xorg-server-xvfb, xdotool, xorg-setxkbmap, xorg-xev, iproute2, gcc)" >&2; exit 2; }
 done

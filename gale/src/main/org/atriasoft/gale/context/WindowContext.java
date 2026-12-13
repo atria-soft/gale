@@ -10,6 +10,7 @@ import java.util.function.Consumer;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.GaleApplication;
+import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
@@ -50,6 +51,8 @@ public final class WindowContext extends GaleContext {
 	private final FrameDriver driver = new Driver();
 	/** True once the render device could not be made on the surface: nothing is drawn, the application is stopping. */
 	private volatile boolean noRenderDevice = false;
+	/** The vertical sync the journal said last (its {@code Render:} lines), {@code null} before the first render device. */
+	private volatile Boolean vsyncSaid = null;
 	/** First error that ended the loop, handed to the default uncaught exception handler at the end. */
 	private Throwable fatalError = null;
 	/** The thread that runs the loop of the window ({@link #run}), null before: an action posted from it needs no wake-up. */
@@ -267,7 +270,13 @@ public final class WindowContext extends GaleContext {
 
 	@Override
 	protected void setVsyncThreadGUI(final boolean status) {
-		this.window.setVsync(WindowContext.vsync(status));
+		final boolean effective = WindowContext.vsync(status);
+		this.window.setVsync(effective);
+		final Boolean said = this.vsyncSaid;
+		if (said != null && said.booleanValue() != effective) {
+			this.vsyncSaid = effective;
+			LOGGER.info("Render: vsync {} (the application changed it)", effective ? "on" : "off");
+		}
 	}
 
 	@Override
@@ -348,6 +357,7 @@ public final class WindowContext extends GaleContext {
 			try {
 				setRenderDevice(WindowContext.this.backend.create(WindowContext.this.window));
 				WindowContext.this.noRenderDevice = false;
+				reportDevice();
 			} catch (final RenderException ex) {
 				// the resources of gale are objects of the device (RENDER_API.md, R2.6): without one nothing they hold is drawn,
 				// and stop() only acts at the next loop: nothing is drawn until then
@@ -355,6 +365,20 @@ public final class WindowContext extends GaleContext {
 				LOGGER.error("No render device for the backend '{}', the application stops: {}", WindowContext.this.backend.name(),
 						ex.getMessage());
 				stop(1);
+			}
+		}
+
+		/** The Session: and Render: lines of the journal and the advice of the device (doc/RUNTIME.md, "Diagnostics"): never a failure of the start. */
+		private void reportDevice() {
+			try {
+				final WindowBackend shown = WindowContext.this.window;
+				final Boolean said = WindowContext.this.vsyncSaid;
+				final boolean vsync = said != null ? said.booleanValue()
+						: VsyncSetting.effective(getApplication().isVsync(), System.getProperty(VsyncSetting.PROPERTY));
+				WindowContext.this.vsyncSaid = vsync;
+				Diagnostics.renderReady(shown.describe(), shown.onScreen(), getRenderDevice().report(), vsync);
+			} catch (final RuntimeException ex) {
+				LOGGER.debug("The render device could not be described: {}", ex.toString());
 			}
 		}
 

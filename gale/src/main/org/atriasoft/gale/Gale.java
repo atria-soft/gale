@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
+import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.platform.Platform;
 import org.atriasoft.gale.platform.Platforms;
 import org.atriasoft.gale.render.RenderSettings;
@@ -98,6 +99,8 @@ public class Gale {
 	 */
 	public static int run(final GaleApplication application, final String[] arg) {
 		init();
+		// the System: and Power: lines of the journal, before anything can crash (doc/RUNTIME.md, "Diagnostics")
+		Diagnostics.logSystem();
 		// the platform opens before the window and the render device (Steam wants it so for its overlay), and closes with the
 		// application (GaleContext.operatingSystemShutdown), or here when no window opens
 		try {

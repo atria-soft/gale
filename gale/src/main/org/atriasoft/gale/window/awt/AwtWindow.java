@@ -31,6 +31,7 @@ import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -105,6 +106,23 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	@Override
 	public String name() {
 		return AwtWindowProvider.NAME;
+	}
+
+	/** The toolkit of AWT, the refresh rate and the scale of the screen of the window (the Session: line). */
+	@Override
+	public String describe() {
+		final String toolkit = Toolkit.getDefaultToolkit().getClass().getSimpleName();
+		if (GraphicsEnvironment.isHeadless()) {
+			return AwtWindowProvider.NAME + " (" + toolkit + ", headless)";
+		}
+		final JFrame shown = this.frame;
+		GraphicsConfiguration configuration = shown == null ? null : shown.getGraphicsConfiguration();
+		if (configuration == null) {
+			configuration = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration();
+		}
+		final int hertz = configuration.getDevice().getDisplayMode().getRefreshRate();
+		return String.format(Locale.ROOT, "%s (%s), display %s, scale %.2f", AwtWindowProvider.NAME, toolkit,
+				hertz > 0 ? hertz + " Hz" : "refresh rate unknown", configuration.getDefaultTransform().getScaleX());
 	}
 
 	@Override

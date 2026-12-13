@@ -4,6 +4,7 @@ import java.lang.foreign.MemorySegment;
 import java.util.List;
 
 import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.diag.RenderReport;
 
 /** Entry point of a backend: makes the objects and runs the frames. Render thread only, unless said otherwise. */
 public interface RenderDevice extends AutoCloseable {
@@ -12,6 +13,17 @@ public interface RenderDevice extends AutoCloseable {
 	 * @return the capabilities
 	 */
 	DeviceCapabilities capabilities();
+
+	/**
+	 * The device for the journal: backend, device, driver, API, debug layer (the {@code Render:} lines, doc/RUNTIME.md
+	 * "Diagnostics"). By default what {@link #capabilities()} says; a backend gives more (Vulkan: the type of the device, its
+	 * driver and its version; OpenGL: GL_VENDOR). Render thread.
+	 * @return the report
+	 */
+	default RenderReport report() {
+		final DeviceCapabilities caps = capabilities();
+		return RenderReport.basic(caps.backend(), caps.deviceName(), caps.apiVersion());
+	}
 
 	/**
 	 * A buffer; STATIC takes its whole content here, DYNAMIC may start empty (initialData null).
