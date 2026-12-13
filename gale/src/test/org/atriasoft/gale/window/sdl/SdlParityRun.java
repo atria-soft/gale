@@ -585,6 +585,11 @@ public final class SdlParityRun {
 		}
 		System.out.println(passed ? "sdl-parity-run: PASS" : "sdl-parity-run: FAIL");
 		System.out.flush();
+		if (passed && Boolean.getBoolean("parity.nohalt")) {
+			// the end of an application whose main ignores the code (AWT ended with System.exit, SDL does not): the JVM must stop alone,
+			// every thread of gale being done (a non-daemon thread left behind keeps it alive until the timeout of the script)
+			return;
+		}
 		Runtime.getRuntime().halt(passed ? 0 : 1);
 	}
 }

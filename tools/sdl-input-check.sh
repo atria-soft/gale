@@ -121,9 +121,10 @@ EOF
 		sleep 0.1
 	done
 	DBUS_SESSION_BUS_ADDRESS=$(head -1 "$OUT/bus.address") timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off \
-		-Dgale.backend=vulkan -Dparity.screensaver=false --enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.window.sdl.SdlParityRun offscreen bus > "$OUT/parity-bus.log" 2>&1
+		-Dgale.backend=vulkan -Dparity.screensaver=false -Dparity.nohalt=true --enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.window.sdl.SdlParityRun offscreen bus > "$OUT/parity-bus.log" 2>&1
 	GOT=$?
 	kill "$BUS_PID" 2> /dev/null
+	# -Dparity.nohalt: main returns, nothing halts the JVM: it ended alone (a status 124 would be the timeout) as an editor's main does
 	grep -E "^(ok|skip|FAIL|     |sdl-parity-run)" "$OUT/parity-bus.log" | grep -E "eyedropper|sdl-parity-run|FAIL"
 	if [ "$GOT" -ne 0 ]; then
 		echo "FAIL SdlParityRun on a private bus: exit status $GOT (log: $OUT/parity-bus.log)"
