@@ -2,9 +2,11 @@ package org.atriasoft.gale.context;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.ServiceLoader;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -304,11 +306,13 @@ public final class Backends {
 		Deferred deferred = null;
 		boolean draws = false;
 		boolean probeFailed = false;
+		int drawing = 0;
 		for (final RenderBackendProvider backend : backends) {
 			if (backend.api() == RenderApi.NONE) {
 				continue;
 			}
 			draws = true;
+			drawing++;
 			final String preferredOnly = Backends.preferredWindowShowsOthers(windowName, preferredWindow, backend, backends, windows);
 			if (preferredOnly != null) {
 				LOGGER.debug("The render backend '{}' ({}) is passed over: {}", backend.name(), backend.api(), preferredOnly);
@@ -356,6 +360,11 @@ public final class Backends {
 					+ Backends.modules(false) + " bring the ones that draw, at runtime scope)");
 		}
 		if (!probeFailed && windowRefused != null) {
+			if (Backends.isBlank(windowName) && windowRefusals.size() == drawing) {
+				// every drawing backend lacks a default window (SDL3 is unusable here, AWT is no default): the refusal of the whole choice,
+				// not of the backend of the highest priority alone
+				throw new IllegalArgumentException(Backends.noDefaultWindow(backends, windows));
+			}
 			// nothing was probed: the usual refusal of the window, for the backend of the highest priority
 			Backends.chooseWindow(windowName, windowRefused, windows);
 		}
@@ -463,6 +472,33 @@ public final class Backends {
 	 * suffix for a message: empty when none gives a reason. A probe that throws counts as a reason.
 	 */
 	private static String windowReasons(final RenderBackendProvider backend, final List<WindowBackendProvider> windows) {
+		final List<String> reasons = Backends.windowReasonList(backend, windows);
+		return reasons.isEmpty() ? "" : " (" + String.join("; ", reasons) + ")";
+	}
+
+	/**
+	 * The refusal of a choice where no drawing backend has a default window: it says why the windows cannot open, and the way out. Since
+	 * lot S5.4 SDL3's window is the only default window of Vulkan and OpenGL, so it is the reason of SDL3 that matters, not the backend
+	 * of the highest priority the choice happened to ask first.
+	 */
+	private static String noDefaultWindow(final List<RenderBackendProvider> backends, final List<WindowBackendProvider> windows) {
+		final List<String> names = new ArrayList<>();
+		final Set<String> reasons = new LinkedHashSet<>();
+		for (final RenderBackendProvider backend : backends) {
+			if (backend.api() != RenderApi.NONE) {
+				names.add("'" + backend.name() + "' (" + backend.api() + ")");
+				reasons.addAll(Backends.windowReasonList(backend, windows));
+			}
+		}
+		return "No window opens by default for the render backends " + String.join(", ", names) + ": "
+				+ (reasons.isEmpty() ? "the SDL3 window, the default window of every drawing backend since lot S5.4, is not available"
+						: String.join("; ", reasons))
+				+ ". AWT is no default window any more; until lot S5.6 removes it, -D" + Backends.WINDOW_PROPERTY + "=awt -D"
+				+ Backends.BACKEND_PROPERTY + "=gl opens OpenGL in the AWT window (-D" + Backends.WINDOW_PROPERTY
+				+ "=headless draws Vulkan off screen); install SDL3 (libSDL3.so.0) and start from a graphical session to get the default window";
+	}
+
+	private static List<String> windowReasonList(final RenderBackendProvider backend, final List<WindowBackendProvider> windows) {
 		final List<String> reasons = new ArrayList<>();
 		for (final WindowBackendProvider window : windows) {
 			if (!window.supports(backend.api())) {
@@ -478,7 +514,7 @@ public final class Backends {
 				reasons.add("the window '" + window.name() + "' cannot open (" + Backends.oneLine(reason.isBlank() ? "no reason given" : reason) + ")");
 			}
 		}
-		return reasons.isEmpty() ? "" : " (" + String.join("; ", reasons) + ")";
+		return reasons;
 	}
 
 	/**

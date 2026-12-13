@@ -105,14 +105,16 @@ if [ -n "$(ldconfig -p 2> /dev/null | grep 'libSDL3\.so\.0')" ] || [ -e /usr/lib
 	count A2-default-window "cannot run" 0
 else
 	run A2-default-window "$LAVAPIPE" 1 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
-	has A2-default-window "NO-WINDOW No window shows the render API VULKAN"
+	has A2-default-window "NO-WINDOW No window opens by default for the render backends 'vulkan' (VULKAN), 'gl' (OPENGL)"
 	has A2-default-window "SDL3"
+	has A2-default-window "-Dgale.window=awt -Dgale.backend=gl"
 fi
 
 if [ -n "$(ldconfig -p 2> /dev/null | grep 'libSDL3\.so\.0')" ] || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ]; then
 	VIDEO=x11 run A3-no-display "$LAVAPIPE" 1 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
-	has A3-no-display "NO-WINDOW No window shows the render API VULKAN of the backend 'vulkan' by default"
-	has A3-no-display "(the window 'sdl' cannot open (SDL3 cannot initialise its video"
+	has A3-no-display "NO-WINDOW No window opens by default for the render backends 'vulkan' (VULKAN), 'gl' (OPENGL)"
+	has A3-no-display "the window 'sdl' cannot open (SDL3 cannot initialise its video"
+	has A3-no-display "-Dgale.window=awt -Dgale.backend=gl"
 	count A3-no-display "SELECTED" 0
 fi
 

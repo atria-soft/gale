@@ -283,7 +283,7 @@ class BackendsTest {
 		assertEquals(asked, other.asked);
 		// without SDL3 no backend that draws has a default window: the refusal gives the reasons, AWT is never taken in its place
 		final String none = assertThrows(IllegalArgumentException.class, () -> BackendsTest.select(null, null)).getMessage();
-		assertTrue(none.contains("by default") && none.contains("-Dgale.window=NAME"), none);
+		assertTrue(none.contains("by default") && none.contains("SDL3") && none.contains("-Dgale.window=awt -Dgale.backend=gl"), none);
 	}
 
 	@Test
@@ -1028,6 +1028,35 @@ class BackendsTest {
 				announced::add).fallbackBackend());
 		assertNull(Backends.select("vulkan", null, "sdl", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(new FakeSdlWindow(true, null, true)),
 				announced::add).fallbackBackend());
+	}
+
+	@Test
+	void whenNoDrawingBackendHasADefaultWindowTheRefusalGivesTheReasonOfSdl3AndTheWayOutUntilAwtGoes() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final String why = "libSDL3.so.0 cannot be loaded";
+		final List<RenderBackendProvider> backends = BackendsTest.preferred(vulkan, gl);
+		final String refusal = assertThrows(IllegalArgumentException.class,
+				() -> Backends.select(null, null, null, backends, BackendsTest.windows(new FakeSdlWindow(false, why, true)), message -> {
+				})).getMessage();
+		// both backends are named (not only the one of the highest priority), SDL3's reason is given once, and the way out until lot S5.6
+		assertTrue(refusal.contains("by default") && refusal.contains("'vulkan' (VULKAN)") && refusal.contains("'gl' (OPENGL)"), refusal);
+		assertEquals(1, refusal.split(why, -1).length - 1, refusal);
+		assertTrue(refusal.contains("-Dgale.window=awt -Dgale.backend=gl"), refusal);
+		assertFalse(refusal.contains("ask for one with"), "no longer the refusal of the backend of the highest priority alone: " + refusal);
+		// the same without a reason from the window: the dedicated message too
+		final String noReason = assertThrows(IllegalArgumentException.class,
+				() -> Backends.select(null, null, null, backends, BackendsTest.windows(false), message -> {
+				})).getMessage();
+		assertTrue(noReason.contains("SDL3") && noReason.contains("-Dgale.window=awt -Dgale.backend=gl"), noReason);
+		// a window or a backend named keeps its own refusal
+		final String named = assertThrows(IllegalArgumentException.class,
+				() -> Backends.select("gl", null, null, backends, BackendsTest.windows(new FakeSdlWindow(false, why, true)), message -> {
+				})).getMessage();
+		assertTrue(named.contains("'gl'") && named.contains(why) && !named.contains("'vulkan' (VULKAN)"), named);
+		// one default window of OpenGL is enough: no refusal
+		assertEquals("gltest", Backends.select(null, null, null, backends, BackendsTest.windowsWithGl(new FakeSdlWindow(false, why, true)), message -> {
+		}).window().name());
 	}
 
 	@Test
