@@ -18,6 +18,7 @@ import org.atriasoft.etk.Color;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
+import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.DragStatus;
 import org.atriasoft.gale.context.DropData;
@@ -111,6 +112,8 @@ public final class SdlParityRun {
 
 	private static final class ParityApplication extends GaleApplication {
 		private final String mode;
+		/** A private session bus (without a portal) is in the environment: the window can pick, and the portal answers unsupported. */
+		private final boolean bus;
 		private final List<Step> steps = new ArrayList<>();
 		private final List<String> problems = new ArrayList<>();
 		private Probe probe;
@@ -122,8 +125,9 @@ public final class SdlParityRun {
 		private Step pending;
 		private final List<String> drags = new ArrayList<>();
 
-		ParityApplication(final String mode) {
+		ParityApplication(final String mode, final boolean bus) {
 			this.mode = mode;
+			this.bus = bus;
 			setSize(new Vector2f(SdlParityRun.WIDTH, SdlParityRun.HEIGHT));
 		}
 
@@ -203,6 +207,31 @@ public final class SdlParityRun {
 		private void script() {
 			this.cursorSteps();
 			this.dropSteps();
+			this.pickSteps();
+		}
+
+		/**
+		 * The eyedropper is the portal alone (Q-S5-1): without a session bus the window cannot pick and the answer is unsupported at
+		 * once; on the private bus of the script (no portal on it: the chain ends unsupported after the call) it can.
+		 */
+		private void pickSteps() {
+			final List<ColorPickResult> results = new ArrayList<>();
+			this.add("the eyedropper " + (this.bus ? "is offered on a session bus, and its portal is missing: unsupported" : "is not offered without a session bus"), () -> {
+				results.clear();
+				this.window.pickScreenColor(results::add);
+			}, () -> {
+				if (this.window.canPickScreenColor() != this.bus) {
+					return "canPickScreenColor is " + this.window.canPickScreenColor();
+				}
+				final long deadline = System.nanoTime() + 20_000_000_000L;
+				while (results.isEmpty() && System.nanoTime() < deadline) {
+					Thread.sleep(20);
+				}
+				if (results.size() != 1) {
+					return "the pick gave " + results.size() + " results";
+				}
+				return results.get(0).status() == ColorPickResult.Status.UNSUPPORTED ? null : "the pick ended " + results.get(0);
+			});
 		}
 
 		/** A step that pushes the events of a drop, one per frame boundary, and compares the drags the application got. */
@@ -304,15 +333,15 @@ public final class SdlParityRun {
 	}
 
 	/**
-	 * @param args {@code offscreen} or {@code x11}
+	 * @param args {@code offscreen} or {@code x11}, then {@code bus} when the environment holds the address of a private session bus
 	 */
 	public static void main(final String[] args) {
-		if (args.length != 1 || !(args[0].equals("offscreen") || args[0].equals("x11"))) {
-			System.out.println("usage: SdlParityRun offscreen|x11");
+		if (args.length < 1 || args.length > 2 || !(args[0].equals("offscreen") || args[0].equals("x11")) || (args.length == 2 && !args[1].equals("bus"))) {
+			System.out.println("usage: SdlParityRun offscreen|x11 [bus]");
 			Runtime.getRuntime().halt(2);
 		}
 		Gale.init();
-		final ParityApplication application = new ParityApplication(args[0]);
+		final ParityApplication application = new ParityApplication(args[0], args.length == 2);
 		final int status = Gale.run(application, new String[0]);
 		final boolean passed = status == 0 && application.verdict();
 		if (status != 0) {

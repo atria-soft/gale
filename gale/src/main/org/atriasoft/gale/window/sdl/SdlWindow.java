@@ -11,9 +11,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.context.ColorPickHandle;
+import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
@@ -27,6 +30,9 @@ import org.atriasoft.gale.window.WindowBackend;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowIdentity;
 import org.atriasoft.gale.window.WindowListener;
+import org.atriasoft.gale.window.pick.ChainedScreenPicker;
+import org.atriasoft.gale.window.pick.PortalScreenPicker;
+import org.atriasoft.gale.window.pick.ScreenPicker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -177,6 +183,8 @@ public final class SdlWindow implements WindowBackend {
 	private volatile boolean vsync;
 	private boolean laterLogged;
 	private boolean closed;
+	/** The way to pick a color on the screen (lot S5.1): the portal of the desktop alone, which touches no SDL (any thread). */
+	private final ScreenPicker screenPicker;
 	/**
 	 * The cursors made so far (lot S5.1), by {@link #cursorKey}: gale's shapes that stand for one cursor of SDL share it. A null pointer
 	 * for a shape SDL could not make, which shows the default one. Loop thread only.
@@ -185,9 +193,38 @@ public final class SdlWindow implements WindowBackend {
 	/** The last shape the application asked, shown again when the pointer is released (a grabbed pointer is hidden by SDL). */
 	private Cursor requestedCursor;
 
+	/** The eyedropper is the portal of the desktop (doc/SDL_S5.md section 2.3, decision Q-S5-1): no capture of the screen by this process. */
+	public SdlWindow() {
+		this(new ChainedScreenPicker(List.of(new PortalScreenPicker())));
+	}
+
+	/**
+	 * A window with another way to pick a color (the tests give a fake).
+	 * @param screenPicker the way
+	 */
+	SdlWindow(final ScreenPicker screenPicker) {
+		this.screenPicker = Objects.requireNonNull(screenPicker, "screenPicker");
+	}
+
 	@Override
 	public String name() {
 		return SdlWindow.NAME;
+	}
+
+	/**
+	 * Whether the desktop has a portal to pick with: a session bus is reachable at first sight (nothing is called, so the portal may
+	 * still answer {@code unsupported} at the pick: its {@code Screenshot} interface and {@code PickColor} are known by the call only).
+	 * Any thread, SDL untouched.
+	 */
+	@Override
+	public boolean canPickScreenColor() {
+		return this.screenPicker.isSupported();
+	}
+
+	/** The pick of the portal, on its own threads (D-Bus): SDL is not called, any thread. */
+	@Override
+	public ColorPickHandle pickScreenColor(final Consumer<ColorPickResult> onResult) {
+		return this.screenPicker.pick(onResult);
 	}
 
 	/** SDL's version and video driver, the refresh rate and the pixel density of the display (the Session: line). */

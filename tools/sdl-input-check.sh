@@ -104,5 +104,31 @@ if [ "$GOT" -ne 0 ]; then
 	echo "FAIL SdlParityRun: exit status $GOT (log: $OUT/parity.log)"
 	STATUS=1
 fi
+# The eyedropper on a private session bus (never the bus of the user): a dbus-daemon of its own, without service directories, so that no
+# portal is started; the window is offered the pick (a bus is there) and the portal that is not there ends it unsupported.
+if [ -x /usr/bin/dbus-daemon ]; then
+	echo "=== the eyedropper on a private session bus without a portal"
+	cat > "$OUT/bus.conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path=$XDG_RUNTIME_DIR/private-bus</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
+EOF
+	/usr/bin/dbus-daemon --config-file="$OUT/bus.conf" --nofork --print-address > "$OUT/bus.address" 2> "$OUT/bus.log" &
+	BUS_PID=$!
+	for _ in $(seq 50); do
+		[ -s "$OUT/bus.address" ] && break
+		sleep 0.1
+	done
+	DBUS_SESSION_BUS_ADDRESS=$(head -1 "$OUT/bus.address") timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off \
+		-Dgale.backend=vulkan --enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.window.sdl.SdlParityRun offscreen bus > "$OUT/parity-bus.log" 2>&1
+	GOT=$?
+	kill "$BUS_PID" 2> /dev/null
+	grep -E "^(ok|skip|FAIL|     |sdl-parity-run)" "$OUT/parity-bus.log" | grep -E "eyedropper|sdl-parity-run|FAIL"
+	if [ "$GOT" -ne 0 ]; then
+		echo "FAIL SdlParityRun on a private bus: exit status $GOT (log: $OUT/parity-bus.log)"
+		STATUS=1
+	fi
+else
+	echo "skip the eyedropper on a private session bus (no /usr/bin/dbus-daemon)"
+fi
 [ "$STATUS" -eq 0 ] && echo "sdl-input-check: all passed"
 exit "$STATUS"

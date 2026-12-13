@@ -109,7 +109,12 @@ do not look at a picker are not shown one), then `simulatePick(Color)`, `simulat
 `simulatePickFailure(String)` answer the pick under way (`isPickPending()`); tests `HeadlessPickTest`,
 `PortalScreenPickerTest` (against a fake `PortalBus`), `DBusPortalBusTest` (the real library on a private `dbus-daemon`
 with a fake portal, skipped without the daemon), `ChainedScreenPickerTest`. A context that is not a `WindowContext` overrides `isScreenPickSupportedImpl` and
-`pickScreenColorImpl`; the default is unsupported. The SDL window has no way to pick yet.
+`pickScreenColorImpl`; the default is unsupported. The SDL window (lot S5.1, decision Q-S5-1) picks through the portal alone (a `ChainedScreenPicker` of one `PortalScreenPicker`, no
+SDL call, any thread; no capture of the screen by this process, so no `Robot` and no X11 capture): `canPickScreenColor` is true when a
+session bus is reachable at first sight (the portal's `Screenshot.PickColor` is known by the call only, which may still end
+`UNSUPPORTED`), false otherwise, and ewol then hides the eye of its color dialog. `-Dgale.pick.portal=false` means no eyedropper.
+`SdlWindowPickTest` (a fake picker), and `tools/sdl-input-check.sh` (no bus: not offered; a private `dbus-daemon` without a portal:
+offered, then unsupported).
 
 ### Window Management Methods
 
