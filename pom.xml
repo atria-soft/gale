@@ -26,6 +26,11 @@
 		</developer>
 	</developers>
 	<properties>
+		<!-- The Vulkan driver the test JVMs (and the JVMs they start) may load: lavapipe's, in software. Never a real GPU: since lot R6bis a
+			gale application started without -Dgale.backend probes Vulkan first, which loads every installed driver. A missing file leaves the
+			loader no driver at all (the probe finds no device and the default takes OpenGL), never the driver of the machine.
+			-Dgale.test.vk.icd=FILE points to another lavapipe file; the guard is checked by GpuGuardTest. -->
+		<gale.test.vk.icd>/usr/share/vulkan/icd.d/lvp_icd.json</gale.test.vk.icd>
 		<!-- a targeted run (-Dtest=Foo) from the root: the modules that do not hold the test match nothing and must not fail -->
 		<surefire.failIfNoSpecifiedTests>false</surefire.failIfNoSpecifiedTests>
 	</properties>
@@ -103,6 +108,13 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
 				<version>3.2.5</version>
+				<configuration>
+					<!-- no real GPU in a test (gale/CLAUDE.md): lavapipe alone, the implicit layers of the drivers off; GpuGuardTest reads this -->
+					<environmentVariables>
+						<VK_DRIVER_FILES>${gale.test.vk.icd}</VK_DRIVER_FILES>
+						<VK_LOADER_LAYERS_DISABLE>~implicit~</VK_LOADER_LAYERS_DISABLE>
+					</environmentVariables>
+				</configuration>
 			</plugin>
 			<!-- Java-doc generation for stand-alone site -->
 			<plugin>
