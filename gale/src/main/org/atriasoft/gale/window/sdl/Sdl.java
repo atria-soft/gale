@@ -86,6 +86,8 @@ final class Sdl {
 	static final int EVENT_DISPLAY_LAST = 0x158;
 	/** {@code SDL_EVENT_WINDOW_DISPLAY_CHANGED}: the window is on another display, whose identifier is {@code data1}. */
 	static final int EVENT_WINDOW_DISPLAY_CHANGED = 0x213;
+	/** {@code SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED}: the display scale of the window changed (its density with it). */
+	static final int EVENT_WINDOW_DISPLAY_SCALE_CHANGED = 0x214;
 	/** {@code SDL_EVENT_WINDOW_EXPOSED}. */
 	static final int EVENT_WINDOW_EXPOSED = 0x204;
 	/** {@code SDL_EVENT_WINDOW_MOVED}: data1, data2 the position. */

@@ -164,6 +164,17 @@ class SdlDropTest {
 	}
 
 	@Test
+	void aNewSurfaceMovesTheNextDragsAndNotTheOnesBefore() {
+		this.drop.begin();
+		this.drop.position(10.0f, 20.0f);
+		// the window was resized (or its density changed): the next positions are placed on the new surface
+		this.drop.surface(160.0f, 1.5f);
+		this.drop.position(10.0f, 20.0f);
+		assertEquals(new Vector2f(10.0f, 80.0f), this.recorder.drags.get(0).position());
+		assertEquals(new Vector2f(15.0f, 130.0f), this.recorder.drags.get(1).position());
+	}
+
+	@Test
 	void aPathWithABadCharacterIsSkipped() {
 		this.drop.begin();
 		this.drop.position(0.0f, 0.0f);

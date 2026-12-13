@@ -513,6 +513,18 @@ public final class SdlParityRun {
 				this.probe.drop(Sdl.EVENT_DROP_POSITION, this.window.windowId() + 77, 3, 3, null);
 				this.probe.drop(Sdl.EVENT_DROP_COMPLETE, this.window.windowId() + 77, 3, 3, null);
 			});
+			// a drop is placed on the surface as it is now: the height of the pixels is read again at each resize (it was set once)
+			final int taller = SdlParityRun.HEIGHT + 60;
+			this.add("", () -> this.window.setSize(new Vector2f(SdlParityRun.WIDTH + 40, taller)), null);
+			this.settle();
+			this.addDrop("a drop after the window was resized is placed on the new height", () -> {
+				drop(Sdl.EVENT_DROP_BEGIN, 0, 0, null);
+				drop(Sdl.EVENT_DROP_POSITION, 10, 20, null);
+				drop(Sdl.EVENT_DROP_TEXT, 10, 20, "x");
+				drop(Sdl.EVENT_DROP_COMPLETE, 10, 20, null);
+			}, "ENTER 10.0," + (taller - 20) + ".0 UNKNOWN", "DROP 10.0," + (taller - 20) + ".0 TEXT [x]");
+			this.add("", () -> this.window.setSize(new Vector2f(SdlParityRun.WIDTH, SdlParityRun.HEIGHT)), null);
+			this.settle();
 		}
 
 		/** Every shape of gale is shown without an error, and SDL's own cursor is the one made for it. */

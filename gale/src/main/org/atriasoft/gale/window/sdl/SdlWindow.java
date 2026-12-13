@@ -386,9 +386,8 @@ public final class SdlWindow implements WindowBackend {
 		final long flags = sdl.windowFlags(made);
 		this.minimized = (flags & Sdl.WINDOW_MINIMIZED) != 0;
 		this.input = new SdlInput(this.listener, (scancode, mod) -> sdl.keyFromScancode(scancode, mod, false));
-		this.input.surface(this.pixelHeight, this.density());
 		this.drop = new SdlDrop(this.listener);
-		this.drop.surface(this.pixelHeight, this.density());
+		this.surfaceChanged();
 		this.input.focus((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
 		this.listener.focusChanged((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
 		this.wakeType = sdl.registerEvents(1);
@@ -528,6 +527,13 @@ public final class SdlWindow implements WindowBackend {
 	private float density() {
 		final float density = this.sdl().windowPixelDensity(this.requireWindow());
 		return density > 0.0f ? density : 1.0f;
+	}
+
+	/** The surface (its height in pixels, the pixels of one coordinate) changed: the pointer and the drops of other programs are placed on it. */
+	private void surfaceChanged() {
+		final float density = this.density();
+		this.input.surface(this.pixelHeight, density);
+		this.drop.surface(this.pixelHeight, density);
 	}
 
 	private void readPixelSize() {
@@ -756,7 +762,7 @@ public final class SdlWindow implements WindowBackend {
 				this.pixelWidth = data1;
 				this.pixelHeight = data2;
 				if (data1 > 0 && data2 > 0) {
-					this.input.surface(data2, this.density());
+					this.surfaceChanged();
 					this.listener.resized(new Vector2f(data1, data2));
 				}
 			}
@@ -804,11 +810,14 @@ public final class SdlWindow implements WindowBackend {
 				}
 				this.minimized = false;
 				this.readPixelSize();
+				this.surfaceChanged();
 				this.listener.exposed();
 			}
 			case Sdl.EVENT_WINDOW_EXPOSED -> this.listener.exposed();
+			// the pixels of one coordinate changed: the pointer and the drops are placed with the new density
+			case Sdl.EVENT_WINDOW_DISPLAY_SCALE_CHANGED -> this.surfaceChanged();
 			default -> {
-				// shown, hidden, display and scale changes: nothing to do
+				// shown and hidden: nothing to do
 			}
 		}
 	}
