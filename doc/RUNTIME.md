@@ -226,8 +226,8 @@ daemon, one thread so the changes arrive in order) and handed to the window on t
 `SDL3.dll`, `libSDL3.0.dylib`), bound by hand through FFM, loaded only when Vulkan asks for its default window or `sdl` is named
 (never for OpenGL unless asked: `-Dgale.window=sdl -Dgale.backend=gl`). It shows Vulkan: a window `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE` of the size asked, placed where asked
 (else where the window system puts it), its loop on the thread of `Gale.run` (`SdlLoop`, lot S1.3): a turn that drew waits for the rest
-of its frame budget (`setTargetFps`, 60 by default, 16.67 ms: AWT's pacing, so a loop that asks a redraw each turn does not run at 100 % of a
-core), scheduled absolutely (no drift: 60.0 images a second on average), and serves each event as it arrives; with the vsync on (a FIFO
+of its frame budget (the frame limit, "Frame Rate Control": `display` by default, 16.67 ms for a fixed 60: AWT's pacing, so a loop that asks a redraw each turn does not run at 100 % of a
+core; no budget at all, the next frame at once, when the limit is `unlimited` or follows the display with the present blocking), scheduled absolutely (no drift: 60.0 images a second on average), and serves each event as it arrives; with the vsync on (a FIFO
 present, an OpenGL swap interval the context says it has) and a target at or above the display's refresh rate (SDL says it) the loop waits only for a
 **floor**, until 1.5 ms before the end of its budget: a swap that really blocks has spent it already, so nothing is waited on top of it, and a swap that returns
 at once (GLX gives back the interval asked whatever Mesa's `vblank_mode=0`, `__GL_SYNC_TO_VBLANK=0` or a compositor do) cannot make the loop free-run at 100 % of
@@ -292,7 +292,7 @@ the exit code at the end):
 1. **Process events** — drain all pending GUI events (`processEventsGui()`)
 2. **Render** — `surface.render()` (the canvas' `paintGL()`) reports a new size of the canvas, then calls `operatingSystemDraw(false)` (only draws if `needRedraw` flag is set) and `swapBuffers()` when it drew
 3. **Process post-render events** — handle events that arrived during rendering
-4. **Sleep** — wait for remaining frame budget to maintain target FPS
+4. **Sleep** — wait for remaining frame budget to maintain the frame limit (no wait after a frame that drew when the limit has no sleep: "Frame Rate Control")
 
 The headless window runs the same steps on the thread that called `Gale.run` (no pacing while the application asks a
 redraw, a wait of one frame time otherwise) until the application stops; then `Gale.run` returns its exit code without
@@ -324,13 +324,36 @@ dead one (`operatingSystemOpenGlContextDestroy()`, no OpenGL call) before it mak
 
 ```java
 GaleContext context = ...;
-context.setTargetFps(60);     // default: 60 FPS
-context.setTargetFps(120);    // for high refresh rate
-int fps = context.getTargetFps();
-long frameMs = context.getTargetFrameTimeMs();  // e.g. 16ms for 60 FPS
+context.setFrameLimit(FrameLimit.display());    // default: follow the display
+context.setFrameLimit(FrameLimit.unlimited());  // no sleep at all
+context.setFrameLimit(FrameLimit.fixed(120));   // 120 images a second
+context.setTargetFps(60);                       // = setFrameLimit(FrameLimit.fixed(60)): the editors' call
+FrameLimit limit = context.getFrameLimit();
+int fps = context.getTargetFps();               // effective: the fixed rate, else the rate the frames follow (display, or 60)
+long frameMs = context.getTargetFrameTimeMs();  // the same in ms (at least 1)
 ```
 
-The frame rate limiter uses `Thread.sleep()` for the remaining frame budget. Events are processed in batches before each frame, preventing event accumulation during drag operations.
+The frame limit (`FrameLimit`, any thread, default `display`) says what the loop sleeps to; it is read at each frame, and **follows the state of
+the device**: the vertical sync (`setVsync`, also at run time) and the refresh rate of the display (`WindowBackend.displayHertz()`, read when
+the device is made, when the application changes the vsync, when the window reports another monitor and then once a second, so a window moved to
+another display follows it).
+
+| Limit | Vsync on | Vsync off |
+|---|---|---|
+| `display` (default) | **no sleep limiter**: the present (FIFO swapchain, swap interval) paces the loop at the refresh rate; a sleep at the display's rate would miss blanks and hold frames two or three blanks (60 on a 165 Hz display) | sleeps to the refresh period of the display, 60 images a second when it does not say it |
+| `unlimited` | no sleep limiter; the vsync still paces | no sleep limiter |
+| `fixed(N)` (`setTargetFps(N)`, 1-1000) | sleeps to N images a second | sleeps to N images a second |
+
+`display` with the vsync on and a display of **unknown** rate keeps the 60 images a second (nothing proves the present paces). The SDL
+window keeps its own limit at the frame time (the refresh period, else 60) when the limit follows the display and the present is not reported
+to block: a minimised window, an OpenGL swap that did not take the interval (`SdlLoop.paceBudget`); the AWT window cannot know it and
+trusts the swap. A loop with no sleep limiter that drew goes on to the next frame at once; one that drew nothing still waits one frame time
+(`FrameDriver.frameTimeNanos()`, never 0: the limit's sleep, else the refresh period of the display, else 60) for an event. An application that
+calls `setTargetFps` (the editors) has a fixed limit, as before; one that never calls it follows the display.
+
+Where the sleep is: `FrameDriver.paceNanos()` (0 for none; `GaleContext.framePaceNanos()`), used by `SdlLoop` and `AwtWindow.runFrame`. The
+sleep is scheduled absolutely, then (SDL window), with the vsync on, a fixed limit at or above the refresh rate waits only for a floor (below).
+Events are processed in batches before each frame, preventing event accumulation during drag operations.
 
 ### Diagnostics: why it crashes, why it lags
 
@@ -344,11 +367,11 @@ few stable prefixes, one subject each, so that `grep` finds them in a journal:
 | `Session:` | INFO | the first render device (`Diagnostics.renderReady`, from `WindowContext`) | `XDG_SESSION_TYPE` (`wayland (XWayland)` when the window is an X11 client: SDL's video driver is `x11`, or AWT's toolkit is `XToolkit`), `XDG_CURRENT_DESKTOP` (as short words), the window: SDL's version and video driver, or AWT's toolkit, the refresh rate and the scale of the display (`WindowBackend.describe()`) |
 | `Render:` | INFO | each render device made | the backend, the device and its type, the driver and its version (Vulkan: `driverName` and `driverInfo` of `VkPhysicalDeviceVulkan12Properties`, `Mesa 26.3.1`; OpenGL: `GL_RENDERER`, `GL_VENDOR`, `GL_VERSION`), the API version, validation or debug output, the vertical sync then (`Render: vsync on (the application changed it)` when it changes later); under Vulkan a second line: the optional features and the extensions enabled, the driver workarounds (`mesa-16948` on RADV only: another driver that has `VK_EXT_extended_dynamic_state` just lists it) (`RenderDevice.report()`, a `RenderReport`). The present mode stays on the line `Vulkan swapchain WxH, N images, MODE (vsync ...)` |
 | `Advice:` | WARN | after `Power:` and `Render:` | one line per thing that makes it slow or crash, with what to do (`PowerState.advice`, `RenderAdvice`): a software device (a device of type CPU, or llvmpipe, lavapipe, softpipe, swrast in its name) with the package that likely misses for the card of `/sys/class/drm` (AMD: `vulkan-radeon` or `mesa-vulkan-drivers`; Intel: `vulkan-intel`; NVIDIA: `nvidia-utils` or the driver of the distribution; the variables that force a software driver, `VK_DRIVER_FILES`, `LIBGL_ALWAYS_SOFTWARE`...), and under Vulkan the OpenGL backend; a driver of the table `RenderAdvice.KNOWN_ISSUES` (first entry: RADV of Mesa 26.3.0 and 26.3.1, Mesa issue 16948, whether gale's workaround `mesa-16948` is on); the battery, a power saver profile or energy preference, the `powersave` governor of a passive frequency driver; the validation layer or the debug output. A software device in a window off screen (headless, SDL's `offscreen`), or with `-Dgale.diag.softwareExpected=true`, is said at INFO |
-| `Perf:` | INFO in a match, DEBUG in the menus (`-Dgale.diag.perf`) | every 10 s with frames drawn, at a change of activity, and `Perf: session` at the end (INFO) | the activity, the frames, the frame rate and its target (and the vertical sync with the display's rate when it is on), the frame time p50 / p95 / p99 / max, the hitches (frames over twice the frame budget, at most 50 ms), the time per frame of the game (`onRegenerateDisplay`: the game and the layout), of the draw (the frame of the device, `onDraw`, the submission: CPU only), of the GPU wait, of the GC pauses and of the compilations, the shaders compiled, the swapchains made again, and a verdict (`FramePerf`) |
+| `Perf:` | INFO in a match, DEBUG in the menus (`-Dgale.diag.perf`) | every 10 s with frames drawn, at a change of activity, and `Perf: session` at the end (INFO) | the activity, the frames, the frame rate and its target (the effective one: `target 60`, `target 165 (display)`, `target unlimited`; and the vertical sync with the display's rate when it is on), the frame time p50 / p95 / p99 / max, the hitches (frames over twice the frame budget, at least 33.3 ms and at most 50 ms), the time per frame of the game (`onRegenerateDisplay`: the game and the layout), of the draw (the frame of the device, `onDraw`, the submission: CPU only), of the GPU wait, of the GC pauses and of the compilations, the shaders compiled, the swapchains made again, and a verdict (`FramePerf`) |
 | `Hitch:` | as `Perf:` | a frame over 100 ms, at most one a second and five per window (the `Perf:` line counts the others) | its time, its biggest part, the split |
 | `Crash:` | WARN | the next start, when the application checks (`LastSession.check`) | the session that did not end cleanly (its `SessionMarker`: pid, start, version, backend, device, driver), and when the JVM wrote `hs_err_pid<PID>.log` its signal, problematic frame, thread and first Java frames (`HsErrSummary`), then the advice; the file is named `~/...` under the home folder (compared by real path, so a home behind a symbolic link is one) and by its file name alone anywhere else (`/run/media/<user>/...`, a mount, the temporary folder): no line of the journal holds a path outside the home folder |
 
-What `FramePerf` measures: `GaleContext` marks each turn of the loop (`turnBegin`, with the frame budget `1 / getTargetFps()`),
+What `FramePerf` measures: `GaleContext` marks each turn of the loop (`turnBegin`, with the frame budget `frameBudgetNanos()`: the sleep of the frame limit, else the refresh period of the display),
 the update and the draw; the backends report the time they block (`gpuWait`): `VulkanDevice.awaitTimeline` (the fence of a
 frame), `vkAcquireNextImageKHR`, `vkQueuePresentKHR`, OpenGL's swap (`GlPresenter` under SDL, `GlAwtSurface` under AWT); the
 compilations (`compiled`): `VkPipelines` (`vkCreateGraphicsPipelines`) and `GlDevice.loadProgram`; the swapchains made again
@@ -369,7 +392,10 @@ stops whatever runs, so it is inside the other parts too), else the largest of `
 The vertical sync changes what a wait is: the present then waits for the next blank of the display whatever the GPU does, so
 `FramePerf` is told whether it is on and the refresh rate of the display (`setPacing`, from `WindowContext` when the device is made
 and when the application changes the vsync; `WindowBackend.displayHertz()`, 0 when unknown), and the `Perf:` line says it after the
-target (`target 60, vsync on, display 50.0 Hz`; nothing with the vsync off). A change of it ends the window. With the vsync on, the
+target (`target 60, vsync on, display 50.0 Hz`; nothing with the vsync off). The target is the **effective** frame limit (`FramePerf.setPacing(vsync, hertz, limit)`, from `GaleContext`, which
+recomputes it at each change of the limit, the vsync or the display): a fixed rate `60`, `165 (display)` when the limit follows the display (the
+frame budget is then the refresh period, 6.06 ms at 165 Hz), `unlimited` (no sleep: the budget the frames are judged against is the refresh
+period of the display, 60 images a second when unknown, and the vsync, when on, still paces). A change of it ends the window. With the vsync on, the
 wait is no `GPU-bound` by itself: when the CPU time of the frames (update, draw, compilations) is over their budget (the period of
 the display when it is slower than the target) the verdict is the CPU part that took the most, whatever the wait that follows, unless a frame waits more than one period of the display, which only the GPU explains (the part of the wait beyond a period counts as GPU: a software device with 30 ms of CPU and 700 ms of wait is `GPU-bound`) (9 ms of
 game and 9 ms of draw, then the wait for the blank, give 30 frames a second and `CPU-bound game`, not `GPU-bound`); under the budget

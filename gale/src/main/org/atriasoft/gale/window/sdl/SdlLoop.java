@@ -9,8 +9,8 @@ import org.atriasoft.gale.window.FrameDriver;
  * One turn: every event pending, the actions posted to the GUI queue, a frame when the application needs a redraw, the actions
  * again. Then the pacing of AWT's {@code runFrame}:
  * <ul>
- * <li>a turn that <b>drew</b> waits for the rest of the frame budget ({@link FrameDriver#frameTimeNanos()}, 60 images a second by
- * default: 16.67 ms) in slices of the event wait, and serves each event, and the actions it posted, the moment it arrives, as AWT
+ * <li>a turn that <b>drew</b> waits for the rest of the frame budget ({@link FrameDriver#paceNanos()}: 16.67 ms for a fixed limit of
+ * 60 images a second) in slices of the event wait, and serves each event, and the actions it posted, the moment it arrives, as AWT
  * does when its wait wakes on the GUI queue; the next frame comes at the end of the budget. When the presentation is reported to
  * block on the vertical sync ({@link Source#vsyncPeriodNanos()}) and the budget is not longer than the refresh period, the loop
  * waits only for a <b>floor</b>: until {@value #VSYNC_FLOOR_NANOS} ns (1.5 ms) before the end of the budget. A swap that really
@@ -18,7 +18,9 @@ import org.atriasoft.gale.window.FrameDriver;
  * would show a frame twice every few seconds); a swap that returns at once, because the driver ignores the interval it reports
  * (GLX answers {@code SDL_GL_GetSwapInterval} with the value asked whatever Mesa's {@code vblank_mode=0}, the NVIDIA
  * {@code __GL_SYNC_TO_VBLANK=0} or a compositor do), cannot free-run: the loop keeps to the target rate. A target rate under the
- * refresh rate (30 images a second on a 60 Hz display) waits the whole budget.</li>
+ * refresh rate (30 images a second on a 60 Hz display) waits the whole budget. With <b>no budget</b> (0: the frame limit is off, or
+ * follows the display and the present blocks on it) a turn that drew goes on to the next frame at once, the events of the next turn
+ * polled as usual.</li>
  * <li>a turn that drew nothing waits for an event at most {@value #IDLE_SLICE_MS} ms (less when the frame time is shorter); an event of
  * SDL, or the wake-up another thread pushes when it posts an action ({@code WindowBackend.wakeUp}), ends the wait at once.</li>
  * </ul>
@@ -109,7 +111,12 @@ final class SdlLoop {
 				return;
 			}
 			if (drawn) {
-				final long budget = this.driver.frameTimeNanos();
+				final long budget = paceBudget();
+				if (budget == 0L) {
+					// no sleep limiter (the frame limit is off, or follows the display and the present blocks on it): the next frame at once
+					schedule = SdlLoop.NOT_SCHEDULED;
+					continue;
+				}
 				schedule += budget;
 				if (this.source.nanoTime() - schedule > budget) {
 					schedule = this.source.nanoTime();
@@ -121,6 +128,19 @@ final class SdlLoop {
 				this.source.waitEvent(idleWaitMs());
 			}
 		}
+	}
+
+	/**
+	 * The frame time the loop sleeps to after a frame that drew: the driver's, 0 for none. A limit that follows the display, with
+	 * nothing reported to block on the vertical sync (a minimised window, a swap that does not take the interval, a display of unknown
+	 * rate), keeps the frame time of the driver: a loop with neither limiter nor blocking present would run free.
+	 */
+	private long paceBudget() {
+		final long budget = this.driver.paceNanos();
+		if (budget == 0L && this.driver.followsDisplay() && this.source.vsyncPeriodNanos() == 0L) {
+			return this.driver.frameTimeNanos();
+		}
+		return budget;
 	}
 
 	/** Whether the vertical sync is said to pace the frames (the swap blocks, the display's period is known): the budget is not longer than a refresh period (1 % of slack for a rate given as 59.94 or 60.00). */

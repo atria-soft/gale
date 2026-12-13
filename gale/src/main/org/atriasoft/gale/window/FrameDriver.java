@@ -35,8 +35,9 @@ public interface FrameDriver {
 	void waitForEvents(final long timeoutMs);
 
 	/**
-	 * The time a frame should take.
-	 * @return milliseconds
+	 * The time a frame should take: the frame limit, or the refresh period of the display when the present paces the frames. Never
+	 * 0: it is also the length of the waits of a loop that draws nothing.
+	 * @return milliseconds, at least 1
 	 */
 	long frameTimeMs();
 
@@ -47,6 +48,25 @@ public interface FrameDriver {
 	 */
 	default long frameTimeNanos() {
 		return frameTimeMs() * 1_000_000L;
+	}
+
+	/**
+	 * The frame time a loop that drew sleeps to, now: 0 for no sleep limiter at all (the frame limit is off, or follows the display
+	 * with the vertical sync on, where the present paces the loop). The loop asks it at each frame: it follows the vertical sync and
+	 * the display.
+	 * @return nanoseconds, 0 for no sleep, {@link #frameTimeNanos()} by default
+	 */
+	default long paceNanos() {
+		return frameTimeNanos();
+	}
+
+	/**
+	 * Whether the frame limit follows the display (it is the present that paces the frames when {@link #paceNanos()} is 0): a loop that
+	 * knows the present does not block (a minimised window) keeps its own limit at {@link #frameTimeNanos()} then.
+	 * @return true when the limit follows the display
+	 */
+	default boolean followsDisplay() {
+		return false;
 	}
 
 	/**

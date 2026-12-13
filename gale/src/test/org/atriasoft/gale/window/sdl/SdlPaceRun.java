@@ -65,6 +65,12 @@ public final class SdlPaceRun {
 		}
 
 		@Override
+		public void onCreate(final GaleContext context) {
+			// a fixed limit: the default one follows the display, which an offscreen display does not say
+			context.setTargetFps(60);
+		}
+
+		@Override
 		public void onDraw(final GaleContext drawing) {
 			try {
 				final Frame frame = drawing.getFrame();

@@ -123,6 +123,16 @@ final class GlPresenter implements FrameDriver {
 	}
 
 	@Override
+	public long paceNanos() {
+		return this.driver.paceNanos();
+	}
+
+	@Override
+	public boolean followsDisplay() {
+		return this.driver.followsDisplay();
+	}
+
+	@Override
 	public boolean isStopRequested() {
 		return this.driver.isStopRequested();
 	}

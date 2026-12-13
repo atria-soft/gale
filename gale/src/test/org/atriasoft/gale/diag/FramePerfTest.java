@@ -30,8 +30,14 @@ class FramePerfTest {
 	 * loop up to the length of the frame.
 	 */
 	private void frame(final FramePerf perf, final long update, final long draw, final long gpuInDraw, final long compile, final long swap, final long total) {
+		frameAt(perf, FramePerfTest.TARGET, update, draw, gpuInDraw, compile, swap, total);
+	}
+
+	/** {@link #frame} for a loop whose frame budget is {@code target}. */
+	private void frameAt(final FramePerf perf, final long target, final long update, final long draw, final long gpuInDraw, final long compile, final long swap,
+			final long total) {
 		final long start = this.now;
-		perf.turnBegin(FramePerfTest.TARGET);
+		perf.turnBegin(target);
 		this.gcMillis += this.pauseNext;
 		this.pauseNext = 0;
 		perf.updateBegin();
@@ -213,6 +219,53 @@ class FramePerfTest {
 	}
 
 	@Test
+	void aLimitThatFollowsTheDisplayIsSaidInTheTargetAndAFrameHeldTwoBlanksIsNoHitch() {
+		// 165 Hz, vsync on, the loop does not sleep: the budget is the refresh period; every tenth frame is held two blanks (12.1 ms)
+		final long period = 6_060_606L;
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(true, 165.0, FramePerf.LIMIT_DISPLAY);
+		for (int i = 0; i < 1700; i++) {
+			final long total = i % 10 == 0 ? 2 * period : period;
+			frameAt(perf, period, 2 * FramePerfTest.MS, 2 * FramePerfTest.MS, 0, 0, total - 4 * FramePerfTest.MS, total);
+		}
+		final String line = perfLines(this.info).get(0);
+		assertTrue(line.contains("(target 165 (display), vsync on, display 165.0 Hz)"), line);
+		assertTrue(line.contains(", 0 hitches over 33.3 ms;"), "two blanks (12.1 ms) are under the floor of 33.3 ms: " + line);
+		assertTrue(line.endsWith("verdict smooth") || line.endsWith("verdict display-paced"), "a wait for the blank is the display's: " + line);
+		assertTrue(!line.contains("GPU-bound"), line);
+	}
+
+	@Test
+	void aLimitThatIsOffIsSaidUnlimitedAndTheVsyncStillPaces() {
+		final long period = 6_060_606L;
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(true, 165.0, FramePerf.LIMIT_UNLIMITED);
+		for (int i = 0; i < 1700; i++) {
+			frameAt(perf, period, 2 * FramePerfTest.MS, 2 * FramePerfTest.MS, 0, 0, period - 4 * FramePerfTest.MS, period);
+		}
+		assertTrue(perfLines(this.info).get(0).contains("(target unlimited, vsync on, display 165.0 Hz)"), this.info.toString());
+		final FramePerf off = perf(FramePerf.Mode.INFO);
+		this.info.clear();
+		off.setPacing(false, 0.0, FramePerf.LIMIT_UNLIMITED);
+		for (int i = 0; i < 3500; i++) {
+			frameAt(off, FramePerfTest.TARGET, FramePerfTest.MS, FramePerfTest.MS, 0, 0, 0, 3 * FramePerfTest.MS);
+		}
+		final String line = perfLines(this.info).get(0);
+		assertTrue(line.contains("(target unlimited), frame") && line.endsWith("verdict smooth"), line);
+	}
+
+	@Test
+	void aChangeOfTheFrameLimitEndsTheWindow() {
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(false, 0.0, FramePerf.LIMIT_DISPLAY);
+		frames(perf, 120, FramePerfTest.MS, FramePerfTest.MS, 0, FramePerfTest.TARGET);
+		perf.setPacing(false, 0.0, "");
+		frames(perf, 10, FramePerfTest.MS, FramePerfTest.MS, 0, FramePerfTest.TARGET);
+		assertEquals(1, perfLines(this.info).size(), this.info.toString());
+		assertTrue(this.info.get(0).contains("(target 60 (display))"), this.info.get(0));
+	}
+
+	@Test
 	void aChangeOfTheVsyncEndsTheWindow() {
 		final FramePerf perf = perf(FramePerf.Mode.INFO);
 		perf.setPacing(false, 0.0);
@@ -375,6 +428,9 @@ class FramePerfTest {
 		assertEquals(2900, FramePerf.bucket(5_000 * FramePerfTest.MS));
 		assertEquals(33_333_334L, FramePerf.hitchThreshold(FramePerfTest.TARGET));
 		assertEquals(FramePerf.HITCH_CAP_NANOS, FramePerf.hitchThreshold(33_333_333L), "30 frames a second: 50 ms, not 67");
+		assertEquals(33_333_333L, FramePerf.hitchThreshold(6_060_606L), "165 Hz: a frame held two blanks (12.1 ms) is no hitch, the floor is 33.3 ms");
+		assertEquals(33_333_333L, FramePerf.hitchThreshold(1_000_000L), "1000 frames a second: the same floor");
+		assertEquals(40_000_000L, FramePerf.hitchThreshold(20_000_000L), "50 frames a second: twice the budget, over the floor");
 	}
 
 	@Test

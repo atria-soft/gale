@@ -73,6 +73,7 @@ import org.slf4j.LoggerFactory;
 public final class AwtWindow implements WindowBackend, MouseListener, MouseMotionListener, KeyListener, MouseWheelListener {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AwtWindow.class);
 	private static final int MAX_MANAGE_INPUT = 15;
+	private static final long NANOS_PER_MS = 1_000_000L;
 
 	private final boolean[] inputIsPressed = new boolean[AwtWindow.MAX_MANAGE_INPUT];
 	/** The size of the surface, read before each frame: the pointer positions are given from its bottom-left corner. */
@@ -91,6 +92,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	private WindowListener listener;
 	/** What draws the frames, given by {@link #run}: the surface calls it back from its first frame on. */
 	private volatile FrameDriver driver;
+	/** Whether the turn of the loop in progress drew a frame (the GUI thread). */
+	private boolean frameDrawn;
 	/** Not null while the pointer is grabbed. Written on the event dispatch thread, like all the input; read from any thread by {@link #isPointerGrabbed}. */
 	private volatile Robot robot = null;
 	/** The rule of the first motion of a grabbed pointer (dropped, as under SDL): the jump from the pointer to the centre. */
@@ -272,7 +275,9 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 			this.listener.resized(new Vector2f(bounds.width, bounds.height));
 		}
 		// Draw only if needed
-		return frameDriver.drawFrame();
+		final boolean drawn = frameDriver.drawFrame();
+		this.frameDrawn |= drawn;
+		return drawn;
 	}
 
 	@Override
@@ -772,9 +777,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	}
 
 	private void runFrame(final FrameDriver frameDriver) {
-		final long frameStartMs = System.currentTimeMillis();
-		final long targetFrameMs = frameDriver.frameTimeMs();
-		final long frameDeadlineMs = frameStartMs + targetFrameMs;
+		final long frameStart = System.nanoTime();
+		this.frameDrawn = false;
 
 		// 1. Process events while we have time budget (the key releases held back first: they are real by now)
 		sendDueReleases();
@@ -789,12 +793,16 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 
 		// 4. Wait for remaining frame budget, waking instantly on new events.
 		//    Uses wait/notify on the message queue instead of polling.
-		long nowMs = System.currentTimeMillis();
-		while (nowMs < frameDeadlineMs - 1) {
-			final long remainingMs = frameDeadlineMs - nowMs;
-			frameDriver.waitForEvents(remainingMs);
+		//    No sleep limiter (the frame limit is off, or follows the display and the swap paces the loop): a frame that drew goes
+		//    on at once, a turn that drew nothing still waits one frame time for an event.
+		final long pace = frameDriver.paceNanos();
+		final long budget = pace > 0L ? pace : this.frameDrawn ? 0L : frameDriver.frameTimeNanos();
+		final long deadline = frameStart + budget;
+		long remaining = deadline - System.nanoTime();
+		while (remaining > AwtWindow.NANOS_PER_MS) {
+			frameDriver.waitForEvents(remaining / AwtWindow.NANOS_PER_MS);
 			frameDriver.processEvents();
-			nowMs = System.currentTimeMillis();
+			remaining = deadline - System.nanoTime();
 		}
 	}
 

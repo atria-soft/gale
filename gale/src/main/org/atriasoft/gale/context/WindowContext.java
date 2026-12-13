@@ -56,6 +56,9 @@ public final class WindowContext extends GaleContext {
 	private volatile boolean noRenderDevice = false;
 	/** The vertical sync the journal said last (its {@code Render:} lines), {@code null} before the first render device. */
 	private volatile Boolean vsyncSaid = null;
+	/** How often the refresh rate of the display is read again while the loop runs. */
+	private static final long PACING_READ_NANOS = 1_000_000_000L;
+	private volatile long lastPacingRead = 0L;
 	/** First error that ended the loop, handed to the default uncaught exception handler at the end. */
 	private Throwable fatalError = null;
 	/** The thread that runs the loop of the window ({@link #run}), null before: an action posted from it needs no wake-up. */
@@ -371,7 +374,23 @@ public final class WindowContext extends GaleContext {
 		} catch (final RuntimeException ex) {
 			LOGGER.debug("The refresh rate of the display is unknown: {}", ex.toString());
 		}
-		Diagnostics.perf().setPacing(vsync, hertz);
+		setDisplayPacing(vsync, hertz);
+	}
+
+	/**
+	 * Read the refresh rate of the display again, now and then: the window may have moved to another display, or the display changed its
+	 * mode, and the frame limit that follows the display follows it. Once a second, render thread.
+	 */
+	private void refreshPacing() {
+		final long now = System.nanoTime();
+		if (now - this.lastPacingRead < WindowContext.PACING_READ_NANOS) {
+			return;
+		}
+		this.lastPacingRead = now;
+		final Boolean said = this.vsyncSaid;
+		if (said != null) {
+			reportPacing(said.booleanValue());
+		}
 	}
 
 	@Override
@@ -410,6 +429,8 @@ public final class WindowContext extends GaleContext {
 		@Override
 		public void monitorChanged(final int monitor) {
 			operatingSystemMonitorChange(monitor);
+			// the display it is on may refresh at another rate (the loop reads the rate again by itself, once a second)
+			WindowContext.this.lastPacingRead = 0L;
 		}
 
 		@Override
@@ -500,6 +521,7 @@ public final class WindowContext extends GaleContext {
 				// no device: the application stops at the next loop, and its draw needs one (VertexArray, the resources)
 				return false;
 			}
+			refreshPacing();
 			return operatingSystemDraw(false);
 		}
 
@@ -520,7 +542,17 @@ public final class WindowContext extends GaleContext {
 
 		@Override
 		public long frameTimeNanos() {
-			return 1_000_000_000L / Math.max(1, getTargetFps());
+			return frameBudgetNanos();
+		}
+
+		@Override
+		public long paceNanos() {
+			return framePaceNanos();
+		}
+
+		@Override
+		public boolean followsDisplay() {
+			return getFrameLimit().kind() == FrameLimit.Kind.DISPLAY;
 		}
 
 		@Override

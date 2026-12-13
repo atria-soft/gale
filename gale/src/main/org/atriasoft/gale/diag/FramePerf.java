@@ -43,8 +43,13 @@ public final class FramePerf {
 	static final long WINDOW_NANOS = FramePerf.WINDOW_SECONDS * 1_000_000_000L;
 	/** A frame longer than this gets its own {@code Hitch:} line. */
 	static final long HITCH_LINE_NANOS = 100_000_000L;
-	/** The threshold of a hitch: twice the frame period, at most this. */
+	/** The threshold of a hitch: twice the frame budget, at least {@link #HITCH_FLOOR_NANOS}, at most this. */
 	static final long HITCH_CAP_NANOS = 50_000_000L;
+	/**
+	 * A frame under this is never a hitch: on a display at 165 Hz a frame held two blanks (12.1 ms) is a missed blank, not a stall the
+	 * player sees. 33.3 ms, two frames at 60 images a second, the threshold of the old 60 fps budget.
+	 */
+	static final long HITCH_FLOOR_NANOS = 33_333_333L;
 	/** At most one {@code Hitch:} line in this time. */
 	static final long HITCH_LINE_GAP_NANOS = 1_000_000_000L;
 	static final int MAX_HITCH_LINES = 5;
@@ -78,6 +83,11 @@ public final class FramePerf {
 			};
 		}
 	}
+
+	/** The frame limit follows the display ({@link #setPacing}). */
+	public static final String LIMIT_DISPLAY = "display";
+	/** The frame limit is off ({@link #setPacing}). */
+	public static final String LIMIT_UNLIMITED = "unlimited";
 
 	/** What a window of frames was bound by. */
 	public enum Verdict {
@@ -137,13 +147,26 @@ public final class FramePerf {
 	private record Activity(String name, boolean important) {}
 
 	/**
-	 * What paces the frames: the vertical sync and the refresh period of the display ({@link #setPacing}).
+	 * What paces the frames: the vertical sync, the refresh period of the display and the frame limit of the loop ({@link #setPacing}).
 	 * @param vsync whether the present waits for the blank of the display
 	 * @param displayNanos the refresh period of the display, 0 when unknown
+	 * @param limit how the frame limit is said in the {@code Perf:} line: {@value #LIMIT_DISPLAY}, {@value #LIMIT_UNLIMITED}, or empty for a fixed one
 	 */
-	record Pacing(boolean vsync, long displayNanos) {
+	record Pacing(boolean vsync, long displayNanos, String limit) {
 		/** No vertical sync: nothing but the GPU makes the frames wait. */
-		static final Pacing FREE = new Pacing(false, 0L);
+		static final Pacing FREE = new Pacing(false, 0L, "");
+
+		/**
+		 * The target of the {@code Perf:} line.
+		 * @param target the frame budget of the loop
+		 * @return {@code 60}, {@code 165 (display)} or {@code unlimited}
+		 */
+		String targetText(final long target) {
+			if (LIMIT_UNLIMITED.equals(this.limit)) {
+				return "unlimited";
+			}
+			return String.format(Locale.ROOT, LIMIT_DISPLAY.equals(this.limit) ? "%.0f (display)" : "%.0f", 1e9 / target);
+		}
 
 		/**
 		 * The time a frame may take on the CPU before it is the CPU that holds the frame rate: the period of the display when it is
@@ -344,16 +367,28 @@ public final class FramePerf {
 	 * @param displayHertz the refresh rate of the display, 0 or less when it is not known
 	 */
 	public void setPacing(final boolean vsync, final double displayHertz) {
+		setPacing(vsync, displayHertz, "");
+	}
+
+	/**
+	 * {@link #setPacing(boolean, double)} with the frame limit of the loop, which the {@code Perf:} line says in its target.
+	 * @param vsync whether the vertical sync is on
+	 * @param displayHertz the refresh rate of the display, 0 or less when it is not known
+	 * @param limit {@link #LIMIT_DISPLAY}, {@link #LIMIT_UNLIMITED}, or anything else (empty) for a fixed limit
+	 */
+	public void setPacing(final boolean vsync, final double displayHertz, final String limit) {
 		final long period = displayHertz > 1.0 ? Math.round(1e9 / displayHertz) : 0L;
+		final String said = FramePerf.LIMIT_DISPLAY.equals(limit) || FramePerf.LIMIT_UNLIMITED.equals(limit) ? limit : "";
 		final Pacing current = this.pacing;
-		if (current.vsync() != vsync || current.displayNanos() != period) {
-			this.pacing = new Pacing(vsync, period);
+		if (current.vsync() != vsync || current.displayNanos() != period || !current.limit().equals(said)) {
+			this.pacing = new Pacing(vsync, period, said);
 		}
 	}
 
 	/**
 	 * A turn of the render loop begins: the one before is closed (a frame when it drew). Render thread.
-	 * @param target the time a frame should take, nanoseconds (the frame budget of the loop)
+	 * @param target the time a frame should take, nanoseconds (the frame budget of the loop: the sleep of a limited loop, the refresh
+	 *        period of the display when the loop is paced by the present)
 	 */
 	public void turnBegin(final long target) {
 		if (this.mode == Mode.OFF) {
@@ -620,9 +655,9 @@ public final class FramePerf {
 			final Activity shown = this.windowActivity == null ? this.activity : this.windowActivity;
 			final int frames = this.window.frames;
 			this.sink.log(this.info(), String.format(Locale.ROOT,
-					"Perf: %s, %.1f s, %d frames, %.1f fps (target %.0f%s), frame p50 %.1f / p95 %.1f / p99 %.1f / max %.1f ms, %d hitches over %.1f ms;"
+					"Perf: %s, %.1f s, %d frames, %.1f fps (target %s%s), frame p50 %.1f / p95 %.1f / p99 %.1f / max %.1f ms, %d hitches over %.1f ms;"
 							+ " per frame game %.2f, draw %.2f, GPU wait %.2f, GC %.2f, compile %.2f ms; %d shaders compiled, %d swapchain remakes; verdict %s%s",
-					shown.name(), seconds, frames, frames / seconds, 1e9 / this.targetNanos, paced.text(), FramePerf.ms(p50), FramePerf.ms(p95), FramePerf.ms(p99),
+					shown.name(), seconds, frames, frames / seconds, paced.targetText(this.targetNanos), paced.text(), FramePerf.ms(p50), FramePerf.ms(p95), FramePerf.ms(p99),
 					FramePerf.ms(this.windowMax), this.windowHitches, FramePerf.ms(FramePerf.hitchThreshold(this.targetNanos)),
 					FramePerf.perFrame(this.window.update, frames), FramePerf.perFrame(this.window.draw, frames), FramePerf.perFrame(this.window.gpu, frames),
 					FramePerf.perFrame(this.window.gc, frames), FramePerf.perFrame(this.window.compile, frames), this.windowCompiles, this.windowSwapchains,
@@ -738,12 +773,13 @@ public final class FramePerf {
 	}
 
 	/**
-	 * The threshold of a hitch: twice the frame budget, at most {@value #HITCH_CAP_NANOS} ns.
+	 * The threshold of a hitch: twice the frame budget, at least {@value #HITCH_FLOOR_NANOS} ns (a frame held two blanks of a fast display
+	 * is no hitch), at most {@value #HITCH_CAP_NANOS} ns.
 	 * @param target the frame budget
 	 * @return nanoseconds
 	 */
 	static long hitchThreshold(final long target) {
-		return Math.min(2 * target, FramePerf.HITCH_CAP_NANOS);
+		return Math.min(Math.max(2 * target, FramePerf.HITCH_FLOOR_NANOS), FramePerf.HITCH_CAP_NANOS);
 	}
 
 	/**

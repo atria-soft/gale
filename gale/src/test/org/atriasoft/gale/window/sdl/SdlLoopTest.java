@@ -391,4 +391,56 @@ class SdlLoopTest {
 		assertEquals(arrival, source.now, "the wait ended with the event that carried the stop, not at the end of the budget");
 		assertEquals(1, source.waits.size(), "and nothing waited after it");
 	}
+
+	/** A driver whose frame limit follows the display (or is off): no sleep limiter of its own. */
+	private static final class NoLimitDriver extends FakeDriver {
+		private final boolean follows;
+
+		NoLimitDriver(final FakeSource source, final long drawNs, final int frames, final boolean follows) {
+			super(source, drawNs, frames, index -> true);
+			this.follows = follows;
+		}
+
+		@Override
+		public long paceNanos() {
+			return 0L;
+		}
+
+		@Override
+		public boolean followsDisplay() {
+			return this.follows;
+		}
+	}
+
+	@Test
+	void withNoSleepLimiterTheNextFrameFollowsAtOnce() {
+		final FakeSource source = new FakeSource();
+		final NoLimitDriver driver = new NoLimitDriver(source, 2 * SdlLoopTest.MS, 8, false);
+		new SdlLoop(source, driver, () -> {
+		}).run();
+		for (int i = 0; i < 6; i++) {
+			assertEquals(2 * SdlLoopTest.MS, SdlLoopTest.gapOf(driver.frameStarts, i), "an unlimited loop never waits: the frame takes its own time");
+		}
+		assertTrue(source.waits.isEmpty() && source.sleeps.isEmpty());
+	}
+
+	@Test
+	void aLimitThatFollowsTheDisplayDoesNotSleepWhileThePresentBlocks() {
+		final FakeSource source = new FakeSource();
+		source.vsyncPeriod = 6_060_606L;
+		final NoLimitDriver driver = new NoLimitDriver(source, 2 * SdlLoopTest.MS, 8, true);
+		new SdlLoop(source, driver, () -> {
+		}).run();
+		assertEquals(2 * SdlLoopTest.MS, SdlLoopTest.gapOf(driver.frameStarts, 0), "165 Hz: the present paces the loop, which adds no wait to the blank");
+		assertTrue(source.waits.isEmpty() && source.sleeps.isEmpty());
+	}
+
+	@Test
+	void aLimitThatFollowsTheDisplayKeepsTheFrameTimeWhenThePresentDoesNotBlock() {
+		final FakeSource source = new FakeSource();
+		final NoLimitDriver driver = new NoLimitDriver(source, 2 * SdlLoopTest.MS, 8, true);
+		new SdlLoop(source, driver, () -> {
+		}).run();
+		assertEquals(SdlLoopTest.FRAME_NS, SdlLoopTest.gapOf(driver.frameStarts, 0), "a minimised window, a swap that returns at once: the loop does not run free");
+	}
 }

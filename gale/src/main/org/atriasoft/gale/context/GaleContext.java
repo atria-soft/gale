@@ -77,8 +77,9 @@ public abstract class GaleContext {
 	// simulation area:
 	private long previousDisplayTime; // this is to limit framerate ... in case...
 	private final boolean displayFps = true;
-	private int targetFps = 60;
-	private long targetFrameTimeMs = 1000 / 60;
+	/** The frame limit and the state of the device it follows (the vertical sync, the display), as one value: the loop reads it every frame. */
+	private final Object pacingLock = new Object();
+	private volatile FramePacing framePacing = FramePacing.of(FrameLimit.display(), false, 0.0);
 
 	private final Lock msgSystemAsyncLock = new ReentrantLock();
 	private final MessageSystem msgSystemAsync = new MessageSystem();
@@ -647,7 +648,7 @@ public abstract class GaleContext {
 	private boolean drawWithContext(final boolean displayEveryTime) {
 		// the time of each frame and where it goes: the Perf: and Hitch: lines (doc/RUNTIME.md, "Diagnostics")
 		final FramePerf perf = Diagnostics.perf();
-		perf.turnBegin(1_000_000_000L / Math.max(1, getTargetFps()));
+		perf.turnBegin(frameBudgetNanos());
 		// process the events
 		if (this.displayFps) {
 			this.fpsSystemEvent.tic();
@@ -1286,28 +1287,104 @@ public abstract class GaleContext {
 	//		}
 	//	}
 	/**
-	 * Get the target frames per second.
-	 * @return the target FPS
+	 * The effective frame limit as it follows the device: the sleep of the loop and the budget the frames are judged against, for the
+	 * limit, the vertical sync and the refresh rate of the display at the time they were taken.
+	 * @param limit the limit asked
+	 * @param vsync whether the vertical sync is on
+	 * @param displayHertz the refresh rate of the display, 0 when unknown
+	 * @param sleepNanos the frame time the loop sleeps to, 0 for no sleep limiter
+	 * @param budgetNanos the frame time the loop is judged against, never 0
 	 */
-	public int getTargetFps() {
-		return this.targetFps;
+	private record FramePacing(FrameLimit limit, boolean vsync, double displayHertz, long sleepNanos, long budgetNanos) {
+		static FramePacing of(final FrameLimit limit, final boolean vsync, final double displayHertz) {
+			return new FramePacing(limit, vsync, displayHertz, limit.sleepNanos(vsync, displayHertz), limit.budgetNanos(vsync, displayHertz));
+		}
 	}
 
 	/**
-	 * Set the target frames per second (e.g. 60, 120).
+	 * The frame limit of the loop (default: {@link FrameLimit#display()}).
+	 * @return the limit asked
+	 */
+	public FrameLimit getFrameLimit() {
+		return this.framePacing.limit();
+	}
+
+	/**
+	 * Set the frame limit of the loop: follow the display, none, or a fixed rate. Any thread; the effective rate follows the vertical sync
+	 * and the display from then on ({@link FrameLimit}).
+	 * @param limit the limit, not null
+	 */
+	public void setFrameLimit(final FrameLimit limit) {
+		final FramePacing current = this.framePacing;
+		pace(Objects.requireNonNull(limit, "limit"), current.vsync(), current.displayHertz());
+	}
+
+	/**
+	 * The vertical sync and the refresh rate of the display changed: the effective frame limit and the frame monitor follow. The window
+	 * says it when it opens, when the application changes the vertical sync and while it runs (the window may move to another display).
+	 * @param vsync whether the vertical sync is on
+	 * @param displayHertz the refresh rate of the display, 0 or less when unknown
+	 */
+	void setDisplayPacing(final boolean vsync, final double displayHertz) {
+		pace(this.framePacing.limit(), vsync, displayHertz > 1.0 ? displayHertz : 0.0);
+	}
+
+	private void pace(final FrameLimit limit, final boolean vsync, final double displayHertz) {
+		synchronized (this.pacingLock) {
+			final FramePacing current = this.framePacing;
+			if (current.limit().equals(limit) && current.vsync() == vsync && current.displayHertz() == displayHertz) {
+				return;
+			}
+			this.framePacing = FramePacing.of(limit, vsync, displayHertz);
+			final String said = switch (limit.kind()) {
+				case DISPLAY -> FramePerf.LIMIT_DISPLAY;
+				case UNLIMITED -> FramePerf.LIMIT_UNLIMITED;
+				case FIXED -> "";
+			};
+			Diagnostics.perf().setPacing(vsync, displayHertz, said);
+		}
+	}
+
+	/**
+	 * The frame time the loop sleeps to, now.
+	 * @return nanoseconds, 0 when the loop has no sleep limiter (the present paces it, or no limit)
+	 */
+	long framePaceNanos() {
+		return this.framePacing.sleepNanos();
+	}
+
+	/**
+	 * The time a frame should take, now: the sleep of the loop, else the refresh period of the display (60 images a second when it is
+	 * unknown). Never 0.
+	 * @return nanoseconds
+	 */
+	long frameBudgetNanos() {
+		return this.framePacing.budgetNanos();
+	}
+
+	/**
+	 * Get the effective target frames per second: the fixed limit, or the rate of the display the frames follow (60 when it is unknown).
+	 * With {@link FrameLimit#unlimited()} it is the rate the frames are judged against, not a limit.
+	 * @return the target FPS
+	 */
+	public int getTargetFps() {
+		return (int) Math.max(1L, Math.round(1e9 / frameBudgetNanos()));
+	}
+
+	/**
+	 * Set a fixed frame limit (e.g. 60, 120): {@code setFrameLimit(FrameLimit.fixed(fps))}.
 	 * @param fps the target FPS (clamped to 1-1000)
 	 */
 	public void setTargetFps(final int fps) {
-		this.targetFps = Math.max(1, Math.min(fps, 1000));
-		this.targetFrameTimeMs = 1000 / this.targetFps;
+		setFrameLimit(FrameLimit.fixed(fps));
 	}
 
 	/**
 	 * Get the target frame time in milliseconds.
-	 * @return the target frame time in ms
+	 * @return the target frame time in ms (at least 1)
 	 */
 	public long getTargetFrameTimeMs() {
-		return this.targetFrameTimeMs;
+		return Math.max(1L, frameBudgetNanos() / 1_000_000L);
 	}
 
 	public void requestUpdateSize() {
