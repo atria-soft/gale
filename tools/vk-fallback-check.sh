@@ -95,8 +95,9 @@ count A4-software-default "is used instead" 1
 # ... unless nothing else can show the window that was asked for
 run A4b-software-headless "$LAVAPIPE" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan headless
 has A4b-software-headless "SELECTED backend=vulkan window=headless"
-has A4b-software-headless "the render backend 'gl' (OPENGL) is skipped, the window 'headless' cannot show it"
 count A4b-software-headless "not taken by default" 0
+count A4b-software-headless "is used instead" 0
+count A4b-software-headless "WARN" 0
 
 if [ -n "$(ldconfig -p 2> /dev/null | grep 'libSDL3\.so\.0')" ] || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ]; then
 	run A2-default-window "$LAVAPIPE" 0 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
