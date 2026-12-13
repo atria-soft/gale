@@ -93,15 +93,32 @@ nothing to probe.
   open (SDL3 cannot initialise its video (...))`). A backend named with `-Dgale.backend` and a window that cannot show it is
   refused without a probe.
 - With `-Dgale.window=sdl` named, nothing is probed: the failure comes at the opening (`SDL_Init(SDL_INIT_VIDEO) failed: ...`).
-- Only what the probe sees without a surface falls back. A window that cannot present, a device lost at the start, stops the
-  application (`stop(1)`).
+- Only what the probe sees without a surface falls back, **and a preferred window that fails to open** (next bullet). A window that
+  cannot present, a device lost at the start, stops the application (`stop(1)`), the error naming the other windows that show the API
+  (`-Dgale.window=awt opens another window`).
 - **The preference of the application** (lot S1.7, `GaleApplication.setPreferredWindow(NAME)` before `Gale.run`): used only when no
   `-Dgale.window` is given (the property keeps its meaning for whoever passes it: named, the window is refused or opened as
   asked, never replaced). The window it names is taken for a backend when it shows the API of the backend **and** its probe
   (`WindowBackendProvider.unavailable(api)`: SDL3 absent, no display, the wrong thread on macOS) says nothing. Else the default
   window of the API is taken, and **one** `WARN` line of `org.atriasoft.gale.context.Backends` says why:
   `the preferred window 'sdl' cannot open (SDL3 cannot initialise its video (...)); the window 'awt' (OPENGL) is used instead (ask for one with -Dgale.window=NAME to refuse any replacement)`.
-  When a backend was skipped too, both go in the same line (one per start). An unknown name does the same (`is unknown (available ...)`).
+  When a backend was skipped too, both go in the same line (one per start), and the reason of the window is said once (the second
+  mention reads `for the reason given above`). An unknown name does the same (`is unknown (available ...)`).
+- **A preferred window that passes its probe and then fails to open** (`SDL_CreateWindow` refused, no OpenGL 4.5 context through SDL's
+  EGL or GLX: the probe only initialises the video): `WindowContext.create` closes it and opens the default window of the API with **one**
+  `WARN` of `org.atriasoft.gale.context.WindowContext` that gives the reason (`the preferred window 'sdl' failed to open (...); the window
+  'awt' (OPENGL) is used instead`). This is possible because the window opens before any render device or resource exists, so only the
+  window itself is to give back: `SdlWindow.open` destroys its window and context, quits the video (`SDL_QuitSubSystem`) and, for the last
+  window, SDL itself (`Sdl.windowClosed`), and the OpenGL loader (`GlContextLoader`, `GlContextSurface.onClose`) was not made yet, so
+  its global state (SDL_S1.md section 7, "État global du chargeur") is untouched; the failed context also gives the thread its name and
+  the static context back. The choice carries the window to fall back to (`Backends.Selection.fallback()`), only for a window taken
+  **for the preference**: a window pinned by `-Dgale.window` (or the `--window` of a game that sets it) has none, and fails with its reason
+  (an `ERROR` line names `-Dgale.window=awt`). Not covered, on purpose: a failure **after** the window is open (the render device of the
+  surface, a lost device): the loop already runs and the device is an object of that window, so there is no clean retry; it stops the
+  application with a message that names the other windows, and the game's crash report says `--window=awt`.
+- A preference given after `Gale.run` chose the window (`Gale.setPreferredWindow`, `GaleApplication.setPreferredWindow`) cannot count
+  for that run: one `WARN` of `WindowIdentity` says so. The preference of the application comes before the static one, and both reach
+  `Backends.select` (`WindowContextFallbackTest`).
   A preferred window that cannot show the API of the backend at all (SDL for the null backend, or before S1.4 for OpenGL) is
   not a failure of the machine: the default window of the API is taken without a warning (a `DEBUG` line). An application that
   asks nothing, the editors, keeps the default window: AWT for OpenGL.

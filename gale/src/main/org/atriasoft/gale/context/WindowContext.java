@@ -1,11 +1,13 @@
 package org.atriasoft.gale.context;
 
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
@@ -22,6 +24,7 @@ import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
 import org.atriasoft.gale.window.VsyncSetting;
 import org.atriasoft.gale.window.WindowBackend;
+import org.atriasoft.gale.window.WindowBackendProvider;
 import org.atriasoft.gale.window.WindowConfig;
 import org.atriasoft.gale.window.WindowIcons;
 import org.atriasoft.gale.window.WindowIdentity;
@@ -71,10 +74,79 @@ public final class WindowContext extends GaleContext {
 	 * @throws IllegalArgumentException for an unknown backend or window, or a window that cannot show the backend
 	 */
 	public static WindowContext create(final GaleApplication application, final String[] args) {
-		// the application's own preference first, else the one a main set before the application existed (Gale.setPreferredWindow)
+		return WindowContext.create(application, args, Backends::select);
+	}
+
+	/**
+	 * The same, the choice given by {@code selector} (the tests make it with fake providers).
+	 * @param application the application
+	 * @param args the command line
+	 * @param selector makes the choice from the window the application prefers, null for none
+	 * @return the context, its window open
+	 */
+	static WindowContext create(final GaleApplication application, final String[] args, final Function<String, Backends.Selection> selector) {
+		final Backends.Selection selection = selector.apply(WindowContext.preferredWindow(application));
+		// from here a preference given to gale comes too late
+		WindowIdentity.windowChosen();
+		return WindowContext.open(application, args, selection);
+	}
+
+	/** The window the application prefers: its own preference first, else the one a main set before the application existed ({@code Gale.setPreferredWindow}). */
+	static String preferredWindow(final GaleApplication application) {
 		final String asked = application.getPreferredWindow();
-		final Backends.Selection selection = Backends.select(asked != null ? asked : WindowIdentity.preferredWindow());
-		return new WindowContext(application, args, selection.backend(), selection.window().create());
+		return asked != null ? asked : WindowIdentity.preferredWindow();
+	}
+
+	/**
+	 * Open the window of the choice. A window that was only preferred (nothing pinned it) and that fails to open, after its probe said
+	 * nothing, is closed and replaced by the default window of the API with one {@code WARN} that gives the reason: the window opens
+	 * before any render device or resource exists, so nothing but the window itself is to give back ({@code SdlWindow.open} quits SDL's
+	 * video and, for the last window, SDL itself when it fails). A window that was asked for ({@code -Dgale.window}, no fallback in the
+	 * choice) is never replaced: its failure goes up, with the window that would open instead named in the log.
+	 */
+	private static WindowContext open(final GaleApplication application, final String[] args, final Backends.Selection selection) {
+		try {
+			return new WindowContext(application, args, selection.backend(), selection.window().create());
+		} catch (final RuntimeException | LinkageError first) {
+			final WindowBackendProvider fallback = selection.fallback();
+			if (fallback == null) {
+				LOGGER.error("The window '{}' cannot open: {}{}", selection.window().name(), WindowContext.reason(first),
+						WindowContext.otherWindows(selection.window().name(), selection.backend().api()));
+				throw first;
+			}
+			LOGGER.warn("The preferred window '{}' failed to open ({}): the window '{}' ({}) is used instead (ask for one with -D{}=NAME to refuse any replacement)",
+					selection.window().name(), WindowContext.reason(first), fallback.name(), selection.backend().api(), Backends.WINDOW_PROPERTY);
+			try {
+				return new WindowContext(application, args, selection.backend(), fallback.create());
+			} catch (final RuntimeException | LinkageError second) {
+				second.addSuppressed(first);
+				throw second;
+			}
+		}
+	}
+
+	/** Why a window failed, for a log line: the message of the failure (the error of SDL), else its class. */
+	private static String reason(final Throwable failure) {
+		final String message = failure.getMessage();
+		return message == null || message.isBlank() ? failure.getClass().getName() : message;
+	}
+
+	/**
+	 * What to tell next to a window that could not open: the other windows that are a default for the API, to ask for with
+	 * {@code -Dgale.window}.
+	 * @param failed the name of the window that failed
+	 * @param api the API of the render backend
+	 * @return {@code "; -Dgale.window=awt opens the AWT window instead"}-like text, empty when no other window shows the API by default
+	 */
+	static String otherWindows(final String failed, final RenderApi api) {
+		final List<String> names = new ArrayList<>();
+		for (final WindowBackendProvider window : Backends.windowBackends()) {
+			if (!window.name().equals(failed) && window.supports(api) && window.defaultFor(api)) {
+				names.add(window.name());
+			}
+		}
+		return names.isEmpty() ? "" : "; -D" + Backends.WINDOW_PROPERTY + "=" + String.join(" or -D" + Backends.WINDOW_PROPERTY + "=", names)
+				+ " opens another window";
 	}
 
 	/**
@@ -98,6 +170,13 @@ public final class WindowContext extends GaleContext {
 			}
 			start2ndThreadProcessing();
 		} catch (final RuntimeException | Error ex) {
+			// a window that cannot open leaves no context behind: the thread has its name again, and the static context is not this one
+			detachFromCaller();
+			try {
+				this.window.close();
+			} catch (final RuntimeException | Error closing) {
+				ex.addSuppressed(closing);
+			}
 			throw ex;
 		}
 	}
@@ -362,8 +441,9 @@ public final class WindowContext extends GaleContext {
 				// the resources of gale are objects of the device (RENDER_API.md, R2.6): without one nothing they hold is drawn,
 				// and stop() only acts at the next loop: nothing is drawn until then
 				WindowContext.this.noRenderDevice = true;
-				LOGGER.error("No render device for the backend '{}', the application stops: {}", WindowContext.this.backend.name(),
-						ex.getMessage());
+				LOGGER.error("No render device for the backend '{}' in the window '{}', the application stops: {}{}", WindowContext.this.backend.name(),
+						WindowContext.this.window.name(), ex.getMessage(),
+						WindowContext.otherWindows(WindowContext.this.window.name(), WindowContext.this.backend.api()));
 				stop(1);
 			}
 		}

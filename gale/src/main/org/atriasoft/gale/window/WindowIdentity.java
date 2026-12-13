@@ -1,6 +1,8 @@
 package org.atriasoft.gale.window;
 
 import org.atriasoft.etk.Uri;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * What tells the window manager which application a window belongs to: the application name (the class of the window, X11
@@ -14,6 +16,9 @@ public final class WindowIdentity {
 	private static volatile String applicationName = null;
 	private static volatile Uri icon = null;
 	private static volatile String preferredWindow = null;
+	/** True once a run chose its window ({@link #windowChosen()}): a preference given after that comes too late. */
+	private static volatile boolean windowChosen = false;
+	private static final Logger LOGGER = LoggerFactory.getLogger(WindowIdentity.class);
 
 	/**
 	 * The name set by the application.
@@ -74,7 +79,26 @@ public final class WindowIdentity {
 	 * @param name the name of the window ({@code awt}, {@code sdl}...), null or blank to forget it
 	 */
 	public static void preferredWindow(final String name) {
+		WindowIdentity.warnIfLate(name);
 		WindowIdentity.preferredWindow = WindowIdentity.cleanName(name);
+	}
+
+	/**
+	 * The run chose its window: from now on a preference is too late to count.
+	 */
+	public static void windowChosen() {
+		WindowIdentity.windowChosen = true;
+	}
+
+	/**
+	 * Tell, with one {@code WARN}, that a preference of window set after the window of the run was chosen cannot count for this run.
+	 * @param name the preference set
+	 */
+	public static void warnIfLate(final String name) {
+		if (WindowIdentity.windowChosen && cleanName(name) != null) {
+			LOGGER.warn("The preferred window '{}' is set after Gale.run chose the window of this run: it is ignored (set it before Gale.run)",
+					cleanName(name));
+		}
 	}
 
 	/**
@@ -85,6 +109,7 @@ public final class WindowIdentity {
 		WindowIdentity.applicationName = null;
 		WindowIdentity.icon = null;
 		WindowIdentity.preferredWindow = null;
+		WindowIdentity.windowChosen = false;
 	}
 
 	private WindowIdentity() {}

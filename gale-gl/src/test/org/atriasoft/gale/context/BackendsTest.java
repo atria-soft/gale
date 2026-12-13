@@ -2,6 +2,7 @@ package org.atriasoft.gale.context;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -665,6 +666,62 @@ class BackendsTest {
 		assertEquals(1, announced.size(), announced.toString());
 		assertTrue(announced.get(0).contains("'vulkan' cannot run (no Vulkan 1.3 device)") && announced.get(0).contains("'gl' (OPENGL) is used instead")
 				&& announced.get(0).contains("the preferred window 'sdl' cannot open (" + why + ")"), announced.get(0));
+	}
+
+	@Test
+	void theReasonOfTheWindowIsNotSaidTwiceWhenVulkanIsSkippedForItAndItIsPreferred() {
+		// what R6bis will do: vulkan above gl, SDL3 cannot open and is the preference: its reason is in the skip of vulkan already
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final String why = "SDL3 cannot initialise its video (No available video device)";
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = Backends.select(null, null, "sdl", BackendsTest.preferred(vulkan, gl),
+				BackendsTest.windows(new FakeSdlWindow(false, why, true)), announced::add);
+		assertEquals("gl", selection.backend().name());
+		assertEquals("awt", selection.window().name());
+		assertEquals(1, announced.size(), announced.toString());
+		final String line = announced.get(0);
+		assertEquals(1, BackendsTest.occurrences(line, why), line);
+		assertTrue(line.contains("'vulkan' (VULKAN) is skipped, no window shows it by default (the window 'sdl' cannot open (" + why + "))")
+				&& line.contains("the preferred window 'sdl' cannot open (for the reason given above)")
+				&& line.contains("the window 'awt' (OPENGL) is used instead"), line);
+	}
+
+	private static int occurrences(final String text, final String part) {
+		int count = 0;
+		for (int at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length())) {
+			count++;
+		}
+		return count;
+	}
+
+	@Test
+	void onlyAWindowTakenForThePreferenceHasAFallbackToTheDefaultWindowOfTheApi() {
+		final List<String> announced = new ArrayList<>();
+		final FakeSdlWindow sdl = new FakeSdlWindow(true, null, true);
+		// the preference is taken: AWT stands behind it, for a window that passes its probe and then fails to open
+		final Backends.Selection preferred = BackendsTest.preference(null, null, "sdl", sdl, announced);
+		assertEquals("sdl", preferred.window().name());
+		assertEquals("awt", preferred.fallback().name());
+		assertEquals("awt", BackendsTest.preference("gl", null, "sdl", sdl, announced).fallback().name());
+		// pinned by -Dgale.window (or --window): never replaced
+		assertNull(BackendsTest.preference(null, "sdl", "sdl", sdl, announced).fallback());
+		assertNull(BackendsTest.preference(null, "sdl", null, sdl, announced).fallback());
+		assertNull(BackendsTest.preference("gl", "sdl", "awt", sdl, announced).fallback());
+		// no preference, or the default window itself: nothing to fall back to
+		assertNull(BackendsTest.preference(null, null, null, sdl, announced).fallback());
+		assertNull(BackendsTest.preference(null, null, "awt", sdl, announced).fallback());
+		// the window that replaces a preference that cannot open has no fallback either
+		assertNull(BackendsTest.preference(null, null, "sdl", new FakeSdlWindow(true, "no display", true), announced).fallback());
+		assertEquals(1, announced.size(), announced.toString());
+		announced.clear();
+		// SDL is the only default window of Vulkan: nothing stands behind it
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final Backends.Selection onVulkan = Backends.select(null, null, "sdl", List.of(vulkan, BackendsTest.nullBackend()), BackendsTest.windows(true),
+				announced::add);
+		assertEquals("sdl", onVulkan.window().name());
+		assertNull(onVulkan.fallback());
+		assertEquals(List.of(), announced);
 	}
 
 	@Test

@@ -26,7 +26,9 @@ import org.slf4j.LoggerFactory;
  * {@code -Dgale.window=headless} draws Vulkan off screen;</li>
  * <li>the preference of the application ({@code GaleApplication.setPreferredWindow}, lot S1.7): without {@code -Dgale.window}, the
  * window it names when it shows the API of the backend and its probe ({@link WindowBackendProvider#unavailable}) says nothing,
- * else the default window of the API and one {@code WARN} line with the reason. {@code -Dgale.window} always wins.</li>
+ * else the default window of the API and one {@code WARN} line with the reason. {@code -Dgale.window} always wins. A window taken
+ * for the preference is also given a {@link Selection#fallback()}, the default window of the API, for the case where it passes its
+ * probe and then fails to open ({@link WindowContext#create}); a window pinned by {@code -Dgale.window} has none.</li>
  * </ul>
  * A backend that cannot run on this machine ({@link RenderBackendProvider#unavailable()}, a cheap probe made before any window
  * exists) is skipped by the default choice, which takes the next one and announces it once in the log; asked for by name it is
@@ -61,8 +63,19 @@ public final class Backends {
 	 * What was chosen.
 	 * @param backend the render backend
 	 * @param window the window
+	 * @param fallback the window to open instead when {@code window} cannot open after its probe said nothing (the default window
+	 *        of the API), only when {@code window} is the application's preference and nothing pinned it with
+	 *        {@code -Dgale.window}; null otherwise (a window that was asked for is never replaced)
 	 */
-	public record Selection(RenderBackendProvider backend, WindowBackendProvider window) {
+	public record Selection(RenderBackendProvider backend, WindowBackendProvider window, WindowBackendProvider fallback) {
+		/**
+		 * A choice with no fallback.
+		 * @param backend the render backend
+		 * @param window the window
+		 */
+		public Selection(final RenderBackendProvider backend, final WindowBackendProvider window) {
+			this(backend, window, null);
+		}
 	}
 
 	private Backends() {
@@ -217,7 +230,7 @@ public final class Backends {
 				if (preferred.warning() != null) {
 					announcement.accept(Backends.replacement(preferred.warning(), window, backend));
 				}
-				return new Selection(backend, window);
+				return new Selection(backend, window, preferred.window() != null ? preferred.fallback() : null);
 			}
 		}
 		for (final Module module : Backends.MODULES) {
@@ -280,12 +293,14 @@ public final class Backends {
 							+ ") is used instead (ask for one with -D" + Backends.BACKEND_PROPERTY + "=NAME to refuse any replacement)");
 				}
 				if (pick.warning() != null) {
-					lines.add(pick.warning());
+					// a backend skipped for the same window already gave its reason: it is not said twice
+					lines.add(pick.why() != null && !skipped.isEmpty() && String.join("; ", skipped).contains(pick.why())
+							? pick.warning().replace("(" + pick.why() + ")", "(for the reason given above)") : pick.warning());
 				}
 				if (!lines.isEmpty()) {
 					announcement.accept(String.join("; ", lines));
 				}
-				return new Selection(backend, window);
+				return new Selection(backend, window, pick.fallback());
 			}
 			probeFailed = true;
 			skipped.add("the render backend '" + backend.name() + "' cannot run (" + Backends.oneLine(reason) + ")");
@@ -329,8 +344,13 @@ public final class Backends {
 	 * A window found for a backend.
 	 * @param window the window, null when there is none
 	 * @param warning the line that tells the preferred window of the application was not taken, null when it was or none was asked
+	 * @param why the reason inside {@code warning} (the probe of the window), null when there is none
+	 * @param fallback the default window of the API, for a window taken for the preference of the application, null otherwise
 	 */
-	private record Pick(WindowBackendProvider window, String warning) {
+	private record Pick(WindowBackendProvider window, String warning, String why, WindowBackendProvider fallback) {
+		Pick(final WindowBackendProvider window, final String warning) {
+			this(window, warning, null, null);
+		}
 	}
 
 	/**
@@ -349,7 +369,8 @@ public final class Backends {
 				continue;
 			}
 			if (wanted == null ? window.defaultFor(backend.api()) : window.name().equals(wanted)) {
-				return new Pick(window, preference.warning() == null ? null : Backends.replacement(preference.warning(), window, backend));
+				return new Pick(window, preference.warning() == null ? null : Backends.replacement(preference.warning(), window, backend),
+						preference.why(), null);
 			}
 		}
 		return new Pick(null, null);
@@ -388,11 +409,33 @@ public final class Backends {
 				reason = "the probe of the window failed: " + e;
 			}
 			if (reason == null) {
-				return new Pick(window, null);
+				return new Pick(window, null, null, Backends.defaultWindow(backend, window, windows));
 			}
-			return new Pick(null, "the preferred window '" + wanted + "' cannot open (" + Backends.oneLine(reason.isBlank() ? "no reason given" : reason) + ")");
+			final String why = Backends.oneLine(reason.isBlank() ? "no reason given" : reason);
+			return new Pick(null, "the preferred window '" + wanted + "' cannot open (" + why + ")", why, null);
 		}
 		return new Pick(null, "the preferred window '" + preferred.trim() + "' is unknown (available " + Backends.names(windows, WindowBackendProvider::name) + ")");
+	}
+
+	/**
+	 * The default window of the API of the backend other than {@code chosen}, that no probe says it cannot open: the one that takes the
+	 * place of a preferred window which opens badly. Null when there is none.
+	 */
+	private static WindowBackendProvider defaultWindow(final RenderBackendProvider backend, final WindowBackendProvider chosen,
+			final List<WindowBackendProvider> windows) {
+		for (final WindowBackendProvider window : windows) {
+			if (window == chosen || !window.supports(backend.api()) || !window.defaultFor(backend.api())) {
+				continue;
+			}
+			try {
+				if (window.unavailable(backend.api()) == null) {
+					return window;
+				}
+			} catch (final RuntimeException | LinkageError e) {
+				LOGGER.debug("The probe of the window '{}' failed: {}", window.name(), e.toString());
+			}
+		}
+		return null;
 	}
 
 	private static boolean hasWindowNamed(final List<WindowBackendProvider> windows, final String wanted) {

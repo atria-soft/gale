@@ -13,6 +13,7 @@ import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
 import org.atriasoft.gale.key.KeyType;
+import org.atriasoft.gale.window.WindowIdentity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -466,10 +467,14 @@ public class GaleApplication {
 	 * Called BEFORE {@link Gale#run}, it is read once when the window is chosen. {@code -Dgale.window=NAME} comes first and nothing
 	 * changes for who gives it. Without it, the preferred window is taken when it shows the API of the render backend and says it
 	 * can open here (SDL3 installed, a display); else the default window of the API is taken and one {@code WARN} line says why.
+	 * The same replacement happens when the preferred window passes that check and then fails to open (no OpenGL 4.5 context through
+	 * it, for one): the application is not stopped, the default window opens after one {@code WARN} with the reason. Set after
+	 * {@link Gale#run} chose the window it is ignored, with a {@code WARN}.
 	 * An application that asks nothing (the editors) keeps the default window: AWT for OpenGL.
 	 * @param window the name of the window ({@code awt}, {@code sdl}, {@code headless}), null or blank for none
 	 */
 	public void setPreferredWindow(final String window) {
+		WindowIdentity.warnIfLate(window);
 		this.preferredWindow = window == null || window.isBlank() ? null : window.trim();
 	}
 }

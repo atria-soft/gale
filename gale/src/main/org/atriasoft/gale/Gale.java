@@ -74,7 +74,8 @@ public class Gale {
 	 * above gale, ewol, makes the application inside its own {@code run}); {@link GaleApplication#setPreferredWindow}, when the
 	 * application asked, comes first. Call it before {@link #run}. The rules are the ones of
 	 * {@link GaleApplication#setPreferredWindow}: {@code -Dgale.window} overrides it, and a window that cannot open here gives
-	 * the default window of the API with one {@code WARN}. It lasts for one run.
+	 * the default window of the API with one {@code WARN}, also when it fails to open after passing its probe. Set after
+	 * {@link #run} chose the window it is ignored, with a {@code WARN}. It lasts for one run.
 	 * @param window the name of the window ({@code awt}, {@code sdl}, {@code headless}), null or blank for none
 	 */
 	public static void setPreferredWindow(final String window) {
