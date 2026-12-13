@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -88,6 +89,9 @@ public abstract class GaleContext {
 	private final Fps fpsFlush = new Fps("Flush", this.displayFps);
 	protected Vector2f windowsSize = Vector2f.ZERO; //!< current size of the system
 	protected boolean fullscreen = false;
+	/** Whether the window has the keyboard focus, as of the last turn of the loop (true until the window says otherwise). */
+	private volatile boolean focused = true;
+	private final List<Consumer<Boolean>> focusListeners = new CopyOnWriteArrayList<>();
 	protected Vector2f windowsPos = Vector2f.ZERO; //!< current top-left position of the window (absolute screen coords)
 	protected int monitorIndex = -1; //!< current monitor index where the window is located, -1 if unknown
 	// note: in the current mode, the management is not able to synchronize it good..
@@ -263,6 +267,53 @@ public abstract class GaleContext {
 
 	public CommandLine getCmd() {
 		return this.commandLine;
+	}
+
+	/**
+	 * Whether the window has the keyboard focus, as of the last turn of the loop. True until the window system says otherwise: a
+	 * window that never reports it (headless) always has it.
+	 * @return true when the window has the focus
+	 */
+	public boolean hasFocus() {
+		return this.focused;
+	}
+
+	/**
+	 * Listen to the focus of the window: called with {@code false} when it loses the keyboard focus (another window, Alt+Tab, a
+	 * minimised window) and {@code true} when it gets it back, on the thread of the loop, before the next frame, once per change.
+	 * An application that pauses on a lost focus subscribes to this and closes the subscription with its game.
+	 * @param listener what to call, ignored when null
+	 * @return the subscription, whose {@code close} stops the calls; it never throws
+	 */
+	public Platform.Subscription onFocusChange(final Consumer<Boolean> listener) {
+		if (listener == null) {
+			return () -> {
+			};
+		}
+		this.focusListeners.add(listener);
+		return () -> this.focusListeners.remove(listener);
+	}
+
+	/**
+	 * The window system tells that the window gained or lost the keyboard focus. Queued for the loop: the listeners are called there,
+	 * and only when the state changed.
+	 * @param status true when the window has the focus
+	 */
+	public void operatingSystemFocus(final boolean status) {
+		postActionAsync(context -> {
+			if (context.focused == status) {
+				return;
+			}
+			LOGGER.debug("Receive MSG : FOCUS : {} ==> {}", context.focused, status);
+			context.focused = status;
+			for (final Consumer<Boolean> listener : context.focusListeners) {
+				try {
+					listener.accept(status);
+				} catch (final RuntimeException ex) {
+					LOGGER.warn("A listener of the focus of the window failed", ex);
+				}
+			}
+		});
 	}
 
 	public boolean getFullScreen() {

@@ -38,6 +38,14 @@ public interface WindowListener {
 	 */
 	void monitorChanged(final int monitorIndex);
 
+	/**
+	 * The window gained or lost the keyboard focus (another window took it, the window was minimised, Alt+Tab). Reported when it
+	 * opens too, with what the window system said then. A window that has no notion of it never calls it.
+	 * @param focused true when the window has the focus
+	 */
+	default void focusChanged(final boolean focused) {
+	}
+
 	/** The user asks to close the window: the application is asked, it ends itself. */
 	void closeRequested();
 

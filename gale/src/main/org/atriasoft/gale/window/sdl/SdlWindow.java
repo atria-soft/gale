@@ -287,6 +287,7 @@ public final class SdlWindow implements WindowBackend {
 		this.input = new SdlInput(this.listener, (scancode, mod) -> sdl.keyFromScancode(scancode, mod, false));
 		this.input.surface(this.pixelHeight, this.density());
 		this.input.focus((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
+		this.listener.focusChanged((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
 		this.wakeType = sdl.registerEvents(1);
 		if (this.wakeType == 0) {
 			LOGGER.warn("SDL_RegisterEvents gave no type of event: the actions posted from other threads wait for the end of the idle wait ({} ms)",
@@ -646,8 +647,12 @@ public final class SdlWindow implements WindowBackend {
 				// the return of the keyboard focus gives SDL its mouse focus back too (doc/SDL_S1.md section 7, fact 4)
 				this.mouseFocus.regained();
 				this.input.focus(true);
+				this.listener.focusChanged(true);
 			}
-			case Sdl.EVENT_WINDOW_FOCUS_LOST -> this.input.focus(false);
+			case Sdl.EVENT_WINDOW_FOCUS_LOST -> {
+				this.input.focus(false);
+				this.listener.focusChanged(false);
+			}
 			case Sdl.EVENT_WINDOW_MOVED -> this.listener.moved(new Vector2f(data1, data2));
 			case Sdl.EVENT_WINDOW_MINIMIZED -> {
 				LOGGER.debug("SDL window minimised: nothing is presented");

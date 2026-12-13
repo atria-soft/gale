@@ -224,6 +224,7 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 			public void focusGained(final FocusEvent e) {
 				// the focus coming back while grabbed: the pointer is recentred, the jump is not a move of the aim
 				AwtWindow.this.grabbedMotion.focusGained();
+				AwtWindow.this.listener.focusChanged(true);
 			}
 
 			@Override
@@ -232,6 +233,7 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 				AwtWindow.this.grabbedMotion.focusLost();
 				// a release held back is sent now: the press of its pair would have come with it
 				AwtWindow.this.sendReleases(AwtWindow.this.keyRepeats.takeAll());
+				AwtWindow.this.listener.focusChanged(false);
 			}
 		});
 		this.dropTarget = new AwtDropTarget(component, this.listener);
