@@ -1,0 +1,366 @@
+# The OpenGL subset gale binds (doc/SDL_S5.md section 3.1, lot S5.7): read by GlBindgen, regenerate with tools/gl-bindings.sh
+# after any change (GlBindingsFreshTest fails until then). The functions and constants come from glcorearb.h (libglvnd).
+#   function NAME [critical] [also=EXTENSION]
+#                   a function of the header. The ones of OpenGL up to 4.5 are required (GlFunctions.missing() lists those the loader
+#                   does not know); those of 4.6 and of an extension are linked by GlFunctions.linkOptional(version, extensions).
+#                   critical: linked with Linker.Option.critical(false) when the device asks for it (short, no wait, no call back into
+#                   Java: state, bindings, uniforms, draws; never a read-back, a wait, a compilation, glGetError, nor with a debug
+#                   callback set, SDL_S5.md section 3.5). also=EXTENSION: the same entry point is also provided by this extension.
+#   constant NAME   a numeric #define of the header, checked against the C compiler.
+#   extension NAME  an extension whose name is wanted (Gl.NAME_EXTENSION_NAME) and whose functions may be listed; name-only: the header
+#                   (glcorearb.h) does not declare it (an EXT extension of glext.h), only its name is bound.
+
+extension GL_ARB_polygon_offset_clamp
+extension GL_ARB_texture_filter_anisotropic
+extension GL_EXT_texture_filter_anisotropic name-only
+extension GL_KHR_debug
+
+# Functions of render.gl (120, the C names: glGetInteger is glGetIntegerv, the n-prefixed LWJGL raw pointer forms are the plain names)
+function glAttachShader
+function glBindAttribLocation
+function glBindBufferBase critical
+function glBindBufferRange critical
+function glBindFramebuffer critical
+function glBindSampler critical
+function glBindTextureUnit critical
+function glBindVertexArray critical
+function glBlendColor critical
+function glBlendEquationSeparate critical
+function glBlendFuncSeparate critical
+function glBlitNamedFramebuffer
+function glCheckNamedFramebufferStatus
+function glClearNamedFramebufferfv
+function glClientWaitSync
+function glClipControl critical
+function glColorMask critical
+function glCompileShader
+function glCopyImageSubData
+function glCopyNamedBufferSubData
+function glCreateBuffers
+function glCreateFramebuffers
+function glCreateProgram
+function glCreateRenderbuffers
+function glCreateSamplers
+function glCreateShader
+function glCreateTextures
+function glCreateVertexArrays
+function glCullFace critical
+function glDeleteBuffers
+function glDeleteFramebuffers
+function glDeleteProgram
+function glDeleteRenderbuffers
+function glDeleteSamplers
+function glDeleteShader
+function glDeleteSync
+function glDeleteTextures
+function glDeleteVertexArrays
+function glDepthFunc critical
+function glDepthMask critical
+function glDetachShader
+function glDisable critical
+function glDrawArrays critical
+function glDrawElements critical
+function glDrawElementsBaseVertex critical
+function glEnable critical
+function glEnableVertexArrayAttrib critical
+function glFenceSync
+function glFrontFace critical
+function glGenerateTextureMipmap
+function glGetActiveAttrib
+function glGetActiveUniform
+function glGetAttribLocation
+function glGetError
+function glGetFloatv
+function glGetIntegerv
+function glGetNamedFramebufferAttachmentParameteriv
+function glGetNamedFramebufferParameteriv
+function glGetProgramInfoLog
+function glGetProgramiv
+function glGetShaderInfoLog
+function glGetShaderiv
+function glGetString
+function glGetTextureSubImage
+function glGetUniformLocation
+function glInvalidateNamedFramebufferSubData
+function glLineWidth critical
+function glLinkProgram
+function glMapNamedBufferRange
+function glNamedBufferStorage
+function glNamedBufferSubData
+function glNamedFramebufferDrawBuffer critical
+function glNamedFramebufferDrawBuffers critical
+function glNamedFramebufferReadBuffer critical
+function glNamedFramebufferRenderbuffer critical
+function glNamedFramebufferTexture critical
+function glNamedFramebufferTextureLayer critical
+function glNamedRenderbufferStorage
+function glNamedRenderbufferStorageMultisample
+function glObjectLabel
+function glPixelStorei critical
+function glPolygonMode critical
+function glPolygonOffset critical
+function glPolygonOffsetClamp critical also=GL_ARB_polygon_offset_clamp
+function glPopDebugGroup
+function glProgramUniform1fv critical
+function glProgramUniform1iv critical
+function glProgramUniform1uiv critical
+function glProgramUniform2fv critical
+function glProgramUniform2iv critical
+function glProgramUniform3fv critical
+function glProgramUniform3iv critical
+function glProgramUniform4fv critical
+function glProgramUniform4iv critical
+function glProgramUniformMatrix3fv critical
+function glProgramUniformMatrix4fv critical
+function glPushDebugGroup
+function glReadPixels
+function glSamplerParameterf critical
+function glSamplerParameterfv critical
+function glSamplerParameteri critical
+function glScissor critical
+function glShaderSource
+function glStencilFunc critical
+function glStencilMask critical
+function glStencilOp critical
+function glTextureParameteri critical
+function glTextureStorage2D
+function glTextureStorage3D
+function glTextureSubImage2D
+function glTextureSubImage3D
+function glUseProgram critical
+function glValidateProgram
+function glVertexArrayAttribBinding critical
+function glVertexArrayAttribFormat critical
+function glVertexArrayAttribIFormat critical
+function glVertexArrayBindingDivisor critical
+function glVertexArrayElementBuffer critical
+function glVertexArrayVertexBuffer critical
+function glViewport critical
+
+# Functions of its tests only (7)
+function glClear
+function glClearColor
+function glGetNamedBufferSubData
+function glGetUniformfv
+function glGetVertexArrayIndexed64iv
+function glIsEnabled
+function glIsVertexArray
+
+# Added for the next lots: the extensions of the context (GlCaps, S5.8), the debug callback (S5.9)
+function glGetStringi
+function glDebugMessageCallback
+function glDebugMessageControl
+
+# Constants of render.gl (176)
+constant GL_ACTIVE_ATTRIBUTES
+constant GL_ACTIVE_ATTRIBUTE_MAX_LENGTH
+constant GL_ACTIVE_UNIFORMS
+constant GL_ACTIVE_UNIFORM_MAX_LENGTH
+constant GL_ALIASED_LINE_WIDTH_RANGE
+constant GL_ALWAYS
+constant GL_BACK
+constant GL_BGRA
+constant GL_BLEND
+constant GL_BOOL
+constant GL_BUFFER
+constant GL_CCW
+constant GL_CLAMP_TO_BORDER
+constant GL_CLAMP_TO_EDGE
+constant GL_CLIP_DISTANCE0
+constant GL_COLOR
+constant GL_COLOR_ATTACHMENT0
+constant GL_COLOR_BUFFER_BIT
+constant GL_COLOR_LOGIC_OP
+constant GL_COMPARE_REF_TO_TEXTURE
+constant GL_COMPILE_STATUS
+constant GL_CONSTANT_ALPHA
+constant GL_CONSTANT_COLOR
+constant GL_CONTEXT_FLAGS
+constant GL_CONTEXT_FLAG_DEBUG_BIT
+constant GL_CULL_FACE
+constant GL_CW
+constant GL_DEBUG_SOURCE_APPLICATION
+constant GL_DEPTH
+constant GL_DEPTH24_STENCIL8
+constant GL_DEPTH_ATTACHMENT
+constant GL_DEPTH_BUFFER_BIT
+constant GL_DEPTH_CLAMP
+constant GL_DEPTH_COMPONENT16
+constant GL_DEPTH_COMPONENT24
+constant GL_DEPTH_COMPONENT32F
+constant GL_DEPTH_STENCIL_ATTACHMENT
+constant GL_DEPTH_TEST
+constant GL_DITHER
+constant GL_DRAW_FRAMEBUFFER
+constant GL_DST_ALPHA
+constant GL_DST_COLOR
+constant GL_DYNAMIC_STORAGE_BIT
+constant GL_EQUAL
+constant GL_FALSE
+constant GL_FILL
+constant GL_FLOAT
+constant GL_FLOAT_MAT3
+constant GL_FLOAT_MAT4
+constant GL_FLOAT_VEC2
+constant GL_FLOAT_VEC3
+constant GL_FLOAT_VEC4
+constant GL_FRAGMENT_SHADER
+constant GL_FRAMEBUFFER
+constant GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE
+constant GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE
+constant GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE
+constant GL_FRAMEBUFFER_COMPLETE
+constant GL_FRAMEBUFFER_SRGB
+constant GL_FRONT
+constant GL_FRONT_AND_BACK
+constant GL_FUNC_ADD
+constant GL_FUNC_REVERSE_SUBTRACT
+constant GL_FUNC_SUBTRACT
+constant GL_GEQUAL
+constant GL_GREATER
+constant GL_HALF_FLOAT
+constant GL_INT
+constant GL_INT_VEC2
+constant GL_INT_VEC3
+constant GL_INT_VEC4
+constant GL_LEQUAL
+constant GL_LESS
+constant GL_LINE
+constant GL_LINEAR
+constant GL_LINEAR_MIPMAP_LINEAR
+constant GL_LINEAR_MIPMAP_NEAREST
+constant GL_LINES
+constant GL_LINE_STRIP
+constant GL_LINK_STATUS
+constant GL_LOWER_LEFT
+constant GL_MAP_COHERENT_BIT
+constant GL_MAP_PERSISTENT_BIT
+constant GL_MAP_WRITE_BIT
+constant GL_MAX
+constant GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS
+constant GL_MAX_LABEL_LENGTH
+constant GL_MAX_SAMPLES
+constant GL_MAX_TEXTURE_IMAGE_UNITS
+constant GL_MAX_TEXTURE_SIZE
+constant GL_MAX_UNIFORM_BLOCK_SIZE
+constant GL_MIN
+constant GL_MIRRORED_REPEAT
+constant GL_NEAREST
+constant GL_NEAREST_MIPMAP_LINEAR
+constant GL_NEAREST_MIPMAP_NEAREST
+constant GL_NEGATIVE_ONE_TO_ONE
+constant GL_NEVER
+constant GL_NONE
+constant GL_NOTEQUAL
+constant GL_NO_ERROR
+constant GL_ONE
+constant GL_ONE_MINUS_CONSTANT_ALPHA
+constant GL_ONE_MINUS_CONSTANT_COLOR
+constant GL_ONE_MINUS_DST_ALPHA
+constant GL_ONE_MINUS_DST_COLOR
+constant GL_ONE_MINUS_SRC_ALPHA
+constant GL_ONE_MINUS_SRC_COLOR
+constant GL_PACK_ALIGNMENT
+constant GL_POINT
+constant GL_POINTS
+constant GL_POLYGON_OFFSET_FILL
+constant GL_POLYGON_OFFSET_LINE
+constant GL_POLYGON_OFFSET_POINT
+constant GL_PRIMITIVE_RESTART
+constant GL_PRIMITIVE_RESTART_FIXED_INDEX
+constant GL_PROGRAM
+constant GL_R32F
+constant GL_R8
+constant GL_READ_FRAMEBUFFER
+constant GL_RED
+constant GL_RENDERBUFFER
+constant GL_RENDERER
+constant GL_REPEAT
+constant GL_RG
+constant GL_RG8
+constant GL_RGBA
+constant GL_RGBA16F
+constant GL_RGBA8
+constant GL_SAMPLER_2D
+constant GL_SAMPLER_2D_ARRAY
+constant GL_SAMPLER_2D_ARRAY_SHADOW
+constant GL_SAMPLER_2D_SHADOW
+constant GL_SAMPLER_CUBE
+constant GL_SAMPLES
+constant GL_SAMPLE_ALPHA_TO_COVERAGE
+constant GL_SAMPLE_COVERAGE
+constant GL_SCISSOR_BOX
+constant GL_SCISSOR_TEST
+constant GL_SRC_ALPHA
+constant GL_SRC_ALPHA_SATURATE
+constant GL_SRC_COLOR
+constant GL_SRGB8_ALPHA8
+constant GL_STENCIL
+constant GL_STENCIL_TEST
+constant GL_SYNC_FLUSH_COMMANDS_BIT
+constant GL_SYNC_GPU_COMMANDS_COMPLETE
+constant GL_TEXTURE
+constant GL_TEXTURE_2D
+constant GL_TEXTURE_2D_ARRAY
+constant GL_TEXTURE_BORDER_COLOR
+constant GL_TEXTURE_COMPARE_FUNC
+constant GL_TEXTURE_COMPARE_MODE
+constant GL_TEXTURE_CUBE_MAP
+constant GL_TEXTURE_MAG_FILTER
+constant GL_TEXTURE_MIN_FILTER
+constant GL_TEXTURE_WRAP_R
+constant GL_TEXTURE_WRAP_S
+constant GL_TEXTURE_WRAP_T
+constant GL_TIMEOUT_EXPIRED
+constant GL_TRIANGLES
+constant GL_TRIANGLE_FAN
+constant GL_TRIANGLE_STRIP
+constant GL_UNIFORM_BUFFER
+constant GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT
+constant GL_UNPACK_ALIGNMENT
+constant GL_UNSIGNED_BYTE
+constant GL_UNSIGNED_INT
+constant GL_UNSIGNED_SHORT
+constant GL_VENDOR
+constant GL_VERSION
+constant GL_VERTEX_SHADER
+constant GL_VIEWPORT
+constant GL_WAIT_FAILED
+constant GL_ZERO
+constant GL_ZERO_TO_ONE
+
+# Constants of its tests only (10)
+constant GL_BLEND_DST_ALPHA
+constant GL_BLEND_SRC_RGB
+constant GL_CLIP_DEPTH_MODE
+constant GL_CURRENT_PROGRAM
+constant GL_DRAW_FRAMEBUFFER_BINDING
+constant GL_LINE_WIDTH
+constant GL_POLYGON_MODE
+constant GL_SAMPLER_3D
+constant GL_VERTEX_ARRAY_BINDING
+constant GL_VERTEX_BINDING_OFFSET
+
+# Added for the next lots: version and profile of the context, anisotropy, the debug output, the sync timeout and results, GL_TRUE (22)
+constant GL_MAJOR_VERSION
+constant GL_MINOR_VERSION
+constant GL_NUM_EXTENSIONS
+constant GL_EXTENSIONS
+constant GL_CONTEXT_PROFILE_MASK
+constant GL_CONTEXT_CORE_PROFILE_BIT
+constant GL_CONTEXT_COMPATIBILITY_PROFILE_BIT
+constant GL_TEXTURE_MAX_ANISOTROPY
+constant GL_MAX_TEXTURE_MAX_ANISOTROPY
+constant GL_DEBUG_OUTPUT
+constant GL_DEBUG_OUTPUT_SYNCHRONOUS
+constant GL_DEBUG_SOURCE_API
+constant GL_DEBUG_TYPE_ERROR
+constant GL_DEBUG_TYPE_MARKER
+constant GL_DEBUG_SEVERITY_HIGH
+constant GL_DEBUG_SEVERITY_MEDIUM
+constant GL_DEBUG_SEVERITY_LOW
+constant GL_DEBUG_SEVERITY_NOTIFICATION
+constant GL_TIMEOUT_IGNORED
+constant GL_ALREADY_SIGNALED
+constant GL_CONDITION_SATISFIED
+constant GL_TRUE
