@@ -23,8 +23,8 @@ SDL3 3.4.20, Mesa 26.3.1, libglvnd 1.7.0 (`/usr/include/GL/glcorearb.h`), LWJGL 
   dépôt de fichiers et de texte d'un autre programme (`FileUpload` d'ewol), la pipette d'écran (les deux éditeurs l'offrent par
   `ColorPickerDialog` ; **sous SDL elle est absente même quand le portail existe** : `SdlWindow` ne surcharge pas
   `canPickScreenColor`), la liste des écrans (aucun appelant hors de gale), l'économiseur d'écran laissé libre (SDL le bloque par
-  défaut), la fenêtre centrée à l'ouverture. Le presse-papiers système **n'existe dans aucune fenêtre** (`ClipBoard` est un bouchon,
-  ewol copie dans son processus) : rien à perdre ; décidé : texte par SDL (Q-S5-2, §2.4).
+  défaut), la fenêtre centrée à l'ouverture. Le presse-papiers système **n'existait dans aucune fenêtre** (`ClipBoard` était un bouchon,
+  ewol copiait dans son processus) : décidé : texte par SDL (Q-S5-2, §2.4), fait en S5.1.
 - **Deux pertes sans remède propre** : pendant un glisser, SDL ne dit pas le genre (fichiers ou texte) et ne transmet pas le refus de
   l'application ; la pipette sans portail (X11 sans portail, Windows, macOS) n'a plus de chemin (Q-S5-1 : décidé, le portail seul).
 - **Filets** : dementia (9 scènes) et les éditeurs (16 et 18) ont déjà joué sous SDL + GL à 0 px contre les références d'AWT (S1.7,
@@ -68,7 +68,7 @@ de services ; tests : 8 fichiers (871 lignes) dans `gale/src/test/.../window/awt
 | Formes du curseur | `AwtCursors` | aucune | ewol : **23 valeurs** distinctes dans 9 fichiers (`Widget`, `context/InputManager`, `DragManager`, `SplitPane`, `Resizable`, `FloatingPanel`, `TreeView`, `media/ImageCropper` (6), `theme/CursorNames` qui les nomme pour les thèmes) ; les éditeurs et le jeu à travers ewol ; le guide `Cursors`, la page `ShowcaseCursorsPage` |
 | Dépôt d'un autre programme | `AwtDropTarget` | aucun | ewol : `EwolContext.onExternalDrag` (`EwolContext.java:604-615`) → `DragManager.onExternal` (`DragManager.java:379`) → les cibles de genre `files` ou `text` : `FileUpload`, les guides `DragAndDrop` et `Uploads`, `ShowcaseDragDropPage`. Ni les éditeurs ni le jeu |
 | Pipette d'écran | portail, puis `Robot` | aucune, **même avec un portail** | ewol `ColorPickerDialog` (œil allumé par défaut, `:146` ; caché quand `ScreenPick.isSupported()` est faux, `:552`) ; chaque éditeur, par le widget `ColorPicker` qui ouvre ce dialogue : `tools/ToolLight`, `tools/ToolFog`, `texture/TileConfig`, `texture/PathLayer`, `dialog/RenderSettingsDialog` |
-| Presse-papiers système | **non** : `ClipBoard.set` / `request` ne font rien, `get` rend `null` (`context/ClipBoard.java`) ; `GaleContext.clipBoardGet` renvoie l'événement sans donnée (`:205`) | non | ewol : `internal/AppClipboard` (copie gardée dans le processus, un texte système l'emporterait s'il y en avait un), `TextEditing`, `TextField` (sélection primaire au bouton du milieu, `:711-743`), `CodeBlock` |
+| Presse-papiers système | **non** (état avant S5.1) : `ClipBoard.set` / `request` ne faisaient rien, `get` rendait `null` ; `GaleContext.clipBoardGet` renvoie l'événement sans donnée (`:205`) | non | ewol : `internal/AppClipboard` (avant S5.1, une copie gardée dans le processus ; depuis, elle s'appuie sur `ClipBoard`), `TextEditing`, `TextField` (sélection primaire au bouton du milieu, `:711-743`), `CodeBlock` |
 | Écrans | liste d'AWT, centrer (`centerOnMonitor`, `AwtWindow.java:375`), indice à l'ouverture et au déplacement (`computeMonitorIndex`, `:394`) | liste vide (`SdlWindow.java:941`), `setMonitor` journalisé (`:789`), `placed(…, -1)` (`:301`) | **aucun hors de gale** (`getMonitors`, `setMonitor`, `setMonitorIndex`, `onMonitorChange` : 0 dans ewol, ege, dementia, les éditeurs) |
 | Position à l'ouverture | centrée (`setLocationRelativeTo(null)`) ; la position est celle du cadre | celle du gestionnaire de fenêtres ; la position est celle de la surface | aucune application n'enregistre de position |
 | Densité | `describe` lit l'échelle de l'écran | `SDL_GetWindowPixelDensity` lue, sans `SDL_WINDOW_HIGH_PIXEL_DENSITY` (`SDL_S1.md` §2.8) | ewol en pixels de l'écran, le logique par `Widget.px` (`Widget.java:516`) |
@@ -220,13 +220,21 @@ labwc comme sous tout portail sans `PickColor` : à constater en S5.5 et à écr
 
 ### 2.4 Presse-papiers (décidé, Q-S5-2 (a) : texte par SDL, STD et SELECTION, dans son propre commit de S5.1)
 
-Un `ClipboardBackend` dans `context` (lire, écrire un texte par `ClipboardList`), posé par `WindowContext` à l'ouverture, retiré à la
+Un `ClipboardBackend` dans `context` (lire, écrire un texte par `ClipboardList`), posé par `SdlWindow.open` à l'ouverture, retiré à la
 fermeture ; `ClipBoard.set` / `get` / `request` passent par lui : `CLIPBOARD_STD` ↔ `SDL_SetClipboardText` / `SDL_GetClipboardText`,
 `CLIPBOARD_SELECTION` ↔ `SDL_SetPrimarySelectionText` / `SDL_GetPrimarySelectionText` (chaînes rendues par `SDL_free`),
 `CLIPBOARD_0` à `9` restent dans le processus. Texte seul : ewol ne demande rien d'autre. Fil de la boucle seulement (le fil GUI
-d'ewol sous SDL) ; d'un autre fil, un `WARN` une fois et la valeur du processus. `SDL_EVENT_CLIPBOARD_UPDATE` ignoré (ewol lit au
-collage). Effet sans toucher ewol : `AppClipboard.paste` préfère le texte système, donc copier-coller avec les autres programmes, et le
-collage du bouton du milieu de `TextField` lit la sélection primaire. À dire à la session ewol avant le commit (comportement changé).
+d'ewol sous SDL) : d'un autre fil, une lecture ne touche pas SDL (un `WARN` une fois, la valeur du processus répond) et une écriture est
+mise en file puis donnée à SDL par la boucle (réveillée), au plus tard avant la prochaine lecture de la boucle.
+**« SDL n'a pas de texte » n'est pas « SDL n'a pas pu être interrogé »** : `get` rend `null` quand SDL répond qu'il n'a aucun texte (un
+autre programme a copié une image, le propriétaire de la sélection est parti, le défaut x11 de SDL 3.4.20 du §8) et ne rend jamais le texte
+resté dans le processus ; il ne se rabat sur lui que si SDL n'a pas pu être interrogé (autre fil) ou a refusé le texte (un pilote sans
+sélection primaire). `SDL_EVENT_CLIPBOARD_UPDATE` (0x900) sans propriétaire (un autre programme a pris le presse-papiers) vide la copie du
+processus de `CLIPBOARD_STD`. `ClipBoard.request` ne lit pas SDL : la lecture se fait une fois, dans le `get` du widget.
+**Effet pour ewol** (le point « aucun changement côté ewol » de la première rédaction était faux) : `TextField.onEventClipboard`, que
+`request` atteint désormais, lisait un `null` possible et n'insérait que le premier caractère ; il insère maintenant le texte entier au
+curseur (sans supprimer la sélection) et ne fait rien sans texte ; `AppClipboard` n'a plus de copie à elle et s'appuie sur `ClipBoard`
+(le processus garde déjà le dernier texte sans fenêtre système). `TextArea` ne reçoit pas `onEventClipboard`.
 
 ### 2.5 Écrans, position, densité
 
@@ -602,14 +610,15 @@ Contrôles : `tools/sdl-input-check.sh` (nouvelle section 4 : `SdlParityRun offs
 - **Presse-papiers** (Q-S5-2) : `ClipBoard` n'était qu'un tampon vide ; il garde maintenant le dernier texte de chaque tampon dans le
   processus et passe les deux externes à un `ClipboardBackend` que la fenêtre installe (`SdlClipboard`, sur le fil de la boucle ; un
   autre fil : `WARN` une fois, le processus répond). `get` lit le système à chaque appel. `SDL_SetClipboardText`/`GetClipboardText`,
-  `SDL_SetPrimarySelectionText`/`GetPrimarySelectionText`. **Effet pour ewol** : `AppClipboard` (copie locale en secours) et `TextField`
-  lisent désormais le presse-papiers du système sous la fenêtre SDL, sans changement de leur côté. **Fait de SDL 3.4.20 (X11)** :
+  `SDL_SetPrimarySelectionText`/`GetPrimarySelectionText`. **Effet pour ewol** : `AppClipboard` et `TextField` lisent désormais le
+  presse-papiers du système sous la fenêtre SDL ; la revue de S5.1 a demandé un changement de leur côté (voir §2.4 : `onEventClipboard`
+  corrigé, `AppClipboard` sans copie propre). **Fait de SDL 3.4.20 (X11)** :
   deux clients SDL ne se voient pas toujours après qu'un des deux ait possédé le presse-papiers (la liste des cibles `TARGETS` renvoyée
   par le propriétaire SDL est alors réduite à `TARGETS` : `SDL_GetClipboardText` rend une chaîne vide) ; un client Tk ne montre pas le défaut ;
   le contrôle utilise donc Tk (`tools/x11-clipboard-owner.py`) pour posséder le presse-papiers de copier-coller et un petit programme
   SDL (`tools/sdl-clipboard.c`) pour la sélection primaire et pour lire. Sans `python3` + `tkinter` le contrôle le dit et saute ce sens.
-  Risque réel de l'utilisateur : copier dans gale, copier ailleurs avec un programme SDL, coller dans gale peut rendre l'ancien texte
-  du processus (SDL rend une chaîne vide). Le pilote `offscreen` garde les deux tampons dans SDL même.
+  Risque réel de l'utilisateur : copier dans gale, copier ailleurs avec un programme SDL, coller dans gale rend `null` (SDL rend une
+  chaîne vide : rien n'est collé), et plus, comme avant la revue, l'ancien texte du processus. Le pilote `offscreen` garde les deux tampons dans SDL même.
 - **Fin du processus** : `Gale.run` rend le code et la JVM s'arrête seule quand ses fils s'arrêtent (`-Dparity.nohalt` dans la
   seconde exécution de `sdl-input-check.sh` : `main` rend sans `halt`, la JVM finit seule, sans le délai du script). Pour les éditeurs, c'est
   S5.4 (`xdotool windowclose` sur chacun). Titre et icône existaient déjà (`SDL_SetWindowTitle`, `SDL_SetWindowIcon`) : rien à changer.
