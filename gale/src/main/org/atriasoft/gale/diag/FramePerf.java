@@ -675,8 +675,9 @@ public final class FramePerf {
 	 * compilation and what is left (the loop: events, waits).
 	 * <p>
 	 * With the vertical sync on, the wait of the present is the display's, whatever the GPU does, so it is not a GPU wait by itself:
-	 * when the CPU time of the frames (update, draw, compilation) is over their budget, the wait is left out and the CPU is the cause;
-	 * under it the wait is {@link Verdict#DISPLAY}, or {@link Verdict#GPU} when the frames take more than one period of the display
+	 * when the CPU time of the frames (update, draw, compilation) is over their budget, the CPU is the cause, unless a frame waits more
+	 * than one period for the blank, which only the GPU explains (the part of the wait beyond a period then counts as a GPU wait);
+	 * under the budget the wait is {@link Verdict#DISPLAY}, or {@link Verdict#GPU} when the frames take more than one period of the display
 	 * (the blanks are missed: the GPU does not finish in time), the display unknown more than a hitch.
 	 * @param sums the frames
 	 * @param target the frame budget
@@ -699,9 +700,20 @@ public final class FramePerf {
 			best = Verdict.COMPILE;
 			most = sums.compile;
 		}
-		final boolean cpuOver = pacing.vsync() && sums.update + sums.draw + sums.compile > sums.frames * pacing.budget(target);
-		if (sums.gpu > most && !cpuOver) {
-			best = pacing.vsync() ? FramePerf.waitVerdict(sums, target, pacing) : Verdict.GPU;
+		if (!pacing.vsync()) {
+			if (sums.gpu > most) {
+				best = Verdict.GPU;
+				most = sums.gpu;
+			}
+		} else if (sums.update + sums.draw + sums.compile > sums.frames * pacing.budget(target)) {
+			// the CPU alone is over the budget: the wait is the display's up to one period of each frame, only what is beyond is the GPU's
+			final long beyond = Math.max(0L, sums.gpu - sums.frames * pacing.budget(target));
+			if (beyond > most) {
+				best = Verdict.GPU;
+				most = beyond;
+			}
+		} else if (sums.gpu > most) {
+			best = FramePerf.waitVerdict(sums, target, pacing);
 			most = sums.gpu;
 		}
 		if (loop > most) {

@@ -371,7 +371,7 @@ The vertical sync changes what a wait is: the present then waits for the next bl
 and when the application changes the vsync; `WindowBackend.displayHertz()`, 0 when unknown), and the `Perf:` line says it after the
 target (`target 60, vsync on, display 50.0 Hz`; nothing with the vsync off). A change of it ends the window. With the vsync on, the
 wait is no `GPU-bound` by itself: when the CPU time of the frames (update, draw, compilations) is over their budget (the period of
-the display when it is slower than the target) the verdict is the CPU part that took the most, whatever the wait that follows (9 ms of
+the display when it is slower than the target) the verdict is the CPU part that took the most, whatever the wait that follows, unless a frame waits more than one period of the display, which only the GPU explains (the part of the wait beyond a period counts as GPU: a software device with 30 ms of CPU and 700 ms of wait is `GPU-bound`) (9 ms of
 game and 9 ms of draw, then the wait for the blank, give 30 frames a second and `CPU-bound game`, not `GPU-bound`); under the budget
 the wait is `display-paced` (a 50 Hz display and 4 ms of CPU give 50 frames a second, which is the display's), and `GPU-bound` only
 when the frames take more than a period of the display (the blanks are missed: the GPU does not finish in time), or, the display

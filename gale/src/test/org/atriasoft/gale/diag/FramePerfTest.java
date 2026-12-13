@@ -165,6 +165,19 @@ class FramePerfTest {
 	}
 
 	@Test
+	void withTheVsyncOnAWaitFarBeyondAPeriodIsTheGpuEvenWhenTheCpuIsOverTheBudget() {
+		// a software device: 30 ms of CPU and 700 ms of wait a frame; no display waits that long
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(true, 0.0);
+		for (int i = 0; i < 20; i++) {
+			frame(perf, 5 * FramePerfTest.MS, 25 * FramePerfTest.MS, 0, 0, 700 * FramePerfTest.MS, 730 * FramePerfTest.MS);
+		}
+		perf.sessionEnd();
+		final String session = this.info.stream().filter(line -> line.startsWith("Perf: session")).findFirst().orElseThrow();
+		assertTrue(session.contains("verdict GPU-bound"), session);
+	}
+
+	@Test
 	void aDisplayThatIsSlowerThanTheTargetPacesTheFramesWhateverTheGpu() {
 		// 50 Hz with the vsync on and 4 ms of CPU: 50 frames a second, and the wait is the display's
 		final FramePerf perf = perf(FramePerf.Mode.INFO);
