@@ -174,6 +174,10 @@ public final class VkDeviceSmoke {
 			try (VulkanDevice device = new VulkanDevice(instance, gpu, false); Owned owned = new Owned(); Arena arena = Arena.ofConfined()) {
 				System.out.println("device: queue family " + device.queueFamily() + ", features " + device.features() + ", extensions " + device.extensions()
 						+ ", vkCmd* linked as critical: " + (messenger == null));
+				VkDeviceSmoke.check("VK_EXT_extended_dynamic_state is enabled when the device offers it with its feature (the workaround for Mesa issue 16948)",
+						() -> VkDeviceSmoke.require(device.extensions().contains(Vk.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) == (gpu.extensions()
+								.contains(Vk.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) && gpu.features().contains(GpuFeature.EXTENDED_DYNAMIC_STATE)),
+								"enabled extensions " + device.extensions() + ", the device has the feature: " + gpu.features().contains(GpuFeature.EXTENDED_DYNAMIC_STATE)));
 				final Target target = VkDeviceSmoke.makeTarget(device, arena, owned);
 				// Destroyed first: nothing the GPU may still use is destroyed, even after a failed check.
 				owned.add(() -> device.functions().vkDeviceWaitIdle(device.handle()));

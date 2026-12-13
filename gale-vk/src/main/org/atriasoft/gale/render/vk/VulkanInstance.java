@@ -24,6 +24,7 @@ import org.atriasoft.gale.render.vk.ffi.VkInstanceCreateInfo;
 import org.atriasoft.gale.render.vk.ffi.VkInstanceFunctions;
 import org.atriasoft.gale.render.vk.ffi.VkLayerProperties;
 import org.atriasoft.gale.render.vk.ffi.VkMemoryHeap;
+import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceExtendedDynamicStateFeaturesEXT;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceFeatures;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceFeatures2;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceLimits;
@@ -303,11 +304,21 @@ public final class VulkanInstance implements AutoCloseable {
 			final MemorySegment features2 = VkPhysicalDeviceFeatures2.allocate(call);
 			final MemorySegment features12 = VkPhysicalDeviceVulkan12Features.allocate(call);
 			final MemorySegment features13 = VkPhysicalDeviceVulkan13Features.allocate(call);
-			if (has13) {
-				Vk.chain(features2, features12, features13);
-			} else if (has12) {
-				Vk.chain(features2, features12);
+			final Set<String> deviceExtensions = this.deviceExtensions(device, call);
+			// Only when the device offers the extension: the structure of an extension it lacks is not chained.
+			final MemorySegment featuresEds = VkPhysicalDeviceExtendedDynamicStateFeaturesEXT.allocate(call);
+			final boolean hasEds = deviceExtensions.contains(Vk.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
+			final List<MemorySegment> chained = new ArrayList<>();
+			if (has12) {
+				chained.add(features12);
 			}
+			if (has13) {
+				chained.add(features13);
+			}
+			if (hasEds) {
+				chained.add(featuresEds);
+			}
+			Vk.chain(features2, chained.toArray(new MemorySegment[0]));
 			this.functions.vkGetPhysicalDeviceFeatures2(device, features2);
 			final MemorySegment features = VkPhysicalDeviceFeatures2.features(features2);
 			final Set<GpuFeature> found = EnumSet.noneOf(GpuFeature.class);
@@ -319,6 +330,9 @@ public final class VulkanInstance implements AutoCloseable {
 			VulkanInstance.feature(found, GpuFeature.WIDE_LINES, VkPhysicalDeviceFeatures.wideLines(features));
 			VulkanInstance.feature(found, GpuFeature.DEPTH_BIAS_CLAMP, VkPhysicalDeviceFeatures.depthBiasClamp(features));
 			VulkanInstance.feature(found, GpuFeature.SAMPLER_ANISOTROPY, VkPhysicalDeviceFeatures.samplerAnisotropy(features));
+			if (hasEds) {
+				VulkanInstance.feature(found, GpuFeature.EXTENDED_DYNAMIC_STATE, VkPhysicalDeviceExtendedDynamicStateFeaturesEXT.extendedDynamicState(featuresEds));
+			}
 
 			final MemorySegment count = call.allocate(ValueLayout.JAVA_INT);
 			this.functions.vkGetPhysicalDeviceQueueFamilyProperties2(device, count, MemorySegment.NULL);
@@ -361,7 +375,7 @@ public final class VulkanInstance implements AutoCloseable {
 					Integer.toUnsignedLong(VkPhysicalDeviceLimits.maxMemoryAllocationCount(limits)));
 			return new GpuInfo(index, VkPhysicalDeviceProperties.deviceName(properties), GpuType.of(VkPhysicalDeviceProperties.deviceType(properties)),
 					VkPhysicalDeviceProperties.apiVersion(properties), VkPhysicalDeviceProperties.driverVersion(properties),
-					VkPhysicalDeviceVulkan12Properties.driverName(vulkan12), VkPhysicalDeviceVulkan12Properties.driverInfo(vulkan12), this.deviceExtensions(device, call),
+					VkPhysicalDeviceVulkan12Properties.driverName(vulkan12), VkPhysicalDeviceVulkan12Properties.driverInfo(vulkan12), deviceExtensions,
 					found, queueFamilies, formats, gpuLimits, deviceLocal);
 		}
 	}

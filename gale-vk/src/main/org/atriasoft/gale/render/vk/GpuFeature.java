@@ -20,7 +20,12 @@ public enum GpuFeature {
 	/** VkPhysicalDeviceFeatures.depthBiasClamp: the depthBiasClamp capability. */
 	DEPTH_BIAS_CLAMP("depthBiasClamp", false),
 	/** VkPhysicalDeviceFeatures.samplerAnisotropy: the maxAnisotropy capability. */
-	SAMPLER_ANISOTROPY("samplerAnisotropy", false);
+	SAMPLER_ANISOTROPY("samplerAnisotropy", false),
+	/**
+	 * VkPhysicalDeviceExtendedDynamicStateFeaturesEXT.extendedDynamicState, read when the device offers
+	 * {@code VK_EXT_extended_dynamic_state}: enabled only for the Mesa RADV 26.3 workaround (see {@link VulkanDevice}), no capability.
+	 */
+	EXTENDED_DYNAMIC_STATE("extendedDynamicState", false);
 
 	private final String vkName;
 	private final boolean required;

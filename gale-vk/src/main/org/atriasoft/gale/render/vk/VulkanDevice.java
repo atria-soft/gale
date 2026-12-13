@@ -23,6 +23,7 @@ import org.atriasoft.gale.render.vk.ffi.VkDeviceCreateInfo;
 import org.atriasoft.gale.render.vk.ffi.VkDeviceFunctions;
 import org.atriasoft.gale.render.vk.ffi.VkDeviceQueueCreateInfo;
 import org.atriasoft.gale.render.vk.ffi.VkDeviceQueueInfo2;
+import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceExtendedDynamicStateFeaturesEXT;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceFeatures;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceFeatures2;
 import org.atriasoft.gale.render.vk.ffi.VkPhysicalDeviceVulkan12Features;
@@ -32,6 +33,8 @@ import org.atriasoft.gale.render.vk.ffi.VkSemaphoreSubmitInfo;
 import org.atriasoft.gale.render.vk.ffi.VkSemaphoreTypeCreateInfo;
 import org.atriasoft.gale.render.vk.ffi.VkSemaphoreWaitInfo;
 import org.atriasoft.gale.render.vk.ffi.VkSubmitInfo2;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A raw Vulkan device (RENDER_VULKAN.md sections 3 and 5): one graphics queue, a command pool, the timeline semaphore of
@@ -41,9 +44,19 @@ import org.atriasoft.gale.render.vk.ffi.VkSubmitInfo2;
  * (required), the optional features of {@link GpuFeature} the device has; {@code VK_KHR_swapchain} when something is
  * presented, {@code VK_EXT_memory_budget} when offered. The vkCmd* functions are linked as critical only without a debug
  * messenger (RENDER_VULKAN.md section 1.4).
+ * <p>
+ * Workaround for Mesa RADV 26.3.0 and 26.3.1 (Mesa issue 16948, fixed upstream in 26.3.2 by 108edde0): RADV compiles a fragment
+ * shader that writes {@code gl_FragDepth} with a separate pixel shader epilog when the depth test is dynamic (every pipeline of
+ * {@link VkStates} declares {@code VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE}), and only creates the cache of the epilogs of the device
+ * when {@code extendedDynamicState} is enabled, which Mesa's runtime reads from the EXT feature structure alone, never from the
+ * 1.3 one. Without it the first draw of a depth-writing shader (dementia's fog) crashes in {@code radv_shader_part_cache_get}.
+ * So, when the physical device offers {@code VK_EXT_extended_dynamic_state} and reports the feature, the extension is enabled and
+ * {@code VkPhysicalDeviceExtendedDynamicStateFeaturesEXT.extendedDynamicState} is set ({@link #needsExtendedDynamicState}); a
+ * device without it is not refused. It can be removed once Mesa 26.3.1 is no longer seen in the wild (SteamOS ships its own Mesa).
  */
 public final class VulkanDevice implements AutoCloseable {
 	private static final String LABEL = "vulkan";
+	private static final Logger LOGGER = LoggerFactory.getLogger(VulkanDevice.class);
 
 	private final VulkanInstance instance;
 	private final GpuInfo gpu;
@@ -110,7 +123,13 @@ public final class VulkanDevice implements AutoCloseable {
 		if (gpu.extensions().contains(Vk.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
 			wanted.add(Vk.VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 		}
+		final boolean extendedDynamicState = VulkanDevice.needsExtendedDynamicState(gpu);
+		if (extendedDynamicState) {
+			wanted.add(Vk.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
+		}
 		this.extensions = Set.copyOf(wanted);
+		VulkanDevice.LOGGER.debug("Vulkan device {}: extensions {}; {} (workaround for Mesa issue 16948, RADV 26.3.0 and 26.3.1)", gpu.summary(), wanted,
+				extendedDynamicState ? "extendedDynamicState enabled" : "extendedDynamicState left off");
 		final CleanupStack cleanup = new CleanupStack();
 		try {
 			this.scratch = new VkScratch(this.arena, VkScratch.DEFAULT_BYTES);
@@ -136,7 +155,13 @@ public final class VulkanDevice implements AutoCloseable {
 				final MemorySegment features13 = VkPhysicalDeviceVulkan13Features.allocate(this.scratch);
 				VkPhysicalDeviceVulkan13Features.dynamicRendering(features13, Vk.VK_TRUE);
 				VkPhysicalDeviceVulkan13Features.synchronization2(features13, Vk.VK_TRUE);
-				Vk.chain(features2, features12, features13);
+				if (extendedDynamicState) {
+					final MemorySegment featuresEds = VkPhysicalDeviceExtendedDynamicStateFeaturesEXT.allocate(this.scratch);
+					VkPhysicalDeviceExtendedDynamicStateFeaturesEXT.extendedDynamicState(featuresEds, Vk.VK_TRUE);
+					Vk.chain(features2, features12, features13, featuresEds);
+				} else {
+					Vk.chain(features2, features12, features13);
+				}
 
 				final MemorySegment names = this.scratch.allocate(ValueLayout.ADDRESS, Math.max(1, wanted.size()));
 				int i = 0;
@@ -232,6 +257,17 @@ public final class VulkanDevice implements AutoCloseable {
 		if (step.equals(failAfter)) {
 			throw new RenderException(VulkanDevice.LABEL, "failure on purpose after " + step + " (check of the cleanup)", "");
 		}
+	}
+
+	/**
+	 * Whether the device is created with {@code VK_EXT_extended_dynamic_state} and its feature enabled: the workaround for Mesa issue
+	 * 16948 (RADV 26.3.0 and 26.3.1, fixed in 26.3.2), see the class comment. True when the device offers the extension and reports
+	 * the feature; a device without it is not refused. Pure.
+	 * @param gpu the description of the physical device
+	 * @return true when the extension is enabled with its feature
+	 */
+	static boolean needsExtendedDynamicState(final GpuInfo gpu) {
+		return gpu.extensions().contains(Vk.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) && gpu.features().contains(GpuFeature.EXTENDED_DYNAMIC_STATE);
 	}
 
 	private int flag(final GpuFeature feature) {

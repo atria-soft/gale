@@ -221,7 +221,10 @@ fautif à son retour.
 | `depthBiasClamp` | `depthBiasClamp` |
 | `samplerAnisotropy` | `maxAnisotropy` (16 au plus) |
 | `VK_EXT_memory_budget` | budget journalisé |
+| `VK_EXT_extended_dynamic_state` et `extendedDynamicState` (`VkPhysicalDeviceExtendedDynamicStateFeaturesEXT`) | aucune capacité : contournement du plantage de Mesa RADV 26.3.0 et 26.3.1 (voir ci-dessous) |
 | `maxVertexOutputComponents` | `lampPalette` en demandait 104 ; depuis la revue de R4.5c, 48 (12 emplacements), sous les 64 garantis. **Gale ne le vérifie pas** (ni à la création du pipeline ni au choix du GPU) : `ShaderResourcesTest` de dementia est le garde |
+
+**Contournement de Mesa RADV 26.3.0 et 26.3.1** (issue Mesa 16948, corrigée en amont par 108edde0, publiée dans Mesa 26.3.2). RADV compile un fragment shader qui écrit `gl_FragDepth` avec un épilogue de pixel shader séparé quand le test de profondeur est dynamique ; or chaque pipeline de gale-vk déclare `VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE` (`VkStates`, cœur 1.3). RADV 26.3.1 ne crée le cache d'épilogues du périphérique (`device->ps_epilogs`) que si certaines fonctionnalités sont activées, dont `extendedDynamicState`, et le *runtime* de Mesa ne la lit que dans la structure de l'extension EXT, jamais dans celle du 1.3 : gale n'active que les structures 1.2 et 1.3, le cache est nul, et le premier dessin d'un shader qui écrit la profondeur (le brouillard de dementia, `fogComposite.frag`) plante dans `radv_shader_part_cache_get`. Donc, quand le périphérique offre `VK_EXT_extended_dynamic_state` et déclare la fonctionnalité (lue dans la chaîne de `vkGetPhysicalDeviceFeatures2`, `GpuFeature.EXTENDED_DYNAMIC_STATE`), `VulkanDevice` active l'extension et chaîne `VkPhysicalDeviceExtendedDynamicStateFeaturesEXT` avec `extendedDynamicState = VK_TRUE` (`VulkanDevice.needsExtendedDynamicState`, testé sans GPU par `VulkanDeviceExtendedDynamicStateTest`) ; le choix est journalisé en DEBUG. Reste optionnel : un périphérique sans elle n'est pas écarté. À retirer quand Mesa 26.3.1 ne se rencontre plus (SteamOS embarque son propre Mesa).
 
 ### 3.3 Choix du GPU
 
