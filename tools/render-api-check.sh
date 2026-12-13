@@ -15,29 +15,32 @@
 # compared to the GL API mode ($OUT/mode1/api-mode.rgba) cell by cell, to the pixel (the alpha of cell 4 aside, see below); the 4-sample
 # ones to the 1-sample one with the tolerance of cell 3 (VULKAN_4_SAMPLES); debug and not must be equal at each count. Only
 # lavapipe is loaded (VK_DRIVER_FILES, implicit layers off), as in vk-device-check.sh: never a real GPU.
-# With --window sdl (lot S1.4, doc/SDL_S1.md section 3), the API mode (and only it: RenderApiCheck makes its own AWT canvas) runs in the
-# SDL3 window with its OpenGL context (-Dgale.window=sdl, SDL's x11 video driver on the same Xvfb; the OpenGL backend sets LWJGL's
-# explicit initialisation itself, never pass it), nothing of the session of the user (no session bus, no input method). Its picture must equal the one
-# of the first run (made by the AWT canvas), to the pixel, as the AWT window's does; GALE_GL_SAMPLES (default 1, the
-# samples of the AWT canvas under Xvfb, which has no multisample visual for it) sets those of the SDL window.
+# Everything runs in the SDL3 window with its OpenGL context (lot S5.2, doc/SDL_S5.md: no AWT any more): the legacy grid of
+# RenderApiCheck (SdlGlHarness) and the API mode alike, on SDL's x11 video driver on the same Xvfb (the grid stays on x11:
+# SDL's offscreen driver, which makes its context by EGL, blends the alpha of cell 4 differently from GLX, 2368 px, S5.0), with nothing of the
+# session of the user (no session bus, no input method); the OpenGL backend loads the functions of its context through the window
+# itself, never pass LWJGL's explicit initialisation. GALE_GL_SAMPLES (default 1, the samples the AWT canvas of the former grid had
+# under Xvfb, which has no multisample visual for it; SDL gets 4 there) sets those of the SDL window: the pictures are the ones
+# AWT drew, to the pixel. --window awt (until lot S5.6 removes the AWT window) runs the API mode in the AWT window instead, to compare
+# it with the grid of the SDL window.
 # Exit status 0 when all passed, 1 when a check failed or the two runs differ, 2 for a missing tool.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 . tools/classpath.sh
 BACKEND=gl
-WINDOW=awt
+WINDOW=sdl
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--backend) BACKEND=${2:-}; shift 2 || shift ;;
 		--backend=*) BACKEND=${1#--backend=}; shift ;;
 		--window) WINDOW=${2:-}; shift 2 || shift ;;
 		--window=*) WINDOW=${1#--window=}; shift ;;
-		*) echo "render-api-check: unknown argument $1 (only --backend gl|vulkan, --window awt|sdl)" >&2; exit 2 ;;
+		*) echo "render-api-check: unknown argument $1 (only --backend gl|vulkan, --window sdl|awt)" >&2; exit 2 ;;
 	esac
 done
 case "$WINDOW" in
 	awt|sdl) ;;
-	*) echo "render-api-check: unknown window '$WINDOW' (awt or sdl)" >&2; exit 2 ;;
+	*) echo "render-api-check: unknown window '$WINDOW' (sdl or awt)" >&2; exit 2 ;;
 esac
 case "$BACKEND" in
 	gl|vulkan) ;;
@@ -83,27 +86,30 @@ export DISPLAY=":$(cat "$DISPLAY_FILE")"
 unset WAYLAND_DISPLAY
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=${LP_NUM_THREADS:-4}
 STATUS=0
-# The window of the API mode: AWT (the default window of OpenGL), or the SDL3 window with its own OpenGL context.
 # lavapipe and llvmpipe on purpose: their advice is an INFO line, not the WARN a player would get (doc/RUNTIME.md, "Diagnostics")
 # OpenGL pinned: Vulkan is the default since R6bis, and this mode is the one that compares to the OpenGL grid
+ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
+	|| { echo "render-api-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }
+# nothing of the session of the user: no session bus (also found at $XDG_RUNTIME_DIR/bus, and never launched), no input method, the screensaver allowed
+unset DBUS_SESSION_BUS_ADDRESS XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODULE
+mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && XDG_RUNTIME_DIR="$(cd "$OUT/xdg" && pwd)" && export XDG_RUNTIME_DIR
+# An unset address with DISPLAY set lets libdbus autolaunch a dbus-daemon (on this display), which may outlive the run: an address of
+# its own, to a socket that does not exist, so that nothing connects and nothing is launched.
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/nobus"
+export SDL_VIDEO_DRIVER=x11 SDL_VIDEO_ALLOW_SCREENSAVER=1 __GLX_VENDOR_LIBRARY_NAME=mesa
+# SDL may choose EGL: Mesa's vendor file only (the NVIDIA one is installed on this machine)
+[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+# the grid: always the SDL window (the checks make a device on its context)
+GRID_FLAGS=(-Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true)
 MODE_FLAGS=(-Dgale.backend=gl -Dgale.diag.softwareExpected=true)
 if [ "$WINDOW" = sdl ]; then
-	ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
-		|| { echo "render-api-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }
-	# nothing of the session of the user: no session bus (also found at $XDG_RUNTIME_DIR/bus, and never launched), no input method, the screensaver allowed
-	unset DBUS_SESSION_BUS_ADDRESS XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODULE
-	mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && XDG_RUNTIME_DIR="$(cd "$OUT/xdg" && pwd)" && export XDG_RUNTIME_DIR
-	# An unset address with DISPLAY set lets libdbus autolaunch a dbus-daemon (on this display), which may outlive the run: an address of
-	# its own, to a socket that does not exist, so that nothing connects and nothing is launched.
-	export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/nobus"
-	export SDL_VIDEO_DRIVER=x11 SDL_VIDEO_ALLOW_SCREENSAVER=1 __GLX_VENDOR_LIBRARY_NAME=mesa
-	# SDL may choose EGL: Mesa's vendor file only (the NVIDIA one is installed on this machine)
-	[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 	MODE_FLAGS+=(-Dgale.window=sdl -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true)
+else
+	MODE_FLAGS+=(-Dgale.window=awt)
 fi
 for RUN in run1 run2; do
 	echo "== $RUN"
-	timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m --enable-native-access=ALL-UNNAMED \
+	timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m "${GRID_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \
 		-cp "$OUT/shaders:$CP" \
 		org.atriasoft.gale.test.apicheck.RenderApiCheck "$OUT/$RUN" || STATUS=1
 done

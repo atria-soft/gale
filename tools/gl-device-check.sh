@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Makes a GlDevice on a real OpenGL context and one object of each kind (GlDeviceSmoke): in its own virtual X server
-# (Xvfb) with the software OpenGL of Mesa (llvmpipe), like dementia/tools/reference-images.sh. Needs a build of the
+# Makes a GlDevice on a real OpenGL context and one object of each kind (GlDeviceSmoke), in the SDL3 window (lot S5.2, doc/SDL_S5.md,
+# SDL's x11 video driver): in its own virtual X server (Xvfb) with the software OpenGL of Mesa (llvmpipe), like dementia/tools/reference-images.sh.
+# GALE_GL_SAMPLES (default 1, what the former AWT canvas had on that server) sets the samples of the window. Needs a build of the
 # module with its test classes (mvn -o test-compile). The native sample shader (gale/src/test/resources/.../sample/litShadow.*,
 # not in gale's main jar) is built here, into $OUT/shaders, with glslc and spirv-cross. Prints PASS/FAIL per check;
 # exit status 0 when all passed, 1 when one failed, 2 for a missing tool. Runs with -Dgale.debug=true: the creations
@@ -31,5 +32,14 @@ done
 export DISPLAY=":$(cat "$DISPLAY_FILE")"
 unset WAYLAND_DISPLAY
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=${LP_NUM_THREADS:-4}
-timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.debug=true --enable-native-access=ALL-UNNAMED \
+ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
+	|| { echo "gl-device-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }
+# nothing of the session of the user: no session bus, no input method; an address of its own, to a socket that does not exist,
+# so that libdbus launches nothing on this display
+unset DBUS_SESSION_BUS_ADDRESS XMODIFIERS GTK_IM_MODULE QT_IM_MODULE SDL_IM_MODULE
+mkdir -p "$OUT/xdg" && chmod 700 "$OUT/xdg" && XDG_RUNTIME_DIR="$(cd "$OUT/xdg" && pwd)" && export XDG_RUNTIME_DIR
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/nobus"
+export SDL_VIDEO_DRIVER=x11 SDL_VIDEO_ALLOW_SCREENSAVER=1 __GLX_VENDOR_LIBRARY_NAME=mesa
+[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.debug=true -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED \
 	-cp "$OUT/shaders:$CP" org.atriasoft.gale.render.gl.GlDeviceSmoke

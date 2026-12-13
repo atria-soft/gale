@@ -1,7 +1,5 @@
 package org.atriasoft.gale.test.apicheck;
 
-import java.awt.BorderLayout;
-import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -16,8 +14,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.imageio.ImageIO;
-import javax.swing.JFrame;
-import javax.swing.SwingUtilities;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
@@ -73,10 +69,8 @@ import org.atriasoft.gale.render.VertexFormat;
 import org.atriasoft.gale.render.VertexLayout;
 import org.atriasoft.gale.render.WindowTarget;
 import org.atriasoft.gale.render.gl.GlDevice;
-import org.lwjgl.opengl.GL;
+import org.atriasoft.gale.render.gl.SdlGlHarness;
 import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.awt.AWTGLCanvas;
-import org.lwjgl.opengl.awt.GLData;
 
 /**
  * Not a unit test: draws a grid of features through the render API on the OpenGL device, in one window, and requires the
@@ -138,50 +132,20 @@ public final class RenderApiCheck {
 	public static void main(final String[] args) throws Exception {
 		final Path out = Path.of(args.length > 0 ? args[0] : "target/render-api-check");
 		Files.createDirectories(out);
-		final JFrame frame = new JFrame("render api check");
-		final GLData data = new GLData();
-		// the window of the game: 4 samples (as render.gl.GlAwtSurface)
-		data.samples = 4;
-		final AWTGLCanvas canvas = new AWTGLCanvas(data) {
-			private boolean done;
-
-			@Override
-			public void initGL() {
-				GL.createCapabilities();
+		// the SDL3 window with its OpenGL context (lot S5.2, doc/SDL_S5.md); tools/render-api-check.sh gives the video driver (x11, its
+		// own Xvfb) and the samples of the window (1: what the AWT canvas had on that server)
+		final int code = SdlGlHarness.run("render api check", RenderApiCheck.WIDTH, RenderApiCheck.HEIGHT, 120000, () -> {
+			try {
+				run(out);
+			} catch (final Throwable t) {
+				FAILURES.incrementAndGet();
+				t.printStackTrace(System.out);
 			}
-
-			@Override
-			public void paintGL() {
-				if (this.done) {
-					return;
-				}
-				this.done = true;
-				try {
-					if (getWidth() != RenderApiCheck.WIDTH || getHeight() != RenderApiCheck.HEIGHT) {
-						throw new IllegalStateException("the window is " + getWidth() + "x" + getHeight());
-					}
-					run(out);
-				} catch (final Throwable t) {
-					FAILURES.incrementAndGet();
-					t.printStackTrace(System.out);
-				}
-				System.out.println(FAILURES.get() == 0 ? "render-api-check: PASS" : "render-api-check: FAIL");
-				System.out.flush();
-				Runtime.getRuntime().halt(FAILURES.get() == 0 ? 0 : 1);
-			}
-		};
-		SwingUtilities.invokeAndWait(() -> {
-			frame.setLayout(new BorderLayout());
-			canvas.setPreferredSize(new Dimension(RenderApiCheck.WIDTH, RenderApiCheck.HEIGHT));
-			frame.add(canvas, BorderLayout.CENTER);
-			frame.setResizable(false);
-			frame.pack();
-			frame.setVisible(true);
 		});
-		SwingUtilities.invokeLater(canvas::render);
-		Thread.sleep(120000);
-		System.out.println("FAIL timeout");
-		Runtime.getRuntime().halt(1);
+		final boolean passed = FAILURES.get() == 0 && code == 0;
+		System.out.println(passed ? "render-api-check: PASS" : "render-api-check: FAIL");
+		System.out.flush();
+		Runtime.getRuntime().halt(passed ? 0 : 1);
 	}
 
 	private static void check(final String name, final boolean passed, final String detail) {

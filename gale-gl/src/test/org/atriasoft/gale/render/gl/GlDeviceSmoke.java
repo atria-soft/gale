@@ -1,7 +1,5 @@
 package org.atriasoft.gale.render.gl;
 
-import java.awt.BorderLayout;
-import java.awt.Dimension;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -12,9 +10,6 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-
-import javax.swing.JFrame;
-import javax.swing.SwingUtilities;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.etk.Uri;
@@ -79,12 +74,9 @@ import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL43C;
 import org.lwjgl.opengl.GL45C;
-import org.lwjgl.opengl.GL;
-import org.lwjgl.opengl.awt.AWTGLCanvas;
-import org.lwjgl.opengl.awt.GLData;
 
 /**
- * Not a unit test: makes a {@link GlDevice} on a real context (a window of an X server, run it under Xvfb with the
+ * Not a unit test: makes a {@link GlDevice} on a real context (the SDL3 window of an X server, run it under Xvfb with the
  * software OpenGL of Mesa, see {@code tools/gl-device-check.sh}) and makes one object of each kind. Prints one line per
  * check and exits with 0 when all passed, 1 when one failed.
  */
@@ -110,44 +102,17 @@ public final class GlDeviceSmoke {
 	}
 
 	public static void main(final String[] args) throws Exception {
-		final JFrame frame = new JFrame("gl device check");
-		final GLData data = new GLData();
-		data.samples = 4;
-		final AWTGLCanvas canvas = new AWTGLCanvas(data) {
-			private boolean done;
-
-			@Override
-			public void initGL() {
-				GL.createCapabilities();
+		// the SDL3 window with its OpenGL context (lot S5.2, doc/SDL_S5.md): the video driver is SDL's, tools/gl-device-check.sh gives it
+		final int code = SdlGlHarness.run("gl device check", 320, 240, 60000, () -> {
+			try {
+				runChecks();
+			} catch (final Throwable t) {
+				FAILURES.incrementAndGet();
+				t.printStackTrace(System.out);
 			}
-
-			@Override
-			public void paintGL() {
-				if (this.done) {
-					return;
-				}
-				this.done = true;
-				try {
-					runChecks();
-				} catch (final Throwable t) {
-					FAILURES.incrementAndGet();
-					t.printStackTrace(System.out);
-				}
-				System.out.flush();
-				Runtime.getRuntime().halt(FAILURES.get() == 0 ? 0 : 1);
-			}
-		};
-		SwingUtilities.invokeAndWait(() -> {
-			frame.setLayout(new BorderLayout());
-			frame.setPreferredSize(new Dimension(320, 240));
-			frame.add(canvas, BorderLayout.CENTER);
-			frame.pack();
-			frame.setVisible(true);
 		});
-		SwingUtilities.invokeLater(canvas::render);
-		Thread.sleep(60000);
-		System.out.println("FAIL timeout");
-		Runtime.getRuntime().halt(1);
+		System.out.flush();
+		Runtime.getRuntime().halt(FAILURES.get() == 0 && code == 0 ? 0 : 1);
 	}
 
 	private static MemorySegment floats(final Arena arena, final float... values) {
