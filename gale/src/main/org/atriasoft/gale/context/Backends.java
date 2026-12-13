@@ -23,7 +23,10 @@ import org.slf4j.LoggerFactory;
  * <li>{@code -Dgale.window=NAME} ({@code awt}, {@code headless}, {@code sdl}); without it the window of the highest priority
  * that is a default for the API of the backend ({@link WindowBackendProvider#defaultFor}): AWT for OpenGL, headless for the
  * null backend, SDL3 for Vulkan when SDL3 is installed (lot R6.7; without it Vulkan has no default window and is skipped);
- * {@code -Dgale.window=headless} draws Vulkan off screen.</li>
+ * {@code -Dgale.window=headless} draws Vulkan off screen;</li>
+ * <li>the preference of the application ({@code GaleApplication.setPreferredWindow}, lot S1.7): without {@code -Dgale.window}, the
+ * window it names when it shows the API of the backend and its probe ({@link WindowBackendProvider#unavailable}) says nothing,
+ * else the default window of the API and one {@code WARN} line with the reason. {@code -Dgale.window} always wins.</li>
  * </ul>
  * A backend that cannot run on this machine ({@link RenderBackendProvider#unavailable()}, a cheap probe made before any window
  * exists) is skipped by the default choice, which takes the next one and announces it once in the log; asked for by name it is
@@ -94,8 +97,19 @@ public final class Backends {
 	 *         backend that can run, or a window that cannot show the backend, with the names available
 	 */
 	public static Selection select() {
-		return Backends.select(System.getProperty(Backends.BACKEND_PROPERTY), System.getProperty(Backends.WINDOW_PROPERTY),
-				Backends.renderBackends(), Backends.windowBackends());
+		return Backends.select(null);
+	}
+
+	/**
+	 * The choice of the system properties and of the preference of the application among the declared providers.
+	 * @param preferredWindow the window the application prefers ({@code GaleApplication.setPreferredWindow}), null or blank for none
+	 * @return the backend and the window
+	 * @throws IllegalArgumentException for an unknown name, a backend asked for that cannot run (the reason in the message), no
+	 *         backend that can run, or a window that cannot show the backend, with the names available
+	 */
+	public static Selection select(final String preferredWindow) {
+		return Backends.select(System.getProperty(Backends.BACKEND_PROPERTY), System.getProperty(Backends.WINDOW_PROPERTY), preferredWindow,
+				Backends.renderBackends(), Backends.windowBackends(), LOGGER::warn);
 	}
 
 	/**
@@ -127,7 +141,27 @@ public final class Backends {
 	 */
 	public static Selection select(final String backendName, final String windowName, final List<RenderBackendProvider> backends,
 			final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
-		return Backends.choose(backendName, windowName, backends, windows, announcement);
+		return Backends.choose(backendName, windowName, null, backends, windows, announcement);
+	}
+
+	/**
+	 * Choose among given providers with the preference of the application, handing the announcement of a fallback to a consumer
+	 * instead of the log.
+	 * @param backendName the name asked for the backend, null or blank for the default
+	 * @param windowName the name asked for the window, null or blank for the default; it wins over the preference
+	 * @param preferredWindow the window the application prefers, null or blank for none: taken when it shows the API of the backend
+	 *        and its probe says nothing, else the default window of the API is taken and the announcement tells why
+	 * @param backends the render backends, the highest priority first
+	 * @param windows the windows, the highest priority first
+	 * @param announcement receives the one line that tells a backend of a higher priority was skipped for it cannot run, or the
+	 *        preferred window cannot open (both in the same line when both happen), called at most once
+	 * @return the backend and the window
+	 * @throws IllegalArgumentException for an unknown name, a backend asked for that cannot run (the reason in the message), no
+	 *         backend that can run, or a window that cannot show the backend, with the names available
+	 */
+	public static Selection select(final String backendName, final String windowName, final String preferredWindow,
+			final List<RenderBackendProvider> backends, final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
+		return Backends.choose(backendName, windowName, preferredWindow, backends, windows, announcement);
 	}
 
 	/**
@@ -151,8 +185,8 @@ public final class Backends {
 		return reason.strip().replaceAll("\\s*\\R\\s*", "; ");
 	}
 
-	private static Selection choose(final String backendName, final String windowName, final List<RenderBackendProvider> backends,
-			final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
+	private static Selection choose(final String backendName, final String windowName, final String preferredWindow,
+			final List<RenderBackendProvider> backends, final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
 		if (backends.isEmpty()) {
 			throw new IllegalArgumentException("No render backend found on the class path: add at runtime scope the modules of the ones "
 					+ "the application runs, " + Backends.modules(true) + " (doc/RENDER_R5.md of gale); or the service file META-INF/services/"
@@ -167,17 +201,21 @@ public final class Backends {
 					+ Backends.names(windows, WindowBackendProvider::name));
 		}
 		if (Backends.isBlank(backendName)) {
-			return Backends.chooseByPriority(windowName, backends, windows, announcement);
+			return Backends.chooseByPriority(windowName, preferredWindow, backends, windows, announcement);
 		}
 		final String wanted = Backends.normalized(backendName);
 		for (final RenderBackendProvider backend : backends) {
 			if (backend.name().equals(wanted)) {
 				// the window first: a window that cannot show the API is refused without probing (a probe costs an instance)
-				final WindowBackendProvider window = Backends.chooseWindow(windowName, backend, windows);
+				final Pick preferred = Backends.preferredPick(windowName, preferredWindow, backend, windows);
+				final WindowBackendProvider window = preferred.window() != null ? preferred.window() : Backends.chooseWindow(windowName, backend, windows);
 				final String reason = Backends.probe(backend);
 				if (reason != null) {
 					throw new IllegalArgumentException("The render backend '" + backend.name() + "' (-D" + Backends.BACKEND_PROPERTY
 							+ ") cannot run, and no other is taken in its place: " + reason);
+				}
+				if (preferred.warning() != null) {
+					announcement.accept(Backends.replacement(preferred.warning(), window, backend));
 				}
 				return new Selection(backend, window);
 			}
@@ -212,8 +250,8 @@ public final class Backends {
 	 * The default choice: the backends that draw by decreasing priority, the first that the window asked for (or its default)
 	 * can show and that has no reason not to run wins; the ones the window cannot show are skipped without a probe.
 	 */
-	private static Selection chooseByPriority(final String windowName, final List<RenderBackendProvider> backends,
-			final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
+	private static Selection chooseByPriority(final String windowName, final String preferredWindow,
+			final List<RenderBackendProvider> backends, final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
 		final List<String> skipped = new ArrayList<>();
 		RenderBackendProvider windowRefused = null;
 		boolean draws = false;
@@ -223,7 +261,8 @@ public final class Backends {
 				continue;
 			}
 			draws = true;
-			final WindowBackendProvider window = Backends.windowFor(windowName, backend, windows);
+			final Pick pick = Backends.windowFor(windowName, preferredWindow, backend, windows);
+			final WindowBackendProvider window = pick.window();
 			if (window == null) {
 				if (windowRefused == null) {
 					windowRefused = backend;
@@ -235,9 +274,16 @@ public final class Backends {
 			}
 			final String reason = Backends.probe(backend);
 			if (reason == null) {
+				final List<String> lines = new ArrayList<>();
 				if (!skipped.isEmpty()) {
-					announcement.accept(String.join("; ", skipped) + "; the render backend '" + backend.name() + "' (" + backend.api()
+					lines.add(String.join("; ", skipped) + "; the render backend '" + backend.name() + "' (" + backend.api()
 							+ ") is used instead (ask for one with -D" + Backends.BACKEND_PROPERTY + "=NAME to refuse any replacement)");
+				}
+				if (pick.warning() != null) {
+					lines.add(pick.warning());
+				}
+				if (!lines.isEmpty()) {
+					announcement.accept(String.join("; ", lines));
 				}
 				return new Selection(backend, window);
 			}
@@ -279,19 +325,74 @@ public final class Backends {
 		return reasons.isEmpty() ? "" : " (" + String.join("; ", reasons) + ")";
 	}
 
-	/** The window that shows the API of the backend for the name asked (blank: its default), null when there is none. */
-	private static WindowBackendProvider windowFor(final String name, final RenderBackendProvider backend,
+	/**
+	 * A window found for a backend.
+	 * @param window the window, null when there is none
+	 * @param warning the line that tells the preferred window of the application was not taken, null when it was or none was asked
+	 */
+	private record Pick(WindowBackendProvider window, String warning) {
+	}
+
+	/**
+	 * The window that shows the API of the backend for the name asked, else for the preference of the application, else its
+	 * default; {@code window} is null when there is none.
+	 */
+	private static Pick windowFor(final String name, final String preferred, final RenderBackendProvider backend,
 			final List<WindowBackendProvider> windows) {
+		final Pick preference = Backends.preferredPick(name, preferred, backend, windows);
+		if (preference.window() != null) {
+			return preference;
+		}
 		final String wanted = Backends.isBlank(name) ? null : Backends.normalized(name);
 		for (final WindowBackendProvider window : windows) {
 			if (!window.supports(backend.api())) {
 				continue;
 			}
 			if (wanted == null ? window.defaultFor(backend.api()) : window.name().equals(wanted)) {
-				return window;
+				return new Pick(window, preference.warning() == null ? null : Backends.replacement(preference.warning(), window, backend));
 			}
 		}
-		return null;
+		return new Pick(null, null);
+	}
+
+	/** The line of a preferred window that is not taken, with the window that replaces it. */
+	private static String replacement(final String why, final WindowBackendProvider window, final RenderBackendProvider backend) {
+		return why + "; the window '" + window.name() + "' (" + backend.api() + ") is used instead (ask for one with -D" + Backends.WINDOW_PROPERTY
+				+ "=NAME to refuse any replacement)";
+	}
+
+	/**
+	 * The preference of the application (lot S1.7), when no window is named with {@code -Dgale.window}. The window is taken when it
+	 * shows the API of the backend and its probe says nothing. A window that cannot show the API is not a failure (the null backend,
+	 * a test) and gives no warning; one that can but cannot open here, or that is unknown, gives the beginning of the line of the
+	 * announcement (the choice adds the window that replaces it).
+	 */
+	private static Pick preferredPick(final String name, final String preferred, final RenderBackendProvider backend,
+			final List<WindowBackendProvider> windows) {
+		if (!Backends.isBlank(name) || Backends.isBlank(preferred)) {
+			return new Pick(null, null);
+		}
+		final String wanted = Backends.normalized(preferred);
+		for (final WindowBackendProvider window : windows) {
+			if (!window.name().equals(wanted)) {
+				continue;
+			}
+			if (!window.supports(backend.api())) {
+				LOGGER.debug("The preferred window '{}' cannot show the render API {}: the default window of the API is taken", wanted, backend.api());
+				return new Pick(null, null);
+			}
+			String reason;
+			try {
+				reason = window.unavailable(backend.api());
+			} catch (final RuntimeException | LinkageError e) {
+				reason = "the probe of the window failed: " + e;
+			}
+			if (reason == null) {
+				return new Pick(window, null);
+			}
+			return new Pick(null, "the preferred window '" + wanted + "' cannot open (" + Backends.oneLine(reason.isBlank() ? "no reason given" : reason) + ")");
+		}
+		return new Pick(null, "the preferred window '" + preferred.trim() + "' is unknown (available " + Backends.names(windows, WindowBackendProvider::name) + ")");
 	}
 
 	private static boolean hasWindowNamed(final List<WindowBackendProvider> windows, final String wanted) {

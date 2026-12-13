@@ -13,6 +13,7 @@ import org.atriasoft.etk.Uri;
 public final class WindowIdentity {
 	private static volatile String applicationName = null;
 	private static volatile Uri icon = null;
+	private static volatile String preferredWindow = null;
 
 	/**
 	 * The name set by the application.
@@ -60,12 +61,30 @@ public final class WindowIdentity {
 	}
 
 	/**
-	 * Forget the name and the icon. The context that read them calls it when its run ends, so that a later run in the same JVM
+	 * The window the application prefers, set by {@link org.atriasoft.gale.Gale#setPreferredWindow} from a {@code main} that has
+	 * no {@link org.atriasoft.gale.GaleApplication} yet (ewol makes its own inside {@code Ewol.run}).
+	 * @return the name of the window, null when none
+	 */
+	public static String preferredWindow() {
+		return WindowIdentity.preferredWindow;
+	}
+
+	/**
+	 * Remember the window the application prefers.
+	 * @param name the name of the window ({@code awt}, {@code sdl}...), null or blank to forget it
+	 */
+	public static void preferredWindow(final String name) {
+		WindowIdentity.preferredWindow = WindowIdentity.cleanName(name);
+	}
+
+	/**
+	 * Forget the name, the icon and the preferred window. The context that read them calls it when its run ends, so that a later run in the same JVM
 	 * (tests, a launcher) does not inherit what the first one asked.
 	 */
 	public static void clear() {
 		WindowIdentity.applicationName = null;
 		WindowIdentity.icon = null;
+		WindowIdentity.preferredWindow = null;
 	}
 
 	private WindowIdentity() {}

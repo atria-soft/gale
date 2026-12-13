@@ -60,14 +60,17 @@ public final class WindowContext extends GaleContext {
 	private ExecutorService iconWorker = null;
 
 	/**
-	 * The context of the backend and the window the system properties choose ({@link Backends#select()}).
+	 * The context of the backend and the window the system properties and the preference of the application choose
+	 * ({@link Backends#select(String)}, {@link GaleApplication#getPreferredWindow()}).
 	 * @param application the application
 	 * @param args the command line
 	 * @return the context, its window open
 	 * @throws IllegalArgumentException for an unknown backend or window, or a window that cannot show the backend
 	 */
 	public static WindowContext create(final GaleApplication application, final String[] args) {
-		final Backends.Selection selection = Backends.select();
+		// the application's own preference first, else the one a main set before the application existed (Gale.setPreferredWindow)
+		final String asked = application.getPreferredWindow();
+		final Backends.Selection selection = Backends.select(asked != null ? asked : WindowIdentity.preferredWindow());
 		return new WindowContext(application, args, selection.backend(), selection.window().create());
 	}
 
@@ -157,7 +160,7 @@ public final class WindowContext extends GaleContext {
 		return code;
 	}
 
-	/** The name and the icon asked for this run are forgotten, so that a later run in the JVM does not inherit them. */
+	/** The name, the icon and the preferred window asked for this run are forgotten, so that a later run in the JVM does not inherit them. */
 	private void endOfRun() {
 		WindowIdentity.clear();
 		if (this.iconWorker != null) {

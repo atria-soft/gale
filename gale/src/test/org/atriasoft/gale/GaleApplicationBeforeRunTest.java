@@ -34,6 +34,22 @@ class GaleApplicationBeforeRunTest {
 	}
 
 	@Test
+	void thePreferredWindowIsRememberedByTheApplicationOrByAMainThatHasNone() {
+		Assumptions.assumeTrue(Gale.getContext() == null, "another test left a context");
+		final GaleApplication application = new GaleApplication();
+		assertNull(application.getPreferredWindow(), "an application that asks nothing (the editors) keeps the default window");
+		application.setPreferredWindow(" sdl ");
+		assertEquals("sdl", application.getPreferredWindow());
+		application.setPreferredWindow("  ");
+		assertNull(application.getPreferredWindow());
+		assertNull(WindowIdentity.preferredWindow());
+		Gale.setPreferredWindow(" sdl ");
+		assertEquals("sdl", WindowIdentity.preferredWindow());
+		WindowIdentity.clear();
+		assertNull(WindowIdentity.preferredWindow(), "it lasts for one run");
+	}
+
+	@Test
 	void exitWithoutARunningContextIsIgnored() {
 		Assumptions.assumeTrue(Gale.getContext() == null, "another test left a context");
 		assertDoesNotThrow(() -> new GaleApplication().exit(3));

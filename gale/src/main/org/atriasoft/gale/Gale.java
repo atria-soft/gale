@@ -69,6 +69,18 @@ public class Gale {
 	}
 
 	/**
+	 * The window the application prefers, from a {@code main} that holds no {@link GaleApplication} to ask it of (a framework
+	 * above gale, ewol, makes the application inside its own {@code run}); {@link GaleApplication#setPreferredWindow}, when the
+	 * application asked, comes first. Call it before {@link #run}. The rules are the ones of
+	 * {@link GaleApplication#setPreferredWindow}: {@code -Dgale.window} overrides it, and a window that cannot open here gives
+	 * the default window of the API with one {@code WARN}. It lasts for one run.
+	 * @param window the name of the window ({@code awt}, {@code sdl}, {@code headless}), null or blank for none
+	 */
+	public static void setPreferredWindow(final String window) {
+		WindowIdentity.preferredWindow(window);
+	}
+
+	/**
 	 * This is the only one things the User might done in his main();
 	 * @note To answare you before you ask the question, this is really simple:
 	 *       Due to the fect that the current system is multiple-platform, you "main"

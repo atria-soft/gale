@@ -28,6 +28,8 @@ public class GaleApplication {
 	private int monitorIndex = -1; //!< -1 means "use the system default / primary monitor"
 	/** Whether the frames wait for the vertical blank (RENDER_VULKAN.md decision V11): off by default. */
 	private boolean vsync = false;
+	/** The window the application prefers (lot S1.7), null for none: the default window of the API. */
+	private String preferredWindow = null;
 
 	public GaleApplication() {
 		LOGGER.trace("Constructor Gale Application");
@@ -114,6 +116,14 @@ public class GaleApplication {
 	 */
 	public boolean isVsync() {
 		return this.vsync;
+	}
+
+	/**
+	 * The window the application prefers ({@link #setPreferredWindow}).
+	 * @return its name, null when the application asks none
+	 */
+	public String getPreferredWindow() {
+		return this.preferredWindow;
 	}
 
 	public boolean isDrawingNeeded() {
@@ -449,5 +459,17 @@ public class GaleApplication {
 			return;
 		}
 		context.setVsync(status);
+	}
+
+	/**
+	 * The window the application would like (lot S1.7, SDL_S1.md section 2.10): {@code sdl} for a game, whose window is SDL3's.
+	 * Called BEFORE {@link Gale#run}, it is read once when the window is chosen. {@code -Dgale.window=NAME} comes first and nothing
+	 * changes for who gives it. Without it, the preferred window is taken when it shows the API of the render backend and says it
+	 * can open here (SDL3 installed, a display); else the default window of the API is taken and one {@code WARN} line says why.
+	 * An application that asks nothing (the editors) keeps the default window: AWT for OpenGL.
+	 * @param window the name of the window ({@code awt}, {@code sdl}, {@code headless}), null or blank for none
+	 */
+	public void setPreferredWindow(final String window) {
+		this.preferredWindow = window == null || window.isBlank() ? null : window.trim();
 	}
 }

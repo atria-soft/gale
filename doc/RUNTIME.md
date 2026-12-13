@@ -23,7 +23,7 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 | Property | Values | Default |
 |---|---|---|
 | `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`, priority 100), `vulkan` (`render.vk.VkRenderDevice`, priority 50), `null` (`render.nil.NullDevice`, draws nothing) | the highest priority that draws (never `null`) and that can run here: `gl` until Vulkan becomes the default (R6bis) |
-| `-Dgale.window` | `awt`, `headless`, `sdl` (table below) | the highest priority that shows the API of the backend by default (`WindowBackendProvider.defaultFor`) |
+| `-Dgale.window` | `awt`, `headless`, `sdl` (table below) | the preference of the application when it has one (`GaleApplication.setPreferredWindow`, below), else the highest priority that shows the API of the backend by default (`WindowBackendProvider.defaultFor`). The property always wins over the preference |
 | `-Dgale.platform` | `null` (and `steam`, module `gale-steam`, lot S3) | the highest priority that can open: with gale alone, the null platform (below, "The platform") |
 | `-Dgale.platform.formFactor` | `desktop`, `handheld` | what the platform detects (the null one: `desktop`); forces it whatever the platform; another value is ignored with a `WARN` |
 | `-Dgale.vsync` | `true`, `false` | what the application asks (`GaleApplication.setVsync`, off by default); the property forces it (another value is ignored with a `WARN`) |
@@ -58,7 +58,7 @@ Environment, none of it read by an application at run time but the loader's and 
 | Window | Class | Shows | Default for | Notes |
 |---|---|---|---|---|
 | `awt` (priority 100) | `window.awt.AwtWindow` | OpenGL | `gl` | the editors' window; the canvas comes from the backend (`window.awt.AwtSurfaceFactory`: `render.gl.GlAwtSurface`, the `AWTGLCanvas`, 4 samples) |
-| `sdl` (priority 200) | `window.sdl.SdlWindow` | Vulkan, OpenGL (lot S1.4) | `vulkan`, when SDL3 is installed and its video initialises; never for `gl` before lot S1.7 | the game's window; below |
+| `sdl` (priority 200) | `window.sdl.SdlWindow` | Vulkan, OpenGL (lot S1.4) | `vulkan`, when SDL3 is installed and its video initialises; **never for `gl`**: an application takes it for OpenGL by `-Dgale.window=sdl` or by its preference (`setPreferredWindow("sdl")`, lot S1.7: dementia does) | the game's window; below |
 | `headless` (priority 0) | `window.headless.HeadlessWindow` | null, and Vulkan off screen | `null` | no screen; the same loop on the thread of `Gale.run`, which returns the exit code |
 
 The window and the render backend must agree on the API: `headless` with `gl`, `awt` with `null` or `vulkan`, `sdl` named
@@ -76,7 +76,7 @@ Before any window exists, `Backends` asks the backend it is about to take whethe
 the requirements of `RENDER_VULKAN.md` section 3 (no loader, no Vulkan 1.3 device, a missing feature, `-Dgale.vk.device` that
 matches none), then the instance is destroyed. The `sdl` window answers by loading SDL3 and calling `SDL_Init(SDL_INIT_VIDEO)` then
 `SDL_QuitSubSystem`, once per process: a machine with SDL3 and no display (an SSH session) is told so (for Vulkan and, asked for by
-name or by the preference of lot S1.7, OpenGL; the default window of OpenGL is AWT, which is never probed). The OpenGL and null backends have
+name or by the preference of the application, OpenGL; the default window of OpenGL is AWT, which is never probed). The OpenGL and null backends have
 nothing to probe.
 
 | | Backend can run | Backend cannot run |
@@ -93,6 +93,20 @@ nothing to probe.
 - With `-Dgale.window=sdl` named, nothing is probed: the failure comes at the opening (`SDL_Init(SDL_INIT_VIDEO) failed: ...`).
 - Only what the probe sees without a surface falls back. A window that cannot present, a device lost at the start, stops the
   application (`stop(1)`).
+- **The preference of the application** (lot S1.7, `GaleApplication.setPreferredWindow(NAME)` before `Gale.run`): used only when no
+  `-Dgale.window` is given (the property keeps its meaning for whoever passes it: named, the window is refused or opened as
+  asked, never replaced). The window it names is taken for a backend when it shows the API of the backend **and** its probe
+  (`WindowBackendProvider.unavailable(api)`: SDL3 absent, no display, the wrong thread on macOS) says nothing. Else the default
+  window of the API is taken, and **one** `WARN` line of `org.atriasoft.gale.context.Backends` says why:
+  `the preferred window 'sdl' cannot open (SDL3 cannot initialise its video (...)); the window 'awt' (OPENGL) is used instead (ask for one with -Dgale.window=NAME to refuse any replacement)`.
+  When a backend was skipped too, both go in the same line (one per start). An unknown name does the same (`is unknown (available ...)`).
+  A preferred window that cannot show the API of the backend at all (SDL for the null backend, or before S1.4 for OpenGL) is
+  not a failure of the machine: the default window of the API is taken without a warning (a `DEBUG` line). An application that
+  asks nothing, the editors, keeps the default window: AWT for OpenGL.
+- The chain of today, for an application that prefers `sdl`: `gl` + `sdl`, then `gl` + `awt` (SDL3 or its display missing).
+  After R6bis (Vulkan above `gl`): `vulkan` + `sdl`, then `gl` + `sdl` (Vulkan cannot run), then `gl` + `awt` (SDL3 missing or
+  without video: Vulkan has no window, and `gl` falls back to the default window); the backend fallback announces the first step,
+  the window fallback the last. Never `vulkan` + `awt`: AWT cannot show Vulkan.
 - `BackendsTest` makes the choice with fake providers (the `sdl` window is a fake there): `mvn test` never loads `libvulkan` or SDL3.
   `tools/vk-fallback-check.sh` runs the cases with the real probe.
 
