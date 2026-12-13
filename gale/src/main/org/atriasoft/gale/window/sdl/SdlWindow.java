@@ -651,7 +651,8 @@ public final class SdlWindow implements WindowBackend {
 				LOGGER.debug("SDL sends the mouse events of the grab without a window (it lost its mouse focus): they are taken, and its focus is given back");
 			}
 		}
-		this.latency.stamped(current.get(ValueLayout.JAVA_LONG, Sdl.EVENT_TIMESTAMP));
+		// the stamp of SDL, unless it is off SDL's clock (the raw motions of x11): then the reading (doc/SDL_S1.md, S1.6 fact 8)
+		this.latency.stamped(current.get(ValueLayout.JAVA_LONG, Sdl.EVENT_TIMESTAMP), this.sdl().ticksNs());
 		switch (type) {
 			case Sdl.EVENT_KEY_DOWN, Sdl.EVENT_KEY_UP -> this.input.key(current.get(ValueLayout.JAVA_INT, Sdl.KEY_SCANCODE),
 					current.get(ValueLayout.JAVA_SHORT, Sdl.KEY_MOD) & 0xFFFF, type == Sdl.EVENT_KEY_DOWN,

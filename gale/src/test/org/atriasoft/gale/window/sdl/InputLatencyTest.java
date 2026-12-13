@@ -113,4 +113,27 @@ class InputLatencyTest {
 		assertEquals(13000.0, latency.summary().maxMs(), 1e-9, "the whole-run max stays available");
 		assertEquals(0.0, latency.summary().recentMaxMs(), 1e-9, "and the window starts again after a report");
 	}
+
+	@Test
+	void aStampOffTheClockOfSdlIsTimedFromItsReading() {
+		// x11's raw motions: the X server's milliseconds given as nanoseconds, so the stamp is far behind the clock of SDL
+		final InputLatency latency = new InputLatency();
+		latency.stamped(34 * InputLatencyTest.MS, 34_000 * InputLatencyTest.MS);
+		latency.stamped(34_001 * InputLatencyTest.MS, 34_001 * InputLatencyTest.MS);
+		latency.delivered(34_003 * InputLatencyTest.MS);
+		assertEquals(1, latency.restamped());
+		assertEquals(3.0, latency.summary().maxMs(), 1e-9, "from the reading, not 33 966 ms from the stamp");
+		assertTrue(latency.reportIfDue(34_003 * InputLatencyTest.MS + 1_000_000_000L).contains("1 inputs had a timestamp off SDL's clock"));
+	}
+
+	@Test
+	void aStampALittleAheadOrUnderASecondBehindIsBelieved() {
+		final InputLatency latency = new InputLatency();
+		latency.stamped(102 * InputLatencyTest.MS, 100 * InputLatencyTest.MS);
+		latency.stamped(200 * InputLatencyTest.MS, 1_100 * InputLatencyTest.MS);
+		latency.delivered(1_100 * InputLatencyTest.MS);
+		assertEquals(0, latency.restamped());
+		assertEquals(998.0, latency.summary().maxMs(), 1e-9, "the stamp 2 ms ahead of its reading is believed too");
+		assertEquals(900.0, latency.summary().p50Ms(), 1e-9);
+	}
 }

@@ -11,12 +11,21 @@ import java.util.Locale;
  * presentation of what the input changed comes after and is not in it. One thread (the loop's); the totals are kept whole, the
  * percentiles come from the last {@value #WINDOW} samples. A stamp later than the clock (the clock of X11's events is
  * adjusted to SDL's, it may be a little ahead) counts as 0.
+ * <p>
+ * A stamp off SDL's clock is not believed: SDL gives the raw motions of x11 the X server's time in milliseconds as nanoseconds of
+ * its clock (doc/SDL_S1.md, S1.6 fact 8), which made the delay the age of SDL. An input whose stamp is more than
+ * {@value #PLAUSIBLE_AHEAD_NS} ns ahead of its reading or more than {@value #PLAUSIBLE_AGE_NS} ns behind it is timed from its reading
+ * (the clock read when the window took it from SDL's queue) and counted ({@link #restamped()}); the line says how many.
  */
 final class InputLatency {
 	/** How many samples the percentiles are read from. */
 	static final int WINDOW = 4096;
 	/** The most stamps waiting for the end of the actions (a turn that gets more drops the oldest ones, counted). */
 	static final int PENDING_MAX = 8192;
+	/** A stamp this far ahead of its reading is believed (X11's clock adjusted to SDL's may be a little ahead). */
+	static final long PLAUSIBLE_AHEAD_NS = 5_000_000L;
+	/** A stamp this far behind its reading is believed: an input does not wait a second in SDL's queue while the loop runs. */
+	static final long PLAUSIBLE_AGE_NS = 1_000_000_000L;
 
 	/**
 	 * What was measured, in milliseconds.
@@ -38,6 +47,7 @@ final class InputLatency {
 	private final long[] pending = new long[InputLatency.PENDING_MAX];
 	private int pendingCount;
 	private long dropped;
+	private long restamped;
 	private final long[] samples = new long[InputLatency.WINDOW];
 	private int sampleCount;
 	private long count;
@@ -48,10 +58,31 @@ final class InputLatency {
 	private long lastReportNs;
 
 	/**
-	 * An input event was read.
+	 * An input event was read, its stamp believed.
 	 * @param stampNs the timestamp of the event, nanoseconds of SDL's clock
 	 */
-	synchronized void stamped(final long stampNs) {
+	void stamped(final long stampNs) {
+		this.stamped(stampNs, stampNs);
+	}
+
+	/**
+	 * An input event was read: timed from its stamp when it is on SDL's clock, else from its reading.
+	 * @param stampNs the timestamp SDL gave the event
+	 * @param readNs SDL's clock when the window read it
+	 */
+	synchronized void stamped(final long stampNs, final long readNs) {
+		final long age = readNs - stampNs;
+		final long kept;
+		if (age >= -InputLatency.PLAUSIBLE_AHEAD_NS && age <= InputLatency.PLAUSIBLE_AGE_NS) {
+			kept = stampNs;
+		} else {
+			kept = readNs;
+			this.restamped++;
+		}
+		this.pend(kept);
+	}
+
+	private void pend(final long stampNs) {
 		if (this.pendingCount == this.pending.length) {
 			System.arraycopy(this.pending, 1, this.pending, 0, this.pending.length - 1);
 			this.pendingCount--;
@@ -108,6 +139,14 @@ final class InputLatency {
 	}
 
 	/**
+	 * The inputs whose stamp was off SDL's clock, timed from their reading.
+	 * @return how many since the start
+	 */
+	synchronized long restamped() {
+		return this.restamped;
+	}
+
+	/**
 	 * A line for the DEBUG log, at most once a second, none when no input came since the last one. It gives the worst delay of the second
 	 * that ended (SDL's timestamps of the raw motions under x11 may be seconds old: that outlier shows once, not until the end).
 	 * @param nowNs the clock of SDL
@@ -119,7 +158,8 @@ final class InputLatency {
 		}
 		this.countAtLastReport = this.count;
 		this.lastReportNs = nowNs;
-		final String line = "Input latency, SDL's timestamp to the end of the actions it posted: " + summary();
+		final String line = "Input latency, SDL's timestamp to the end of the actions it posted: " + summary()
+				+ (this.restamped == 0 ? "" : "; " + this.restamped + " inputs had a timestamp off SDL's clock (the raw motions of x11) and are timed from their reading");
 		this.recentMaxNs = 0;
 		return line;
 	}
