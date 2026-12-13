@@ -41,7 +41,7 @@ public final class GuardedPlatform implements Platform {
 	public GuardedPlatform(final PlatformDriver driver) {
 		this.driver = driver;
 		this.user = NullPlatform.INSTANCE.user();
-		this.formFactor = FormFactor.effective(FormFactor.DESKTOP);
+		this.formFactor = NullPlatform.INSTANCE.formFactor();
 		try {
 			this.user = driver.user();
 			this.formFactor = FormFactor.effective(driver.formFactor());
@@ -67,7 +67,7 @@ public final class GuardedPlatform implements Platform {
 			this.broken = failed;
 			this.unlocks.clear();
 			this.user = NullPlatform.INSTANCE.user();
-			this.formFactor = FormFactor.effective(FormFactor.DESKTOP);
+			this.formFactor = NullPlatform.INSTANCE.formFactor();
 		}
 		final String reason = GuardedPlatform.reason(failure);
 		GuardedPlatform.LOGGER.warn("Platform: {} failed while {} ({}), the game goes on without it", failed.name(), action, reason);

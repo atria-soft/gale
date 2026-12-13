@@ -70,6 +70,25 @@ class NullPlatformTest {
 	}
 
 	@Test
+	void steamSaysItIsADeckWithTheVariableAtOneOnly() {
+		assertEquals(FormFactor.HANDHELD, FormFactor.ofSteamDeck("1"));
+		assertEquals(FormFactor.DESKTOP, FormFactor.ofSteamDeck(null));
+		assertEquals(FormFactor.DESKTOP, FormFactor.ofSteamDeck(""));
+		assertEquals(FormFactor.DESKTOP, FormFactor.ofSteamDeck("0"));
+		assertEquals(FormFactor.DESKTOP, FormFactor.ofSteamDeck("true"));
+	}
+
+	@Test
+	void theNullPlatformAsksTheEnvironmentForTheDeckAndThePropertyStillWins() {
+		// the real environment of the test run: the variable is Steam's, a test machine is not a Deck unless it says so
+		assertEquals(FormFactor.ofSteamDeck(System.getenv(FormFactor.STEAM_DECK_VARIABLE)), NullPlatform.INSTANCE.formFactor());
+		System.setProperty(FormFactor.PROPERTY, "desktop");
+		assertEquals(FormFactor.DESKTOP, NullPlatform.INSTANCE.formFactor());
+		System.setProperty(FormFactor.PROPERTY, "handheld");
+		assertEquals(FormFactor.HANDHELD, NullPlatform.INSTANCE.formFactor());
+	}
+
+	@Test
 	void theUserNeverPrintsItsName() {
 		assertFalse(new PlatformUser("Secret Name", Locale.FRENCH).toString().contains("Secret"));
 	}

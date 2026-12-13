@@ -18,6 +18,8 @@ public enum FormFactor {
 
 	/** The system property that forces the form factor whatever the platform says: {@code desktop} or {@code handheld}. */
 	public static final String PROPERTY = "gale.platform.formFactor";
+	/** The environment variable Steam sets to {@code 1} for a game it starts on a Steam Deck (doc/PLATFORM_S2.md section 2.9). */
+	public static final String STEAM_DECK_VARIABLE = "SteamDeck";
 	private static final Logger LOGGER = LoggerFactory.getLogger(FormFactor.class);
 	private static final AtomicBoolean INVALID_WARNED = new AtomicBoolean();
 
@@ -37,6 +39,16 @@ public enum FormFactor {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * The form factor the environment says, for a platform that knows nothing better: Steam sets {@code SteamDeck=1} for what it
+	 * starts on a Steam Deck, a game added to it as a non-Steam game included, which is how the null platform sees the Deck.
+	 * @param steamDeck the value of {@link #STEAM_DECK_VARIABLE}, null when it is not set
+	 * @return {@link #HANDHELD} for {@code 1}, {@link #DESKTOP} otherwise
+	 */
+	public static FormFactor ofSteamDeck(final String steamDeck) {
+		return "1".equals(steamDeck) ? HANDHELD : DESKTOP;
 	}
 
 	/**
