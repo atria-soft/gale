@@ -108,7 +108,9 @@ public interface WindowBackend extends AutoCloseable {
 	}
 
 	/**
-	 * Show the window full screen or not.
+	 * Show the window full screen or not. Never throws: a window that cannot do it logs why and keeps its state. The state is
+	 * given to {@link WindowListener#fullScreenChanged} when it is reached (at once, or when the window system says so), never
+	 * for a refusal.
 	 * @param status true for full screen
 	 */
 	void setFullScreen(final boolean status);

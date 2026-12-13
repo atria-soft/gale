@@ -428,6 +428,11 @@ public final class WindowContext extends GaleContext {
 		}
 
 		@Override
+		public void fullScreenChanged(final boolean fullScreen) {
+			operatingSystemFullScreen(fullScreen);
+		}
+
+		@Override
 		public void pointer(final KeySpecial special, final KeyType type, final KeyStatus status, final int pointerId,
 				final Vector2f position) {
 			operatingSystemSetInput(special, type, status, pointerId, position);

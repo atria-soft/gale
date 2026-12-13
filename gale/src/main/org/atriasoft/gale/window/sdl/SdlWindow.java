@@ -598,6 +598,20 @@ public final class SdlWindow implements WindowBackend {
 		}
 	}
 
+	/**
+	 * The full screen a window event of SDL says.
+	 * @param type the type of the event
+	 * @return true for the enter, false for the leave
+	 * @throws IllegalArgumentException for any other event
+	 */
+	static boolean fullScreenOf(final int type) {
+		return switch (type) {
+			case Sdl.EVENT_WINDOW_ENTER_FULLSCREEN -> true;
+			case Sdl.EVENT_WINDOW_LEAVE_FULLSCREEN -> false;
+			default -> throw new IllegalArgumentException("not a full screen event: 0x" + Integer.toHexString(type));
+		};
+	}
+
 	/** One event of SDL: the quit, the inputs, the window's own. */
 	private void handle(final MemorySegment current) {
 		final int type = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_TYPE);
@@ -653,6 +667,8 @@ public final class SdlWindow implements WindowBackend {
 				this.input.focus(false);
 				this.listener.focusChanged(false);
 			}
+			case Sdl.EVENT_WINDOW_ENTER_FULLSCREEN, Sdl.EVENT_WINDOW_LEAVE_FULLSCREEN ->
+				this.listener.fullScreenChanged(SdlWindow.fullScreenOf(type));
 			case Sdl.EVENT_WINDOW_MOVED -> this.listener.moved(new Vector2f(data1, data2));
 			case Sdl.EVENT_WINDOW_MINIMIZED -> {
 				LOGGER.debug("SDL window minimised: nothing is presented");
@@ -857,10 +873,13 @@ public final class SdlWindow implements WindowBackend {
 	@Override
 	public void setFullScreen(final boolean status) {
 		if (this.window == null) {
+			LOGGER.warn("Full screen {} asked of an SDL window that is not open: nothing changes", status ? "on" : "off");
 			return;
 		}
 		if (this.sdl().setWindowFullscreen(this.window, status)) {
 			LOGGER.info(status ? "SDL window full screen on (borderless, the size of the desktop)" : "SDL window full screen off");
+			// accepted: the window manager answers with an enter or leave event, which says what it did (it may differ)
+			this.listener.fullScreenChanged(status);
 		} else {
 			LOGGER.warn("SDL_SetWindowFullscreen({}) failed: {} (the window keeps its state)", status, this.sdl().error());
 		}

@@ -46,6 +46,15 @@ public interface WindowListener {
 	default void focusChanged(final boolean focused) {
 	}
 
+	/**
+	 * The window entered or left full screen: after a request that the window system accepted, or on its own (the window
+	 * manager, a key of the desktop). Never called for a request the window refused: the state the application reads stays the
+	 * real one. A window that has no full screen never calls it.
+	 * @param fullScreen true when the window is full screen
+	 */
+	default void fullScreenChanged(final boolean fullScreen) {
+	}
+
 	/** The user asks to close the window: the application is asked, it ends itself. */
 	void closeRequested();
 

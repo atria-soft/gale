@@ -88,7 +88,7 @@ public abstract class GaleContext {
 	private final Fps fpsSystem = new Fps("System", this.displayFps);
 	private final Fps fpsFlush = new Fps("Flush", this.displayFps);
 	protected Vector2f windowsSize = Vector2f.ZERO; //!< current size of the system
-	protected boolean fullscreen = false;
+	protected volatile boolean fullscreen = false;
 	/** Whether the window has the keyboard focus, as of the last turn of the loop (true until the window says otherwise). */
 	private volatile boolean focused = true;
 	private final List<Consumer<Boolean>> focusListeners = new CopyOnWriteArrayList<>();
@@ -316,6 +316,11 @@ public abstract class GaleContext {
 		});
 	}
 
+	/**
+	 * Whether the window is full screen, as the window reported it: it follows the window system (a refusal leaves it as it was, a
+	 * change the user made through the window manager is seen), and changes a moment after {@link #setFullScreen}, not at the call.
+	 * @return true when the window is full screen
+	 */
 	public boolean getFullScreen() {
 		return this.fullscreen;
 	}
@@ -1341,14 +1346,23 @@ public abstract class GaleContext {
 	}
 
 	/**
-	 * The application request a change of his current size force the fullscreen mode.
+	 * The application asks for the fullscreen mode. The window may refuse: the state is not recorded here but when the window
+	 * reports it ({@link #getFullScreen}).
 	 * @param status status of the fullscreen mode.
 	 */
 	public final void setFullScreen(final boolean status) {
-		postActionToGui(context -> {
+		postActionToGui(context -> context.setFullScreenThreadGUI(status));
+	}
+
+	/**
+	 * The window is, or is no longer, full screen: what it asked for, or what the window manager did.
+	 * @param status true when the window is full screen
+	 */
+	protected final void operatingSystemFullScreen(final boolean status) {
+		if (this.fullscreen != status) {
+			LOGGER.debug("The window is {} full screen", status ? "now" : "no longer");
 			this.fullscreen = status;
-			context.setFullScreenThreadGUI(status);
-		});
+		}
 	}
 
 	protected void setFullScreenThreadGUI(final boolean status) {

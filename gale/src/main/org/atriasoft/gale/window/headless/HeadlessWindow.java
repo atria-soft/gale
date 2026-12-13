@@ -246,6 +246,9 @@ public final class HeadlessWindow implements WindowBackend {
 	@Override
 	public void setFullScreen(final boolean status) {
 		this.fullScreen = status;
+		if (this.listener != null) {
+			this.listener.fullScreenChanged(status);
+		}
 	}
 
 	/** Kept, and given to a Vulkan device by its surface; nothing is presented, so nothing changes. */

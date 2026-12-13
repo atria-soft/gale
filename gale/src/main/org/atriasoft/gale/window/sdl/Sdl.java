@@ -98,6 +98,10 @@ final class Sdl {
 	static final int EVENT_WINDOW_FOCUS_LOST = 0x20f;
 	/** {@code SDL_EVENT_WINDOW_CLOSE_REQUESTED}. */
 	static final int EVENT_WINDOW_CLOSE_REQUESTED = 0x210;
+	/** {@code SDL_EVENT_WINDOW_ENTER_FULLSCREEN}. */
+	static final int EVENT_WINDOW_ENTER_FULLSCREEN = 0x217;
+	/** {@code SDL_EVENT_WINDOW_LEAVE_FULLSCREEN}. */
+	static final int EVENT_WINDOW_LEAVE_FULLSCREEN = 0x218;
 	/** {@code SDL_EVENT_KEY_DOWN}. */
 	static final int EVENT_KEY_DOWN = 0x300;
 	/** {@code SDL_EVENT_KEY_UP}. */
