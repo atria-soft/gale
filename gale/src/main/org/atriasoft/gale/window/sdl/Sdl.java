@@ -44,6 +44,10 @@ final class Sdl {
 	static final int INIT_VIDEO = 0x00000020;
 	/** {@code SDL_WINDOW_RESIZABLE}. */
 	static final long WINDOW_RESIZABLE = 0x0000000000000020L;
+	/** {@code SDL_WINDOW_HIDDEN}: the window is made, placed, then shown (no jump from the place of the window manager). */
+	static final long WINDOW_HIDDEN = 0x0000000000000008L;
+	/** {@code SDL_WINDOWPOS_CENTERED_MASK}: with the identifier of a display, the position that centres a window on it. */
+	static final int WINDOWPOS_CENTERED_MASK = 0x2FFF0000;
 	/** {@code SDL_WINDOW_MINIMIZED}. */
 	static final long WINDOW_MINIMIZED = 0x0000000000000040L;
 	/** {@code SDL_WINDOW_INPUT_FOCUS}: the window has the keyboard focus. */
@@ -76,6 +80,12 @@ final class Sdl {
 	static final int GL_CONTEXT_PROFILE_COMPATIBILITY = 0x0002;
 	/** {@code SDL_EVENT_QUIT}. */
 	static final int EVENT_QUIT = 0x100;
+	/** {@code SDL_EVENT_DISPLAY_ORIENTATION}, the first of the events of the displays ({@code SDL_EVENT_DISPLAY_FIRST}). */
+	static final int EVENT_DISPLAY_FIRST = 0x151;
+	/** {@code SDL_EVENT_DISPLAY_LAST} ({@code SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED}): the displays added, removed, moved, changed. */
+	static final int EVENT_DISPLAY_LAST = 0x158;
+	/** {@code SDL_EVENT_WINDOW_DISPLAY_CHANGED}: the window is on another display, whose identifier is {@code data1}. */
+	static final int EVENT_WINDOW_DISPLAY_CHANGED = 0x213;
 	/** {@code SDL_EVENT_WINDOW_EXPOSED}. */
 	static final int EVENT_WINDOW_EXPOSED = 0x204;
 	/** {@code SDL_EVENT_WINDOW_MOVED}: data1, data2 the position. */
@@ -184,6 +194,16 @@ final class Sdl {
 	static final long DROP_Y = 24;
 	/** Offset of {@code data} (a {@code char *}: the path of a file, a line of text) in {@code SDL_DropEvent}. */
 	static final long DROP_DATA = 40;
+	/** Offset of {@code x} in {@code SDL_Rect} (four ints: {@code x}, {@code y}, {@code w}, {@code h}). */
+	static final long RECT_X = 0;
+	/** Offset of {@code y} in {@code SDL_Rect}. */
+	static final long RECT_Y = 4;
+	/** Offset of {@code w} in {@code SDL_Rect}. */
+	static final long RECT_W = 8;
+	/** Offset of {@code h} in {@code SDL_Rect}. */
+	static final long RECT_H = 12;
+	/** Size of {@code SDL_Rect}. */
+	static final long RECT_SIZE = 16;
 	/** Offset of {@code windowID}, the same in the window, keyboard, text, mouse motion, button and wheel events. */
 	static final long EVENT_WINDOW_ID = 16;
 	/** Offset of {@code data1} in {@code SDL_WindowEvent}. */
@@ -267,6 +287,12 @@ final class Sdl {
 	private final MethodHandle getWindowPixelDensity;
 	private final MethodHandle getDisplayForWindow;
 	private final MethodHandle getCurrentDisplayMode;
+	private final MethodHandle free;
+	private final MethodHandle getDisplays;
+	private final MethodHandle getDisplayName;
+	private final MethodHandle getDisplayBounds;
+	private final MethodHandle getPrimaryDisplay;
+	private final MethodHandle showWindow;
 	private final MethodHandle createSystemCursor;
 	private final MethodHandle createColorCursor;
 	private final MethodHandle getDefaultCursor;
@@ -329,6 +355,12 @@ final class Sdl {
 		this.getWindowPixelDensity = Sdl.link(library, "SDL_GetWindowPixelDensity", FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, pointer));
 		this.getDisplayForWindow = Sdl.link(library, "SDL_GetDisplayForWindow", FunctionDescriptor.of(ValueLayout.JAVA_INT, pointer));
 		this.getCurrentDisplayMode = Sdl.link(library, "SDL_GetCurrentDisplayMode", FunctionDescriptor.of(pointer, ValueLayout.JAVA_INT));
+		this.free = Sdl.link(library, "SDL_free", FunctionDescriptor.ofVoid(pointer));
+		this.getDisplays = Sdl.link(library, "SDL_GetDisplays", FunctionDescriptor.of(pointer, pointer));
+		this.getDisplayName = Sdl.link(library, "SDL_GetDisplayName", FunctionDescriptor.of(pointer, int32));
+		this.getDisplayBounds = Sdl.link(library, "SDL_GetDisplayBounds", FunctionDescriptor.of(bool, int32, pointer));
+		this.getPrimaryDisplay = Sdl.link(library, "SDL_GetPrimaryDisplay", FunctionDescriptor.of(int32));
+		this.showWindow = Sdl.link(library, "SDL_ShowWindow", FunctionDescriptor.of(bool, pointer));
 		this.createSystemCursor = Sdl.link(library, "SDL_CreateSystemCursor", FunctionDescriptor.of(pointer, int32));
 		this.createColorCursor = Sdl.link(library, "SDL_CreateColorCursor", FunctionDescriptor.of(pointer, pointer, int32, int32));
 		this.getDefaultCursor = Sdl.link(library, "SDL_GetDefaultCursor", FunctionDescriptor.of(pointer));
@@ -1019,6 +1051,101 @@ final class Sdl {
 				return 0.0f;
 			}
 			return mode.reinterpret(Sdl.DISPLAY_MODE_REFRESH_RATE + 4).get(ValueLayout.JAVA_FLOAT, Sdl.DISPLAY_MODE_REFRESH_RATE);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetDisplays}: the identifiers of the displays.
+	 * @return the identifiers in SDL's order, null when SDL fails
+	 */
+	int[] displays() {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment count = call.allocate(ValueLayout.JAVA_INT);
+			final MemorySegment list = (MemorySegment) this.getDisplays.invokeExact(count);
+			if (list.address() == 0) {
+				return null;
+			}
+			try {
+				final int[] ids = new int[Math.max(0, count.get(ValueLayout.JAVA_INT, 0))];
+				final MemorySegment view = list.reinterpret((long) ids.length * Integer.BYTES);
+				for (int i = 0; i < ids.length; i++) {
+					ids[i] = view.get(ValueLayout.JAVA_INT, (long) i * Integer.BYTES);
+				}
+				return ids;
+			} finally {
+				this.free.invokeExact(list);
+			}
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetDisplayName}.
+	 * @param display the identifier of the display
+	 * @return its name, "" when SDL has none
+	 */
+	String displayName(final int display) {
+		try {
+			return Sdl.string((MemorySegment) this.getDisplayName.invokeExact(display));
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetDisplayBounds}.
+	 * @param display the identifier of the display
+	 * @return x, y, width, height in the desktop space, null when SDL fails
+	 */
+	int[] displayBounds(final int display) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment rect = call.allocate(Sdl.RECT_SIZE, Integer.BYTES);
+			if (!(boolean) this.getDisplayBounds.invokeExact(display, rect)) {
+				return null;
+			}
+			return new int[] { rect.get(ValueLayout.JAVA_INT, Sdl.RECT_X), rect.get(ValueLayout.JAVA_INT, Sdl.RECT_Y), rect.get(ValueLayout.JAVA_INT, Sdl.RECT_W),
+					rect.get(ValueLayout.JAVA_INT, Sdl.RECT_H) };
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetPrimaryDisplay}.
+	 * @return the identifier of the primary display, 0 when SDL fails
+	 */
+	int primaryDisplay() {
+		try {
+			return (int) this.getPrimaryDisplay.invokeExact();
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetDisplayForWindow}.
+	 * @param window the window
+	 * @return the identifier of the display it is on, 0 when SDL fails
+	 */
+	int displayForWindow(final MemorySegment window) {
+		try {
+			return (int) this.getDisplayForWindow.invokeExact(window);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_ShowWindow}.
+	 * @param window the window
+	 * @return false when SDL refuses
+	 */
+	boolean showWindow(final MemorySegment window) {
+		try {
+			return (boolean) this.showWindow.invokeExact(window);
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

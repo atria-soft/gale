@@ -25,6 +25,11 @@ public final class SdlConstantsCheck {
 	private static Map<String, String> sdl() {
 		final Map<String, String> map = new TreeMap<>();
 		map.put("INIT_VIDEO", "SDL_INIT_VIDEO");
+		map.put("WINDOW_HIDDEN", "SDL_WINDOW_HIDDEN");
+		map.put("WINDOWPOS_CENTERED_MASK", "SDL_WINDOWPOS_CENTERED_MASK");
+		map.put("EVENT_DISPLAY_FIRST", "SDL_EVENT_DISPLAY_FIRST");
+		map.put("EVENT_DISPLAY_LAST", "SDL_EVENT_DISPLAY_LAST");
+		map.put("EVENT_WINDOW_DISPLAY_CHANGED", "SDL_EVENT_WINDOW_DISPLAY_CHANGED");
 		map.put("WINDOW_RESIZABLE", "SDL_WINDOW_RESIZABLE");
 		map.put("WINDOW_MINIMIZED", "SDL_WINDOW_MINIMIZED");
 		map.put("WINDOW_INPUT_FOCUS", "SDL_WINDOW_INPUT_FOCUS");
@@ -45,6 +50,11 @@ public final class SdlConstantsCheck {
 				"COUNT" }) {
 			map.put("SYSTEM_CURSOR_" + cursor, "SDL_SYSTEM_CURSOR_" + cursor);
 		}
+		map.put("RECT_X", "offsetof(SDL_Rect, x)");
+		map.put("RECT_Y", "offsetof(SDL_Rect, y)");
+		map.put("RECT_W", "offsetof(SDL_Rect, w)");
+		map.put("RECT_H", "offsetof(SDL_Rect, h)");
+		map.put("RECT_SIZE", "sizeof(SDL_Rect)");
 		map.put("EVENT_SIZE", "sizeof(SDL_Event)");
 		map.put("EVENT_TYPE", "offsetof(SDL_CommonEvent, type)");
 		map.put("DISPLAY_MODE_REFRESH_RATE", "offsetof(SDL_DisplayMode, refresh_rate)");

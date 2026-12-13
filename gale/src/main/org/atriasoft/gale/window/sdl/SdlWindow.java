@@ -4,6 +4,7 @@ import java.awt.image.BufferedImage;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -46,8 +47,9 @@ import org.slf4j.LoggerFactory;
  * the keyboard, the text, the pointer, the wheel, the focus go through {@link SdlInput}, which gives the listener the events AWT gave;
  * the layout character is {@code SDL_GetKeyFromScancode}, never the key code of the event; {@link #textInput} starts SDL's text
  * input and {@link #grabPointer} its relative mouse mode (raw deltas). Full screen is {@code SDL_SetWindowFullscreen} without a mode
- * (borderless, at the size of the desktop: {@link #setFullScreen}); the monitors are still S1 work: asked, they are logged once and
- * nothing happens. Its loop ({@link SdlLoop}) is the main thread of SDL: it paces its frames as AWT's does, and
+ * (borderless, at the size of the desktop: {@link #setFullScreen}); lot S5.1 added the cursors ({@link #setCursor}), the drops of other programs
+ * ({@link SdlDrop}), the eyedropper of the portal, the monitors ({@link SdlMonitors}: the window opens hidden, centred on the monitor asked
+ * or the primary one, then shown) and the clipboard. Its loop ({@link SdlLoop}) is the main thread of SDL: it paces its frames as AWT's does, and
  * an action posted to the GUI queue from another thread wakes its event wait ({@link #wakeUp}, an event of our own type pushed with
  * {@code SDL_PushEvent}); the delay of the inputs inside gale is measured ({@link InputLatency}, lot S1.3).
  * <p>
@@ -181,8 +183,9 @@ public final class SdlWindow implements WindowBackend {
 	private volatile int pixelHeight;
 	private volatile boolean minimized;
 	private volatile boolean vsync;
-	private boolean laterLogged;
 	private boolean closed;
+	/** The displays of SDL as monitors (lot S5.1), read at the opening and at each event of the displays. */
+	private volatile SdlMonitors monitors = new SdlMonitors(List.of(), 0);
 	/** The way to pick a color on the screen (lot S5.1): the portal of the desktop alone, which touches no SDL (any thread). */
 	private final ScreenPicker screenPicker;
 	/**
@@ -272,6 +275,14 @@ public final class SdlWindow implements WindowBackend {
 		return this.windowId;
 	}
 
+	/**
+	 * Where SDL says the window is.
+	 * @return x and y of its top-left corner, null when SDL does not say or the window is not open
+	 */
+	int[] windowPosition() {
+		return this.window == null ? null : this.sdl().windowPosition(this.window);
+	}
+
 	private MemorySegment requireWindow() {
 		if (this.window == null) {
 			throw new IllegalStateException("the SDL window is not open");
@@ -334,10 +345,15 @@ public final class SdlWindow implements WindowBackend {
 		this.arena = Arena.ofConfined();
 		this.event = Sdl.allocateEvent(this.arena);
 		this.vsync = config.vsync();
+		this.refreshMonitors();
+		// made hidden, placed, then shown: the window manager maps it where it is asked, as AWT's frame opens centred
 		if (config.position() != null) {
 			sdl.setWindowPosition(made, (int) config.position().x(), (int) config.position().y());
-		} else if (config.monitorIndex() >= 0) {
-			this.later("the monitor of the window");
+		} else {
+			this.centreOn(config.monitorIndex());
+		}
+		if (!sdl.showWindow(made)) {
+			LOGGER.warn("SDL_ShowWindow failed: {}", sdl.error());
 		}
 		this.readPixelSize();
 		final long flags = sdl.windowFlags(made);
@@ -358,12 +374,12 @@ public final class SdlWindow implements WindowBackend {
 		}
 		LOGGER.info("SDL window {}x{} pixels on the video driver '{}'", this.pixelWidth, this.pixelHeight, sdl.currentVideoDriver());
 		final int[] position = sdl.windowPosition(made);
-		this.listener.placed(position == null ? Vector2f.ZERO : new Vector2f(position[0], position[1]), -1);
+		this.listener.placed(position == null ? Vector2f.ZERO : new Vector2f(position[0], position[1]), this.currentMonitorIndex());
 		this.listener.resized(new Vector2f(this.pixelWidth, this.pixelHeight));
 	}
 
 	private MemorySegment createVulkanWindow(final String title, final int width, final int height, final Sdl sdl) {
-		final MemorySegment made = sdl.createWindow(title, width, height, Sdl.WINDOW_VULKAN | Sdl.WINDOW_RESIZABLE);
+		final MemorySegment made = sdl.createWindow(title, width, height, Sdl.WINDOW_VULKAN | Sdl.WINDOW_RESIZABLE | Sdl.WINDOW_HIDDEN);
 		if (made.address() == 0) {
 			throw new RenderException(SdlWindow.NAME, "SDL_CreateWindow failed: " + sdl.error(), "");
 		}
@@ -380,7 +396,7 @@ public final class SdlWindow implements WindowBackend {
 		final int asked = SdlWindow.glSamples();
 		for (final int samples : asked > 0 ? new int[] { asked, 0 } : new int[] { 0 }) {
 			SdlWindow.glAttributes(sdl, samples);
-			final MemorySegment made = sdl.createWindow(title, width, height, Sdl.WINDOW_OPENGL | Sdl.WINDOW_RESIZABLE);
+			final MemorySegment made = sdl.createWindow(title, width, height, Sdl.WINDOW_OPENGL | Sdl.WINDOW_RESIZABLE | Sdl.WINDOW_HIDDEN);
 			if (made.address() == 0) {
 				failure = "SDL_CreateWindow failed: " + sdl.error();
 			} else {
@@ -693,6 +709,11 @@ public final class SdlWindow implements WindowBackend {
 			this.handleInput(type, current);
 			return;
 		}
+		if (type >= Sdl.EVENT_DISPLAY_FIRST && type <= Sdl.EVENT_DISPLAY_LAST) {
+			// a display added, removed, moved or changed: the monitors are read again
+			this.refreshMonitors();
+			return;
+		}
 		if (type >= Sdl.EVENT_DROP_FILE && type <= Sdl.EVENT_DROP_POSITION) {
 			this.handleDrop(type, current);
 			return;
@@ -739,6 +760,13 @@ public final class SdlWindow implements WindowBackend {
 			case Sdl.EVENT_WINDOW_ENTER_FULLSCREEN, Sdl.EVENT_WINDOW_LEAVE_FULLSCREEN ->
 				this.listener.fullScreenChanged(SdlWindow.fullScreenOf(type));
 			case Sdl.EVENT_WINDOW_MOVED -> this.listener.moved(new Vector2f(data1, data2));
+			case Sdl.EVENT_WINDOW_DISPLAY_CHANGED -> {
+				this.refreshMonitors();
+				final int index = this.monitors.indexOf(data1);
+				if (index >= 0) {
+					this.listener.monitorChanged(index);
+				}
+			}
 			case Sdl.EVENT_WINDOW_MINIMIZED -> {
 				LOGGER.debug("SDL window minimised: nothing is presented");
 				this.minimized = true;
@@ -820,14 +848,6 @@ public final class SdlWindow implements WindowBackend {
 		}
 	}
 
-	/** What lot S1 brings: logged once per window. */
-	private void later(final String what) {
-		if (!this.laterLogged) {
-			this.laterLogged = true;
-			LOGGER.info("The SDL window does not handle {} yet (lot S1): ignored, as everything of S1", what);
-		}
-	}
-
 	@Override
 	public boolean usesIcons() {
 		return true;
@@ -868,9 +888,50 @@ public final class SdlWindow implements WindowBackend {
 		}
 	}
 
+	/**
+	 * Centre the window on a monitor (lot S5.1): {@code SDL_SetWindowPosition} with the centred position of the display. A monitor that
+	 * does not exist gives a warning and nothing moves; -1 is the primary one. Where the window system lets no client place a window
+	 * (Wayland, with no position at all) SDL refuses and the window stays where the compositor put it, with one {@code DEBUG} line.
+	 */
 	@Override
 	public void setMonitor(final int index) {
-		this.later("the monitors");
+		if (this.window == null) {
+			return;
+		}
+		if (index < -1 || (index >= 0 && this.monitors.displayOf(index) == 0)) {
+			LOGGER.warn("The monitor {} does not exist ({} monitors): the window stays where it is", index, this.monitors.infos().size());
+			return;
+		}
+		this.centreOn(index);
+	}
+
+	private void centreOn(final int index) {
+		final int display = this.monitors.displayOf(index);
+		final int position = Sdl.WINDOWPOS_CENTERED_MASK | display;
+		if (!this.sdl().setWindowPosition(this.window, position, position)) {
+			LOGGER.debug("SDL cannot place the window on the monitor {} ({}): it stays where the window system put it", index, this.sdl().error());
+		}
+	}
+
+	/** The monitors as SDL says now (the displays added, removed or changed): read on the loop's thread, read by any. */
+	private void refreshMonitors() {
+		final Sdl sdl = this.sdl();
+		final int[] ids = sdl.displays();
+		final List<SdlMonitors.Display> displays = new ArrayList<>();
+		if (ids != null) {
+			for (final int id : ids) {
+				final int[] bounds = sdl.displayBounds(id);
+				if (bounds != null) {
+					displays.add(new SdlMonitors.Display(id, sdl.displayName(id), bounds[0], bounds[1], bounds[2], bounds[3]));
+				}
+			}
+		}
+		this.monitors = new SdlMonitors(displays, sdl.primaryDisplay());
+	}
+
+	/** The index of the monitor the window is on, -1 when SDL does not say. */
+	private int currentMonitorIndex() {
+		return this.monitors.indexOf(this.sdl().displayForWindow(this.requireWindow()));
 	}
 
 	/**
@@ -1080,9 +1141,10 @@ public final class SdlWindow implements WindowBackend {
 		this.input.textMode(false);
 	}
 
+	/** The monitors, the primary one first: the snapshot of the loop's thread, any thread (empty before the window is open). */
 	@Override
 	public List<MonitorInfo> monitors() {
-		return List.of();
+		return this.monitors.infos();
 	}
 
 	/** Destroy the window, leave SDL's video and, for the last window, quit SDL; once. The surface was destroyed with the device before. */

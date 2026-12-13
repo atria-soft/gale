@@ -9,6 +9,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
@@ -23,6 +24,7 @@ import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.DragStatus;
 import org.atriasoft.gale.context.DropData;
 import org.atriasoft.gale.context.GaleContext;
+import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.ColorAttachment;
 import org.atriasoft.gale.render.DepthAttachment;
@@ -176,7 +178,9 @@ public final class SdlParityRun {
 			if (this.pending != null) {
 				final String problem = this.pending.check() == null ? null : this.pending.check().problem();
 				if (problem == null) {
-					System.out.println("ok   " + this.pending.name());
+					if (!this.pending.name().isEmpty()) {
+						System.out.println("ok   " + this.pending.name());
+					}
 				} else {
 					this.problems.add(this.pending.name() + ": " + problem);
 					System.out.println("FAIL " + this.pending.name() + ": " + problem);
@@ -191,6 +195,14 @@ public final class SdlParityRun {
 			step.action().run();
 			this.pending = step;
 			markDrawingIsNeeded();
+		}
+
+		/** Frames that do nothing, for the events of the window system (a move is told back after the call) to be served. */
+		private void settle() {
+			for (int frame = 0; frame < 6; frame++) {
+				this.add("", () -> {
+				}, null);
+			}
 		}
 
 		private void add(final String name, final Action action, final Check check) {
@@ -208,6 +220,71 @@ public final class SdlParityRun {
 			this.cursorSteps();
 			this.dropSteps();
 			this.pickSteps();
+			this.monitorSteps();
+		}
+
+		/** Where the window must be to be centred on the first monitor, in the desktop space. */
+		private int[] centred() {
+			final MonitorInfo first = this.window.monitors().get(0);
+			return new int[] { (int) first.origin().x() + ((int) first.size().x() - SdlParityRun.WIDTH) / 2,
+					(int) first.origin().y() + ((int) first.size().y() - SdlParityRun.HEIGHT) / 2 };
+		}
+
+		private String notCentred() {
+			final int[] want = this.centred();
+			final int[] got = this.window.windowPosition();
+			if (got == null || Math.abs(got[0] - want[0]) > 1 || Math.abs(got[1] - want[1]) > 1) {
+				return "the window is at " + (got == null ? "?" : got[0] + "," + got[1]) + ", centred is " + want[0] + "," + want[1];
+			}
+			return null;
+		}
+
+		/** The displays as monitors, the opening at the centre of the primary one, and the moves to a monitor. */
+		private void monitorSteps() {
+			final boolean real = "x11".equals(this.mode);
+			this.add("the monitors: the first is the primary one and has a size", () -> {
+			}, () -> {
+				final List<MonitorInfo> monitors = this.window.monitors();
+				if (monitors.isEmpty()) {
+					return "no monitor";
+				}
+				if (!monitors.get(0).primary() || monitors.get(0).size().x() <= 0 || monitors.get(0).size().y() <= 0) {
+					return "the first monitor is " + monitors.get(0);
+				}
+				for (int index = 1; index < monitors.size(); index++) {
+					if (monitors.get(index).primary()) {
+						return "a second primary monitor: " + monitors.get(index);
+					}
+				}
+				System.out.println("     monitors: " + monitors);
+				return null;
+			});
+			this.add("the window opened centred on the primary monitor", () -> {
+			}, () -> real ? this.notCentred() : null);
+			this.add("setMonitor(0) centres the window again", () -> this.window.setPosition(new Vector2f(5, 7)), null);
+			this.settle();
+			this.add("", () -> this.window.setMonitor(0), null);
+			this.settle();
+			this.add("the window is centred again", () -> {
+			}, () -> real ? this.notCentred() : null);
+			this.add("", () -> this.window.setPosition(new Vector2f(11, 13)), null);
+			this.settle();
+			final int[][] before = new int[1][];
+			this.add("a monitor that does not exist moves nothing and throws nothing", () -> {
+				before[0] = this.window.windowPosition();
+				this.window.setMonitor(9);
+				this.window.setMonitor(-2);
+			}, null);
+			this.settle();
+			this.add("", () -> {
+			}, () -> {
+				final int[] after = this.window.windowPosition();
+				return Arrays.equals(before[0], after) ? null : "the window moved from " + Arrays.toString(before[0]) + " to " + Arrays.toString(after);
+			});
+			this.add("", () -> this.window.setMonitor(-1), null);
+			this.settle();
+			this.add("setMonitor(-1) is the primary monitor", () -> {
+			}, () -> real ? this.notCentred() : null);
 		}
 
 		/**
