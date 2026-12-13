@@ -22,6 +22,9 @@ mkdir -p "$WORK/classes"
 "$JAVA_HOME/bin/javac" -J-Xmx256m -encoding UTF-8 -d "$WORK/classes" \
 	gale-vk/src/test/org/atriasoft/gale/render/vk/gen/VkRegistry.java gale-vk/src/test/org/atriasoft/gale/render/vk/gen/VkBindgen.java \
 	|| { echo "vk-bindings: VkBindgen does not compile" >&2; exit 2; }
-"$JAVA_HOME/bin/java" -Xmx256m -cp "$WORK/classes" org.atriasoft.gale.render.vk.gen.VkBindgen \
-	--registry "$REGISTRY" --subset tools/vk-subset.txt --include "$INCLUDE" --work "$WORK" \
-	--out gale-vk/src/main/org/atriasoft/gale/render/vk/ffi
+# From gale-vk: VkBindgen reads its own sources by a path relative to the module, as the tests do.
+ROOT=$PWD
+cd gale-vk || exit 2
+"$JAVA_HOME/bin/java" -Xmx256m -cp "$ROOT/$WORK/classes" org.atriasoft.gale.render.vk.gen.VkBindgen \
+	--registry "$REGISTRY" --subset ../tools/vk-subset.txt --include "$INCLUDE" --work "$ROOT/$WORK" \
+	--out src/main/org/atriasoft/gale/render/vk/ffi
