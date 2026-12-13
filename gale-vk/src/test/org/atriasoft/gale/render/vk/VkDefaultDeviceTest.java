@@ -58,6 +58,27 @@ class VkDefaultDeviceTest {
 	}
 
 	@Test
+	void aRealGpuThatCannotPresentLeavesTheSoftwareDeviceToTheDefaultOnlyWithAWayOut() {
+		final String reason = VkBackendProvider.presentationReason(VkDefaultDeviceTest.NVIDIA, VkDefaultDeviceTest.LLVMPIPE, null, null, "sdl");
+		assertTrue(reason != null && reason.contains("NVIDIA GeForce RTX 4070") && reason.contains("cannot present to the window 'sdl'")
+				&& reason.contains("llvmpipe") && reason.contains("-Dgale.backend=gl") && reason.contains("-Dgale.backend=vulkan"), reason);
+	}
+
+	@Test
+	void aSoftwareDeviceIsKeptWhenTheBackendOrTheDeviceWasNamedOrTheProbeSawItToo() {
+		assertNull(VkBackendProvider.presentationReason(VkDefaultDeviceTest.NVIDIA, VkDefaultDeviceTest.LLVMPIPE, null, "vulkan", "sdl"));
+		assertNull(VkBackendProvider.presentationReason(VkDefaultDeviceTest.NVIDIA, VkDefaultDeviceTest.LLVMPIPE, "cpu", null, "sdl"));
+		assertNull(VkBackendProvider.presentationReason(VkDefaultDeviceTest.LLVMPIPE, VkDefaultDeviceTest.LLVMPIPE, null, null, "sdl"));
+		assertNull(VkBackendProvider.presentationReason(null, VkDefaultDeviceTest.LLVMPIPE, null, null, "sdl"));
+	}
+
+	@Test
+	void aRealGpuThatPresentsIsNeverStopped() {
+		assertNull(VkBackendProvider.presentationReason(VkDefaultDeviceTest.NVIDIA, VkDefaultDeviceTest.NVIDIA, null, null, "sdl"));
+		assertNull(VkBackendProvider.presentationReason(VkDefaultDeviceTest.NVIDIA, VkDefaultDeviceTest.RADV, null, null, "sdl"));
+	}
+
+	@Test
 	void withoutAProbeNothingIsKnownAgainstTheBackend() {
 		assertNull(new VkBackendProvider().unsuitableByDefault());
 	}

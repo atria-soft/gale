@@ -4,6 +4,7 @@ import java.lang.foreign.MemorySegment;
 import java.util.List;
 
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.context.Backends;
 import org.atriasoft.gale.diag.RenderReport;
 import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.RenderApi;
@@ -18,8 +19,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The Vulkan backend ({@code -Dgale.backend=vulkan}, RENDER_VULKAN.md section 2): a {@link VkRenderDevice} on an instance and a
- * device of its own, whose render thread is the thread of the window that makes it. Priority 50 until Vulkan becomes the
- * default (R6bis): {@code gl} (100) stays the default. Its default window is {@code sdl} (lot R6.7) when SDL3 is installed: the
+ * device of its own, whose render thread is the thread of the window that makes it. Priority 200 since R6bis: Vulkan is the
+ * default and {@code gl} (100) the automatic fallback. Its default window is {@code sdl} (lot R6.7) when SDL3 is installed: the
  * device presents to it through a swapchain ({@link VkSwapchain}); the headless one, {@code -Dgale.window=headless}, draws off
  * screen (no swapchain, the window is an image of the device). Debug ({@code -Dgale.debug=true}): the validation layer and its messenger. The device: {@code -Dgale.vk.device}
  * ({@link GpuChoice}). The instance closes with the device.
@@ -102,9 +103,33 @@ public final class VkBackendProvider implements RenderBackendProvider {
 		if (deviceRequest != null && !deviceRequest.isBlank() || !VkBackendProvider.isSoftware(gpu)) {
 			return null;
 		}
-		return "the only Vulkan device it would take is a software one (" + gpu.name() + ", " + gpu.type().propertyName()
+		return "the Vulkan device it would take is a software one (" + gpu.name() + ", " + gpu.type().propertyName()
 				+ "): the processor would draw every frame; ask for it with -Dgale.backend=vulkan (or -D" + GpuChoice.DEVICE_PROPERTY
 				+ "=" + gpu.type().propertyName() + ") to run on it";
+	}
+
+	/**
+	 * The rule of the default when the device is chosen again with the surface of the window ({@link #create}): the probe chose the
+	 * device outside any presentation, the creation chooses among those whose queue family presents to the surface. A real GPU that
+	 * cannot present to that surface, with a software device that can, would take the software one silently: it is refused here, with
+	 * the way out, unless the backend or the device was named (a software device asked for is wanted).
+	 * @param probed the device the probe chose, null when there was no probe
+	 * @param chosen the device chosen with the surface
+	 * @param deviceRequest the value of {@code -Dgale.vk.device}, null or blank when none
+	 * @param backendRequest the value of {@code -Dgale.backend}, null or blank when none
+	 * @param windowName the name of the window, for the message
+	 * @return the reason to stop the start, null when the device may be taken
+	 */
+	static String presentationReason(final GpuInfo probed, final GpuInfo chosen, final String deviceRequest, final String backendRequest,
+			final String windowName) {
+		final boolean named = deviceRequest != null && !deviceRequest.isBlank() || backendRequest != null && !backendRequest.isBlank();
+		if (named || probed == null || VkBackendProvider.isSoftware(probed) || !VkBackendProvider.isSoftware(chosen)) {
+			return null;
+		}
+		return "the Vulkan device probed (" + probed.name() + ") cannot present to the window '" + windowName + "' and the one that can is a software one ("
+				+ chosen.name() + ", " + chosen.type().propertyName() + "): the processor would draw every frame; use -D" + Backends.BACKEND_PROPERTY
+				+ "=gl to run OpenGL, or -D" + Backends.BACKEND_PROPERTY + "=vulkan (or -D" + GpuChoice.DEVICE_PROPERTY + "=" + chosen.type().propertyName()
+				+ ") to run on the software device";
 	}
 
 	@Override
@@ -134,6 +159,11 @@ public final class VkBackendProvider implements RenderBackendProvider {
 			owned = vulkan.createSurface(instance.handle());
 			final boolean presents = owned != 0L;
 			final GpuInfo gpu = GpuChoice.choose(instance.describeDevices(owned), System.getProperty(GpuChoice.DEVICE_PROPERTY), presents);
+			final String software = VkBackendProvider.presentationReason(this.probed, gpu, System.getProperty(GpuChoice.DEVICE_PROPERTY),
+					System.getProperty(Backends.BACKEND_PROPERTY), window.name());
+			if (software != null) {
+				throw new RenderException(VkBackendProvider.NAME, software, "");
+			}
 			LOGGER.info("Vulkan on {} ({}), {}{}", gpu.name(), gpu.type(), presents ? "presenting to the window '" + window.name() + "'" : "off screen",
 					VkBackendProvider.validationNote(debug, instance.layers().contains(VulkanInstance.VALIDATION_LAYER)));
 			final VulkanDevice device = new VulkanDevice(instance, gpu, presents);

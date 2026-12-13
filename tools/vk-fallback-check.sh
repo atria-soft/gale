@@ -89,7 +89,7 @@ count A-available "is used instead" 0
 # the default never lands on lavapipe when OpenGL could be used
 run A4-software-default "$LAVAPIPE" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit gl default
 has A4-software-default "SELECTED backend=gl window=awt"
-has A4-software-default "the render backend 'vulkan' is not taken by default (the only Vulkan device it would take is a software one (llvmpipe"
+has A4-software-default "the render backend 'vulkan' is not taken by default (the Vulkan device it would take is a software one (llvmpipe"
 has A4-software-default "the render backend 'gl' (OPENGL) is used instead"
 count A4-software-default "is used instead" 1
 # ... unless nothing else can show the window that was asked for
