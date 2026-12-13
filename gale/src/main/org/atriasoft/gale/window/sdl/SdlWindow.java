@@ -35,8 +35,9 @@ import org.slf4j.LoggerFactory;
  * the moves, the minimisation (no pixel then: nothing is presented) and what asks to draw again. The inputs are lot S1 (doc/SDL_S1.md):
  * the keyboard, the text, the pointer, the wheel, the focus go through {@link SdlInput}, which gives the listener the events AWT gave;
  * the layout character is {@code SDL_GetKeyFromScancode}, never the key code of the event; {@link #textInput} starts SDL's text
- * input and {@link #grabPointer} its relative mouse mode (raw deltas). Full screen and the monitors are still S1 work: asked, they
- * are logged once and nothing happens. Its loop ({@link SdlLoop}) is the main thread of SDL: it paces its frames as AWT's does, and
+ * input and {@link #grabPointer} its relative mouse mode (raw deltas). Full screen is {@code SDL_SetWindowFullscreen} without a mode
+ * (borderless, at the size of the desktop: {@link #setFullScreen}); the monitors are still S1 work: asked, they are logged once and
+ * nothing happens. Its loop ({@link SdlLoop}) is the main thread of SDL: it paces its frames as AWT's does, and
  * an action posted to the GUI queue from another thread wakes its event wait ({@link #wakeUp}, an event of our own type pushed with
  * {@code SDL_PushEvent}); the delay of the inputs inside gale is measured ({@link InputLatency}, lot S1.3).
  * <p>
@@ -850,7 +851,14 @@ public final class SdlWindow implements WindowBackend {
 
 	@Override
 	public void setFullScreen(final boolean status) {
-		this.later("full screen");
+		if (this.window == null) {
+			return;
+		}
+		if (this.sdl().setWindowFullscreen(this.window, status)) {
+			LOGGER.info(status ? "SDL window full screen on (borderless, the size of the desktop)" : "SDL window full screen off");
+		} else {
+			LOGGER.warn("SDL_SetWindowFullscreen({}) failed: {} (the window keeps its state)", status, this.sdl().error());
+		}
 	}
 
 	/**

@@ -187,6 +187,7 @@ final class Sdl {
 	private final MethodHandle getWindowPosition;
 	private final MethodHandle setWindowTitle;
 	private final MethodHandle setWindowSize;
+	private final MethodHandle setWindowFullscreen;
 	private final MethodHandle setWindowPosition;
 	private final MethodHandle pollEvent;
 	private final MethodHandle waitEventTimeout;
@@ -241,6 +242,7 @@ final class Sdl {
 		this.getWindowPosition = Sdl.link(library, "SDL_GetWindowPosition", FunctionDescriptor.of(bool, pointer, pointer, pointer));
 		this.setWindowTitle = Sdl.link(library, "SDL_SetWindowTitle", FunctionDescriptor.of(bool, pointer, pointer));
 		this.setWindowSize = Sdl.link(library, "SDL_SetWindowSize", FunctionDescriptor.of(bool, pointer, int32, int32));
+		this.setWindowFullscreen = Sdl.link(library, "SDL_SetWindowFullscreen", FunctionDescriptor.of(bool, pointer, bool));
 		this.setWindowPosition = Sdl.link(library, "SDL_SetWindowPosition", FunctionDescriptor.of(bool, pointer, int32, int32));
 		this.pollEvent = Sdl.link(library, "SDL_PollEvent", FunctionDescriptor.of(bool, pointer));
 		this.waitEventTimeout = Sdl.link(library, "SDL_WaitEventTimeout", FunctionDescriptor.of(bool, pointer, int32));
@@ -748,6 +750,22 @@ final class Sdl {
 	boolean setWindowSize(final MemorySegment window, final int width, final int height) {
 		try {
 			return (boolean) this.setWindowSize.invokeExact(window, width, height);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_SetWindowFullscreen}: no fullscreen mode is ever set by gale, so SDL makes the window borderless at the size of the
+	 * desktop of its display (no change of the video mode, an Alt+Tab without a flash: what gamescope expects), and puts it back at
+	 * its size when it leaves. The request is asynchronous under a window manager: the new size comes as a pixel size event.
+	 * @param window the window
+	 * @param fullscreen true to enter, false to leave
+	 * @return false when SDL refused (its error says why)
+	 */
+	boolean setWindowFullscreen(final MemorySegment window, final boolean fullscreen) {
+		try {
+			return (boolean) this.setWindowFullscreen.invokeExact(window, fullscreen);
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}
