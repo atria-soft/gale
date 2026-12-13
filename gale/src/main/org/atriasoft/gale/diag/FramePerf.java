@@ -247,6 +247,8 @@ public final class FramePerf {
 	private long frameNumber;
 	private Activity windowActivity;
 	private Pacing windowPacing;
+	/** The frame budget the window in progress runs under (0 before its first turn): another budget starts another window. */
+	private long windowTarget;
 
 	// the window of WINDOW_SECONDS
 	private final long[] intervals = new long[FramePerf.CAPACITY];
@@ -551,8 +553,16 @@ public final class FramePerf {
 			this.windowActivity = this.activity;
 			this.windowPacing = this.pacing;
 		}
+		if (this.windowTarget == 0L) {
+			this.windowTarget = this.targetNanos;
+		}
 		if (this.windowStart < 0) {
 			this.windowStart = this.turnStart;
+		}
+		if (this.targetNanos != this.windowTarget) {
+			// the budget of the frames changed (a fixed 60 to 120, a display of another rate): the frames of the turn belong to the next window
+			this.endWindow(this.turnStart);
+			this.windowTarget = this.targetNanos;
 		}
 		if (this.drawn) {
 			final long span = now - this.turnStart;
@@ -650,15 +660,16 @@ public final class FramePerf {
 			final long p99 = FramePerf.percentile(this.sorted, n, 99);
 			final double seconds = Math.max(1e-9, (now - this.windowStart) / 1e9);
 			final Pacing paced = this.windowPacing == null ? this.pacing : this.windowPacing;
-			final Verdict verdict = FramePerf.verdict(this.window, this.windowHitchSums, this.targetNanos, p50, p95, paced);
+			final long shownTarget = this.windowTarget > 0L ? this.windowTarget : this.targetNanos;
+			final Verdict verdict = FramePerf.verdict(this.window, this.windowHitchSums, shownTarget, p50, p95, paced);
 			this.verdicts[verdict.ordinal()]++;
 			final Activity shown = this.windowActivity == null ? this.activity : this.windowActivity;
 			final int frames = this.window.frames;
 			this.sink.log(this.info(), String.format(Locale.ROOT,
 					"Perf: %s, %.1f s, %d frames, %.1f fps (target %s%s), frame p50 %.1f / p95 %.1f / p99 %.1f / max %.1f ms, %d hitches over %.1f ms;"
 							+ " per frame game %.2f, draw %.2f, GPU wait %.2f, GC %.2f, compile %.2f ms; %d shaders compiled, %d swapchain remakes; verdict %s%s",
-					shown.name(), seconds, frames, frames / seconds, paced.targetText(this.targetNanos), paced.text(), FramePerf.ms(p50), FramePerf.ms(p95), FramePerf.ms(p99),
-					FramePerf.ms(this.windowMax), this.windowHitches, FramePerf.ms(FramePerf.hitchThreshold(this.targetNanos)),
+					shown.name(), seconds, frames, frames / seconds, paced.targetText(shownTarget), paced.text(), FramePerf.ms(p50), FramePerf.ms(p95), FramePerf.ms(p99),
+					FramePerf.ms(this.windowMax), this.windowHitches, FramePerf.ms(FramePerf.hitchThreshold(shownTarget)),
 					FramePerf.perFrame(this.window.update, frames), FramePerf.perFrame(this.window.draw, frames), FramePerf.perFrame(this.window.gpu, frames),
 					FramePerf.perFrame(this.window.gc, frames), FramePerf.perFrame(this.window.compile, frames), this.windowCompiles, this.windowSwapchains,
 					verdict.word(), this.hitchesNotLogged > 0 ? "; " + this.hitchesNotLogged + " long frames without their Hitch line" : ""));

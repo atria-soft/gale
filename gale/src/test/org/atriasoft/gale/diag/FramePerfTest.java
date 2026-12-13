@@ -266,6 +266,25 @@ class FramePerfTest {
 	}
 
 	@Test
+	void aChangeOfTheFrameBudgetEndsTheWindowEvenWhenTheLimitIsStillFixed() {
+		// a fixed 60 then a fixed 120: the same Pacing, another budget
+		final long budget120 = 8_333_333L;
+		final FramePerf perf = perf(FramePerf.Mode.INFO);
+		perf.setPacing(false, 0.0, "");
+		for (int i = 0; i < 120; i++) {
+			frameAt(perf, FramePerfTest.TARGET, FramePerfTest.MS, FramePerfTest.MS, 0, 0, 0, FramePerfTest.TARGET);
+		}
+		for (int i = 0; i < 20; i++) {
+			frameAt(perf, budget120, FramePerfTest.MS, FramePerfTest.MS, 0, 0, 0, budget120);
+		}
+		final List<String> lines = perfLines(this.info);
+		assertEquals(1, lines.size(), this.info.toString());
+		assertTrue(lines.get(0).contains("120 frames") && lines.get(0).contains("(target 60)"), "the window of the 60 ends with the 60 frames, under its own target: " + lines.get(0));
+		perf.sessionEnd();
+		assertTrue(perfLines(this.info).get(1).contains("20 frames") && perfLines(this.info).get(1).contains("(target 120)"), this.info.toString());
+	}
+
+	@Test
 	void aChangeOfTheVsyncEndsTheWindow() {
 		final FramePerf perf = perf(FramePerf.Mode.INFO);
 		perf.setPacing(false, 0.0);
