@@ -56,9 +56,16 @@ public final class VkFallbackRun {
 		} else {
 			window = expected.equals(VkBackendProvider.NAME) ? "headless" : null;
 		}
-		// the real windows: without -Dgale.window, the sdl one is the default of Vulkan when SDL3 loads (lot R6.7), else Vulkan is
-		// skipped before any probe
-		final Backends.Selection selection = Backends.select(null, window, backends, Backends.windowBackends());
+		// the real windows: without -Dgale.window, the sdl one is the default of Vulkan and of OpenGL when SDL3 loads and its video
+		// starts (lots R6.7 and S5.4), else no window is a default and the choice is refused with the reason of SDL3
+		final Backends.Selection selection;
+		try {
+			selection = Backends.select(null, window, backends, Backends.windowBackends());
+		} catch (final IllegalArgumentException e) {
+			// no window shows any API by default (SDL3 cannot open its video, AWT is never a default since lot S5.4)
+			System.out.println("NO-WINDOW " + e.getMessage());
+			return 1;
+		}
 		System.out.println("SELECTED backend=" + selection.backend().name() + " window=" + selection.window().name());
 		return selection.backend().name().equals(expected) ? 0 : 1;
 	}

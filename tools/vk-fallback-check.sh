@@ -11,9 +11,9 @@
 #   A. lavapipe, -Dgale.vk.device=cpu, nothing else asked -> vulkan, no announcement
 #   A2. same, no window asked either                      -> vulkan in the sdl window when SDL3 loads and its video initialises (lot R6.7;
 #                                                            the probe makes SDL_Init(VIDEO) then quits it: here on SDL's offscreen
-#                                                            driver, never on the display of the machine), else gl announced
+#                                                            driver, never on the display of the machine), else (S5.4) no window is a default for any API: refused, naming SDL3
 #   A3. same, SDL's x11 driver without DISPLAY (a machine without display, over SSH)
-#                                                         -> gl, announced with the reason of the sdl window (its video does not initialise)
+#                                                         -> refused (S5.4: AWT is never a default), the reason names the sdl window (its video does not initialise)
 #   A4. lavapipe, no -Dgale.vk.device, nothing asked      -> gl, announced once: the render backend 'vulkan' is not taken by default (the only
 #                                                            Vulkan device is a software one); with -Dgale.window=headless (which OpenGL
 #                                                            cannot show): vulkan, taken after all (the one line says OpenGL cannot show it)
@@ -88,7 +88,7 @@ count A-available "is used instead" 0
 
 # the default never lands on lavapipe when OpenGL could be used
 run A4-software-default "$LAVAPIPE" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit gl default
-has A4-software-default "SELECTED backend=gl window=awt"
+has A4-software-default "SELECTED backend=gl window=sdl"
 has A4-software-default "the render backend 'vulkan' is not taken by default (the Vulkan device it would take is a software one (llvmpipe"
 has A4-software-default "the render backend 'gl' (OPENGL) is used instead"
 count A4-software-default "is used instead" 1
@@ -105,15 +105,15 @@ if [ -n "$(ldconfig -p 2> /dev/null | grep 'libSDL3\.so\.0')" ] || [ -e /usr/lib
 	count A2-default-window "cannot run" 0
 else
 	run A2-default-window "$LAVAPIPE" 1 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
-	has A2-default-window "SELECTED backend=gl window=awt"
-	has A2-default-window "'vulkan' (VULKAN) is skipped, no window shows it by default"
+	has A2-default-window "NO-WINDOW No window shows the render API VULKAN"
+	has A2-default-window "SDL3"
 fi
 
 if [ -n "$(ldconfig -p 2> /dev/null | grep 'libSDL3\.so\.0')" ] || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ]; then
 	VIDEO=x11 run A3-no-display "$LAVAPIPE" 1 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
-	has A3-no-display "SELECTED backend=gl window=awt"
-	has A3-no-display "'vulkan' (VULKAN) is skipped, no window shows it by default (the window 'sdl' cannot open (SDL3 cannot initialise its video"
-	count A3-no-display "is used instead" 1
+	has A3-no-display "NO-WINDOW No window shows the render API VULKAN of the backend 'vulkan' by default"
+	has A3-no-display "(the window 'sdl' cannot open (SDL3 cannot initialise its video"
+	count A3-no-display "SELECTED" 0
 fi
 
 run B-refused "$ABSENT" 1 -Dgale.backend=vulkan -Dgale.window=headless org.atriasoft.gale.render.vk.VkFallbackRun explicit
@@ -123,7 +123,7 @@ has B-refused "no Vulkan"
 count B-refused "REFUSED" 1
 
 run C-fallback "$ABSENT" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit gl
-has C-fallback "SELECTED backend=gl window=awt"
+has C-fallback "SELECTED backend=gl window=sdl"
 has C-fallback "the render backend 'vulkan' cannot run (vulkan: no Vulkan"
 has C-fallback "the render backend 'gl' (OPENGL) is used instead"
 count C-fallback "is used instead" 1
@@ -135,7 +135,7 @@ has D-refused-device "no Vulkan device matches gale.vk.device=nvidia"
 has D-refused-device "llvmpipe"
 
 run E-fallback-device "$LAVAPIPE" 0 -Dgale.vk.device=nvidia org.atriasoft.gale.render.vk.VkFallbackRun implicit gl
-has E-fallback-device "SELECTED backend=gl window=awt"
+has E-fallback-device "SELECTED backend=gl window=sdl"
 count E-fallback-device "is used instead" 1
 
 [ "$STATUS" -eq 0 ] && echo "vk-fallback-check: all passed"
