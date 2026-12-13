@@ -62,6 +62,14 @@ class GaleApplicationBeforeRunTest {
 	}
 
 	@Test
+	void aMainWithoutAnApplicationStopsTheScreenSaverThroughGale() {
+		Gale.setScreenSaverAllowed(false);
+		assertFalse(WindowIdentity.screenSaverAllowed());
+		WindowIdentity.clear();
+		assertTrue(WindowIdentity.screenSaverAllowed(), "it lasts for one run");
+	}
+
+	@Test
 	void exitWithoutARunningContextIsIgnored() {
 		Assumptions.assumeTrue(Gale.getContext() == null, "another test left a context");
 		assertDoesNotThrow(() -> new GaleApplication().exit(3));

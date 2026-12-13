@@ -16,6 +16,8 @@ public final class WindowIdentity {
 	private static volatile String applicationName = null;
 	private static volatile Uri icon = null;
 	private static volatile String preferredWindow = null;
+	/** Whether the screen saver may start: true unless a {@code main} said no (lot S5.1). */
+	private static volatile boolean screenSaverAllowed = true;
 	/** True once a run chose its window ({@link #windowChosen()}): a preference given after that comes too late. */
 	private static volatile boolean windowChosen = false;
 	private static final Logger LOGGER = LoggerFactory.getLogger(WindowIdentity.class);
@@ -84,6 +86,22 @@ public final class WindowIdentity {
 	}
 
 	/**
+	 * Whether the screen saver may start, as a {@code main} that holds no {@link org.atriasoft.gale.GaleApplication} said it.
+	 * @return false when the {@code main} stopped it
+	 */
+	public static boolean screenSaverAllowed() {
+		return WindowIdentity.screenSaverAllowed;
+	}
+
+	/**
+	 * Remember whether the screen saver may start.
+	 * @param allowed false to stop it
+	 */
+	public static void screenSaverAllowed(final boolean allowed) {
+		WindowIdentity.screenSaverAllowed = allowed;
+	}
+
+	/**
 	 * The run chose its window: from now on a preference is too late to count.
 	 */
 	public static void windowChosen() {
@@ -109,6 +127,7 @@ public final class WindowIdentity {
 		WindowIdentity.applicationName = null;
 		WindowIdentity.icon = null;
 		WindowIdentity.preferredWindow = null;
+		WindowIdentity.screenSaverAllowed = true;
 		WindowIdentity.windowChosen = false;
 	}
 

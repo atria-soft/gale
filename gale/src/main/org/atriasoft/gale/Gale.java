@@ -83,6 +83,17 @@ public class Gale {
 	}
 
 	/**
+	 * Whether the screen saver may start while the window is open, from a {@code main} that holds no {@link GaleApplication} to ask
+	 * it of (ewol makes its own inside {@code Ewol.run}): the screen saver starts only when both this and
+	 * {@link GaleApplication#setScreenSaverAllowed} allow it. True by default; a game says false. Call it before {@link #run}; it lasts
+	 * for one run. Only the SDL window acts on it (lot S5.1).
+	 * @param allowed false to stop the screen saver
+	 */
+	public static void setScreenSaverAllowed(final boolean allowed) {
+		WindowIdentity.screenSaverAllowed(allowed);
+	}
+
+	/**
 	 * This is the only one things the User might done in his main();
 	 * @note To answare you before you ask the question, this is really simple:
 	 *       Due to the fect that the current system is multiple-platform, you "main"

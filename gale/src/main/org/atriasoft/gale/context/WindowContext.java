@@ -199,7 +199,7 @@ public final class WindowContext extends GaleContext {
 		final List<BufferedImage> icons = window.usesIcons() ? WindowIcons.load(WindowIdentity.icon()) : List.of();
 		return new WindowConfig(WindowContext.DEFAULT_TITLE, size, application.getPosition(), application.getMonitorIndex(),
 				WindowContext.vsync(application.isVsync()), WindowIdentity.applicationName(), icons,
-				application.isScreenSaverAllowed());
+				application.isScreenSaverAllowed() && WindowIdentity.screenSaverAllowed());
 	}
 
 	/** The vertical sync a window applies: the property {@code gale.vsync} forces what the application asks. */
