@@ -131,7 +131,7 @@ public interface WindowBackend extends AutoCloseable {
 	void grabPointer(final boolean status);
 
 	/**
-	 * Show a shape of the mouse cursor over the window (on the GUI thread). A window with no cursor of its own (SDL for now)
+	 * Show a shape of the mouse cursor over the window (on the GUI thread). A window with no cursor of its own (headless)
 	 * keeps the default, which does nothing. A grabbed pointer stays hidden whatever the shape, which shows again at the
 	 * release.
 	 * @param cursor the shape

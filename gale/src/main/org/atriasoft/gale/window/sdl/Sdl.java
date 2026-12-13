@@ -116,6 +116,48 @@ final class Sdl {
 	static final int EVENT_MOUSE_BUTTON_UP = 0x402;
 	/** {@code SDL_EVENT_MOUSE_WHEEL}. */
 	static final int EVENT_MOUSE_WHEEL = 0x403;
+	/** {@code SDL_SYSTEM_CURSOR_DEFAULT}. */
+	static final int SYSTEM_CURSOR_DEFAULT = 0;
+	/** {@code SDL_SYSTEM_CURSOR_TEXT}. */
+	static final int SYSTEM_CURSOR_TEXT = 1;
+	/** {@code SDL_SYSTEM_CURSOR_WAIT}. */
+	static final int SYSTEM_CURSOR_WAIT = 2;
+	/** {@code SDL_SYSTEM_CURSOR_CROSSHAIR}. */
+	static final int SYSTEM_CURSOR_CROSSHAIR = 3;
+	/** {@code SDL_SYSTEM_CURSOR_PROGRESS}. */
+	static final int SYSTEM_CURSOR_PROGRESS = 4;
+	/** {@code SDL_SYSTEM_CURSOR_NWSE_RESIZE}. */
+	static final int SYSTEM_CURSOR_NWSE_RESIZE = 5;
+	/** {@code SDL_SYSTEM_CURSOR_NESW_RESIZE}. */
+	static final int SYSTEM_CURSOR_NESW_RESIZE = 6;
+	/** {@code SDL_SYSTEM_CURSOR_EW_RESIZE}. */
+	static final int SYSTEM_CURSOR_EW_RESIZE = 7;
+	/** {@code SDL_SYSTEM_CURSOR_NS_RESIZE}. */
+	static final int SYSTEM_CURSOR_NS_RESIZE = 8;
+	/** {@code SDL_SYSTEM_CURSOR_MOVE}. */
+	static final int SYSTEM_CURSOR_MOVE = 9;
+	/** {@code SDL_SYSTEM_CURSOR_NOT_ALLOWED}. */
+	static final int SYSTEM_CURSOR_NOT_ALLOWED = 10;
+	/** {@code SDL_SYSTEM_CURSOR_POINTER}. */
+	static final int SYSTEM_CURSOR_POINTER = 11;
+	/** {@code SDL_SYSTEM_CURSOR_NW_RESIZE}. */
+	static final int SYSTEM_CURSOR_NW_RESIZE = 12;
+	/** {@code SDL_SYSTEM_CURSOR_N_RESIZE}. */
+	static final int SYSTEM_CURSOR_N_RESIZE = 13;
+	/** {@code SDL_SYSTEM_CURSOR_NE_RESIZE}. */
+	static final int SYSTEM_CURSOR_NE_RESIZE = 14;
+	/** {@code SDL_SYSTEM_CURSOR_E_RESIZE}. */
+	static final int SYSTEM_CURSOR_E_RESIZE = 15;
+	/** {@code SDL_SYSTEM_CURSOR_SE_RESIZE}. */
+	static final int SYSTEM_CURSOR_SE_RESIZE = 16;
+	/** {@code SDL_SYSTEM_CURSOR_S_RESIZE}. */
+	static final int SYSTEM_CURSOR_S_RESIZE = 17;
+	/** {@code SDL_SYSTEM_CURSOR_SW_RESIZE}. */
+	static final int SYSTEM_CURSOR_SW_RESIZE = 18;
+	/** {@code SDL_SYSTEM_CURSOR_W_RESIZE}. */
+	static final int SYSTEM_CURSOR_W_RESIZE = 19;
+	/** {@code SDL_SYSTEM_CURSOR_COUNT}: the system cursors SDL knows. */
+	static final int SYSTEM_CURSOR_COUNT = 20;
 	/** {@code SDL_HINT_NO_SIGNAL_HANDLERS}: the JVM keeps its own handlers of SIGINT and SIGTERM. */
 	static final String HINT_NO_SIGNAL_HANDLERS = "SDL_NO_SIGNAL_HANDLERS";
 	/** Size of {@code SDL_Event} (a union of 128 bytes). */
@@ -209,6 +251,13 @@ final class Sdl {
 	private final MethodHandle getWindowPixelDensity;
 	private final MethodHandle getDisplayForWindow;
 	private final MethodHandle getCurrentDisplayMode;
+	private final MethodHandle createSystemCursor;
+	private final MethodHandle createColorCursor;
+	private final MethodHandle getDefaultCursor;
+	private final MethodHandle setCursor;
+	private final MethodHandle destroyCursor;
+	private final MethodHandle showCursor;
+	private final MethodHandle hideCursor;
 	private final MethodHandle vulkanGetInstanceExtensions;
 	private final MethodHandle vulkanCreateSurface;
 	private final MethodHandle glSetAttribute;
@@ -264,6 +313,13 @@ final class Sdl {
 		this.getWindowPixelDensity = Sdl.link(library, "SDL_GetWindowPixelDensity", FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, pointer));
 		this.getDisplayForWindow = Sdl.link(library, "SDL_GetDisplayForWindow", FunctionDescriptor.of(ValueLayout.JAVA_INT, pointer));
 		this.getCurrentDisplayMode = Sdl.link(library, "SDL_GetCurrentDisplayMode", FunctionDescriptor.of(pointer, ValueLayout.JAVA_INT));
+		this.createSystemCursor = Sdl.link(library, "SDL_CreateSystemCursor", FunctionDescriptor.of(pointer, int32));
+		this.createColorCursor = Sdl.link(library, "SDL_CreateColorCursor", FunctionDescriptor.of(pointer, pointer, int32, int32));
+		this.getDefaultCursor = Sdl.link(library, "SDL_GetDefaultCursor", FunctionDescriptor.of(pointer));
+		this.setCursor = Sdl.link(library, "SDL_SetCursor", FunctionDescriptor.of(bool, pointer));
+		this.destroyCursor = Sdl.link(library, "SDL_DestroyCursor", FunctionDescriptor.ofVoid(pointer));
+		this.showCursor = Sdl.link(library, "SDL_ShowCursor", FunctionDescriptor.of(bool));
+		this.hideCursor = Sdl.link(library, "SDL_HideCursor", FunctionDescriptor.of(bool));
 		this.vulkanGetInstanceExtensions = Sdl.link(library, "SDL_Vulkan_GetInstanceExtensions", FunctionDescriptor.of(pointer, pointer));
 		this.vulkanCreateSurface = Sdl.link(library, "SDL_Vulkan_CreateSurface", FunctionDescriptor.of(bool, pointer, pointer, pointer, pointer));
 		this.glSetAttribute = Sdl.link(library, "SDL_GL_SetAttribute", FunctionDescriptor.of(bool, int32, int32));
@@ -947,6 +1003,99 @@ final class Sdl {
 				return 0.0f;
 			}
 			return mode.reinterpret(Sdl.DISPLAY_MODE_REFRESH_RATE + 4).get(ValueLayout.JAVA_FLOAT, Sdl.DISPLAY_MODE_REFRESH_RATE);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_CreateSystemCursor}: a cursor of the theme of the system.
+	 * @param id one of the {@code SYSTEM_CURSOR_*} values
+	 * @return the cursor (to destroy with {@link #destroyCursor}), a null pointer when SDL cannot make it
+	 */
+	MemorySegment createSystemCursor(final int id) {
+		try {
+			return (MemorySegment) this.createSystemCursor.invokeExact(id);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_CreateColorCursor} of an image ({@code SDL_CreateSurfaceFrom}, which SDL copies into the cursor: nothing is held
+	 * after the call).
+	 * @param image the shape, with its alpha
+	 * @param hotX the pixel of the image that points, from its left
+	 * @param hotY the pixel of the image that points, from its top
+	 * @return the cursor (to destroy with {@link #destroyCursor}), a null pointer when SDL cannot make it
+	 */
+	MemorySegment createColorCursor(final BufferedImage image, final int hotX, final int hotY) {
+		try (Arena call = Arena.ofConfined()) {
+			final int width = image.getWidth();
+			final int height = image.getHeight();
+			final int[] pixels = image.getRGB(0, 0, width, height, null, 0, width);
+			final MemorySegment memory = call.allocate((long) pixels.length * Integer.BYTES, Integer.BYTES);
+			MemorySegment.copy(pixels, 0, memory, ValueLayout.JAVA_INT, 0, pixels.length);
+			final MemorySegment surface = (MemorySegment) this.createSurfaceFrom.invokeExact(width, height, Sdl.PIXELFORMAT_ARGB8888, memory,
+					width * Integer.BYTES);
+			if (surface.address() == 0) {
+				return MemorySegment.NULL;
+			}
+			try {
+				return (MemorySegment) this.createColorCursor.invokeExact(surface, hotX, hotY);
+			} finally {
+				this.destroySurface.invokeExact(surface);
+			}
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetDefaultCursor}.
+	 * @return the default cursor of the system (owned by SDL: never destroyed)
+	 */
+	MemorySegment defaultCursor() {
+		try {
+			return (MemorySegment) this.getDefaultCursor.invokeExact();
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_SetCursor}.
+	 * @param cursor the cursor to show, or a null pointer to redraw the current one
+	 * @return false when SDL refuses
+	 */
+	boolean setCursor(final MemorySegment cursor) {
+		try {
+			return (boolean) this.setCursor.invokeExact(cursor);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_DestroyCursor}.
+	 * @param cursor a cursor made by {@link #createSystemCursor} or {@link #createColorCursor}
+	 */
+	void destroyCursor(final MemorySegment cursor) {
+		try {
+			this.destroyCursor.invokeExact(cursor);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_ShowCursor} or {@code SDL_HideCursor}.
+	 * @param visible true to show the cursor
+	 * @return false when SDL refuses
+	 */
+	boolean setCursorVisible(final boolean visible) {
+		try {
+			return visible ? (boolean) this.showCursor.invokeExact() : (boolean) this.hideCursor.invokeExact();
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

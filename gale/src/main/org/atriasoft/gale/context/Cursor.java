@@ -2,8 +2,9 @@ package org.atriasoft.gale.context;
 
 /**
  * The shape of the mouse cursor over the window ({@code GaleApplication.setCursor}). The window shows the closest shape its
- * system has: the AWT window maps each value to one of its predefined cursors or draws it (see {@code AwtCursors}); the
- * headless and SDL windows show nothing. The values are only ever added at the end.
+ * system has: the AWT window maps each value to one of its predefined cursors or draws it (see {@code AwtCursors}); the SDL
+ * window maps each to one of the 20 cursors of the theme of the system that SDL3 names, hides the cursor for {@link #none} and draws
+ * the two hands (see {@code SdlCursors}); the headless window shows nothing. The values are only ever added at the end.
  */
 public enum Cursor {
 	arrow, //  this is the normal arrow ...

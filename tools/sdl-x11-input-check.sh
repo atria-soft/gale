@@ -15,6 +15,7 @@
 # --backend gl (lot S1.4, doc/SDL_S1.md section 3.3) runs the same application, the same steps and the same expectations under the
 # OpenGL backend in the SDL window: the window's own context on Mesa's llvmpipe (LIBGL_ALWAYS_SOFTWARE, __GLX_VENDOR_LIBRARY_NAME=mesa:
 # never a real GPU), 4 samples when the Xvfb gives them; no Vulkan needed then.
+# SdlParityRun x11 (lot S5.1) then runs on the same Xvfb: what the window gives besides the inputs, with the real x11 driver (the cursors).
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package, tool or build.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -501,6 +502,21 @@ GAME_PID=
 grep -E "^(ok|FAIL|     |sdl-pace-run)" "$OUT/pace.log" | sed 's/^     /     x11: /'
 if [ "$PACE_STATUS" -ne 0 ] || ! grep -q "on the video driver 'x11'" "$OUT/pace.log"; then
 	echo "FAIL SdlPaceRun under the x11 driver: exit status $PACE_STATUS (see $OUT/pace.log)"
+	STATUS=1
+fi
+# What the window gives besides the inputs (lot S5.1): every cursor shape shown to SDL's x11 driver, which makes the real cursors of the
+# server (the core cursors of the X font, or the theme); SdlParityRun asks SDL which one is shown. Same Xvfb, checked again.
+own_display || exit 2
+echo "=== what the window gives besides the inputs (SdlParityRun under the x11 driver)"
+setsid timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m "${APP_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \
+	-cp "$CP" org.atriasoft.gale.window.sdl.SdlParityRun x11 > "$OUT/parity.log" 2>&1 &
+GAME_PID=$!
+wait "$GAME_PID"
+PARITY_STATUS=$?
+GAME_PID=
+grep -E "^(ok|skip|FAIL|     |sdl-parity-run)" "$OUT/parity.log"
+if [ "$PARITY_STATUS" -ne 0 ] || ! grep -q "on the video driver 'x11'" "$OUT/parity.log"; then
+	echo "FAIL SdlParityRun under the x11 driver: exit status $PARITY_STATUS (see $OUT/parity.log)"
 	STATUS=1
 fi
 [ "$STATUS" -eq 0 ] && echo "sdl-x11-input-check: all passed"

@@ -14,7 +14,9 @@
 #      losing and regaining the focus; the delay of the inputs inside gale (SDL's stamp to the end of onPointer / onKeyboard, printed).
 #   3. SdlPaceRun, the same window and driver (lot S1.3): the loop keeps to the frame budget (at most 60 images a second, vsync off), and
 #      an action posted to the GUI queue from another thread wakes the idle loop at once (median under 2 ms, instead of the 10 ms of
-#      the idle wait). The disposition (AZERTY), the dead keys and the relative mouse are proven by
+#      the idle wait).
+#   4. SdlParityRun, the same window and driver (lot S5.1, doc/SDL_S5.md section 2): what the window gives besides the inputs, as an
+#      application gets it: the cursor shapes, ... Each step is one frame, its result read from SDL itself. The disposition (AZERTY), the dead keys and the relative mouse are proven by
 #      sdl-x11-input-check.sh, which has a keyboard.
 # Exit status 0 when all passed, 1 when one failed, 2 for a missing package or build.
 set -u
@@ -89,6 +91,17 @@ GOT=$?
 grep -E "^(ok|FAIL|     |sdl-pace-run)" "$OUT/pace.log"
 if [ "$GOT" -ne 0 ]; then
 	echo "FAIL SdlPaceRun: exit status $GOT (log: $OUT/pace.log)"
+	STATUS=1
+fi
+
+echo "=== what the window gives besides the inputs: cursors, drops, eyedropper, monitors, screensaver, clipboard (offscreen video driver, Vulkan on lavapipe)"
+timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan \
+	--enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.window.sdl.SdlParityRun offscreen > "$OUT/parity.log" 2>&1
+GOT=$?
+grep -E "^(ok|skip|FAIL|     |sdl-parity-run)" "$OUT/parity.log"
+grep -q "on the video driver 'offscreen'" "$OUT/parity.log" || { echo "FAIL not the offscreen video driver of SDL (parity)"; STATUS=1; }
+if [ "$GOT" -ne 0 ]; then
+	echo "FAIL SdlParityRun: exit status $GOT (log: $OUT/parity.log)"
 	STATUS=1
 fi
 [ "$STATUS" -eq 0 ] && echo "sdl-input-check: all passed"

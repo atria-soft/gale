@@ -4,17 +4,21 @@ import java.awt.image.BufferedImage;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderException;
+import org.atriasoft.gale.window.CursorImages;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.GlContextSurface;
 import org.atriasoft.gale.window.RenderSurface;
@@ -171,6 +175,13 @@ public final class SdlWindow implements WindowBackend {
 	private volatile boolean vsync;
 	private boolean laterLogged;
 	private boolean closed;
+	/**
+	 * The cursors made so far (lot S5.1), by {@link #cursorKey}: gale's shapes that stand for one cursor of SDL share it. A null pointer
+	 * for a shape SDL could not make, which shows the default one. Loop thread only.
+	 */
+	private final Map<Integer, MemorySegment> cursors = new HashMap<>();
+	/** The last shape the application asked, shown again when the pointer is released (a grabbed pointer is hidden by SDL). */
+	private Cursor requestedCursor;
 
 	@Override
 	public String name() {
@@ -790,6 +801,62 @@ public final class SdlWindow implements WindowBackend {
 		this.later("the monitors");
 	}
 
+	/**
+	 * Show a shape of the cursor over the window (lot S5.1, doc/SDL_S5.md section 2.1): a cursor of SDL's theme, made at the first
+	 * request and kept, the hidden cursor ({@link Cursor#none}), or one of the two hands drawn by {@link CursorImages}. A grabbed
+	 * pointer stays hidden (SDL's relative mode): the shape asked is shown at the release. A shape SDL cannot make shows the
+	 * default cursor, with one {@code DEBUG} line. The loop thread (the GUI thread of this window).
+	 */
+	@Override
+	public void setCursor(final Cursor cursor) {
+		if (cursor == null) {
+			return;
+		}
+		this.requestedCursor = cursor;
+		if (this.window == null || this.input == null || this.input.isGrabbed()) {
+			return;
+		}
+		this.showCursor(cursor);
+	}
+
+	private void showCursor(final Cursor cursor) {
+		final Sdl sdl = this.sdl();
+		if (SdlCursors.system(cursor) == SdlCursors.HIDDEN) {
+			if (!sdl.setCursorVisible(false)) {
+				LOGGER.warn("SDL_HideCursor failed: {}", sdl.error());
+			}
+			return;
+		}
+		final int key = SdlWindow.cursorKey(cursor);
+		if (!this.cursors.containsKey(key)) {
+			final MemorySegment made = this.makeCursor(sdl, cursor);
+			if (made.address() == 0) {
+				LOGGER.debug("SDL cannot make the cursor {} ({}): the default cursor is shown", cursor, sdl.error());
+			}
+			this.cursors.put(key, made);
+		}
+		final MemorySegment shown = this.cursors.get(key);
+		if (!sdl.setCursorVisible(true) || !sdl.setCursor(shown.address() != 0 ? shown : sdl.defaultCursor())) {
+			LOGGER.warn("SDL_SetCursor({}) failed: {}", cursor, sdl.error());
+		}
+	}
+
+	/** What the cursors made are kept by: the cursor of SDL, or for a drawn shape a number past them. */
+	static int cursorKey(final Cursor cursor) {
+		final int system = SdlCursors.system(cursor);
+		return system >= 0 ? system : Sdl.SYSTEM_CURSOR_COUNT + (SdlCursors.glyph(cursor) == null ? 0 : SdlCursors.glyph(cursor).ordinal());
+	}
+
+	private MemorySegment makeCursor(final Sdl sdl, final Cursor cursor) {
+		final int system = SdlCursors.system(cursor);
+		if (system >= 0) {
+			return sdl.createSystemCursor(system);
+		}
+		// the hands: SDL has none, they point from their middle
+		return sdl.createColorCursor(CursorImages.draw(SdlCursors.glyph(cursor), SdlCursors.DRAWN_SIZE), SdlCursors.DRAWN_SIZE / 2,
+				SdlCursors.DRAWN_SIZE / 2);
+	}
+
 	/** The present mode of the swapchain, made again at the next frame close (decision V11). */
 	@Override
 	public void setVsync(final boolean status) {
@@ -906,6 +973,10 @@ public final class SdlWindow implements WindowBackend {
 			return;
 		}
 		this.input.grab(status);
+		if (!status && this.requestedCursor != null) {
+			// the pointer is back: the shape the application asked meanwhile shows again
+			this.showCursor(this.requestedCursor);
+		}
 	}
 
 	/** The grab asked, and granted by SDL. */
@@ -966,6 +1037,15 @@ public final class SdlWindow implements WindowBackend {
 			this.library.glDestroyContext(this.glContext);
 			this.glContext = null;
 		}
+		if (this.library != null) {
+			// the cursors go with the window: SDL puts its default one back for the one that was shown
+			for (final MemorySegment cursor : this.cursors.values()) {
+				if (cursor.address() != 0) {
+					this.library.destroyCursor(cursor);
+				}
+			}
+		}
+		this.cursors.clear();
 		if (this.window != null) {
 			this.library.destroyWindow(this.window);
 			this.window = null;

@@ -40,6 +40,11 @@ public final class SdlConstantsCheck {
 				"KEY_UP", "TEXT_INPUT", "MOUSE_MOTION", "MOUSE_BUTTON_DOWN", "MOUSE_BUTTON_UP", "MOUSE_WHEEL" }) {
 			map.put("EVENT_" + event, "SDL_EVENT_" + event);
 		}
+		for (final String cursor : new String[] { "DEFAULT", "TEXT", "WAIT", "CROSSHAIR", "PROGRESS", "NWSE_RESIZE", "NESW_RESIZE", "EW_RESIZE", "NS_RESIZE",
+				"MOVE", "NOT_ALLOWED", "POINTER", "NW_RESIZE", "N_RESIZE", "NE_RESIZE", "E_RESIZE", "SE_RESIZE", "S_RESIZE", "SW_RESIZE", "W_RESIZE",
+				"COUNT" }) {
+			map.put("SYSTEM_CURSOR_" + cursor, "SDL_SYSTEM_CURSOR_" + cursor);
+		}
 		map.put("EVENT_SIZE", "sizeof(SDL_Event)");
 		map.put("EVENT_TYPE", "offsetof(SDL_CommonEvent, type)");
 		map.put("DISPLAY_MODE_REFRESH_RATE", "offsetof(SDL_DisplayMode, refresh_rate)");
