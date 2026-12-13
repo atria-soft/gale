@@ -394,7 +394,7 @@ The application may name how its user picks the OpenGL backend (`Diagnostics.set
 check at the next start are the application's (they need its folder of journals): `SessionMarker.start(folder, name, version)`
 writes `session-<PID>.running` and deletes it when the JVM ends through Java (a shutdown hook); `LastSession.check(folder)` tells
 the markers whose process is gone (a pid taken again by a later process counts as gone, this process's own pid too: a marker with it that was written before this process started is an earlier session's, as in a PID namespace such as Flatpak or a container, where the pids start again), looks for `hs_err_pid<PID>.log` in the
-folder, the current folder and the temporary one, and deletes the markers. The application should start the JVM with
+folder, the current folder and the temporary one (a file older than the start of the session is another process's, a pid is taken again), and deletes the markers. The application should start the JVM with
 `-XX:ErrorFile=<folder>/hs_err_pid%p.log`, so that the fatal error file lands beside the journal.
 
 ## URI System

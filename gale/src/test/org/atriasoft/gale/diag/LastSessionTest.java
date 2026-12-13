@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -145,6 +146,23 @@ class LastSessionTest {
 		for (final String line : lines) {
 			assertFalse(line.contains(home), "the home folder is written ~: " + line);
 		}
+	}
+
+	@Test
+	void aFatalErrorFileOlderThanTheSessionIsAnotherProcessWithTheSamePid() throws IOException {
+		Files.writeString(this.logs.resolve("session-48213.running"), "pid=48213\nstarted=2026-12-13T10:00:00Z\nbackend=vulkan\n");
+		final Path old = this.logs.resolve("hs_err_pid48213.log");
+		Files.write(old, LastSessionTest.RADV_CRASH);
+		Files.setLastModifiedTime(old, FileTime.from(Instant.parse("2026-12-01T08:00:00Z")));
+		final List<LastSession.Crash> reused = LastSession.find(this.logs, 1, (pid, started) -> false, List.of(this.logs), "--backend=gl", "");
+		assertFalse(reused.get(0).nativeCrash(), "the file of last month's process: not this session's");
+		assertNull(reused.get(0).hsErr());
+		Files.setLastModifiedTime(old, FileTime.from(Instant.parse("2026-12-13T10:03:00Z")));
+		assertTrue(LastSession.find(this.logs, 1, (pid, started) -> false, List.of(this.logs), "--backend=gl", "").get(0).nativeCrash(), "written after the start: its own");
+		Files.setLastModifiedTime(old, FileTime.from(Instant.parse("2026-12-13T09:59:59Z")));
+		assertTrue(LastSession.writtenSince(old, "2026-12-13T10:00:00Z"), "a second of rounding");
+		assertTrue(LastSession.writtenSince(old, ""), "no start in the marker: no way to tell");
+		assertFalse(LastSession.writtenSince(old, "2026-12-13T10:30:00Z"));
 	}
 
 	@Test

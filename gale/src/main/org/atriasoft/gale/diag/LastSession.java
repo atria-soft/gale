@@ -109,7 +109,7 @@ public final class LastSession {
 			final Set<Path> seen = new LinkedHashSet<>();
 			for (final Path folder : folders) {
 				final Path candidate = folder.resolve("hs_err_pid" + marker.pid() + ".log");
-				if (seen.add(candidate.toAbsolutePath().normalize()) && Files.isRegularFile(candidate)) {
+				if (seen.add(candidate.toAbsolutePath().normalize()) && Files.isRegularFile(candidate) && LastSession.writtenSince(candidate, marker.value("started"))) {
 					hsErr = candidate;
 					break;
 				}
@@ -118,6 +118,24 @@ public final class LastSession {
 			crashes.add(new Crash(marker, summary == null ? null : hsErr, summary, LastSession.lines(marker, hsErr, summary, backendHint, home)));
 		}
 		return crashes;
+	}
+
+	/**
+	 * Whether a fatal error file may be the one of a session: written at or after its start. The pid alone is not enough, a pid is
+	 * taken again, and the file of an older process (in the temporary folder, the current folder) has the same name. A start that is
+	 * unknown or cannot be read, or a time of the file that cannot be read, gives the benefit of the doubt.
+	 * @param file the fatal error file
+	 * @param started when the session started ({@code started} of its marker), may be empty
+	 * @return false when the file is older than the session
+	 */
+	static boolean writtenSince(final Path file, final String started) {
+		try {
+			final Instant start = Instant.parse(started);
+			// the start is written to the second and a file system may round the time of a file: two seconds of slack
+			return !Files.getLastModifiedTime(file).toInstant().isBefore(start.minusSeconds(2));
+		} catch (final IOException | RuntimeException e) {
+			return true;
+		}
 	}
 
 	/**
