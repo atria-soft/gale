@@ -8,6 +8,7 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -15,11 +16,12 @@ import java.util.Set;
  * buffer, a texture, a framebuffer, a draw, a read back and a fence through them, with the critical calls and without
  * (SDL_S5.md section 3.5, lot S5.7). The context is made by EGL without a window or a display server (the surfaceless platform of
  * Mesa) and <b>only on the software renderer</b>: the run refuses to start unless {@code LIBGL_ALWAYS_SOFTWARE=1} and
- * {@code GALLIUM_DRIVER=llvmpipe} are set and no {@code DISPLAY} or {@code WAYLAND_DISPLAY} is, and refuses to draw unless the
+ * {@code GALLIUM_DRIVER=llvmpipe} are set, {@code __EGL_VENDOR_LIBRARY_FILENAMES} names Mesa vendor file(s) only and no {@code DISPLAY} or {@code WAYLAND_DISPLAY} is, and refuses to create a context unless EGL_VENDOR says Mesa and to draw unless the
  * renderer string says llvmpipe (tools/gl-bindings-check.sh sets all of it). Exit status 0 when every check passed, 1 when one
  * failed, 2 when the run refuses to start or the renderer is not llvmpipe. Test sources, never in a unit test: it loads libEGL.
  */
 public final class GlBindingsRun {
+	private static final int EGL_VENDOR = 0x3053;
 	private static final int EGL_NONE = 0x3038;
 	private static final int EGL_SURFACE_TYPE = 0x3033;
 	private static final int EGL_PBUFFER_BIT = 0x0001;
@@ -55,11 +57,26 @@ public final class GlBindingsRun {
 	private static void requireSoftware() {
 		final String missing = !"1".equals(System.getenv("LIBGL_ALWAYS_SOFTWARE")) ? "LIBGL_ALWAYS_SOFTWARE=1 is not set"
 				: !"llvmpipe".equals(System.getenv("GALLIUM_DRIVER")) ? "GALLIUM_DRIVER=llvmpipe is not set"
+				: !GlBindingsRun.onlyMesaVendors(System.getenv("__EGL_VENDOR_LIBRARY_FILENAMES")) ? "__EGL_VENDOR_LIBRARY_FILENAMES is not set to Mesa vendor file(s) (*mesa*.json)"
 				: System.getenv("DISPLAY") != null ? "DISPLAY is set" : System.getenv("WAYLAND_DISPLAY") != null ? "WAYLAND_DISPLAY is set" : null;
 		if (missing != null) {
 			System.err.println("GlBindingsRun: refused, " + missing + ": the check runs on llvmpipe only, never on a real GPU");
 			System.exit(2);
 		}
+	}
+
+	/** Whether the value names at least one file, and only Mesa ones (the EGL loader of glvnd would otherwise open another vendor, a real GPU). */
+	private static boolean onlyMesaVendors(final String value) {
+		if (value == null || value.isBlank()) {
+			return false;
+		}
+		for (final String file : value.split(":")) {
+			final String name = file.substring(file.lastIndexOf('/') + 1);
+			if (!name.endsWith(".json") || !name.contains("mesa")) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static String string(final MemorySegment text) {
@@ -88,6 +105,12 @@ public final class GlBindingsRun {
 			final MemorySegment version = arena.allocate(8);
 			if (display.address() == 0 || (int) initialize.invokeExact(display, version, version.asSlice(4)) == 0) {
 				System.err.println("GlBindingsRun: no EGL surfaceless display");
+				System.exit(2);
+			}
+			final MethodHandle queryString = GlBindingsRun.egl(lookup, "eglQueryString", FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+			final String eglVendor = GlBindingsRun.string((MemorySegment) queryString.invokeExact(display, GlBindingsRun.EGL_VENDOR));
+			if (!eglVendor.contains("Mesa")) {
+				System.err.println("GlBindingsRun: the EGL vendor is '" + eglVendor + "', not Mesa: no context created, refusing to go on");
 				System.exit(2);
 			}
 			if ((int) bindApi.invokeExact(GlBindingsRun.EGL_OPENGL_API) == 0) {
@@ -153,7 +176,7 @@ public final class GlBindingsRun {
 			extensions.add(GlBindingsRun.string(gl.glGetStringi(Gl.GL_EXTENSIONS, i)));
 		}
 		GlBindingsRun.check(count + " extensions, glGetStringi names them (GL_KHR_debug: " + extensions.contains(Gl.GL_KHR_DEBUG_EXTENSION_NAME) + ")", count > 10);
-		final java.util.List<String> absent = gl.linkOptional(major * 10 + minor, extensions);
+		final List<String> absent = gl.linkOptional(major * 10 + minor, extensions);
 		GlBindingsRun.check("the optional functions of the context are known by the loader (absent: " + absent + ")", absent.isEmpty() || major * 10 + minor < 46);
 		GlBindingsRun.check("no error before the first call", gl.glGetError() == Gl.GL_NO_ERROR);
 
