@@ -195,6 +195,15 @@ fautif à son retour.
   (`-Dgale.backend=vulkan`), il ne change pas : lavapipe reste accepté (tous les scripts de contrôle en dépendent). Couplage avec la fenêtre :
   la fenêtre `awt` imposée ou préférée fait prendre `gl` ; `vulkan` + `awt` nommés reste refusé ; une fenêtre `sdl` préférée qui échoue à
   l'ouverture donne `gl` + `awt` avec une ligne (`Selection.fallbackBackend()`), jamais Vulkan dans AWT (`RUNTIME.md`, « Choice and fallback »).
+- **Corrections de la revue de R6bis (2026-12-13)** : (1) la fenêtre prise **par défaut** (ni `-Dgale.window` ni préférence : les exemples
+  d'ewol et d'ege, le Showcase) a aussi son repli : `sdl` qui passe la sonde puis échoue à l'ouverture donne `gl` + `awt` (une ligne
+  `WARN`), pas un arrêt ; (2) la sonde choisit le périphérique **sans surface**, `create` parmi ceux qui présentent à la surface : un
+  vrai GPU qui ne présente pas à la fenêtre avec lavapipe qui le peut arrête le démarrage (`VkBackendProvider.presentationReason`, message
+  qui nomme `-Dgale.backend=gl`) au lieu de prendre lavapipe en silence, sauf backend ou périphérique nommé ; (3) un plantage natif
+  dans la sonde (`libvulkan*`, `libvk_*`) laisse un marqueur sans backend : `HsErrSummary.advice` conseille quand même OpenGL ;
+  (4) Vulkan seul sur lavapipe avec `-Dgale.window=headless` est pris sans `WARN` ; (5) la sonde et `create` font **deux instances** par
+  démarrage, non partagées (les extensions de surface changent l'instance, les périphériques physiques sont liés à elle) : coût
+  documenté dans `RUNTIME.md`, pas de cache.
 - Dès R6bis, une application qui doit rester en GL (les éditeurs : AWT et façade) pose son défaut avant `Gale.run`
   (`gale.backend=gl` si la propriété est absente).
 

@@ -83,31 +83,49 @@ nothing to probe.
 
 | | Backend can run | Backend cannot run |
 |---|---|---|
-| no `-Dgale.backend` | the highest priority that draws (never `null`) **and that the window asked (`-Dgale.window`, else its default window) can show**; the ones below are not probed | the next one, and **one** `WARN` line of `org.atriasoft.gale.context.Backends`: `the render backend 'vulkan' cannot run (REASON); the render backend 'gl' (OPENGL) is used instead (ask for one with -Dgale.backend=NAME to refuse any replacement)`; none can run: `No render backend can run: ...` listing every reason |
+| no `-Dgale.backend` | the highest priority that draws (never `null`) **and that the window asked (`-Dgale.window`, else its default window) can show**; the ones below are not probed, but for the one that stands behind a window that may fail to open (Vulkan in SDL: OpenGL, `Selection.fallbackBackend()`) | the next one, and **one** `WARN` line of `org.atriasoft.gale.context.Backends`: `the render backend 'vulkan' cannot run (REASON); the render backend 'gl' (OPENGL) is used instead (ask for one with -Dgale.backend=NAME to refuse any replacement)`; none can run: `No render backend can run: ...` listing every reason |
 | `-Dgale.backend=NAME` | that one | no fallback: `Gale.run` throws a `GaleStartException`: `Can not allocate the interface of the GUI: The render backend 'vulkan' (-Dgale.backend) cannot run, and no other is taken in its place: REASON` |
 
 - Since R6bis (2026-12-13) Vulkan (priority 200) is probed first and `gl` (100) is the automatic fallback; the editors and any
   application that must stay in OpenGL set `gale.backend=gl` when the property is absent, before `Gale.run`
-  (`if (System.getProperty("gale.backend") == null) System.setProperty("gale.backend", "gl")`), so a command line still wins.
+  (`if (System.getProperty(Backends.BACKEND_PROPERTY, "").isBlank()) System.setProperty(Backends.BACKEND_PROPERTY, "gl")`; a blank value counts
+  as absent, like `Backends` reads it), so a command line still wins.
+- **Cost of the probe.** Every default start makes two Vulkan instances: the probe (an instance with no surface extension, the device choice,
+  destroyed at once) and the one `create` builds with the extensions of the window and its surface. They are not shared: the surface
+  extensions are an input of the second, and the physical devices of an instance cannot be used with another. The probe is what
+  lets the choice fall back to OpenGL before any window exists, so it stays; the price is one more instance creation and device
+  enumeration per start, not measured here (a cache of the probe's result was not built: it would hold handles of a dead instance).
+- **A native crash in the probe** (a broken layer or ICD that segfaults in `vkCreateInstance`) kills the start before a window opens, and
+  the session marker has no backend yet. `HsErrSummary.advice` takes a crash in `libvulkan*` or `libvk_*` for Vulkan's even then: the
+  next start says `play with the OpenGL backend (--backend=gl)` (`-Dgale.backend=gl` by default, or the hint of the application).
 - **Never a software device by default.** A backend that can run but whose device would be the processor (Vulkan with lavapipe or
   llvmpipe alone: a device of type CPU, or a software name, the rule of `RenderReport.software()`) is **put aside** by the default
   choice (`RenderBackendProvider.unsuitableByDefault()`, called after the probe; `VkBackendProvider.softwareReason`): the next
-  backend is taken, with **one** `WARN` line of `Backends`: `the render backend 'vulkan' is not taken by default (the only Vulkan
+  backend is taken, with **one** `WARN` line of `Backends`: `the render backend 'vulkan' is not taken by default (the Vulkan
   device it would take is a software one (llvmpipe (LLVM 21.1.8, 256 bits), cpu): the processor would draw every frame; ask for it
   with -Dgale.backend=vulkan (or -Dgale.vk.device=cpu) to run on it); the render backend 'gl' (OPENGL) is used instead (ask for one with
   -Dgale.backend=NAME to refuse any replacement)`. It is taken after all when no other backend can run (no `gale-gl` on the class
   path, OpenGL cannot show the window asked, or cannot run). **Taken without a word** with `-Dgale.backend=vulkan` (the checks that
   run on lavapipe name it) and when the device is asked for (`-Dgale.vk.device=cpu`, `llvmpipe`, an index): a device asked for is wanted.
   A real GPU (discrete, integrated, virtual) is never put aside: the order of the device choice puts it before the CPU one.
+  With `-Dgale.window=headless` (which shows Vulkan only) and lavapipe alone, Vulkan is taken **without a word**: OpenGL was never a
+  candidate for that window, so there is nothing to announce (`Backends.chooseByPriority` leaves out the backends the window refuses
+  when the one put aside is taken after all).
+  **The probe chooses the device without a surface, `create` among those that present to the window's:** a real GPU that cannot present
+  there, with lavapipe that can, would end on the software device. `VkBackendProvider.presentationReason` stops that start (no
+  fallback is possible once the window is open): an `ERROR` of `WindowContext`, the application stops with status 1, and the message tells to use
+  `-Dgale.backend=gl` (or `-Dgale.backend=vulkan`, `-Dgale.vk.device=cpu`, to accept the software device). It does not apply when the
+  backend or the device was named.
 - **The window and the backend agree** (`Backends`, tests in `BackendsTest`): a window pinned with `-Dgale.window=awt` (shows OpenGL
   only) makes the default choice skip Vulkan (the one line above names the window) and take `gl` in AWT; the **preference** of the
   application for a window that shows the API of another backend only (`setPreferredWindow("awt")`) does the same, quietly (a
   `DEBUG` line: the application wants that window), unless Vulkan is the only backend on the class path. `-Dgale.backend=vulkan
   -Dgale.window=awt` stays refused (`GaleStartException`, nothing probed; dementia: status 2). Never Vulkan in AWT: with the
   preference for `sdl`, a failing SDL3 (missing, no display) leaves Vulkan without a window and the choice goes to `gl`, `sdl` then
-  `awt`; and a preferred `sdl` that passes its probe but fails to open (`SDL_CreateWindow`) gives `gl` in `awt` with **one** `WARN`
-  of `WindowContext` (`the preferred window 'sdl' failed to open (...); the window 'awt' (OPENGL) is used instead, with the render
-  backend 'gl' in place of 'vulkan'`: `Selection.fallbackBackend()`, only for a window taken for the preference and a default
+  `awt`; and an `sdl` window that passes its probe but fails to open (`SDL_CreateWindow`) gives `gl` in `awt` with **one** `WARN`
+  of `WindowContext` (`the window 'sdl' failed to open (...); the window 'awt' (OPENGL) is used instead, with the render
+  backend 'gl' in place of 'vulkan'`: `Selection.fallbackBackend()`, for a window taken for the preference **or by default** (an
+  application that asks nothing, the samples of ewol and ege, gets Vulkan in SDL and an OpenGL fallback behind it) and a default
   backend; a window or a backend named has none). `headless` stays never the default window of Vulkan (`-Dgale.window=headless`
   asks for it).
 - The window is checked **before** the probe: a candidate whose API the window asked cannot show, or that has no default window
@@ -128,13 +146,13 @@ nothing to probe.
   mention reads `for the reason given above`). An unknown name does the same (`is unknown (available ...)`).
 - **A preferred window that passes its probe and then fails to open** (`SDL_CreateWindow` refused, no OpenGL 4.5 context through SDL's
   EGL or GLX: the probe only initialises the video): `WindowContext.create` closes it and opens the default window of the API with **one**
-  `WARN` of `org.atriasoft.gale.context.WindowContext` that gives the reason (`the preferred window 'sdl' failed to open (...); the window
+  `WARN` of `org.atriasoft.gale.context.WindowContext` that gives the reason (`the window 'sdl' failed to open (...); the window
   'awt' (OPENGL) is used instead`). This is possible because the window opens before any render device or resource exists, so only the
   window itself is to give back: `SdlWindow.open` destroys its window and context, quits the video (`SDL_QuitSubSystem`) and, for the last
   window, SDL itself (`Sdl.windowClosed`), and the OpenGL loader (`GlContextLoader`, `GlContextSurface.onClose`) was not made yet, so
   its global state (SDL_S1.md section 7, "État global du chargeur") is untouched; the failed context also gives the thread its name and
   the static context back. The choice carries the window to fall back to (`Backends.Selection.fallback()`), only for a window taken
-  **for the preference**: a window pinned by `-Dgale.window` (or the `--window` of a game that sets it) has none, and fails with its reason
+  **for the preference or by default**: a window pinned by `-Dgale.window` (or the `--window` of a game that sets it) has none, and fails with its reason
   (an `ERROR` line names `-Dgale.window=awt`). Not covered, on purpose: a failure **after** the window is open (the render device of the
   surface, a lost device): the loop already runs and the device is an object of that window, so there is no clean retry; it stops the
   application with a message that names the other windows, and the game's crash report says `--window=awt`.
