@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -248,7 +249,8 @@ public final class VkRenderDevice implements RenderDevice {
 
 	/**
 	 * The device for the journal: its type, its driver (driverName, driverInfo of {@code VkPhysicalDeviceVulkan12Properties}), the
-	 * Vulkan version, the validation layer, the optional features and the extensions enabled, the driver workarounds.
+	 * Vulkan version, the validation layer, the optional features and the extensions enabled, the driver workarounds ({@code mesa-16948}
+	 * on RADV only).
 	 * @return the report
 	 */
 	@Override
@@ -274,7 +276,10 @@ public final class VkRenderDevice implements RenderDevice {
 		}
 		final List<String> details = List.of("optional features " + (optional.isEmpty() ? "none" : String.join(" ", optional)),
 				"extensions " + (extensions.isEmpty() ? "none" : String.join(" ", extensions.stream().sorted().toList())));
-		final Set<String> workarounds = extensions.contains(Vk.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) ? Set.of(RenderAdvice.WORKAROUND_MESA_16948)
+		// the extension is enabled on any device that offers it (VulkanDevice), but it is a workaround of Mesa issue 16948 only on RADV:
+		// elsewhere it is just an optional feature, which the line above already lists
+		final boolean radv = gpu.driverName().toLowerCase(Locale.ROOT).contains("radv");
+		final Set<String> workarounds = radv && extensions.contains(Vk.VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) ? Set.of(RenderAdvice.WORKAROUND_MESA_16948)
 				: Set.of();
 		final String type = switch (gpu.type()) {
 			case DISCRETE -> "discrete GPU";
