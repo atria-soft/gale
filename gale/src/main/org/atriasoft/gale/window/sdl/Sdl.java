@@ -108,6 +108,16 @@ final class Sdl {
 	static final int EVENT_KEY_UP = 0x301;
 	/** {@code SDL_EVENT_TEXT_INPUT}. */
 	static final int EVENT_TEXT_INPUT = 0x303;
+	/** {@code SDL_EVENT_DROP_FILE}: one file of a drop, its path in {@code data}. */
+	static final int EVENT_DROP_FILE = 0x1000;
+	/** {@code SDL_EVENT_DROP_TEXT}: one line of a text dropped. */
+	static final int EVENT_DROP_TEXT = 0x1001;
+	/** {@code SDL_EVENT_DROP_BEGIN}: a drag came over a window (no position yet). */
+	static final int EVENT_DROP_BEGIN = 0x1002;
+	/** {@code SDL_EVENT_DROP_COMPLETE}: the drop is over, or the drag left (no data). */
+	static final int EVENT_DROP_COMPLETE = 0x1003;
+	/** {@code SDL_EVENT_DROP_POSITION}: the drag moved over the window. */
+	static final int EVENT_DROP_POSITION = 0x1004;
 	/** {@code SDL_EVENT_MOUSE_MOTION}. */
 	static final int EVENT_MOUSE_MOTION = 0x400;
 	/** {@code SDL_EVENT_MOUSE_BUTTON_DOWN}. */
@@ -168,6 +178,12 @@ final class Sdl {
 	static final long DISPLAY_MODE_REFRESH_RATE = 20;
 	/** Offset of {@code timestamp} (nanoseconds of {@code SDL_GetTicksNS}) in every {@code SDL_Event}. */
 	static final long EVENT_TIMESTAMP = 8;
+	/** Offset of {@code x} (a float, in the units of the window) in {@code SDL_DropEvent}. */
+	static final long DROP_X = 20;
+	/** Offset of {@code y} in {@code SDL_DropEvent}. */
+	static final long DROP_Y = 24;
+	/** Offset of {@code data} (a {@code char *}: the path of a file, a line of text) in {@code SDL_DropEvent}. */
+	static final long DROP_DATA = 40;
 	/** Offset of {@code windowID}, the same in the window, keyboard, text, mouse motion, button and wheel events. */
 	static final long EVENT_WINDOW_ID = 16;
 	/** Offset of {@code data1} in {@code SDL_WindowEvent}. */

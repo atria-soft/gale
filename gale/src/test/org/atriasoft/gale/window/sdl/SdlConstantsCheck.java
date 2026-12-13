@@ -37,7 +37,7 @@ public final class SdlConstantsCheck {
 		map.put("GL_CONTEXT_PROFILE_COMPATIBILITY", "SDL_GL_CONTEXT_PROFILE_COMPATIBILITY");
 		for (final String event : new String[] { "QUIT", "WINDOW_EXPOSED", "WINDOW_MOVED", "WINDOW_PIXEL_SIZE_CHANGED", "WINDOW_MINIMIZED", "WINDOW_MAXIMIZED",
 				"WINDOW_RESTORED", "WINDOW_MOUSE_ENTER", "WINDOW_MOUSE_LEAVE", "WINDOW_FOCUS_GAINED", "WINDOW_FOCUS_LOST", "WINDOW_CLOSE_REQUESTED", "WINDOW_ENTER_FULLSCREEN", "WINDOW_LEAVE_FULLSCREEN", "KEY_DOWN",
-				"KEY_UP", "TEXT_INPUT", "MOUSE_MOTION", "MOUSE_BUTTON_DOWN", "MOUSE_BUTTON_UP", "MOUSE_WHEEL" }) {
+				"KEY_UP", "TEXT_INPUT", "DROP_FILE", "DROP_TEXT", "DROP_BEGIN", "DROP_COMPLETE", "DROP_POSITION", "MOUSE_MOTION", "MOUSE_BUTTON_DOWN", "MOUSE_BUTTON_UP", "MOUSE_WHEEL" }) {
 			map.put("EVENT_" + event, "SDL_EVENT_" + event);
 		}
 		for (final String cursor : new String[] { "DEFAULT", "TEXT", "WAIT", "CROSSHAIR", "PROGRESS", "NWSE_RESIZE", "NESW_RESIZE", "EW_RESIZE", "NS_RESIZE",
@@ -52,6 +52,9 @@ public final class SdlConstantsCheck {
 		map.put("EVENT_WINDOW_ID", "offsetof(SDL_WindowEvent, windowID)");
 		map.put("EVENT_DATA1", "offsetof(SDL_WindowEvent, data1)");
 		map.put("EVENT_DATA2", "offsetof(SDL_WindowEvent, data2)");
+		map.put("DROP_X", "offsetof(SDL_DropEvent, x)");
+		map.put("DROP_Y", "offsetof(SDL_DropEvent, y)");
+		map.put("DROP_DATA", "offsetof(SDL_DropEvent, data)");
 		map.put("KEY_SCANCODE", "offsetof(SDL_KeyboardEvent, scancode)");
 		map.put("KEY_MOD", "offsetof(SDL_KeyboardEvent, mod)");
 		map.put("KEY_DOWN", "offsetof(SDL_KeyboardEvent, down)");
@@ -72,7 +75,7 @@ public final class SdlConstantsCheck {
 	}
 
 	/** The windowID is at the same offset in every structure the window reads (one constant serves them all). */
-	private static final String[] WINDOW_ID_STRUCTS = { "SDL_KeyboardEvent", "SDL_TextInputEvent", "SDL_MouseMotionEvent", "SDL_MouseButtonEvent", "SDL_MouseWheelEvent" };
+	private static final String[] WINDOW_ID_STRUCTS = { "SDL_KeyboardEvent", "SDL_TextInputEvent", "SDL_DropEvent", "SDL_MouseMotionEvent", "SDL_MouseButtonEvent", "SDL_MouseWheelEvent" };
 
 	private static String cNameOfKeys(final String javaName) {
 		if (javaName.startsWith("SC_")) {

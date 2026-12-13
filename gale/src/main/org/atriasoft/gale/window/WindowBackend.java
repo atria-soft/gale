@@ -57,7 +57,7 @@ public interface WindowBackend extends AutoCloseable {
 
 	/**
 	 * Whether the window shows an icon. Only then does gale render the icon file (an SVG costs the loading of batik): a window
-	 * that answers false (headless, SDL for now) never gets images in its {@link WindowConfig} nor in {@link #setIcons}.
+	 * that answers false (headless) never gets images in its {@link WindowConfig} nor in {@link #setIcons}.
 	 * @return true for a window that takes {@link #setIcons}, false by default
 	 */
 	default boolean usesIcons() {
@@ -66,7 +66,7 @@ public interface WindowBackend extends AutoCloseable {
 
 	/**
 	 * Change the icon of the window. The icon asked before the window opened is in {@link WindowConfig#icons()}. A window
-	 * without an icon (headless, SDL for now) keeps the default, which does nothing.
+	 * without an icon (headless) keeps the default, which does nothing.
 	 * @param icons the images of the icon, smallest first ({@link WindowIcons}); empty gives back the default icon
 	 */
 	default void setIcons(final List<BufferedImage> icons) {
@@ -141,8 +141,8 @@ public interface WindowBackend extends AutoCloseable {
 
 	/**
 	 * Whether the application takes the drag of another program where the pointer is now (on the GUI thread): the window
-	 * system shows the pointer accordingly (a copy, or a refusal) until the next answer. A window that takes no drop (SDL for
-	 * now) keeps the default, which does nothing.
+	 * system shows the pointer accordingly (a copy, or a refusal) until the next answer. A window that takes no drop (headless) or
+	 * cannot answer the source (SDL has no function for it: the pointer shows its own copy) keeps the default, which does nothing.
 	 * @param accept true when a drop there would be taken
 	 */
 	default void acceptDrop(final boolean accept) {

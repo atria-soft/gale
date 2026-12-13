@@ -155,6 +155,8 @@ public final class SdlWindow implements WindowBackend {
 	private Arena arena;
 	private MemorySegment event;
 	private SdlInput input;
+	/** The drops of other programs (lot S5.1): its sequence of events is told to the listener as drags. */
+	private SdlDrop drop;
 	/** What the loop drives: the actions of the application run through it ({@link #giveMouseFocusBack}), null before {@link #run}. */
 	private FrameDriver frames;
 	/** SDL sent mouse events of the grab without a window (it lost its mouse focus): its focus is given back after the events of the turn. */
@@ -223,6 +225,14 @@ public final class SdlWindow implements WindowBackend {
 			throw new IllegalStateException("the SDL window is not open");
 		}
 		return this.library;
+	}
+
+	/**
+	 * The identifier SDL gave the window (the events name it).
+	 * @return the identifier, 0 before the window is open
+	 */
+	int windowId() {
+		return this.windowId;
 	}
 
 	private MemorySegment requireWindow() {
@@ -297,6 +307,8 @@ public final class SdlWindow implements WindowBackend {
 		this.minimized = (flags & Sdl.WINDOW_MINIMIZED) != 0;
 		this.input = new SdlInput(this.listener, (scancode, mod) -> sdl.keyFromScancode(scancode, mod, false));
 		this.input.surface(this.pixelHeight, this.density());
+		this.drop = new SdlDrop(this.listener);
+		this.drop.surface(this.pixelHeight, this.density());
 		this.input.focus((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
 		this.listener.focusChanged((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
 		this.wakeType = sdl.registerEvents(1);
@@ -644,6 +656,10 @@ public final class SdlWindow implements WindowBackend {
 			this.handleInput(type, current);
 			return;
 		}
+		if (type >= Sdl.EVENT_DROP_FILE && type <= Sdl.EVENT_DROP_POSITION) {
+			this.handleDrop(type, current);
+			return;
+		}
 		if (type < 0x200 || type >= 0x300 || current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID) != this.windowId) {
 			return;
 		}
@@ -701,6 +717,25 @@ public final class SdlWindow implements WindowBackend {
 			case Sdl.EVENT_WINDOW_EXPOSED -> this.listener.exposed();
 			default -> {
 				// shown, hidden, display and scale changes: nothing to do
+			}
+		}
+	}
+
+	/**
+	 * The events of a drop from another program (lot S5.1), those that name this window: the data of an event is SDL's own memory,
+	 * valid until the next poll, so its text is copied here.
+	 */
+	private void handleDrop(final int type, final MemorySegment current) {
+		if (current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID) != this.windowId) {
+			return;
+		}
+		switch (type) {
+			case Sdl.EVENT_DROP_BEGIN -> this.drop.begin();
+			case Sdl.EVENT_DROP_POSITION -> this.drop.position(current.get(ValueLayout.JAVA_FLOAT, Sdl.DROP_X), current.get(ValueLayout.JAVA_FLOAT, Sdl.DROP_Y));
+			case Sdl.EVENT_DROP_FILE -> this.drop.file(Sdl.utf8(current.get(ValueLayout.ADDRESS, Sdl.DROP_DATA)));
+			case Sdl.EVENT_DROP_TEXT -> this.drop.text(Sdl.utf8(current.get(ValueLayout.ADDRESS, Sdl.DROP_DATA)));
+			case Sdl.EVENT_DROP_COMPLETE -> this.drop.complete(current.get(ValueLayout.JAVA_FLOAT, Sdl.DROP_X), current.get(ValueLayout.JAVA_FLOAT, Sdl.DROP_Y));
+			default -> {
 			}
 		}
 	}

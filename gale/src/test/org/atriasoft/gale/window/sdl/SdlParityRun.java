@@ -7,9 +7,11 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.atriasoft.etk.Color;
@@ -17,6 +19,8 @@ import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.context.Cursor;
+import org.atriasoft.gale.context.DragStatus;
+import org.atriasoft.gale.context.DropData;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.render.ColorAttachment;
@@ -47,6 +51,8 @@ public final class SdlParityRun {
 		private final MethodHandle getCursor;
 		private final MethodHandle cursorVisible;
 		private final MethodHandle getDefaultCursor;
+		private final MethodHandle pushEvent;
+		private final MethodHandle strdup;
 
 		Probe() {
 			final SymbolLookup lib = SymbolLookup.libraryLookup("libSDL3.so.0", Arena.global());
@@ -54,6 +60,28 @@ public final class SdlParityRun {
 			this.getCursor = linker.downcallHandle(lib.find("SDL_GetCursor").orElseThrow(), FunctionDescriptor.of(ValueLayout.ADDRESS));
 			this.getDefaultCursor = linker.downcallHandle(lib.find("SDL_GetDefaultCursor").orElseThrow(), FunctionDescriptor.of(ValueLayout.ADDRESS));
 			this.cursorVisible = linker.downcallHandle(lib.find("SDL_CursorVisible").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN));
+			this.pushEvent = linker.downcallHandle(lib.find("SDL_PushEvent").orElseThrow(), FunctionDescriptor.of(ValueLayout.JAVA_BOOLEAN, ValueLayout.ADDRESS));
+			this.strdup = linker.downcallHandle(lib.find("SDL_strdup").orElseThrow(), FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+		}
+
+		/**
+		 * Push an event of a drop into the queue of SDL as its drivers do: the window, the position of the pointer and, for a file or a
+		 * line of text, the data (a copy made by SDL, which frees it at the next poll).
+		 */
+		void drop(final int type, final int windowId, final float x, final float y, final String data) throws Throwable {
+			try (Arena call = Arena.ofConfined()) {
+				final MemorySegment event = call.allocate(Sdl.EVENT_SIZE, 8);
+				event.set(ValueLayout.JAVA_INT, Sdl.EVENT_TYPE, type);
+				event.set(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID, windowId);
+				event.set(ValueLayout.JAVA_FLOAT, Sdl.DROP_X, x);
+				event.set(ValueLayout.JAVA_FLOAT, Sdl.DROP_Y, y);
+				if (data != null) {
+					event.set(ValueLayout.ADDRESS, Sdl.DROP_DATA, (MemorySegment) this.strdup.invokeExact(call.allocateFrom(data, StandardCharsets.UTF_8)));
+				}
+				if (!(boolean) this.pushEvent.invokeExact(event)) {
+					throw new IllegalStateException("SDL_PushEvent failed");
+				}
+			}
 		}
 
 		long cursor() throws Throwable {
@@ -92,6 +120,7 @@ public final class SdlParityRun {
 		private int frames;
 		private int next;
 		private Step pending;
+		private final List<String> drags = new ArrayList<>();
 
 		ParityApplication(final String mode) {
 			this.mode = mode;
@@ -105,6 +134,12 @@ public final class SdlParityRun {
 			this.sdl = Sdl.get();
 			this.probe = new Probe();
 			this.script();
+		}
+
+		@Override
+		public void onExternalDrag(final DragStatus status, final Vector2f pos, final DropData data) {
+			this.drags.add(status + " " + String.format(Locale.ROOT, "%.1f,%.1f", pos.x(), pos.y()) + " " + data.kind()
+					+ (status == DragStatus.DROP ? (data.isFiles() ? " " + data.files() : " [" + data.text() + "]") : ""));
 		}
 
 		@Override
@@ -167,6 +202,52 @@ public final class SdlParityRun {
 
 		private void script() {
 			this.cursorSteps();
+			this.dropSteps();
+		}
+
+		/** A step that pushes the events of a drop, one per frame boundary, and compares the drags the application got. */
+		private void addDrop(final String name, final Action push, final String... expected) {
+			this.add(name, () -> {
+				this.drags.clear();
+				push.run();
+			}, () -> {
+				final List<String> wanted = List.of(expected);
+				return this.drags.equals(wanted) ? null : "expected " + wanted + ", got " + this.drags;
+			});
+		}
+
+		private void drop(final int type, final float x, final float y, final String data) throws Throwable {
+			this.probe.drop(type, this.window.windowId(), x, y, data);
+		}
+
+		/** The sequences of SDL's drop events, as the drivers send them, given to the application as the drags of AWT. */
+		private void dropSteps() {
+			this.addDrop("a drop of two files: an enter, an over, the drop with the paths", () -> {
+				drop(Sdl.EVENT_DROP_BEGIN, 0, 0, null);
+				drop(Sdl.EVENT_DROP_POSITION, 10, 20, null);
+				drop(Sdl.EVENT_DROP_POSITION, 12, 24, null);
+				drop(Sdl.EVENT_DROP_FILE, 12, 24, "/tmp/a b.txt");
+				drop(Sdl.EVENT_DROP_FILE, 12, 24, "/tmp/c.png");
+				drop(Sdl.EVENT_DROP_COMPLETE, 12, 24, null);
+			}, "ENTER 10.0," + (SdlParityRun.HEIGHT - 20) + ".0 UNKNOWN", "OVER 12.0," + (SdlParityRun.HEIGHT - 24) + ".0 UNKNOWN",
+					"DROP 12.0," + (SdlParityRun.HEIGHT - 24) + ".0 FILES [/tmp/a b.txt, /tmp/c.png]");
+			this.addDrop("a drop of text: the lines SDL cut come back joined", () -> {
+				drop(Sdl.EVENT_DROP_BEGIN, 0, 0, null);
+				drop(Sdl.EVENT_DROP_POSITION, 5, 6, null);
+				drop(Sdl.EVENT_DROP_TEXT, 5, 6, "été");
+				drop(Sdl.EVENT_DROP_TEXT, 5, 6, "line 2");
+				drop(Sdl.EVENT_DROP_COMPLETE, 5, 6, null);
+			}, "ENTER 5.0," + (SdlParityRun.HEIGHT - 6) + ".0 UNKNOWN", "DROP 5.0," + (SdlParityRun.HEIGHT - 6) + ".0 TEXT [été\nline 2]");
+			this.addDrop("a drag that leaves ends with a complete and no data: a leave", () -> {
+				drop(Sdl.EVENT_DROP_BEGIN, 0, 0, null);
+				drop(Sdl.EVENT_DROP_POSITION, 1, 2, null);
+				drop(Sdl.EVENT_DROP_COMPLETE, 1, 2, null);
+			}, "ENTER 1.0," + (SdlParityRun.HEIGHT - 2) + ".0 UNKNOWN", "LEAVE 1.0," + (SdlParityRun.HEIGHT - 2) + ".0 UNKNOWN");
+			this.addDrop("the events of another window are not ours", () -> {
+				this.probe.drop(Sdl.EVENT_DROP_BEGIN, this.window.windowId() + 77, 0, 0, null);
+				this.probe.drop(Sdl.EVENT_DROP_POSITION, this.window.windowId() + 77, 3, 3, null);
+				this.probe.drop(Sdl.EVENT_DROP_COMPLETE, this.window.windowId() + 77, 3, 3, null);
+			});
 		}
 
 		/** Every shape of gale is shown without an error, and SDL's own cursor is the one made for it. */

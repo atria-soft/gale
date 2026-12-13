@@ -56,7 +56,12 @@ gives the content at the drop only); `DROP` carries it (`DropData.files()`, a `L
 The application answers for where the pointer is with `GaleContext.acceptExternalDrop(boolean)` (taken by default,
 reset at each `ENTER`): the window shows the copy or the refused cursor, and a refused drop never comes as `DROP`
 (a `LEAVE` instead). The AWT window reads the Java file list, X11's `text/uri-list` (`UriList.parse`, `file:` URIs
-only) and plain text; SDL has no drop yet. `HeadlessWindow.simulateDrag(status, pos, data)` plays the part of the
+only) and plain text. The SDL window (lot S5.1, `SdlDrop`, `SDL_EVENT_DROP_*`) cannot tell the kind of a drag while it moves
+(SDL says it at the drop only): `ENTER` and `OVER` carry `DropData.SOME_DATA` (kind `UNKNOWN`, which ewol's `DragManager` takes
+for no payload: no target lights up), and `DROP` carries the files (one SDL event each) or the text (SDL cuts it at every line
+break: the lines are joined by `\n` and the empty ones are lost); a uri-list that names nothing local ends as a `LEAVE`.
+`acceptExternalDrop` has no effect under SDL (no function answers the source; a drop the application refuses does nothing).
+`HeadlessWindow.simulateDrag(status, pos, data)` plays the part of the
 window system in a test and `isDropAccepted()` reads the last answer (`HeadlessDropTest`). Dragging out of the
 application to another program is not done.
 
