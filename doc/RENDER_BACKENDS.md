@@ -415,6 +415,10 @@ Recommandation :
 À terme, `gale` ne dépend plus que de Java, et chaque backend charge seulement la bibliothèque système dont il
 a besoin.
 
+> **Conception de S5 : `doc/SDL_S5.md`** (2026-12-13, décision de l'utilisatrice du même jour, à valider) : la fenêtre AWT
+> supprimée, tout dans la fenêtre SDL3 (éditeurs compris), puis `gale-gl` en FFM avec des liaisons générées depuis
+> `glcorearb.h` : plus aucun LWJGL. Inventaire de ce qu'AWT donne, parité SDL, sous-lots S5.0-S5.11, Q-S5-1..5.
+
 ## 7. Steam
 
 Rien dans l'architecture n'empêche Steam ; quelques points sont à prévoir dès maintenant.
@@ -457,3 +461,7 @@ JRE `jlink`, natifs par plateforme, script de lancement, essai sur Steam Deck.
 > **Conception de S2 : `doc/PLATFORM_S2.md`** (2026-12-09, à valider) : l'API de services de plateforme dans la base de gale (paquet `platform`, nulle par défaut, `ServiceLoader` et `-Dgale.platform`, pompée à chaque tour, rendu forcé et pause sous l'overlay) et Steam dans un module `gale-steam` plutôt que `dementia-steam` (Q-S2-1), sous-lots S2.0-S2.4, Q-S2-1..6.
 
 > **Conception de S4 : `dementia/doc/PACKAGING_S4.md`** (2026-12-10, à valider) : JRE `jlink` depuis un JDK portable épinglé (celle d'Arch exige la glibc 2.38), natifs par chemin explicite (SDL3 livrée, jamais le chargeur Vulkan), lanceur qui garde l'environnement de l'overlay, conteneur *sniper*, `display.json` hors du nuage, sous-lots S4.0-S4.10, Q-S4-1..8.
+
+> **Conception de S5 : `doc/SDL_S5.md`** (2026-12-13, à valider) : tout passe dans la fenêtre SDL3 (éditeurs, outils, exemples),
+> la fenêtre AWT, `lwjgl3-awt` et `lwjgl-jawt` sont supprimés, puis OpenGL est appelé par FFM : gale ne dépend plus que de Java et
+> de SDL3. Après S5, la chaîne de R6bis finit en `vulkan` + `sdl` → `gl` + `sdl` → échec nommé.
