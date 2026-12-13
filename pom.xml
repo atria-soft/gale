@@ -114,6 +114,13 @@
 						<VK_DRIVER_FILES>${gale.test.vk.icd}</VK_DRIVER_FILES>
 						<VK_LOADER_LAYERS_DISABLE>~implicit~</VK_LOADER_LAYERS_DISABLE>
 					</environmentVariables>
+					<!-- what the environment of the user would add to the loader (drivers, layers) is left out of the test JVMs too -->
+					<excludedEnvironmentVariables>
+						<excludedEnvironmentVariable>VK_ADD_DRIVER_FILES</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>VK_ICD_FILENAMES</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>VK_INSTANCE_LAYERS</excludedEnvironmentVariable>
+						<excludedEnvironmentVariable>VK_LOADER_LAYERS_ENABLE</excludedEnvironmentVariable>
+					</excludedEnvironmentVariables>
 				</configuration>
 			</plugin>
 			<!-- Java-doc generation for stand-alone site -->

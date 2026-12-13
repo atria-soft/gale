@@ -34,6 +34,8 @@ class GpuGuardTest {
 	private static final List<String> MODULES = List.of("gale", "gale-null", "gale-vk", "gale-gl");
 	private static final String DRIVER = "<VK_DRIVER_FILES>${gale.test.vk.icd}</VK_DRIVER_FILES>";
 	private static final String LAYERS = "<VK_LOADER_LAYERS_DISABLE>~implicit~</VK_LOADER_LAYERS_DISABLE>";
+	/** The variables of the user's environment that add a driver or a layer to the loader: the test JVMs must not see them. */
+	private static final List<String> EXCLUDED = List.of("VK_ADD_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE");
 
 	/**
 	 * What is wrong with the surefire configuration of a pom.
@@ -53,6 +55,11 @@ class GpuGuardTest {
 			}
 			if (!block.replaceAll("\\s+", "").contains(GpuGuardTest.LAYERS)) {
 				found.add("the surefire configuration does not turn the implicit layers off (VK_LOADER_LAYERS_DISABLE=~implicit~)");
+			}
+			for (final String name : GpuGuardTest.EXCLUDED) {
+				if (!block.replaceAll("\\s+", "").contains("<excludedEnvironmentVariable>" + name + "</excludedEnvironmentVariable>")) {
+					found.add("the surefire configuration does not exclude " + name + " (excludedEnvironmentVariables)");
+				}
 			}
 		}
 		final Matcher property = GpuGuardTest.PROPERTY.matcher(text);
@@ -87,7 +94,8 @@ class GpuGuardTest {
 			final Matcher plugin = GpuGuardTest.SUREFIRE.matcher(pom);
 			if (plugin.find()) {
 				final String block = plugin.group(1).replaceAll("\\s+", "");
-				assertTrue(block.contains(GpuGuardTest.DRIVER) && block.contains(GpuGuardTest.LAYERS),
+				assertTrue(block.contains(GpuGuardTest.DRIVER) && block.contains(GpuGuardTest.LAYERS) && GpuGuardTest.problems(plugin.group(0)).stream()
+						.noneMatch(problem -> problem.contains("excludedEnvironmentVariables")),
 						module + "/pom.xml configures surefire without the guard (it replaces the one of gale-parent)");
 			}
 		}
@@ -107,6 +115,9 @@ class GpuGuardTest {
 		assertTrue(System.getenv("VK_LOADER_LAYERS_DISABLE") != null && System.getenv("VK_LOADER_LAYERS_DISABLE").contains("~implicit~"),
 				"the implicit layers of the drivers are not turned off (VK_LOADER_LAYERS_DISABLE=~implicit~)");
 		assertEquals(null, System.getenv("GALE_VK_ALLOW_GPU"), "GALE_VK_ALLOW_GPU lets a check take a real GPU: never in a test");
+		for (final String name : GpuGuardTest.EXCLUDED) {
+			assertEquals(null, System.getenv(name), name + " of the user's environment adds a driver or a layer to the Vulkan loader: the pom must exclude it");
+		}
 	}
 
 	@Test
@@ -154,9 +165,22 @@ class GpuGuardTest {
 		assertFalse(GpuGuardTest.clearsEnvironment("builder.environment().remove(\"DISPLAY\");"));
 	}
 
+	@Test
+	void aPomThatLetsTheUserAddADriverIsRefused() {
+		final String guarded = GpuGuardTest.model("/usr/share/vulkan/icd.d/lvp_icd.json");
+		final List<String> found = GpuGuardTest.problems(guarded.replace("<excludedEnvironmentVariable>VK_ADD_DRIVER_FILES</excludedEnvironmentVariable>", ""));
+		assertEquals(1, found.size(), found.toString());
+		assertTrue(found.get(0).contains("VK_ADD_DRIVER_FILES"), found.get(0));
+	}
+
 	private static String model(final String icd) {
+		final StringBuilder excluded = new StringBuilder("<excludedEnvironmentVariables>");
+		for (final String name : GpuGuardTest.EXCLUDED) {
+			excluded.append("<excludedEnvironmentVariable>").append(name).append("</excludedEnvironmentVariable>");
+		}
+		excluded.append("</excludedEnvironmentVariables>");
 		return "<project><properties><gale.test.vk.icd>" + icd + "</gale.test.vk.icd></properties><build><plugins><plugin>"
 				+ "<artifactId>maven-surefire-plugin</artifactId><configuration><environmentVariables>" + GpuGuardTest.DRIVER + GpuGuardTest.LAYERS
-				+ "</environmentVariables></configuration></plugin></plugins></build></project>";
+				+ "</environmentVariables>" + excluded + "</configuration></plugin></plugins></build></project>";
 	}
 }
