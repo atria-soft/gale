@@ -624,3 +624,16 @@ Contrôles : `tools/sdl-input-check.sh` (nouvelle section 4 : `SdlParityRun offs
   S5.4 (`xdotool windowclose` sur chacun). Titre et icône existaient déjà (`SDL_SetWindowTitle`, `SDL_SetWindowIcon`) : rien à changer.
 - **Pour S5.2 et la suite** : la grille n'est pas à 0 px sous `offscreen` (cellule 4) ; le choix de pilote vidéo reste à SDL (Q-S5-4) ;
   le genre d'un dépôt est inconnu pendant le glissement ; `Backends.java` et le choix de fenêtre n'ont pas été touchés.
+
+### S5.2, les contrôles GL de gale sans AWT (2026-12-13, gale)
+
+`GlDeviceSmoke` et `RenderApiCheck` n'ouvrent plus de `JFrame` ni d'`AWTGLCanvas` : `SdlGlHarness` (source de test de `gale-gl`, même
+paquet que `GlContextLoader`) ouvre une `SdlWindow` sous `OPENGL`, charge les fonctions de son contexte comme le fait le backend
+(`GlContextLoader.load`), exécute le contrôle sur le fil de la boucle, contexte courant, puis la ferme ; un chien de garde arrête le processus
+(`FAIL timeout`). `gl-device-check.sh` et `render-api-check.sh` donnent à SDL le pilote `x11` sur leur Xvfb, l'environnement de SDL (Mesa
+seul, pas de bus de session ni de méthode de saisie, économiseur permis) et `-Dgale.gl.samples` (`GALE_GL_SAMPLES`, 1 par défaut : ce
+qu'avait le canevas d'AWT sous Xvfb ; SDL en donne 4 là). `render-api-check.sh` : `--window sdl` par défaut pour le mode API ; `--window awt`
+reste jusqu'à S5.6 (la grille, elle, est toujours dans SDL).
+Mesures (llvmpipe) : `api.rgba` de la grille sous SDL, deux exécutions, deux passages du script : **md5 `8db4872b…` identique à celui du
+passage AWT d'avant** (grille et mode API, 0 px) ; le mode API sous `--window awt` donne le même md5 ; `gl-device-check.sh` 31 PASS ;
+`render-api-check.sh --backend vulkan` PASS. La grille reste sur `x11` : `offscreen` donne 2 368 px de plus (cellule 4, S5.0).
