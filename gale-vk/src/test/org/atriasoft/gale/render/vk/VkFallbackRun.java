@@ -1,7 +1,5 @@
 package org.atriasoft.gale.render.vk;
 
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 import org.atriasoft.gale.Gale;
@@ -9,10 +7,7 @@ import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.GaleStartException;
 import org.atriasoft.gale.context.Backends;
 import org.atriasoft.gale.context.GaleContext;
-import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
-import org.atriasoft.gale.render.RenderDevice;
-import org.atriasoft.gale.window.WindowBackend;
 
 /**
  * Not a unit test: the choice and the fallback of lot R6.8 in tools/vk-fallback-check.sh (RENDER_VULKAN.md sections 2 and 9),
@@ -21,45 +16,16 @@ import org.atriasoft.gale.window.WindowBackend;
  * <li>{@code explicit}: {@code Gale.run} with the system properties of the command line ({@code -Dgale.backend=vulkan
  * -Dgale.window=headless}); prints the {@code GaleStartException} and exits 1 when the start is refused, 3 when the
  * application ran;</li>
- * <li>{@code implicit}: what R6bis will do, Vulkan above OpenGL (priority 200 over the real provider, the others as declared),
+ * <li>{@code implicit}: the default choice of R6bis, Vulkan above OpenGL (the real priorities),
  * no {@code -Dgale.backend}, the windows of gale (the default window of Vulkan is sdl when SDL3 loads); the choice only (OpenGL
- * cannot open a window without a display), the announcement goes through the log; prints {@code SELECTED backend=NAME window=NAME} and exits 0, 1 when the backend is not the expected one (second
+ * cannot open a window without a display), the announcement goes through the log; a software device (lavapipe) is passed over for
+ * OpenGL unless {@code -Dgale.vk.device} asks for it; prints {@code SELECTED backend=NAME window=NAME} and exits 0, 1 when the backend is not the expected one (second
  * argument, {@code gl} or {@code vulkan}; for vulkan the window is {@code headless}, which shows it off screen, unless a third
  * argument names one, {@code default} for none: the default window of Vulkan, {@code sdl}).</li>
  * </ul>
  */
 public final class VkFallbackRun {
 	private VkFallbackRun() {
-	}
-
-	/** The real Vulkan provider, preferred as it will be after R6bis. */
-	private static final class PreferredVulkan implements RenderBackendProvider {
-		private final VkBackendProvider real = new VkBackendProvider();
-
-		@Override
-		public String name() {
-			return this.real.name();
-		}
-
-		@Override
-		public int priority() {
-			return 200;
-		}
-
-		@Override
-		public RenderApi api() {
-			return this.real.api();
-		}
-
-		@Override
-		public String unavailable() {
-			return this.real.unavailable();
-		}
-
-		@Override
-		public RenderDevice create(final WindowBackend window) {
-			return this.real.create(window);
-		}
 	}
 
 	/** An application that draws nothing and stops at once. */
@@ -82,11 +48,8 @@ public final class VkFallbackRun {
 	}
 
 	private static int implicit(final String expected, final String asked) {
-		final List<RenderBackendProvider> backends = new ArrayList<>();
-		for (final RenderBackendProvider backend : Backends.renderBackends()) {
-			backends.add(backend.name().equals(VkBackendProvider.NAME) ? new PreferredVulkan() : backend);
-		}
-		backends.sort(Comparator.comparingInt(RenderBackendProvider::priority).reversed());
+		// the real providers, in the order of the real priorities: Vulkan (200) above OpenGL (100) since R6bis
+		final List<RenderBackendProvider> backends = Backends.renderBackends();
 		final String window;
 		if (asked != null) {
 			window = asked.equals("default") ? null : asked;

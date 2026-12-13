@@ -27,7 +27,7 @@ class GaleRunTest {
 			System.setProperty(Backends.BACKEND_PROPERTY, "metal");
 			final GaleStartException ex = assertThrows(GaleStartException.class, () -> Gale.run(new GaleApplication() {
 			}, new String[0]));
-			assertTrue(ex.getMessage().contains("'metal'") && ex.getMessage().contains("gl, vulkan, null"), ex.getMessage());
+			assertTrue(ex.getMessage().contains("'metal'") && ex.getMessage().contains("vulkan, gl, null"), ex.getMessage());
 			assertInstanceOf(IllegalArgumentException.class, ex.getCause());
 		} finally {
 			GaleRunTest.restore(Backends.BACKEND_PROPERTY, backend);

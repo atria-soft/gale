@@ -10,7 +10,7 @@ questions à trancher sont en §11 (V1-V11), ce qu'il faut installer en §12.
 
 - **`render.vk`, un paquet de gale** (R5 en fera `gale-vk`) : **FFM seul, aucun LWJGL** (le cliquet `RenderApiLwjglRatchetTest`
   couvre déjà tout `render` sauf `render.gl`), aucune dépendance Maven nouvelle. Fournisseur `vulkan` trouvé par `ServiceLoader`,
-  de priorité inférieure à `gl` jusqu'à R6bis.
+  de priorité **200** depuis R6bis (2026-12-13), au-dessus de `gl` (100) : Vulkan est le défaut, OpenGL le repli automatique.
 - **Liaisons générées par un outil à nous**, `VkBindgen`, depuis `vk.xml` (le registre officiel, paquet `vulkan-headers`), pour
   une liste commise : ≈ 105 fonctions, ≈ 107 structures (≈ 880 membres). Sortie **commise** (≈ 6-8 k lignes, au style du dépôt),
   régénérée à la main. Sonde : la disposition calculée depuis `vk.xml` égale celle de gcc pour les 108 structures et 884 membres mesurés. jextract
@@ -172,7 +172,7 @@ fautif à son retour.
 - **Lancement** : `--enable-native-access=ALL-UNNAMED` (déjà dans les scripts) ; les jars exécutables portent
   `Enable-Native-Access: ALL-UNNAMED` dans leur manifeste (Java 22+), sinon Java 25 avertit et un JDK futur refusera.
 - **Fournisseur** : `render.vk.VkBackendProvider`, nom `vulkan`, `RenderApi.VULKAN`, priorité **50** jusqu'à R6bis (`gl`, 100,
-  reste le défaut), **200** ensuite. Enregistré dans `META-INF/services` dès R6.3, premier lot qui dessine une frame (§4 de
+  était le défaut), **200** depuis R6bis (2026-12-13). Enregistré dans `META-INF/services` dès R6.3, premier lot qui dessine une frame (§4 de
   `RENDER_API.md`, garde-fou 1).
 - **Choix** : les règles de `Backends` ne changent pas, deux ajouts :
   1. `WindowBackendProvider.defaultFor(RenderApi)` (par défaut `supports`) : `headless` montre Vulkan mais n'est jamais choisi par
@@ -187,6 +187,14 @@ fautif à son retour.
      la raison (on l'a demandé).
 - Une fenêtre ouverte dont le périphérique échoue (swapchain refusée, périphérique perdu au départ) arrête l'application
   (`stop(1)`, règle de R2.7) : pas de repli en cours de route.
+- **Faits de R6bis (2026-12-13)** : `PRIORITY = 200`. Le défaut ne tombe **jamais sur un périphérique logiciel quand OpenGL peut servir** :
+  `RenderBackendProvider.unsuitableByDefault()` (nouveau, `null` par défaut) est interrogé par le choix par défaut après la sonde ;
+  celui de Vulkan dit pourquoi quand le périphérique que le choix prendrait est de type CPU ou porte un nom de rastériseur logiciel de Mesa
+  (`RenderReport.isSoftware`, la règle de `RenderReport.software()`), sauf `-Dgale.vk.device=…` (un périphérique demandé est voulu) ; Vulkan
+  est alors mis de côté avec **une** ligne `WARN` et repris tel quel quand aucun backend en dessous ne peut tourner. Nommé
+  (`-Dgale.backend=vulkan`), il ne change pas : lavapipe reste accepté (tous les scripts de contrôle en dépendent). Couplage avec la fenêtre :
+  la fenêtre `awt` imposée ou préférée fait prendre `gl` ; `vulkan` + `awt` nommés reste refusé ; une fenêtre `sdl` préférée qui échoue à
+  l'ouverture donne `gl` + `awt` avec une ligne (`Selection.fallbackBackend()`), jamais Vulkan dans AWT (`RUNTIME.md`, « Choice and fallback »).
 - Dès R6bis, une application qui doit rester en GL (les éditeurs : AWT et façade) pose son défaut avant `Gale.run`
   (`gale.backend=gl` si la propriété est absente).
 
@@ -509,7 +517,7 @@ Ordre : R6.0 → R6.6 en suite ; R6.7 et R6.8 dès R6.3 (le fournisseur y est en
 
 **Correction V7 (2026-12-04).** `gale.debug` est maintenant la propriété neutre pour de bon : `render/DebugSetting.enabled()` lit `gale.debug`, sinon l'alias `gale.glDebug` (journalisé une fois), pour `GlDevice`, `VulkanInstance` et `VkBackendProvider` ; avant, chaque backend ne lisait que la sienne. `gale.vk.validationFatal` exige toujours le debug.
 
-**État au 2026-12-09.** R6.0 à R6.10 sont faits, sauf l'essai à la main de l'utilisatrice (ci-dessous), qui ouvre R6bis (R4 et S1 ont levé ce qui bloquait R6.10 le 2026-12-04).
+**État au 2026-12-13.** R6.0 à R6.10 sont faits, et **R6bis aussi** (Vulkan par défaut, OpenGL en repli : « Faits de R6bis » au §2) : l'essai de l'utilisatrice sur son GPU (ci-dessous) a eu lieu le 2026-12-13, GL ≈ 158 i/s contre Vulkan ≈ 150 i/s sur Radeon 780M, RADV Mesa 26.3.1, 165 Hz, les deux fluides. (R4 et S1 avaient levé ce qui bloquait R6.10 le 2026-12-04.)
 Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repli, cache, synchronisation verticale, fenêtres) et
 `API.md` (« Vulkan: what lot R6 added to the API »).
 
@@ -548,7 +556,7 @@ Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repl
   proche portée d'une itération à l'autre, mêmes valeurs ; filets GL à 0 px, `RENDER_R4_GAME.md` §9) : `night_fog_msaa` se dessine (bornes
   mesurées, scène activée dans les deux scripts), `smoke-vulkan.sh` passe avec les ombres `low` et `high` (600 images, 0 message), et son
   défaut est de nouveau les ombres du jeu. Le programme de reproduction reste pour un rapport en amont (Mesa, lavapipe / gallivm).
-- **Essai de l'utilisatrice sur son GPU (reste de R6.10 ; rien n'en a été lancé ici, seule lavapipe a tourné)** : le jeu sous Vulkan dans la fenêtre SDL3. Depuis `jatria_soft/` :
+- **Essai de l'utilisatrice sur son GPU (fait le 2026-12-13, voir l'état ci-dessus ; la commande ci-dessous reste valable pour un autre GPU. Ici seule lavapipe a tourné)** : le jeu sous Vulkan dans la fenêtre SDL3. Depuis `jatria_soft/` :
   ```
   sudo pacman -S vulkan-validation-layers
   island sync
@@ -1409,7 +1417,7 @@ la main), `vk-fallback-check` avec la vraie fenêtre `sdl`. GL n'a changé que p
   D et E : lavapipe avec `-Dgale.vk.device=nvidia` (« no Vulkan device matches gale.vk.device=nvidia » et la liste des GPU) :
   refus puis repli. Le repli ne va que jusqu'au choix : GL ne peut pas ouvrir de fenêtre sans affichage (la fenêtre `headless`
   ne le montre pas), donc rien n'est ouvert.
-- **Pour R6bis** : passer `VkBackendProvider.PRIORITY` à 200 suffit au mécanisme ; il faut alors que le défaut ait une fenêtre
+- **Pour R6bis (fait le 2026-12-13)** : passer `VkBackendProvider.PRIORITY` à 200 suffit au mécanisme ; il faut alors que le défaut ait une fenêtre
   (SDL3, R6.7, `defaultFor`), faute de quoi le choix par défaut saute Vulkan sans le sonder et se replie sur GL, en l'annonçant
   (avant la relecture : refus « No window shows the render API VULKAN ... by default ») ; les éditeurs qui doivent rester en GL
   posent `gale.backend=gl` avant `Gale.run` (§2).

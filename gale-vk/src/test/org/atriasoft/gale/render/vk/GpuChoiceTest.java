@@ -24,7 +24,7 @@ class GpuChoiceTest {
 	private static final GpuInfo NVIDIA = GpuChoiceTest.gpu(1, "NVIDIA GeForce RTX 4070", GpuType.DISCRETE, 12L << 30);
 	private static final GpuInfo INTEL = GpuChoiceTest.gpu(2, "Intel(R) UHD Graphics 770", GpuType.INTEGRATED, 2L << 30);
 
-	private static GpuInfo gpu(final int index, final String name, final GpuType type, final long deviceLocal) {
+	static GpuInfo gpu(final int index, final String name, final GpuType type, final long deviceLocal) {
 		return new GpuInfo(index, name, type, Vk.makeApiVersion(0, 1, 4, 300), 1, "driver", "", Set.of(Vk.VK_KHR_SWAPCHAIN_EXTENSION_NAME),
 				EnumSet.allOf(GpuFeature.class), List.of(new QueueFamily(GpuChoiceTest.GRAPHICS, 1, true)), EnumSet.allOf(GpuFormat.class), GpuChoiceTest.LIMITS,
 				deviceLocal);

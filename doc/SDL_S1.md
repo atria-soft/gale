@@ -317,7 +317,7 @@ selon que GL reste le repli livré (Q-S1-1, option c).
   « Choice and fallback »).
 - **dementia** : `setPreferredWindow("sdl")` dans son `main` et une option `--window=awt|sdl` pour revenir à AWT à la main ;
   `smoke.sh`, `reference-images.sh` et `play.sh` suivent sans rien changer (`SMOKE_WINDOW` force l'une ou l'autre).
-- **Chaîne de repli** aujourd'hui : `gl` + `sdl` → `gl` + `awt`. Après R6bis : `vulkan` + `sdl` → `gl` + `sdl` → `gl` + `awt`.
+- **Chaîne de repli** (R6bis faite le 2026-12-13) : `vulkan` + `sdl` → `gl` + `sdl` → `gl` + `awt` ; avant R6bis : `gl` + `sdl` → `gl` + `awt`.
 - **Éditeurs** : ne demandent rien, restent en AWT + GL ; rien n'est touché chez eux.
 - **Quand** : après l'essai à la main de l'utilisatrice (S1.6), dans S1.7.
 - **Fait en S1.7 (2026-12-13)** : tout ce qui précède, plus `Gale.setPreferredWindow(String)` (statique, le jumeau de `Gale.setIcon`) :
@@ -887,7 +887,7 @@ Fait le 2026-12-13 (gale : `Backends`, `WindowContext`, `WindowIdentity`, tests 
 4. **La raison de SDL dite deux fois.** Avec Vulkan au-dessus de `gl` (R6bis), SDL3 indisponible et préférée : le saut de Vulkan (`the window 'sdl' cannot open (R)`) puis l'avertissement de la préférence (`(R)` encore) : la
    deuxième mention devient `(for the reason given above)` (`BackendsTest`, la raison apparaît une fois).
 5. **`k1smoke.sh`** tournait sous SDL par accident (`smoke.sh` vaut `sdl` par défaut depuis S1.7, avec `-Djava.awt.headless=true`) : il épingle `SMOKE_WINDOW=${SMOKE_WINDOW:-awt}`, l'état où ses vues ont été validées ; relancé une fois : `tools/k1smoke.sh 1 OUT`, statut 0, six vues, `in the window 'awt'`.
-6. **Docs fausses avant.** `OptionHelp` (`--backend`) et `RUN.md` disaient « Vulkan quand la machine l'a » : aujourd'hui `gl` (priorité 100) passe avant `vulkan` (50), Vulkan se demande ; à R6bis gale essaiera Vulkan d'abord puis `gl`.
+6. **Docs fausses avant.** `OptionHelp` (`--backend`) et `RUN.md` disaient « Vulkan quand la machine l'a » : alors `gl` (priorité 100) passait avant `vulkan` (50), Vulkan se demandait ; depuis R6bis (2026-12-13) gale essaie Vulkan d'abord puis `gl`.
 **Preuves** : gale, suite complète **903 tests, 0 échec (1 ignoré)** (895 avant, 8 nouveaux : `WindowContextFallbackTest` 6, `BackendsTest` 2) ; dementia **3 635 tests, 0 échec** (3 629 avant : `LaunchWindowTest` 9 au lieu de 4, `CrashReportTest` 1
 nouveau). `smoke.sh` : défaut (sdl), `--window=awt`, `--backend=vulkan`, `SMOKE_WINDOW=game`, `game` avec `--window=awt` dans les arguments du jeu : tous statut 0, la fenêtre attendue au journal. `--backend=vulkan --window=awt`,
 `-Dgale.window=awt --backend=vulkan`, `-Dgale.backend=vulkan --window=AWT` : statut 2 et le message, sans fenêtre. `smoke-inputs.sh both` : 31 contrôles `ok`, `PASS`. `REF_FUZZ=0 REF_MAX_PIXELS=0 reference-images.sh compare` :

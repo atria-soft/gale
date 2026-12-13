@@ -5,13 +5,18 @@
 #
 # Never on a real GPU (V6; an ICD file that is not lavapipe's is refused unless GALE_VK_ALLOW_GPU=1): only lavapipe is loaded (VK_DRIVER_FILES; the NVIDIA driver is not even opened), or a file that does
 # not exist (no driver at all), the implicit layers are off. No X server: OpenGL cannot open a window here, so the implicit cases
-# check the choice only (Vulkan made preferred as R6bis will do), the announcement is the line the log prints.
-#   A. lavapipe, Vulkan preferred, nothing asked          -> vulkan, no announcement
+# check the choice only (the real providers: Vulkan above OpenGL since R6bis), the announcement is the line the log prints.
+# The default never lands on a software device when OpenGL could be used (R6bis): lavapipe is accepted with -Dgale.vk.device=cpu
+# (asked for) or when no window but headless is asked (OpenGL cannot show it), and passed over for OpenGL otherwise (A4).
+#   A. lavapipe, -Dgale.vk.device=cpu, nothing else asked -> vulkan, no announcement
 #   A2. same, no window asked either                      -> vulkan in the sdl window when SDL3 loads and its video initialises (lot R6.7;
 #                                                            the probe makes SDL_Init(VIDEO) then quits it: here on SDL's offscreen
 #                                                            driver, never on the display of the machine), else gl announced
 #   A3. same, SDL's x11 driver without DISPLAY (a machine without display, over SSH)
 #                                                         -> gl, announced with the reason of the sdl window (its video does not initialise)
+#   A4. lavapipe, no -Dgale.vk.device, nothing asked      -> gl, announced once: the render backend 'vulkan' is not taken by default (the only
+#                                                            Vulkan device is a software one); with -Dgale.window=headless (which OpenGL
+#                                                            cannot show): vulkan, taken after all (the one line says OpenGL cannot show it)
 #   B. VK_DRIVER_FILES -> a missing file, -Dgale.backend=vulkan (Gale.run, headless)
 #                                                         -> GaleStartException naming the reason, exit status 1
 #   C. same, nothing asked                                -> gl, the announcement once, exit status 0
@@ -76,22 +81,35 @@ count() {
 	[ "$n" -eq "$3" ] || { echo "FAIL $1: '$2' on $n lines, expected $3"; STATUS=1; }
 }
 
-run A-available "$LAVAPIPE" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan
+run A-available "$LAVAPIPE" 0 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan
 has A-available "SELECTED backend=vulkan window=headless"
 count A-available "cannot run" 0
+count A-available "is used instead" 0
+
+# the default never lands on lavapipe when OpenGL could be used
+run A4-software-default "$LAVAPIPE" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit gl default
+has A4-software-default "SELECTED backend=gl window=awt"
+has A4-software-default "the render backend 'vulkan' is not taken by default (the only Vulkan device it would take is a software one (llvmpipe"
+has A4-software-default "the render backend 'gl' (OPENGL) is used instead"
+count A4-software-default "is used instead" 1
+# ... unless nothing else can show the window that was asked for
+run A4b-software-headless "$LAVAPIPE" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan headless
+has A4b-software-headless "SELECTED backend=vulkan window=headless"
+has A4b-software-headless "the render backend 'gl' (OPENGL) is skipped, the window 'headless' cannot show it"
+count A4b-software-headless "not taken by default" 0
 
 if [ -n "$(ldconfig -p 2> /dev/null | grep 'libSDL3\.so\.0')" ] || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ]; then
-	run A2-default-window "$LAVAPIPE" 0 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
+	run A2-default-window "$LAVAPIPE" 0 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
 	has A2-default-window "SELECTED backend=vulkan window=sdl"
 	count A2-default-window "cannot run" 0
 else
-	run A2-default-window "$LAVAPIPE" 1 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
+	run A2-default-window "$LAVAPIPE" 1 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
 	has A2-default-window "SELECTED backend=gl window=awt"
 	has A2-default-window "'vulkan' (VULKAN) is skipped, no window shows it by default"
 fi
 
 if [ -n "$(ldconfig -p 2> /dev/null | grep 'libSDL3\.so\.0')" ] || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ]; then
-	VIDEO=x11 run A3-no-display "$LAVAPIPE" 1 org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
+	VIDEO=x11 run A3-no-display "$LAVAPIPE" 1 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
 	has A3-no-display "SELECTED backend=gl window=awt"
 	has A3-no-display "'vulkan' (VULKAN) is skipped, no window shows it by default (the window 'sdl' cannot open (SDL3 cannot initialise its video"
 	count A3-no-display "is used instead" 1

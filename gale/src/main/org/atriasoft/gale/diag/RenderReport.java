@@ -55,12 +55,27 @@ public record RenderReport(String backend, String device, String deviceType, Str
 	 * @return true for a software device
 	 */
 	public boolean software() {
-		if ("CPU".equalsIgnoreCase(this.deviceType)) {
+		return RenderReport.isSoftware(this.deviceType, this.device, this.driver, this.vendor);
+	}
+
+	/**
+	 * Whether a device is drawn by the processor: the same rule as {@link #software()}, for the caller that has no report yet (the
+	 * choice of the backend looks at a device before it makes it).
+	 * @param deviceType the type of the device ({@code CPU}, {@code integrated GPU}), may be empty
+	 * @param names the names to look in: the device, its driver, its vendor
+	 * @return true for a software device
+	 */
+	public static boolean isSoftware(final String deviceType, final String... names) {
+		if ("CPU".equalsIgnoreCase(deviceType == null ? "" : deviceType.strip())) {
 			return true;
 		}
-		final String names = (this.device + " " + this.driver + " " + this.vendor).toLowerCase(Locale.ROOT);
+		final StringBuilder all = new StringBuilder();
+		for (final String name : names) {
+			all.append(name == null ? "" : name).append(' ');
+		}
+		final String text = all.toString().toLowerCase(Locale.ROOT);
 		for (final String name : RenderReport.SOFTWARE_NAMES) {
-			if (names.contains(name)) {
+			if (text.contains(name)) {
 				return true;
 			}
 		}

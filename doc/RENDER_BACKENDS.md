@@ -291,9 +291,9 @@ le backend qui s'en sert. Mettre à jour l'ordre du `pom.xml` racine et le manif
 > d'emploi dans `RUNTIME.md`, API dans `API.md`). Vulkan tourne en FFM (liaisons générées, allocateur Java, frames sur une timeline,
 > programmes et pipelines natifs avec cache disque, passes, copies, blits, mips), dans la fenêtre SDL3 minimale ou hors écran, avec le
 > repli automatique sur GL ; vérifié sur lavapipe seulement (jamais un vrai GPU). **R6.10 attend R4 et S1** (images de référence et partie
-> complète sous Vulkan). **Ce que R6bis trouve prêt** : la fenêtre par défaut de Vulkan, `sdl`, existe (`WindowBackendProvider.defaultFor`) ;
+> complète sous Vulkan). **Ce que R6bis a trouvé prêt (fait le 2026-12-13, ci-dessous)** : la fenêtre par défaut de Vulkan, `sdl`, existe (`WindowBackendProvider.defaultFor`) ;
 > les règles de repli sont en place (`RenderBackendProvider.unavailable()` avant la fenêtre : un nom demandé sans repli, le choix par
-> défaut annonce le repli une fois) ; il ne reste qu'à monter la priorité de `vulkan` au-dessus de celle de `gl` (50 aujourd'hui, 100
+> défaut annonce le repli une fois) ; il ne restait qu'à monter la priorité de `vulkan` au-dessus de celle de `gl` (50 alors, 100
 > pour `gl`) ; `BackendsTest` n'utilise que des fournisseurs factices, donc `mvn test` ne sonde jamais le vrai Vulkan (`vk-fallback-check.sh`
 > le fait). **Limite pour R4** : la fenêtre n'est cible d'un `blit` qu'à un échantillon (passe pleine fenêtre, ou `-Dgale.vk.windowSamples=1`).
 
@@ -317,6 +317,15 @@ le backend qui s'en sert. Mettre à jour l'ordre du `pom.xml` racine et le manif
   sous Vulkan avec `smoke.sh`.
 
 ### R6bis : Vulkan par défaut, OpenGL en compatibilité (demande du 2026-12-02)
+
+> **Fait le 2026-12-13** (décidé le même jour par l'utilisatrice après mesure sur sa machine : Radeon 780M, RADV Mesa 26.3.1, écran
+> 165 Hz, **GL ≈ 158 i/s, Vulkan ≈ 150 i/s**, les deux fluides). `VkBackendProvider.PRIORITY` passe à **200** (`gl` reste à 100) : Vulkan est
+> le défaut, dans la fenêtre SDL3, et OpenGL le repli automatique, annoncé une fois. Règles ajoutées : (1) **jamais un périphérique logiciel
+> par défaut quand OpenGL peut servir** (`RenderBackendProvider.unsuitableByDefault()` ; lavapipe ou llvmpipe seuls : OpenGL, avec une
+> ligne `WARN` qui dit pourquoi ; `-Dgale.backend=vulkan` ou `-Dgale.vk.device=cpu` les acceptent, les scripts de contrôle en dépendent) ;
+> (2) la fenêtre `awt` imposée ou préférée fait prendre `gl`, `vulkan` + `awt` nommés reste refusé, une fenêtre `sdl` préférée qui échoue
+> donne `gl` + `awt` (jamais Vulkan dans AWT) ; (3) les éditeurs (eMapFactory, eMapFactoryZeroK) posent `gale.backend=gl` avant `Gale.run` ;
+> les scripts dont les filets sont en GL le posent aussi (`RUNTIME.md`, « Choice and fallback » ; faits dans `RENDER_VULKAN.md` §2 et §9.1).
 
 L'objectif final est un rendu **« full Vulkan »** qui reste compatible avec tout le reste. C'est possible parce
 que l'API de §2.1 est **le modèle de Vulkan** (pipelines figés, descripteurs, enregistrement de commandes, frames

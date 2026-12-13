@@ -4,6 +4,7 @@ import java.lang.foreign.MemorySegment;
 import java.util.List;
 
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.diag.RenderReport;
 import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
@@ -26,9 +27,11 @@ import org.slf4j.LoggerFactory;
 public final class VkBackendProvider implements RenderBackendProvider {
 	/** Its name. */
 	public static final String NAME = "vulkan";
-	/** Its priority: below gl (100) until R6bis. */
-	public static final int PRIORITY = 50;
+	/** Its priority: above gl (100) since R6bis (Vulkan by default, OpenGL the fallback). */
+	public static final int PRIORITY = 200;
 	private static final Logger LOGGER = LoggerFactory.getLogger(VkBackendProvider.class);
+	/** The device the last successful probe ({@link #unavailable()}) would take, for {@link #unsuitableByDefault()}. */
+	private volatile GpuInfo probed = null;
 
 	/**
 	 * What the start-up line says of the validation layer: only what the instance really did.
@@ -67,11 +70,47 @@ public final class VkBackendProvider implements RenderBackendProvider {
 	@Override
 	public String unavailable() {
 		try (VulkanInstance instance = VulkanInstance.create("gale", List.of(), false)) {
-			GpuChoice.choose(instance.describeDevices(), System.getProperty(GpuChoice.DEVICE_PROPERTY), false);
+			final GpuInfo gpu = GpuChoice.choose(instance.describeDevices(), System.getProperty(GpuChoice.DEVICE_PROPERTY), false);
+			this.probed = gpu;
 			return null;
 		} catch (final RenderException e) {
+			this.probed = null;
 			return e.getMessage();
 		}
+	}
+
+	/**
+	 * Whether a device is the processor drawing (R6bis): a CPU type, or a name of Mesa's software rasterizers (llvmpipe, lavapipe) in
+	 * its name or its driver's, the rule of {@code RenderReport.software()}.
+	 * @param gpu the device
+	 * @return true for a software device
+	 */
+	static boolean isSoftware(final GpuInfo gpu) {
+		return RenderReport.isSoftware(gpu.type() == GpuType.CPU ? "CPU" : "", gpu.name(), gpu.driverName());
+	}
+
+	/**
+	 * The rule of the default (R6bis): never a software Vulkan device when OpenGL could be used. Said of the device the choice would
+	 * take (the one the last probe chose, discrete before integrated before virtual before CPU): when it is software, the default
+	 * choice takes OpenGL instead, and takes Vulkan only when OpenGL is not there. A device asked for ({@code -Dgale.vk.device}, for
+	 * instance {@code cpu}) is wanted: it is accepted, and so is any device with {@code -Dgale.backend=vulkan}.
+	 * @param gpu the device the choice would take
+	 * @param deviceRequest the value of {@code -Dgale.vk.device}, null or blank when none
+	 * @return the reason, null when the device is suitable
+	 */
+	static String softwareReason(final GpuInfo gpu, final String deviceRequest) {
+		if (deviceRequest != null && !deviceRequest.isBlank() || !VkBackendProvider.isSoftware(gpu)) {
+			return null;
+		}
+		return "the only Vulkan device it would take is a software one (" + gpu.name() + ", " + gpu.type().propertyName()
+				+ "): the processor would draw every frame; ask for it with -Dgale.backend=vulkan (or -D" + GpuChoice.DEVICE_PROPERTY
+				+ "=" + gpu.type().propertyName() + ") to run on it";
+	}
+
+	@Override
+	public String unsuitableByDefault() {
+		final GpuInfo gpu = this.probed;
+		return gpu == null ? null : VkBackendProvider.softwareReason(gpu, System.getProperty(GpuChoice.DEVICE_PROPERTY));
 	}
 
 	/**

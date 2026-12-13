@@ -152,7 +152,7 @@ class BackendsTest {
 	@Test
 	void theProvidersOfGaleAreFoundByServiceLoaderHighestPriorityFirst() {
 		// listed only: the probe (unavailable()) of the real vulkan loads the driver of the machine, it is never called here
-		assertEquals(List.of("gl", "vulkan", "null"), BackendsTest.backendNames());
+		assertEquals(List.of("vulkan", "gl", "null"), BackendsTest.backendNames());
 		final List<Integer> priorities = new ArrayList<>();
 		for (final RenderBackendProvider backend : Backends.renderBackends()) {
 			priorities.add(backend.priority());
@@ -180,7 +180,7 @@ class BackendsTest {
 	@Test
 	void anUnknownBackendIsRefusedWithTheNamesAvailable() {
 		final String message = BackendsTest.refusal("metal", null);
-		assertTrue(message.contains("'metal'") && message.contains("-Dgale.backend") && message.contains("gl, vulkan, null"), message);
+		assertTrue(message.contains("'metal'") && message.contains("-Dgale.backend") && message.contains("vulkan, gl, null"), message);
 	}
 
 	@Test
@@ -208,15 +208,22 @@ class BackendsTest {
 	}
 
 	@Test
-	void openGlStaysTheDefaultAndNeverAsksTheSdlWindow() {
-		// gl (100) above vulkan (50) until R6bis: the window of vulkan is not even asked, SDL3 is never loaded for OpenGL
+	void vulkanIsTheDefaultAndOpenGlNeverAsksTheSdlWindow() {
+		// vulkan (200) above gl (100) since R6bis: the real priorities, a fake probe that can run, the window of vulkan is sdl
 		final FakeSdlWindow sdl = new FakeSdlWindow(true);
 		final Backends.Selection selection = Backends.select(null, null, BackendsTest.backendsWithFakeVulkan(), BackendsTest.windows(sdl));
-		assertEquals("gl", selection.backend().name());
-		assertEquals("awt", selection.window().name());
-		assertEquals(0, sdl.asked);
-		assertEquals("headless", Backends.select("null", null, BackendsTest.backendsWithFakeVulkan(), BackendsTest.windows(sdl)).window().name());
-		assertEquals(0, sdl.asked);
+		assertEquals("vulkan", selection.backend().name());
+		assertEquals("sdl", selection.window().name());
+		// named, OpenGL never asks whether SDL3 is the default (SDL3 is never loaded for it)
+		final FakeSdlWindow other = new FakeSdlWindow(true);
+		final Backends.Selection gl = Backends.select("gl", null, BackendsTest.backendsWithFakeVulkan(), BackendsTest.windows(other));
+		assertEquals("gl", gl.backend().name());
+		assertEquals("awt", gl.window().name());
+		assertEquals(0, other.asked);
+		assertEquals("headless", Backends.select("null", null, BackendsTest.backendsWithFakeVulkan(), BackendsTest.windows(other)).window().name());
+		assertEquals(0, other.asked);
+		// without SDL3 the default falls back to gl in AWT
+		assertEquals("gl", BackendsTest.select(null, null).backend().name());
 	}
 
 	@Test
@@ -343,13 +350,25 @@ class BackendsTest {
 		private final int priority;
 		private final RenderApi api;
 		private final Supplier<String> probe;
+		private final Supplier<String> unsuitable;
 		private int probes;
 
 		FakeBackend(final String name, final int priority, final RenderApi api, final Supplier<String> probe) {
+			this(name, priority, api, probe, () -> null);
+		}
+
+		/** @param unsuitable the reason it should not be taken by default (R6bis), null for none */
+		FakeBackend(final String name, final int priority, final RenderApi api, final Supplier<String> probe, final Supplier<String> unsuitable) {
 			this.name = name;
 			this.priority = priority;
 			this.api = api;
 			this.probe = probe;
+			this.unsuitable = unsuitable;
+		}
+
+		@Override
+		public String unsuitableByDefault() {
+			return this.unsuitable.get();
 		}
 
 		@Override
@@ -710,7 +729,8 @@ class BackendsTest {
 		assertNull(BackendsTest.preference("gl", "sdl", "awt", sdl, announced).fallback());
 		// no preference, or the default window itself: nothing to fall back to
 		assertNull(BackendsTest.preference(null, null, null, sdl, announced).fallback());
-		assertNull(BackendsTest.preference(null, null, "awt", sdl, announced).fallback());
+		assertNull(Backends.select(null, null, "awt", List.of(new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null), BackendsTest.nullBackend()),
+				BackendsTest.windows(sdl), announced::add).fallback());
 		// the window that replaces a preference that cannot open has no fallback either
 		assertNull(BackendsTest.preference(null, null, "sdl", new FakeSdlWindow(true, "no display", true), announced).fallback());
 		assertEquals(1, announced.size(), announced.toString());
@@ -744,9 +764,9 @@ class BackendsTest {
 	@Test
 	void aPreferredWindowThatCannotShowTheApiGivesTheDefaultWindowOfTheApiWithoutWarning() {
 		final List<String> announced = new ArrayList<>();
-		// the sdl of before S1.4 shows Vulkan only: OpenGL goes to AWT
+		// the sdl of before S1.4 shows Vulkan only: OpenGL, named, goes to AWT
 		final FakeSdlWindow vulkanOnly = new FakeSdlWindow(true, "no display");
-		assertEquals("awt", BackendsTest.preference(null, null, "sdl", vulkanOnly, announced).window().name());
+		assertEquals("awt", BackendsTest.preference("gl", null, "sdl", vulkanOnly, announced).window().name());
 		// the null backend: the headless window, the preference does not matter (a test, a build machine)
 		final Backends.Selection none = BackendsTest.preference("null", null, "sdl", new FakeSdlWindow(true, "no display", true), announced);
 		assertEquals("null", none.backend().name());
@@ -772,5 +792,182 @@ class BackendsTest {
 				assertEquals(null, backend.unavailable(), backend.name());
 			}
 		}
+	}
+
+	private static final String SOFTWARE = "the only Vulkan device it would take is a software one (llvmpipe, cpu)";
+
+	private static FakeBackend softwareVulkan() {
+		return new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null, () -> BackendsTest.SOFTWARE);
+	}
+
+	@Test
+	void theDefaultTakesOpenGlInsteadOfVulkanOnASoftwareDeviceWithOneWarning() {
+		final FakeBackend vulkan = BackendsTest.softwareVulkan();
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add);
+		assertEquals("gl", selection.backend().name());
+		assertEquals("awt", selection.window().name());
+		assertEquals(1, announced.size(), announced.toString());
+		assertTrue(announced.get(0).contains("the render backend 'vulkan' is not taken by default (" + BackendsTest.SOFTWARE + ")")
+				&& announced.get(0).contains("the render backend 'gl' (OPENGL) is used instead"), announced.get(0));
+	}
+
+	@Test
+	void aSoftwareVulkanNamedIsTakenWithoutAnnouncement() {
+		final FakeBackend vulkan = BackendsTest.softwareVulkan();
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = Backends.select("vulkan", null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add);
+		assertEquals("vulkan", selection.backend().name());
+		assertEquals("sdl", selection.window().name());
+		assertEquals(List.of(), announced);
+	}
+
+	@Test
+	void aSoftwareVulkanIsTakenByDefaultWhenOpenGlIsNotThere() {
+		final FakeBackend vulkan = BackendsTest.softwareVulkan();
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = Backends.select(null, null, List.of(vulkan, BackendsTest.nullBackend()), BackendsTest.windows(true), announced::add);
+		assertEquals("vulkan", selection.backend().name());
+		assertEquals("sdl", selection.window().name());
+		assertEquals(List.of(), announced);
+		// OpenGL cannot show the window that was asked: still the last resort
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final Backends.Selection headless = Backends.select(null, "headless", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add);
+		assertEquals("vulkan", headless.backend().name());
+		assertEquals("headless", headless.window().name());
+	}
+
+	@Test
+	void aSoftwareVulkanIsTakenByDefaultWhenOpenGlCannotRunEither() {
+		final FakeBackend vulkan = BackendsTest.softwareVulkan();
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> "no OpenGL 4.5");
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add);
+		assertEquals("vulkan", selection.backend().name());
+		assertEquals(1, announced.size(), announced.toString());
+		assertTrue(announced.get(0).contains("'gl' cannot run (no OpenGL 4.5)") && !announced.get(0).contains("not taken by default"), announced.get(0));
+	}
+
+	@Test
+	void aSoftwareVulkanKeepsThePreferredSdlWindowForOpenGl() {
+		final FakeBackend vulkan = BackendsTest.softwareVulkan();
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = Backends.select(null, null, "sdl", BackendsTest.preferred(vulkan, gl),
+				BackendsTest.windows(new FakeSdlWindow(true, null, true)), announced::add);
+		assertEquals("gl", selection.backend().name());
+		assertEquals("sdl", selection.window().name());
+		assertEquals("awt", selection.fallback().name());
+		assertEquals(1, announced.size(), announced.toString());
+	}
+
+	@Test
+	void aProbeOfTheDefaultThatThrowsIsNothingAgainstTheBackend() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null, () -> {
+			throw new IllegalStateException("boom");
+		});
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		assertEquals("vulkan", Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add).backend().name());
+		assertEquals(List.of(), announced);
+	}
+
+	@Test
+	void theDefaultWindowAwtPinnedMakesTheDefaultChoiceTakeOpenGl() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = Backends.select(null, "awt", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add);
+		assertEquals("gl", selection.backend().name());
+		assertEquals("awt", selection.window().name());
+		assertEquals(0, vulkan.probes);
+		// a pinned window is a choice of the user: one line says the backend was passed over, no error
+		assertEquals(1, announced.size(), announced.toString());
+		assertTrue(announced.get(0).contains("'vulkan' (VULKAN) is skipped, the window 'awt' cannot show it"), announced.get(0));
+	}
+
+	@Test
+	void aPreferredAwtWindowMakesTheDefaultChoiceTakeOpenGlWithoutAWord() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = Backends.select(null, null, "awt", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add);
+		assertEquals("gl", selection.backend().name());
+		assertEquals("awt", selection.window().name());
+		assertEquals(0, vulkan.probes);
+		assertEquals(List.of(), announced);
+		// the same with SDL3 that shows OpenGL too: the preference for awt still means OpenGL
+		assertEquals("gl", Backends.select(null, null, "AWT", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(new FakeSdlWindow(true, null, true)),
+				announced::add).backend().name());
+		assertEquals(List.of(), announced);
+		// Vulkan alone (no OpenGL on the class path): the preference of awt cannot be honoured, the default window is taken
+		final Backends.Selection alone = Backends.select(null, null, "awt", List.of(vulkan, BackendsTest.nullBackend()), BackendsTest.windows(true), announced::add);
+		assertEquals("vulkan", alone.backend().name());
+		assertEquals("sdl", alone.window().name());
+		assertEquals(List.of(), announced);
+	}
+
+	@Test
+	void aPreferredSdlWindowThatCannotOpenGivesOpenGlInAwtNeverVulkanInAwt() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		// SDL3 missing: Vulkan has no window, gl in the window of the preference, which cannot open: AWT, one line
+		final Backends.Selection missing = Backends.select(null, null, "sdl", BackendsTest.preferred(vulkan, gl),
+				BackendsTest.windows(new FakeSdlWindow(false, "SDL3 cannot be loaded", true)), announced::add);
+		assertEquals("gl", missing.backend().name());
+		assertEquals("awt", missing.window().name());
+		assertEquals(1, announced.size(), announced.toString());
+		announced.clear();
+		// SDL3 there and its probe says nothing: Vulkan in SDL, and if the window fails to open, OpenGL in AWT stands behind it
+		final Backends.Selection taken = Backends.select(null, null, "sdl", BackendsTest.preferred(vulkan, gl),
+				BackendsTest.windows(new FakeSdlWindow(true, null, true)), announced::add);
+		assertEquals("vulkan", taken.backend().name());
+		assertEquals("sdl", taken.window().name());
+		assertEquals("awt", taken.fallback().name());
+		assertEquals("gl", taken.fallbackBackend().name());
+		assertEquals(List.of(), announced);
+		// Vulkan alone: nothing stands behind it
+		final Backends.Selection alone = Backends.select(null, null, "sdl", List.of(vulkan, BackendsTest.nullBackend()),
+				BackendsTest.windows(new FakeSdlWindow(true, null, true)), announced::add);
+		assertNull(alone.fallback());
+		assertNull(alone.fallbackBackend());
+		// a window pinned has no fallback, and a backend named neither
+		assertNull(Backends.select(null, "sdl", "sdl", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(new FakeSdlWindow(true, null, true)),
+				announced::add).fallbackBackend());
+		assertNull(Backends.select("vulkan", null, "sdl", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(new FakeSdlWindow(true, null, true)),
+				announced::add).fallbackBackend());
+		// no preference: the default window of Vulkan, nothing behind it
+		assertNull(Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), announced::add).fallbackBackend());
+	}
+
+	@Test
+	void vulkanNamedWithTheAwtWindowIsRefusedBeforeAnyProbe() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final String refused = assertThrows(IllegalArgumentException.class,
+				() -> Backends.select("vulkan", "awt", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), line -> {
+				})).getMessage();
+		assertTrue(refused.contains("'awt'") && refused.contains("cannot show the render API VULKAN"), refused);
+		assertEquals(0, vulkan.probes);
+		// a preference for awt does not bend a backend named either
+		assertEquals("vulkan", Backends.select("vulkan", null, "awt", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(true), line -> {
+		}).backend().name());
+	}
+
+	@Test
+	void headlessIsNeverTheDefaultWindowOfVulkan() {
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> null);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		// no SDL3: Vulkan is skipped (headless shows it but is not its default), OpenGL in AWT
+		final Backends.Selection selection = Backends.select(null, null, BackendsTest.preferred(vulkan, gl), BackendsTest.windows(false), announced::add);
+		assertEquals("gl", selection.backend().name());
+		assertEquals("awt", selection.window().name());
+		// asked for, headless draws Vulkan off screen
+		assertEquals("headless", Backends.select(null, "headless", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(false), announced::add).window().name());
+		assertEquals("vulkan", Backends.select(null, "headless", BackendsTest.preferred(vulkan, gl), BackendsTest.windows(false), announced::add).backend().name());
 	}
 }

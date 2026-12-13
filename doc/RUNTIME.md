@@ -15,14 +15,14 @@ context.postActionAsync(() -> { /* runs asynchronously */ });
 `Gale.run(application, args)` makes a `context.WindowContext` (`Backends.select()`): a render backend
 (`render.RenderBackendProvider`) and a window (`window.WindowBackendProvider`), both found by `ServiceLoader` in
 `META-INF/services` and chosen by system properties. Each render backend is a Maven module of its own (doc/RENDER_R5.md):
-`org.atriasoft:gale-gl` (`gl`), `gale-vk` (`vulkan`), `gale-null` (`null`), that an application takes at runtime scope. The Vulkan backend (lot R6, done except R6.10; design and facts of each lot:
+`org.atriasoft:gale-gl` (`gl`), `gale-vk` (`vulkan`), `gale-null` (`null`), that an application takes at runtime scope. The Vulkan backend (lot R6, done, and R6bis: it is the default; design and facts of each lot:
 `doc/RENDER_VULKAN.md`) is a render backend like the others; its own properties, environment and files follow the choice rules.
 
 #### Properties
 
 | Property | Values | Default |
 |---|---|---|
-| `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`, priority 100), `vulkan` (`render.vk.VkRenderDevice`, priority 50), `null` (`render.nil.NullDevice`, draws nothing) | the highest priority that draws (never `null`) and that can run here: `gl` until Vulkan becomes the default (R6bis) |
+| `-Dgale.backend` | `gl` (OpenGL 4.5, `render.gl`, priority 100), `vulkan` (`render.vk.VkRenderDevice`, priority 200 since R6bis), `null` (`render.nil.NullDevice`, draws nothing) | the highest priority that draws (never `null`) and that can run here: `vulkan` (priority 200, R6bis), then `gl`; `vulkan` on a software device alone (lavapipe, llvmpipe) is passed over for `gl` (below) |
 | `-Dgale.window` | `awt`, `headless`, `sdl` (table below) | the preference of the application when it has one (`GaleApplication.setPreferredWindow`, below), else the highest priority that shows the API of the backend by default (`WindowBackendProvider.defaultFor`). The property always wins over the preference |
 | `-Dgale.platform` | `null` (and `steam`, module `gale-steam`, lot S3) | the highest priority that can open: with gale alone, the null platform (below, "The platform") |
 | `-Dgale.platform.formFactor` | `desktop`, `handheld` | what the platform detects (the null one: `desktop`); forces it whatever the platform; another value is ignored with a `WARN` |
@@ -86,8 +86,30 @@ nothing to probe.
 | no `-Dgale.backend` | the highest priority that draws (never `null`) **and that the window asked (`-Dgale.window`, else its default window) can show**; the ones below are not probed | the next one, and **one** `WARN` line of `org.atriasoft.gale.context.Backends`: `the render backend 'vulkan' cannot run (REASON); the render backend 'gl' (OPENGL) is used instead (ask for one with -Dgale.backend=NAME to refuse any replacement)`; none can run: `No render backend can run: ...` listing every reason |
 | `-Dgale.backend=NAME` | that one | no fallback: `Gale.run` throws a `GaleStartException`: `Can not allocate the interface of the GUI: The render backend 'vulkan' (-Dgale.backend) cannot run, and no other is taken in its place: REASON` |
 
-- Until Vulkan becomes the default (R6bis: its priority goes above `gl`), `gl` (100) is chosen first and Vulkan is never probed
-  without `-Dgale.backend=vulkan`.
+- Since R6bis (2026-12-13) Vulkan (priority 200) is probed first and `gl` (100) is the automatic fallback; the editors and any
+  application that must stay in OpenGL set `gale.backend=gl` when the property is absent, before `Gale.run`
+  (`if (System.getProperty("gale.backend") == null) System.setProperty("gale.backend", "gl")`), so a command line still wins.
+- **Never a software device by default.** A backend that can run but whose device would be the processor (Vulkan with lavapipe or
+  llvmpipe alone: a device of type CPU, or a software name, the rule of `RenderReport.software()`) is **put aside** by the default
+  choice (`RenderBackendProvider.unsuitableByDefault()`, called after the probe; `VkBackendProvider.softwareReason`): the next
+  backend is taken, with **one** `WARN` line of `Backends`: `the render backend 'vulkan' is not taken by default (the only Vulkan
+  device it would take is a software one (llvmpipe (LLVM 21.1.8, 256 bits), cpu): the processor would draw every frame; ask for it
+  with -Dgale.backend=vulkan (or -Dgale.vk.device=cpu) to run on it); the render backend 'gl' (OPENGL) is used instead (ask for one with
+  -Dgale.backend=NAME to refuse any replacement)`. It is taken after all when no other backend can run (no `gale-gl` on the class
+  path, OpenGL cannot show the window asked, or cannot run). **Taken without a word** with `-Dgale.backend=vulkan` (the checks that
+  run on lavapipe name it) and when the device is asked for (`-Dgale.vk.device=cpu`, `llvmpipe`, an index): a device asked for is wanted.
+  A real GPU (discrete, integrated, virtual) is never put aside: the order of the device choice puts it before the CPU one.
+- **The window and the backend agree** (`Backends`, tests in `BackendsTest`): a window pinned with `-Dgale.window=awt` (shows OpenGL
+  only) makes the default choice skip Vulkan (the one line above names the window) and take `gl` in AWT; the **preference** of the
+  application for a window that shows the API of another backend only (`setPreferredWindow("awt")`) does the same, quietly (a
+  `DEBUG` line: the application wants that window), unless Vulkan is the only backend on the class path. `-Dgale.backend=vulkan
+  -Dgale.window=awt` stays refused (`GaleStartException`, nothing probed; dementia: status 2). Never Vulkan in AWT: with the
+  preference for `sdl`, a failing SDL3 (missing, no display) leaves Vulkan without a window and the choice goes to `gl`, `sdl` then
+  `awt`; and a preferred `sdl` that passes its probe but fails to open (`SDL_CreateWindow`) gives `gl` in `awt` with **one** `WARN`
+  of `WindowContext` (`the preferred window 'sdl' failed to open (...); the window 'awt' (OPENGL) is used instead, with the render
+  backend 'gl' in place of 'vulkan'`: `Selection.fallbackBackend()`, only for a window taken for the preference and a default
+  backend; a window or a backend named has none). `headless` stays never the default window of Vulkan (`-Dgale.window=headless`
+  asks for it).
 - The window is checked **before** the probe: a candidate whose API the window asked cannot show, or that has no default window
   (Vulkan without SDL3, or without a display), is skipped without a probe and announced like the others (`the window 'sdl' cannot
   open (SDL3 cannot initialise its video (...))`). A backend named with `-Dgale.backend` and a window that cannot show it is
@@ -121,10 +143,10 @@ nothing to probe.
   `Backends.select` (`WindowContextFallbackTest`).
   A preferred window that cannot show the API of the backend at all (SDL for the null backend, or before S1.4 for OpenGL) is
   not a failure of the machine: the default window of the API is taken without a warning (a `DEBUG` line). An application that
-  asks nothing, the editors, keeps the default window: AWT for OpenGL.
-- The chain of today, for an application that prefers `sdl`: `gl` + `sdl`, then `gl` + `awt` (SDL3 or its display missing).
-  After R6bis (Vulkan above `gl`): `vulkan` + `sdl`, then `gl` + `sdl` (Vulkan cannot run), then `gl` + `awt` (SDL3 missing or
-  without video: Vulkan has no window, and `gl` falls back to the default window); the backend fallback announces the first step,
+  asks nothing gets the default window of the backend it takes: SDL3 for Vulkan, AWT for OpenGL (the editors pin `gl`, so AWT).
+- The chain since R6bis, for an application that prefers `sdl` (dementia): `vulkan` + `sdl`, then `gl` + `sdl` (Vulkan cannot run, or only
+  on a software device), then `gl` + `awt` (SDL3 missing or without video: `sdl` cannot open, and `gl` falls back to the default
+  window; or the window fails to open after its probe: `Selection.fallbackBackend()`); the backend fallback announces the first step,
   the window fallback the last. Never `vulkan` + `awt`: AWT cannot show Vulkan.
 - `BackendsTest` makes the choice with fake providers (the `sdl` window is a fake there): `mvn test` never loads `libvulkan` or SDL3.
   `tools/vk-fallback-check.sh` runs the cases with the real probe.

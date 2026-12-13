@@ -25,6 +25,6 @@ class GaleGlBoundaryTest {
 	@Test
 	void itsTestsTakeTheThreeBackends() {
 		ModuleBoundary.assertPresent("gale-gl", List.of(ModuleBoundary.GL, ModuleBoundary.VULKAN, ModuleBoundary.NULL));
-		assertEquals(List.of("gl", "vulkan", "null"), ModuleBoundary.renderBackends());
+		assertEquals(List.of("vulkan", "gl", "null"), ModuleBoundary.renderBackends());
 	}
 }

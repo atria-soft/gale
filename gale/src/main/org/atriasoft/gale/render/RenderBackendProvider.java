@@ -40,6 +40,18 @@ public interface RenderBackendProvider {
 	}
 
 	/**
+	 * Why this backend, that can run, should not be taken when the application did not ask for it by name (R6bis): the machine only
+	 * has a software device for it (Vulkan on llvmpipe or lavapipe, the processor draws every frame) while another backend may do
+	 * better (OpenGL). The default choice puts such a backend aside, announces it, and takes it only when no other backend can run;
+	 * {@code -Dgale.backend=NAME} takes it whatever this says. Called only on the main thread, after {@link #unavailable()} said nothing,
+	 * and it must not throw (an exception counts as nothing against the backend) nor open a window.
+	 * @return the reason, null when nothing is known against taking it by default (the default)
+	 */
+	default String unsuitableByDefault() {
+		return null;
+	}
+
+	/**
 	 * Make the device on the surface of the window: on the render thread, with the context of the surface current (OpenGL),
 	 * each time the surface gets a new context (the old device is abandoned first).
 	 * @param window the open window

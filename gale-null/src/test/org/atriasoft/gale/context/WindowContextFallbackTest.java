@@ -164,6 +164,46 @@ class WindowContextFallbackTest {
 	}
 
 	@Test
+	void aPreferredWindowOfVulkanThatFailsToOpenGivesTheWindowOfTheNextBackendNeverVulkanInTheFallbackWindow() {
+		final Made sdl = new Made();
+		final Made fallback = new Made();
+		final RenderBackendProvider vulkan = new RenderBackendProvider() {
+			@Override
+			public String name() {
+				return "vulkan";
+			}
+
+			@Override
+			public int priority() {
+				return 200;
+			}
+
+			@Override
+			public RenderApi api() {
+				return RenderApi.VULKAN;
+			}
+
+			@Override
+			public org.atriasoft.gale.render.RenderDevice create(final WindowBackend window) {
+				throw new AssertionError("Vulkan must not be made in the fallback window");
+			}
+		};
+		final Backends.Selection selection = new Backends.Selection(vulkan,
+				WindowContextFallbackTest.provider("sdl", new RenderException("sdl", "SDL_CreateWindow failed: no display", ""), sdl),
+				WindowContextFallbackTest.provider("headless", null, fallback), WindowContextFallbackTest.NONE);
+		try (Watch warnings = new Watch(WindowContext.class)) {
+			final WindowContext context = WindowContext.create(new StopApplication(), new String[0], preferred -> selection);
+			assertEquals(1, warnings.lines(Level.WARN).size(), warnings.lines(Level.WARN).toString());
+			final String line = warnings.lines(Level.WARN).get(0);
+			assertTrue(line.contains("preferred window 'sdl' failed to open") && line.contains("the window 'headless' (NONE) is used instead")
+					&& line.contains("with the render backend 'null' in place of 'vulkan'"), line);
+			assertSame(fallback.window.get(), context.getWindow());
+			assertEquals(0, context.run());
+		}
+		assertEquals(1, sdl.closed.get());
+	}
+
+	@Test
 	void aWindowThatWasAskedForIsNeverReplacedAndItsFailureNamesTheOtherWindows() {
 		final Made sdl = new Made();
 		final RuntimeException failure = new RenderException("sdl", "SDL_CreateWindow failed: no OpenGL here", "");

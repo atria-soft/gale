@@ -9,7 +9,7 @@ import org.atriasoft.gale.window.WindowBackend;
 import org.lwjgl.opengl.GL11C;
 
 /**
- * The OpenGL backend ({@code -Dgale.backend=gl}), the default one: a {@link GlDevice} on the context of the surface, which
+ * The OpenGL backend ({@code -Dgale.backend=gl}), the automatic fallback of Vulkan (R6bis; priority 100): a {@link GlDevice} on the context of the surface, which
  * must be current on the calling thread. The AWT canvas loads the capabilities itself; a window that makes its context without
  * loading anything of OpenGL (the SDL3 window, a {@link GlContextSurface}) has them loaded here, through the functions it gives
  * ({@link GlContextLoader}).

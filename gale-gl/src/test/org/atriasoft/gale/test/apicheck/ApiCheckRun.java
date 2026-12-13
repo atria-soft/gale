@@ -19,7 +19,7 @@ import org.atriasoft.gale.render.vk.VkValidationWatch;
 
 /**
  * Not a unit test: the API mode of the render API check, through {@code Gale.run} on the backend and the window the
- * properties choose ({@code -Dgale.backend}, {@code -Dgale.window}; OpenGL in an AWT window by default, so under Xvfb for
+ * properties choose ({@code -Dgale.backend}, {@code -Dgale.window}; the script pins {@code gl} (Vulkan is the default since R6bis), in an AWT window by default, so under Xvfb for
  * {@code tools/render-api-check.sh}). Draws the grid of {@link RenderApiCheck} with the native twins of its programs (the
  * only ones a Vulkan device loads) through the frames gale opens, three of them (the ring regions are reused from the third),
  * and writes what the device holds at the end of the last as {@code api-mode.rgba} (raw RGBA, rows top-down, the format of

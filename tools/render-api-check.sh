@@ -83,9 +83,10 @@ export DISPLAY=":$(cat "$DISPLAY_FILE")"
 unset WAYLAND_DISPLAY
 export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=${LP_NUM_THREADS:-4}
 STATUS=0
-# The window of the API mode: AWT (the default of OpenGL), or the SDL3 window with its own OpenGL context.
+# The window of the API mode: AWT (the default window of OpenGL), or the SDL3 window with its own OpenGL context.
 # lavapipe and llvmpipe on purpose: their advice is an INFO line, not the WARN a player would get (doc/RUNTIME.md, "Diagnostics")
-MODE_FLAGS=(-Dgale.diag.softwareExpected=true)
+# OpenGL pinned: Vulkan is the default since R6bis, and this mode is the one that compares to the OpenGL grid
+MODE_FLAGS=(-Dgale.backend=gl -Dgale.diag.softwareExpected=true)
 if [ "$WINDOW" = sdl ]; then
 	ldconfig -p 2> /dev/null | grep -q 'libSDL3\.so\.0' || [ -e /usr/lib/libSDL3.so.0 ] || [ -e /usr/lib64/libSDL3.so.0 ] \
 		|| { echo "render-api-check: libSDL3.so.0 is missing (package sdl3)" >&2; exit 2; }

@@ -117,10 +117,14 @@ public final class WindowContext extends GaleContext {
 						WindowContext.otherWindows(selection.window().name(), selection.backend().api()));
 				throw first;
 			}
-			LOGGER.warn("The preferred window '{}' failed to open ({}): the window '{}' ({}) is used instead (ask for one with -D{}=NAME to refuse any replacement)",
-					selection.window().name(), WindowContext.reason(first), fallback.name(), selection.backend().api(), Backends.WINDOW_PROPERTY);
+			// Vulkan in the preferred SDL window, which fails to open: no other window shows Vulkan, the next backend takes its own (never Vulkan in AWT)
+			final RenderBackendProvider backend = selection.fallbackBackend() != null ? selection.fallbackBackend() : selection.backend();
+			LOGGER.warn("The preferred window '{}' failed to open ({}): the window '{}' ({}) is used instead{} (ask for one with -D{}=NAME to refuse any replacement)",
+					selection.window().name(), WindowContext.reason(first), fallback.name(), backend.api(),
+					backend == selection.backend() ? "" : ", with the render backend '" + backend.name() + "' in place of '" + selection.backend().name() + "'",
+					Backends.WINDOW_PROPERTY);
 			try {
-				return new WindowContext(application, args, selection.backend(), fallback.create());
+				return new WindowContext(application, args, backend, fallback.create());
 			} catch (final RuntimeException | LinkageError second) {
 				second.addSuppressed(first);
 				throw second;

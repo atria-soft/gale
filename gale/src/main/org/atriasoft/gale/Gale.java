@@ -89,8 +89,9 @@ public class Gale {
 	 *       Does not exist in the android platform, then gale call other start
 	 *       and stop function, to permit to have only one code
 	 * @note The main can not be in the gale, due to the fact thet is an librairy
-	 * @note The window and the render backend are chosen by {@code -Dgale.window} and {@code -Dgale.backend} (AWT and
-	 *       OpenGL by default, see {@link org.atriasoft.gale.context.Backends}).
+	 * @note The window and the render backend are chosen by {@code -Dgale.window} and {@code -Dgale.backend} (Vulkan in the
+	 *       SDL3 window by default, OpenGL in AWT as the automatic fallback, see {@link org.atriasoft.gale.context.Backends}; an
+	 *       application that must stay in OpenGL sets {@code gale.backend=gl} when the property is absent, before this call).
 	 * @param application just created instance of the applicationo
 	 * @param arg Standard argv
 	 * @return the exit code of the application for a window that runs its loop here (headless), 0 for one that runs it on
