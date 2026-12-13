@@ -274,7 +274,7 @@ les événements de dépôt et d'écran sont lus dans `handle` ; la pipette ne t
    l'application.
 3. **`tools/sdl-x11-input-check.sh`** (Xvfb à soi, `x11`) : chaque curseur posé sans erreur ; un Xvfb `+xinerama` à deux écrans :
    `monitors()` en donne 2, `setMonitor(1)` déplace la fenêtre (`xdotool getwindowgeometry`) ; presse-papiers aller-retour avec
-   `xclip -display` sur son propre Xvfb (Q-S5-2 (a)).
+   Tk et un petit programme SDL sur son propre Xvfb (Q-S5-2 (a) ; `xclip` n'est pas installé).
 4. **Filets** (§5) et **l'essai à la main** (S5.5) pour ce que Xvfb ne montre pas : un vrai dépôt depuis le gestionnaire de fichiers,
    la méthode de saisie, les thèmes de curseurs, la pipette du portail, une session Wayland native si elle existe.
 
@@ -539,3 +539,79 @@ Commits : générateur et liste ; liaisons générées avec leur test de fraîch
   commit de la liste et de la sortie ensemble ; (6) les fonctions de test (`glClear`, `glClearColor`, `glIsEnabled`…) sont dans la table
   de production (une instance les lie, quelques adresses de trop, sans coût) ; (7) `GlContextLoader` et `GlContextLoaderTest` ne sont
   pas touchés ; l'adresse d'une fonction `critical` ne doit jamais être celle d'un rappel Java.
+
+### S5.0, la sonde (2026-12-13, aucun commit)
+
+Copies de scratch des scripts (jamais commises) : `ui-reference.sh` d'ewol et `scene-check.sh` d'ege avec `-Dgale.window=sdl
+-Dgale.backend=gl -Dgale.gl.samples=1`, `SDL_VIDEO_DRIVER=x11`, `SDL_VIDEO_ALLOW_SCREENSAVER=1`, `__GLX_VENDOR_LIBRARY_NAME=mesa`,
+`__EGL_VENDOR_LIBRARY_FILENAMES` vers `50_mesa.json`, leur Xvfb à eux (`-displayfd`), llvmpipe, le pointeur garé en `1279 719`.
+
+1. **ewol `ui-reference` : 24 scènes sur 24 à 0 px** (`REF_FUZZ=0 REF_MAX_PIXELS=0`). La fenêtre SDL est prouvée par une exécution `INFO`
+   (`Render backend 'gl' (OPENGL) in the window 'sdl'`, `video driver 'x11'`).
+2. **ege `scene-check`** : `materials`, `skybox`, `postprocess`, `debug`, `widget`, `widgetoff` à 0 px ; le contrôle « `widgetoff`
+   contre `widget` » passe comme le filet le définit (137 pixels différents, au plus 150 permis).
+3. **`render-api-check.sh --window sdl`** (x11, Xvfb, llvmpipe) : réussi, mode API à 0 px sur les 10 cellules contre la première
+   exécution AWT, deux exécutions égales.
+4. **`offscreen` + EGL contre GLX** (la grille d'`ApiCheckRun`, llvmpipe vérifié, `LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe`) :
+   **9 cellules sur 10 à 0 px ; la cellule 4 (mélange alpha) diffère de 2 368 px** (RVB seul, alpha égal, par exemple `800080` en GLX
+   contre `e000e0` en EGL). Cause non cherchée. **Conséquence pour S5.2 : la grille de gale reste sur `x11` dans un Xvfb ; `offscreen`
+   n'est pas un substitut à 0 px** (S5.8 peut chercher la cause : le pilote `offscreen` n'a pas la même gestion du mélange que GLX).
+5. **Les 20 curseurs système et un curseur en couleur sous `x11`** : tous créés (`SdlParityRun x11`), les 30 formes de `Cursor` sont
+   posées et SDL dit laquelle est affichée ; deux valeurs de `Cursor` qui vont sur le même curseur donnent le même objet (cache par
+   curseur système ou par glyphe, pas par valeur).
+6. **Source de SDL 3.4.20 pour les dépôts** (X11 et Wayland) : le texte déposé est coupé à chaque `\r\n` (un `DROP_TEXT` par ligne, les
+   lignes vides perdues) ; une liste d'URI passe par `SDL_URIToLocal` (une URI qui n'est pas un fichier, un commentaire : aucun événement,
+   mais `DROP_COMPLETE` vient) ; `XdndLeave` donne `DROP_COMPLETE` sans donnée ; `SDL_SendDrop` envoie `DROP_BEGIN` tout seul avant le
+   premier événement d'une suite ; `FILE`, `TEXT` et `COMPLETE` portent la dernière position vue (`COMPLETE` la garde avant de la
+   remettre à zéro) ; les chaînes sont temporaires (à copier tout de suite).
+7. **Presse-papiers sous Xvfb** : `xclip` n'est pas installé ; voir S5.1 (Tk et un programme C sur SDL3 à la place).
+
+### S5.1, la parité de la fenêtre SDL (2026-12-13, gale)
+
+Commits (un sujet chacun) : curseurs ; dépôts ; pipette ; écrans et centrage à l'ouverture ; économiseur d'écran (`GaleApplication`) ;
+économiseur d'écran (`Gale`, pour un `main` sans application) ; presse-papiers ; contrôle de la fin du processus ; documentation.
+Contrôles : `tools/sdl-input-check.sh` (nouvelle section 4 : `SdlParityRun offscreen`, puis la même sur un bus de session privé),
+`tools/sdl-x11-input-check.sh` (`SdlParityRun x11` sur le même Xvfb, avec un autre programme sur l'écran pour le presse-papiers).
+
+- **Curseurs** : `SDL_CreateSystemCursor`, `SDL_CreateColorCursor`, `SDL_GetDefaultCursor`, `SDL_SetCursor`, `SDL_DestroyCursor`,
+  `SDL_ShowCursor`, `SDL_HideCursor` ; `CursorImages` (les sept glyphes dessinés, déplacés d'`AwtCursors`) ; pendant la capture du
+  pointeur la forme est gardée et remise au relâchement. Sous `offscreen` SDL ne sait pas créer de curseur système (DEBUG « not
+  currently supported ») : le curseur par défaut reste. Tests : `SdlCursorsTest`, `CursorImagesTest`, `AwtCursorsTest`.
+- **Dépôts** : `SdlDrop` (pur) traduit `DROP_BEGIN`/`POSITION`/`FILE`/`TEXT`/`COMPLETE` en `ENTER`, `OVER`, puis `DROP` (fichiers de
+  préférence, sinon le texte joint par `\n`) ou `LEAVE` ; **écart avec AWT** : SDL ne dit le genre qu'au dépôt, le glissement en cours
+  porte le nouveau `DropData.Kind.UNKNOWN` (`SOME_DATA`), ewol ne s'en sert pas (`payloadOf` rend null) ; `acceptExternalDrop` n'a pas
+  d'effet (SDL n'a pas de réponse à la source). Position : pixels de la surface, origine en bas à gauche, comme les pointeurs. Pas de
+  vrai XDND testé (S5.5, à la main) : `SdlParityRun` pousse les événements (`SDL_PushEvent`).
+- **Pipette** (Q-S5-1) : le portail seul (`ChainedScreenPicker` d'un `PortalScreenPicker`) ; `canPickScreenColor` est vrai quand le bus de
+  session est joignable au premier coup d'œil (**« offre » = bus, pas `PickColor`** : un portail absent ou sans cette méthode finit par
+  `unsupported`, ce que ewol doit tolérer) ; aucun appel de SDL, n'importe quel fil. Contrôle : sans bus, pas d'offre ; sur un
+  `dbus-daemon` privé sans portail, l'offre puis `unsupported`.
+- **Écrans** : `SDL_GetDisplays`, `SDL_GetDisplayName`, `SDL_GetDisplayBounds`, `SDL_GetPrimaryDisplay`, `SDL_GetDisplayForWindow`,
+  `SDL_ShowWindow`, `SDL_free` ; fenêtre créée `SDL_WINDOW_HIDDEN`, placée, montrée ; `monitors()` met l'écran principal en tête
+  (**écart : `MonitorInfo` dit que l'indice 0 est le principal, SDL donne son propre ordre**), `setMonitor(i)` centre (`-1` : principal ;
+  un écran inexistant : `WARN`, rien ne bouge) ; la densité d'écran n'est pas dans `MonitorInfo` (la densité est déjà lue par fenêtre).
+  **Xvfb ne montre qu'un écran à SDL** : `+xinerama` n'en donne qu'un, deux `-screen` en donnent deux superposés en `0,0` (inutilisables) ;
+  le contrôle à deux écrans prévu au §2.9 devient un seul écran (liste, centrage mesuré, `setMonitor` : `SdlParityRun x11`) et le
+  multi-écran réel reste à la main (S5.5). Tests purs : `SdlMonitorsTest`.
+- **Économiseur d'écran** : `SDL_EnableScreenSaver`, `SDL_DisableScreenSaver`, `SDL_ScreenSaverEnabled` ;
+  `GaleApplication.setScreenSaverAllowed` (vrai par défaut) et, pour un `main` sans application (ewol fait la sienne dans `run`),
+  `Gale.setScreenSaverAllowed`, porté par `WindowIdentity` pour un seul run ; `WindowConfig` a un composant de plus, `screenSaverAllowed`
+  (l'ancien constructeur à 7 arguments le met à vrai). **dementia doit appeler `Gale.setScreenSaverAllowed(false)`** (une ligne dans
+  `LaunchWindow.apply`) pour garder l'état d'aujourd'hui. Vérifié avec le hint de SDL à 0 puis à 1 pour que l'appel de la fenêtre,
+  non le défaut de SDL, soit ce qu'on voit.
+- **Presse-papiers** (Q-S5-2) : `ClipBoard` n'était qu'un tampon vide ; il garde maintenant le dernier texte de chaque tampon dans le
+  processus et passe les deux externes à un `ClipboardBackend` que la fenêtre installe (`SdlClipboard`, sur le fil de la boucle ; un
+  autre fil : `WARN` une fois, le processus répond). `get` lit le système à chaque appel. `SDL_SetClipboardText`/`GetClipboardText`,
+  `SDL_SetPrimarySelectionText`/`GetPrimarySelectionText`. **Effet pour ewol** : `AppClipboard` (copie locale en secours) et `TextField`
+  lisent désormais le presse-papiers du système sous la fenêtre SDL, sans changement de leur côté. **Fait de SDL 3.4.20 (X11)** :
+  deux clients SDL ne se voient pas toujours après qu'un des deux ait possédé le presse-papiers (la liste des cibles `TARGETS` renvoyée
+  par le propriétaire SDL est alors réduite à `TARGETS` : `SDL_GetClipboardText` rend une chaîne vide) ; un client Tk ne montre pas le défaut ;
+  le contrôle utilise donc Tk (`tools/x11-clipboard-owner.py`) pour posséder le presse-papiers de copier-coller et un petit programme
+  SDL (`tools/sdl-clipboard.c`) pour la sélection primaire et pour lire. Sans `python3` + `tkinter` le contrôle le dit et saute ce sens.
+  Risque réel de l'utilisateur : copier dans gale, copier ailleurs avec un programme SDL, coller dans gale peut rendre l'ancien texte
+  du processus (SDL rend une chaîne vide). Le pilote `offscreen` garde les deux tampons dans SDL même.
+- **Fin du processus** : `Gale.run` rend le code et la JVM s'arrête seule quand ses fils s'arrêtent (`-Dparity.nohalt` dans la
+  seconde exécution de `sdl-input-check.sh` : `main` rend sans `halt`, la JVM finit seule, sans le délai du script). Pour les éditeurs, c'est
+  S5.4 (`xdotool windowclose` sur chacun). Titre et icône existaient déjà (`SDL_SetWindowTitle`, `SDL_SetWindowIcon`) : rien à changer.
+- **Pour S5.2 et la suite** : la grille n'est pas à 0 px sous `offscreen` (cellule 4) ; le choix de pilote vidéo reste à SDL (Q-S5-4) ;
+  le genre d'un dépôt est inconnu pendant le glissement ; `Backends.java` et le choix de fenêtre n'ont pas été touchés.

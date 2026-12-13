@@ -17,7 +17,7 @@
 `Gale.run(application, args)` opens the window and the render backend that `-Dgale.window` and `-Dgale.backend` choose
 (AWT and OpenGL by default; `-Dgale.backend=null` runs without a screen in a headless window; `-Dgale.backend=vulkan` in the
 SDL3 window): see `RUNTIME.md#startup-the-window-and-the-render-backend`. Size, position, monitor and vertical sync set on the
-application before `Gale.run` are those of the window when it opens. `onCreate` may run before the render device exists (the AWT window makes
+application before `Gale.run` are those of the window when it opens (the SDL window opens hidden, is placed, centred on the monitor asked or the primary one when no position is given, then shown; `monitors()` lists SDL's displays, the primary one first; `setMonitor(i)` centres the window on one). `GaleApplication.setScreenSaverAllowed(boolean)` (and, from a `main` that holds no application, `Gale.setScreenSaverAllowed`) says whether the screen saver may start while the window is open: true by default, as AWT always allowed it; only the SDL window acts on it, because SDL stops the screen saver unless told (a game says false). `onCreate` may run before the render device exists (the AWT window makes
 it at its first paint): objects of the device are made from the first `onDraw` on (`context.getRenderDevice()`).
 
 ### Closing the application
@@ -46,7 +46,7 @@ process, and a window destroyed during the exit could hang it (`AwtWindow.shutdo
 |----------|------------|
 | `onKeyboard(special, type, value, state)` | `KeySpecial`, `KeyKeyboard`, `Character`, `KeyStatus` |
 | `onPointer(special, type, pointerID, pos, state)` | `KeySpecial`, `KeyType`, `int`, `Vector2f`, `KeyStatus` |
-| `onClipboardEvent(clipboardID)` | Clipboard event |
+| `onClipboardEvent(clipboardID)` | Clipboard event: `ClipBoard.request(id)` tells the application (on its queue) that `ClipBoard.get(id)` can be read. `ClipBoard.set/get` keep the last text of each of the ten internal buffers and of the two external ones (`CLIPBOARD_STD`, `CLIPBOARD_SELECTION`) in the process; the SDL window (lot S5.1) installs the clipboard of the system (`ClipboardBackend`, text only: `SDL_SetClipboardText`/`SDL_GetClipboardText` and `SDL_SetPrimarySelectionText`/`SDL_GetPrimarySelectionText`) while it is open, so the two external buffers go to and come from other programs; on a thread other than the window's, SDL is not called (one `WARN`) and the process value answers. `get` reads the system each time (no stale copy), and falls back to the last text of the process when the system has none. The AWT window installs nothing: the buffers stay in the process |
 | `onExternalDrag(status, pos, data)` | `DragStatus` (`ENTER`, `OVER`, `LEAVE`, `DROP`), `Vector2f`, `DropData` |
 
 **Drops from other programs.** Files or a text dragged from another program (a file manager, a browser) reach
@@ -127,7 +127,7 @@ offered, then unsupported).
 | `setVsync(boolean)`, `isVsync()` | Wait for the vertical blank at each frame or not: off by default, changed at run time (swap interval under OpenGL, present mode under Vulkan); `-Dgale.vsync=true\|false` forces it |
 | `setPreferredWindow(String)`, `getPreferredWindow()`; `Gale.setPreferredWindow(String)` | The window the application prefers (`sdl` for a game), before `Gale.run` (the static one is for a `main` without an application yet, ewol's `Ewol.run` making its own); `-Dgale.window` overrides it; when it cannot open here (SDL3 absent, no display), or passes that check and then fails to open (`SDL_CreateWindow`, no OpenGL 4.5 context), the default window of the API is taken with one `WARN`; set after `Gale.run` chose the window it is ignored, with a `WARN` (doc/RUNTIME.md, "Choice and fallback"). The editors ask nothing: AWT for OpenGL |
 | `getAspectRatio()` | Get width/height ratio |
-| `setCursor(Cursor)`, `getCursor()` | Change the cursor of the window (recorded at once, applied on the GUI thread). The AWT backend maps every `Cursor` value to an AWT cursor: the predefined ones where AWT has one, glyphs drawn with Java2D for `grab`, `grabbing`, `notAllowed`, `resizeColumn`, `resizeRow`, `resizeNwSe`, `resizeNeSw` and `none` (a transparent cursor). No custom image cursor with a hotspot. SDL and headless have no cursor (headless records it: `HeadlessWindow.cursor()`) |
+| `setCursor(Cursor)`, `getCursor()` | Change the cursor of the window (recorded at once, applied on the GUI thread). The AWT backend maps every `Cursor` value to an AWT cursor: the predefined ones where AWT has one, glyphs drawn with Java2D for `grab`, `grabbing`, `notAllowed`, `resizeColumn`, `resizeRow`, `resizeNwSe`, `resizeNeSw` and `none` (a transparent cursor). No custom image cursor with a hotspot. The SDL window (lot S5.1) maps the 30 values to the 20 system cursors of SDL (`SdlCursors`, total `switch`), the same glyphs drawn for the seven that have none (`CursorImages`, shared with AWT) and a hidden cursor for `none`; while the pointer is grabbed (relative mouse) the shape is kept and put back at the release. Headless has no cursor (it records it: `HeadlessWindow.cursor()`) |
 | `markDrawingIsNeeded()` | Request next frame redraw |
 | `exit()` | Exit the application |
 
