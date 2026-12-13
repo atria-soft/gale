@@ -266,8 +266,12 @@ haute densité (§2.8), clavier et souris multiples.
   pourtant ses positions par la densité et `setSize` par son inverse (gale parle en pixels, `SDL_SetWindowSize` en coordonnées de
   fenêtre) : le jour où ewol suit le DPI (son domaine), il suffira d'allumer le drapeau. `WINDOW_DISPLAY_SCALE_CHANGED` : une ligne
   `DEBUG`.
-- **Focus** : `FOCUS_LOST` relâche ce qui est tenu (§2.3) ; `FOCUS_GAINED` rien. La pause du jeu à la perte du focus n'est pas dans
-  S1 (dementia ne la fait pas aujourd'hui ; l'overlay de Steam la demandera en S3).
+- **Focus** : `FOCUS_LOST` relâche ce qui est tenu (§2.3) ; `FOCUS_GAINED` rien. **Depuis S4.7 (2026-12-13)** la fenêtre dit aussi le focus à
+  l'application (`WindowListener.focusChanged`, à l'ouverture d'après `SDL_WINDOW_INPUT_FOCUS`, puis à chaque événement ; `GaleContext.onFocusChange` appelle
+  sur la boucle, avant l'image, une fois par changement) : dementia met la partie en pause à la perte (`FocusPause`).
+- **Plein écran** (fait en S4.7) : `SdlWindow.setFullScreen` appelle `SDL_SetWindowFullscreen(fenêtre, bool)` sans jamais fixer de mode : sans bordure à la
+  taille du bureau, comme ci-dessus. Mesuré sous Xvfb + awesome : la fenêtre prend la taille de l'écran (1920 x 1080 pour un écran de cette taille) et le jeu
+  recommence à dessiner à cette taille. Le choix de l'écran (`setMonitor`, `monitors()`) reste journalisé : le Deck n'a qu'un écran.
 
 ### 2.9 GL dans la fenêtre SDL, et LWJGL
 

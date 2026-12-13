@@ -102,7 +102,8 @@ Ceux dont le doute est réel portent la mention « à vérifier » à côté.
 1. `UserData.directory()` ignore `XDG_DATA_HOME` (`UserData.java:25-27`). Pour Auto-Cloud c'est une **qualité** (un chemin fixe
    sous la racine « home ») : le jour où le jeu suivrait `XDG_DATA_HOME`, la configuration Auto-Cloud devrait suivre aussi.
 2. Pas de pause à la perte du focus de la fenêtre : un joueur qui fait Alt+Tab en partie laisse les robots jouer. Un petit lot de
-   dementia, indépendant de S2 (le même chemin que l'overlay, §2.8).
+   dementia, indépendant de S2 (le même chemin que l'overlay, §2.8). **Fait en S4.7 (2026-12-13)** : gale dit le focus
+   (`WindowListener.focusChanged`, `GaleContext.onFocusChange`, SDL et AWT), dementia le lit (`FocusPause`, `dementia/doc/RULES_PLATFORM.md`).
 3. dementia ne nomme pas son application pour le gestionnaire de fenêtres (`Gale.setApplicationName`) : sous Steam, le regroupement
    des fenêtres et l'icône de gamescope suivent la classe X11. Pour S4.
 
@@ -232,7 +233,9 @@ et le chemin de la bibliothèque seront des options de `gale-steam` (§2.10).
 
 Comme `NullSoundSink` : n'ouvre rien, ne garde rien, ne lève jamais. `user()` : nom vide, `Locale.getDefault()` ; `formFactor()` :
 `DESKTOP` (ou la propriété) ; `unlockAchievement` : une ligne `DEBUG` (`Achievement FIRST_BLOOD: no platform, not kept`) pour voir le
-suivi des succès travailler pendant le développement ; `isAchievementUnlocked` : `false` ; overlay jamais ouvert. Pas de succès locaux
+suivi des succès travailler pendant le développement ; `isAchievementUnlocked` : `false` ; overlay jamais ouvert. **`formFactor()`** : `DESKTOP`,
+sauf `SteamDeck=1` dans l'environnement (Steam le pose pour tout jeu lancé sur le Deck, un « jeu non-Steam » compris : S4.7, `FormFactor.ofSteamDeck`),
+et la propriété la force dans les deux cas. Pas de succès locaux
 (un fichier dans le dossier du joueur) : seulement si Q-S2-5 le demande un jour, sous forme d'une implémentation `local`.
 
 ### 2.8 Overlay : rendu forcé, pause, pointeur

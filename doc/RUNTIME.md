@@ -246,7 +246,7 @@ samples (4); where no visual has them SDL refuses the window, which is made agai
 loop, the thread that opened the window; `render.gl` loads LWJGL's functions through `SDL_GL_GetProcAddress` (`GlContextSurface`, `GL.create(FunctionProvider)`, which `render.gl.GlContextLoader` undoes when the window closes: capabilities of the closing thread dropped, provider destroyed, the library of the platform loaded again, so that an AWT window opened later in the same JVM works); the window
 sets `SDL_GL_SetSwapInterval` before a frame when the vertical sync setting changed (a best effort: Xvfb has no swap control, one `DEBUG` line, the budget of the loop holds the frame
 rate) and swaps after a frame that drew (`GlPresenter`). The context is destroyed before the window. AWT stays the default window of OpenGL.
-Full screen and the monitors are still lot S1 work: asked, they log one `INFO` line and do nothing. SDL's signal handlers are off (`SDL_HINT_NO_SIGNAL_HANDLERS`):
+Full screen is `SDL_SetWindowFullscreen` without a mode (borderless, at the size of the desktop; `GaleContext.setFullScreen`, lot S4.7); the monitors are still lot S1 work: asked, they log one `INFO` line and do nothing. SDL's signal handlers are off (`SDL_HINT_NO_SIGNAL_HANDLERS`):
 Ctrl+C ends the JVM as usual. When the last window closes, `SDL_Quit` is called. The device presents through a swapchain made at
 the first frame close and made again when the window is resized, the vertical sync changes or the presentation engine says it is out
 of date (`B8G8R8A8_UNORM`, `minImageCount + 1` images, opaque). **macOS (untested): SDL's video must run on the main thread of the
