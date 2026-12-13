@@ -287,6 +287,10 @@ final class Sdl {
 	private final MethodHandle getWindowPixelDensity;
 	private final MethodHandle getDisplayForWindow;
 	private final MethodHandle getCurrentDisplayMode;
+	private final MethodHandle setClipboardText;
+	private final MethodHandle getClipboardText;
+	private final MethodHandle setPrimarySelectionText;
+	private final MethodHandle getPrimarySelectionText;
 	private final MethodHandle enableScreenSaver;
 	private final MethodHandle disableScreenSaver;
 	private final MethodHandle screenSaverEnabled;
@@ -358,6 +362,10 @@ final class Sdl {
 		this.getWindowPixelDensity = Sdl.link(library, "SDL_GetWindowPixelDensity", FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, pointer));
 		this.getDisplayForWindow = Sdl.link(library, "SDL_GetDisplayForWindow", FunctionDescriptor.of(ValueLayout.JAVA_INT, pointer));
 		this.getCurrentDisplayMode = Sdl.link(library, "SDL_GetCurrentDisplayMode", FunctionDescriptor.of(pointer, ValueLayout.JAVA_INT));
+		this.setClipboardText = Sdl.link(library, "SDL_SetClipboardText", FunctionDescriptor.of(bool, pointer));
+		this.getClipboardText = Sdl.link(library, "SDL_GetClipboardText", FunctionDescriptor.of(pointer));
+		this.setPrimarySelectionText = Sdl.link(library, "SDL_SetPrimarySelectionText", FunctionDescriptor.of(bool, pointer));
+		this.getPrimarySelectionText = Sdl.link(library, "SDL_GetPrimarySelectionText", FunctionDescriptor.of(pointer));
 		this.enableScreenSaver = Sdl.link(library, "SDL_EnableScreenSaver", FunctionDescriptor.of(bool));
 		this.disableScreenSaver = Sdl.link(library, "SDL_DisableScreenSaver", FunctionDescriptor.of(bool));
 		this.screenSaverEnabled = Sdl.link(library, "SDL_ScreenSaverEnabled", FunctionDescriptor.of(bool));
@@ -1057,6 +1065,44 @@ final class Sdl {
 				return 0.0f;
 			}
 			return mode.reinterpret(Sdl.DISPLAY_MODE_REFRESH_RATE + 4).get(ValueLayout.JAVA_FLOAT, Sdl.DISPLAY_MODE_REFRESH_RATE);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_SetClipboardText} or {@code SDL_SetPrimarySelectionText}: the video thread only.
+	 * @param primary true for the selection of the middle button, false for the clipboard of copy and paste
+	 * @param text the text
+	 * @return false when SDL refuses (no primary selection on this video driver)
+	 */
+	boolean setClipboardText(final boolean primary, final String text) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment value = call.allocateFrom(text);
+			return primary ? (boolean) this.setPrimarySelectionText.invokeExact(value) : (boolean) this.setClipboardText.invokeExact(value);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetClipboardText} or {@code SDL_GetPrimarySelectionText}: the video thread only. SDL gives an empty string, to free,
+	 * when there is no text.
+	 * @param primary true for the selection of the middle button, false for the clipboard of copy and paste
+	 * @return the text, "" for none
+	 */
+	String clipboardText(final boolean primary) {
+		try {
+			final MemorySegment text = primary ? (MemorySegment) this.getPrimarySelectionText.invokeExact()
+					: (MemorySegment) this.getClipboardText.invokeExact();
+			if (text.address() == 0) {
+				return "";
+			}
+			try {
+				return Sdl.string(text);
+			} finally {
+				this.free.invokeExact(text);
+			}
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

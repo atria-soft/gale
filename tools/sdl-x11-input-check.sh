@@ -507,8 +507,21 @@ fi
 # What the window gives besides the inputs (lot S5.1): every cursor shape shown to SDL's x11 driver, which makes the real cursors of the
 # server (the core cursors of the X font, or the theme); SdlParityRun asks SDL which one is shown. Same Xvfb, checked again.
 own_display || exit 2
+# The clipboard needs another program on the display: tools/sdl-clipboard.c reads and sets it through SDL3, as any application does.
+CLIP_FLAG=()
+if cc -O1 -o "$OUT/sdl-clipboard" tools/sdl-clipboard.c -lSDL3 2> "$OUT/sdl-clipboard.log"; then
+	CLIP_FLAG=("-Dparity.clipboard=$OUT/sdl-clipboard")
+else
+	echo "skip the clipboard with another program (tools/sdl-clipboard.c does not build: the headers and libSDL3, see $OUT/sdl-clipboard.log)"
+fi
+# ... and a client that is not SDL to own the clipboard of copy and paste (Tk; SDL against SDL does not always see the change of owner)
+if python3 -I -c "import tkinter" 2> /dev/null; then
+	CLIP_FLAG+=("-Dparity.clipboardOwner=$PWD/tools/x11-clipboard-owner.py")
+else
+	echo "skip the clipboard owned by a Tk program (python3 with tkinter is missing): an SDL helper owns it, and the paste may not be seen"
+fi
 echo "=== what the window gives besides the inputs (SdlParityRun under the x11 driver)"
-setsid timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m "${APP_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \
+setsid timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m "${APP_FLAGS[@]}" "${CLIP_FLAG[@]}" --enable-native-access=ALL-UNNAMED \
 	-cp "$CP" org.atriasoft.gale.window.sdl.SdlParityRun x11 > "$OUT/parity.log" 2>&1 &
 GAME_PID=$!
 wait "$GAME_PID"

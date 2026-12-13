@@ -7,18 +7,24 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
+import org.atriasoft.gale.context.ClipBoard;
+import org.atriasoft.gale.context.ClipboardList;
 import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.DragStatus;
@@ -125,6 +131,9 @@ public final class SdlParityRun {
 		private int frames;
 		private int next;
 		private Step pending;
+		/** The step that waits for something outside (another program): the frames go on, and the next step comes when it is true or late. */
+		private BooleanSupplier waiting;
+		private long waitUntil;
 		private final List<String> drags = new ArrayList<>();
 
 		ParityApplication(final String mode, final boolean bus) {
@@ -188,6 +197,13 @@ public final class SdlParityRun {
 				}
 				this.pending = null;
 			}
+			if (this.waiting != null) {
+				if (!this.waiting.getAsBoolean() && System.nanoTime() < this.waitUntil) {
+					markDrawingIsNeeded();
+					return;
+				}
+				this.waiting = null;
+			}
 			if (this.next >= this.steps.size()) {
 				drawing.stop();
 				return;
@@ -223,6 +239,136 @@ public final class SdlParityRun {
 			this.pickSteps();
 			this.monitorSteps();
 			this.screenSaverSteps();
+			this.clipboardSteps();
+		}
+
+		/** The frames go on (the window serves the events of the system) until the other program is done, at most {@code seconds}. */
+		private void await(final BooleanSupplier ready, final int seconds) {
+			this.add("", () -> {
+				this.waiting = ready;
+				this.waitUntil = System.nanoTime() + seconds * 1_000_000_000L;
+			}, null);
+		}
+
+		/** The frames go on for a while (the events of the system that follow what another program did are served). */
+		private void pause(final int millis) {
+			final long[] until = new long[1];
+			this.add("", () -> until[0] = System.nanoTime() + millis * 1_000_000L, null);
+			this.await(() -> System.nanoTime() >= until[0], 5);
+		}
+
+		private static String content(final File file) throws java.io.IOException {
+			return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+		}
+
+		/**
+		 * The clipboard (lot S5.1, decision Q-S5-2): what a copy puts in SDL's clipboard and primary selection, what comes back, the
+		 * thread rule, and under x11 with the helper tools/sdl-clipboard.c ({@code -Dparity.clipboard=PATH}) another program on the same
+		 * display, both ways. SDL's offscreen driver keeps both buffers in SDL itself.
+		 */
+		private void clipboardSteps() {
+			final boolean real = "x11".equals(this.mode);
+			final String copy = "h\u00e9llo w\u00f6rld\nline 2";
+			this.add("a copy goes to the clipboard of SDL and comes back", () -> ClipBoard.set(ClipboardList.CLIPBOARD_STD, copy), () -> {
+				final String held = this.sdl.clipboardText(false);
+				if (!copy.equals(held)) {
+					return "SDL holds '" + held + "'";
+				}
+				return copy.equals(ClipBoard.get(ClipboardList.CLIPBOARD_STD)) ? null : "get gives '" + ClipBoard.get(ClipboardList.CLIPBOARD_STD) + "'";
+			});
+			this.add("a selection goes to the primary selection of SDL and comes back", () -> ClipBoard.set(ClipboardList.CLIPBOARD_SELECTION, "selected text"), () -> {
+				final String held = this.sdl.clipboardText(true);
+				if (!"selected text".equals(held)) {
+					return "SDL holds '" + held + "'";
+				}
+				return "selected text".equals(ClipBoard.get(ClipboardList.CLIPBOARD_SELECTION)) ? null : "get gives '" + ClipBoard.get(ClipboardList.CLIPBOARD_SELECTION) + "'";
+			});
+			this.add("an internal clipboard stays in the process", () -> ClipBoard.set(ClipboardList.CLIPBOARD_4, "internal"), () -> {
+				if ("internal".equals(this.sdl.clipboardText(false)) || "internal".equals(this.sdl.clipboardText(true))) {
+					return "an internal buffer reached SDL";
+				}
+				return "internal".equals(ClipBoard.get(ClipboardList.CLIPBOARD_4)) ? null : "get gives '" + ClipBoard.get(ClipboardList.CLIPBOARD_4) + "'";
+			});
+			final String[] other = new String[1];
+			this.add("another thread than the window's is answered by the process and leaves SDL alone", () -> {
+				final Thread thread = new Thread(() -> {
+					other[0] = ClipBoard.get(ClipboardList.CLIPBOARD_STD);
+					ClipBoard.set(ClipboardList.CLIPBOARD_STD, "from the other thread");
+				}, "clipboard-other");
+				thread.start();
+				try {
+					thread.join(10_000);
+				} catch (final InterruptedException ex) {
+					Thread.currentThread().interrupt();
+				}
+			}, () -> {
+				if (!copy.equals(other[0])) {
+					return "the other thread read '" + other[0] + "'";
+				}
+				return copy.equals(this.sdl.clipboardText(false)) ? null : "SDL was written from the other thread: '" + this.sdl.clipboardText(false) + "'";
+			});
+			final String helper = System.getProperty("parity.clipboard");
+			final String owner = System.getProperty("parity.clipboardOwner");
+			if (!real || helper == null) {
+				return;
+			}
+			final File[] gets = new File[2];
+			final Process[] getters = new Process[2];
+			this.add("", () -> {
+				ClipBoard.set(ClipboardList.CLIPBOARD_STD, "from gale\nsecond line");
+				ClipBoard.set(ClipboardList.CLIPBOARD_SELECTION, "primary from gale");
+				final String[] which = { "clipboard", "primary" };
+				for (int i = 0; i < 2; i++) {
+					gets[i] = File.createTempFile("parity-clip", ".txt");
+					gets[i].deleteOnExit();
+					getters[i] = new ProcessBuilder(helper, "get", which[i]).redirectOutput(gets[i]).redirectErrorStream(true).start();
+				}
+			}, null);
+			this.await(() -> !getters[0].isAlive() && !getters[1].isAlive(), 20);
+			this.add("a text copied in gale is read by another program, in both buffers (the answers)", () -> {
+			}, () -> {
+				final String std = content(gets[0]);
+				final String primary = content(gets[1]);
+				if (!"from gale\nsecond line".equals(std) || !"primary from gale".equals(primary)) {
+					return "the other program read '" + std + "' and '" + primary + "'";
+				}
+				return null;
+			});
+			final File[] sets = new File[2];
+			final Process[] setters = new Process[2];
+			this.add("", () -> {
+				final String[] which = { "clipboard", "primary" };
+				final String[] texts = { "from the other program\nline two", "primary from the other program" };
+				for (int i = 0; i < 2; i++) {
+					sets[i] = File.createTempFile("parity-clip", ".txt");
+					sets[i].deleteOnExit();
+					// the clipboard of copy and paste is owned by a Tk program when there is one (a client that is not SDL), else by the helper
+					final ProcessBuilder builder = i == 0 && owner != null ? new ProcessBuilder("python3", "-I", owner, texts[i], "15")
+							: new ProcessBuilder(helper, "set", which[i], texts[i], "15");
+					setters[i] = builder.redirectOutput(sets[i]).redirectErrorStream(true).start();
+				}
+			}, null);
+			this.await(() -> {
+				try {
+					return content(sets[0]).startsWith("ready") && content(sets[1]).startsWith("ready");
+				} catch (final java.io.IOException ex) {
+					return false;
+				}
+			}, 20);
+			this.pause(2500);
+			this.add("a text copied by another program is pasted in gale, in both buffers", () -> {
+			}, () -> {
+				final String std = ClipBoard.get(ClipboardList.CLIPBOARD_STD);
+				final String primary = ClipBoard.get(ClipboardList.CLIPBOARD_SELECTION);
+				for (final Process setter : setters) {
+					setter.destroy();
+					setter.waitFor(5, TimeUnit.SECONDS);
+				}
+				if (!"from the other program\nline two".equals(std) || !"primary from the other program".equals(primary)) {
+					return "gale read '" + std + "' and '" + primary + "' (SDL itself says '" + this.sdl.clipboardText(false) + "')";
+				}
+				return null;
+			});
 		}
 
 		/**

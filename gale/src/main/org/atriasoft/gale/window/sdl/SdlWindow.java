@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.context.ClipBoard;
 import org.atriasoft.gale.context.ColorPickHandle;
 import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
@@ -184,6 +185,8 @@ public final class SdlWindow implements WindowBackend {
 	private volatile boolean minimized;
 	private volatile boolean vsync;
 	private boolean closed;
+	/** The clipboard of the window system, installed in {@link ClipBoard} while the window is open (lot S5.1). */
+	private SdlClipboard clipboard;
 	/** The displays of SDL as monitors (lot S5.1), read at the opening and at each event of the displays. */
 	private volatile SdlMonitors monitors = new SdlMonitors(List.of(), 0);
 	/** The way to pick a color on the screen (lot S5.1): the portal of the desktop alone, which touches no SDL (any thread). */
@@ -331,6 +334,18 @@ public final class SdlWindow implements WindowBackend {
 			throw new RenderException(SdlWindow.NAME, "SDL_Init(SDL_INIT_VIDEO) failed: " + sdl.error(), "");
 		}
 		this.library = sdl;
+		this.clipboard = new SdlClipboard(Thread.currentThread(), new SdlClipboard.Natives() {
+			@Override
+			public String read(final boolean primary) {
+				return sdl.clipboardText(primary);
+			}
+
+			@Override
+			public boolean write(final boolean primary, final String text) {
+				return sdl.setClipboardText(primary, text);
+			}
+		});
+		ClipBoard.install(this.clipboard);
 		// SDL stops the screen saver as the video starts: what the application asked is applied (AWT never touched it)
 		if (!sdl.allowScreenSaver(config.screenSaverAllowed())) {
 			LOGGER.debug("SDL cannot set the screen saver: {}", sdl.error());
@@ -1166,6 +1181,10 @@ public final class SdlWindow implements WindowBackend {
 			return;
 		}
 		this.closed = true;
+		if (this.clipboard != null) {
+			ClipBoard.remove(this.clipboard);
+			this.clipboard = null;
+		}
 		synchronized (this.wakeLock) {
 			this.wakeOpen = false;
 		}

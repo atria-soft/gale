@@ -1,40 +1,109 @@
 package org.atriasoft.gale.context;
 
-public class ClipBoard {
+import java.util.EnumMap;
+import java.util.Map;
+
+/**
+ * The clipboards of gale: the ten internal buffers, and the two of the window system, the one of copy and paste
+ * ({@link ClipboardList#CLIPBOARD_STD}) and the selection of the middle button ({@link ClipboardList#CLIPBOARD_SELECTION}). The
+ * process keeps the last text of each; the window that has a system clipboard installs it ({@link ClipboardBackend}, lot S5.1: the SDL
+ * window), and the two external buffers then go through it, in both directions, so that a text copied in another program pastes here
+ * and the other way round. Without one (the AWT window, a test) everything stays in the process.
+ */
+public final class ClipBoard {
+	private static final Map<ClipboardList, String> LOCAL = new EnumMap<>(ClipboardList.class);
+	private static volatile ClipboardBackend backend = null;
+
 	private ClipBoard() {}
+
 	/**
-	 * set the string data on a specific clipboard. The Gui system is notify that the clipboard "SELECTION" and "COPY" are change
-	 * @param _clipboardID Select the specific ID of the clipboard
-	 * @param _data The string that might be send to the clipboard
+	 * Install the clipboard of the window system (the window calls it when it opens, with {@link #remove} when it closes).
+	 * @param installed the clipboard
 	 */
-	public static void set(ClipboardList clipboardID, String data) {
+	public static void install(final ClipboardBackend installed) {
+		ClipBoard.backend = installed;
 	}
+
 	/**
-	 * Call system to request the current clipboard.
-	 * @note Due to some system that manage the clipboard request asynchronous (like X11) and gale managing the system with only one thread,
-	 *       we need the call the system to send us the buffer, this is really ambigous, but the widget (who has focus) receive the 
-	 *       notification of the arrival of this buffer id
-	 * @param _clipboardID the needed clipboard ID
+	 * Remove the clipboard of the window system.
+	 * @param installed the clipboard the window installed: another one, installed since, stays
 	 */
-	public static void request(ClipboardList clipboardID) {
+	public static void remove(final ClipboardBackend installed) {
+		if (ClipBoard.backend == installed) {
+			ClipBoard.backend = null;
+		}
 	}
+
+	private static boolean external(final ClipboardList clipboardID) {
+		return clipboardID == ClipboardList.CLIPBOARD_STD || clipboardID == ClipboardList.CLIPBOARD_SELECTION;
+	}
+
 	/**
-	 * set the gale internal buffer (no notification at the GUI). This fuction might be use by the 
-	 *        Gui abstraction to set the buffer we receive. The end user must not use it.
-	 * @param _clipboardID selected clipboard ID
-	 * @param _data new buffer data
+	 * Set the text of a clipboard. An external one is given to the window system when there is one.
+	 * @param clipboardID the clipboard
+	 * @param data the text, null leaves the clipboard as it is
 	 */
-	public static void setSystem(ClipboardList clipboardID, String data) {
+	public static void set(final ClipboardList clipboardID, final String data) {
+		if (clipboardID == null || data == null) {
+			return;
+		}
+		ClipBoard.setSystem(clipboardID, data);
+		final ClipboardBackend system = ClipBoard.backend;
+		if (system != null && ClipBoard.external(clipboardID)) {
+			system.write(clipboardID, data);
+		}
 	}
+
 	/**
-	 * get the gale internal buffer of the curent clipboard. The end user can use it when he receive the event in 
-	 *        the widget : @ref onEventClipboard  == > we can nothe this function is the only one which permit it.
-	 * @note if we call this fuction withoutcallin @ref gale::context::clipBoard::Request, we only get the previous clipboard
-	 * @param _clipboardID selected clipboard ID
-	 * @return the requested buffer
+	 * Ask for the current clipboard: the text is read again from the window system, then the widget that has the focus is told
+	 * ({@code onEventClipboard}) that it can {@link #get} it.
+	 * @param clipboardID the clipboard
 	 */
-	public static String get(ClipboardList clipboardID) {
-		return null;
+	public static void request(final ClipboardList clipboardID) {
+		if (clipboardID == null) {
+			return;
+		}
+		ClipBoard.get(clipboardID);
+		final GaleContext context = GaleContext.getContext();
+		if (context != null) {
+			context.clipBoardGet(clipboardID);
+		}
 	}
-	
+
+	/**
+	 * Set the buffer of the process only, with no call to the window system (the window gives here what it received from it).
+	 * @param clipboardID the clipboard
+	 * @param data the text
+	 */
+	public static void setSystem(final ClipboardList clipboardID, final String data) {
+		if (clipboardID == null || data == null) {
+			return;
+		}
+		synchronized (ClipBoard.LOCAL) {
+			ClipBoard.LOCAL.put(clipboardID, data);
+		}
+	}
+
+	/**
+	 * The text of a clipboard: for an external one, what the window system holds now (a text copied in another program), else the
+	 * last text of the process.
+	 * @param clipboardID the clipboard
+	 * @return the text, null when there is none
+	 */
+	public static String get(final ClipboardList clipboardID) {
+		if (clipboardID == null) {
+			return null;
+		}
+		final ClipboardBackend system = ClipBoard.backend;
+		if (system != null && ClipBoard.external(clipboardID)) {
+			final String text = system.read(clipboardID);
+			if (text != null && !text.isEmpty()) {
+				ClipBoard.setSystem(clipboardID, text);
+				return text;
+			}
+		}
+		synchronized (ClipBoard.LOCAL) {
+			return ClipBoard.LOCAL.get(clipboardID);
+		}
+	}
 }
