@@ -92,6 +92,8 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 	private WindowListener listener;
 	/** What draws the frames, given by {@link #run}: the surface calls it back from its first frame on. */
 	private volatile FrameDriver driver;
+	/** The refresh rate of the display, read again when the window changes display. */
+	private final AwtPacing.RefreshRate refreshRate = new AwtPacing.RefreshRate();
 	/** Whether the turn of the loop in progress drew a frame (the GUI thread). */
 	private boolean frameDrawn;
 	/** Not null while the pointer is grabbed. Written on the event dispatch thread, like all the input; read from any thread by {@link #isPointerGrabbed}. */
@@ -140,7 +142,9 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		if (configuration == null) {
 			configuration = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration();
 		}
-		return Math.max(0, configuration.getDevice().getDisplayMode().getRefreshRate());
+		// read again only when the window is on another display (the loop asks once a second)
+		final GraphicsConfiguration read = configuration;
+		return this.refreshRate.get(read, () -> read.getDevice().getDisplayMode().getRefreshRate());
 	}
 
 	@Override
@@ -776,6 +780,12 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		return 0;
 	}
 
+	/** Whether the window is shown and not iconified (true when there is no frame to judge): a swap of a hidden window may return at once. */
+	private boolean isOnScreen() {
+		final JFrame shown = this.frame;
+		return shown == null || shown.isShowing() && (shown.getExtendedState() & Frame.ICONIFIED) == 0;
+	}
+
 	private void runFrame(final FrameDriver frameDriver) {
 		final long frameStart = System.nanoTime();
 		this.frameDrawn = false;
@@ -794,9 +804,9 @@ public final class AwtWindow implements WindowBackend, MouseListener, MouseMotio
 		// 4. Wait for remaining frame budget, waking instantly on new events.
 		//    Uses wait/notify on the message queue instead of polling.
 		//    No sleep limiter (the frame limit is off, or follows the display and the swap paces the loop): a frame that drew goes
-		//    on at once, a turn that drew nothing still waits one frame time for an event.
-		final long pace = frameDriver.paceNanos();
-		final long budget = pace > 0L ? pace : this.frameDrawn ? 0L : frameDriver.frameTimeNanos();
+		//    on at once, except that a display-paced loop keeps a floor of one refresh period (a swap that returns at once must not
+		//    free-run the event dispatch thread); a turn that drew nothing, or a window not on screen, waits one frame time.
+		final long budget = AwtPacing.holdNanos(frameDriver.paceNanos(), this.frameDrawn, isOnScreen(), frameDriver.followsDisplay(), frameDriver.frameTimeNanos());
 		final long deadline = frameStart + budget;
 		long remaining = deadline - System.nanoTime();
 		while (remaining > AwtWindow.NANOS_PER_MS) {
