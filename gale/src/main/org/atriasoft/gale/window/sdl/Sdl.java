@@ -120,6 +120,8 @@ final class Sdl {
 	static final int EVENT_KEY_UP = 0x301;
 	/** {@code SDL_EVENT_TEXT_INPUT}. */
 	static final int EVENT_TEXT_INPUT = 0x303;
+	/** {@code SDL_EVENT_CLIPBOARD_UPDATE}: the clipboard changed; no window, {@link #CLIPBOARD_OWNER} says whether it was this process. */
+	static final int EVENT_CLIPBOARD_UPDATE = 0x900;
 	/** {@code SDL_EVENT_DROP_FILE}: one file of a drop, its path in {@code data}. */
 	static final int EVENT_DROP_FILE = 0x1000;
 	/** {@code SDL_EVENT_DROP_TEXT}: one line of a text dropped. */
@@ -196,6 +198,8 @@ final class Sdl {
 	static final long DROP_Y = 24;
 	/** Offset of {@code data} (a {@code char *}: the path of a file, a line of text) in {@code SDL_DropEvent}. */
 	static final long DROP_DATA = 40;
+	/** Offset of {@code owner} (a bool: the update is this process's own) in {@code SDL_ClipboardEvent}. */
+	static final long CLIPBOARD_OWNER = 16;
 	/** Offset of {@code x} in {@code SDL_Rect} (four ints: {@code x}, {@code y}, {@code w}, {@code h}). */
 	static final long RECT_X = 0;
 	/** Offset of {@code y} in {@code SDL_Rect}. */

@@ -9,6 +9,10 @@ import java.util.Map;
  * process keeps the last text of each; the window that has a system clipboard installs it ({@link ClipboardBackend}, lot S5.1: the SDL
  * window), and the two external buffers then go through it, in both directions, so that a text copied in another program pastes here
  * and the other way round. Without one (the AWT window, a test) everything stays in the process.
+ * <p>With a system clipboard the process copy is a fallback and nothing more: it answers only when the system could not be asked (another
+ * thread than the window's) or when it cannot hold the text (a driver without a primary selection). When the system answers that it holds
+ * no text (another program copied an image, the owner of the selection quit), {@link #get} gives null: gale never pastes a text the
+ * system no longer holds.</p>
  */
 public final class ClipBoard {
 	private static final Map<ClipboardList, String> LOCAL = new EnumMap<>(ClipboardList.class);
@@ -55,15 +59,14 @@ public final class ClipBoard {
 	}
 
 	/**
-	 * Ask for the current clipboard: the text is read again from the window system, then the widget that has the focus is told
-	 * ({@code onEventClipboard}) that it can {@link #get} it.
+	 * Ask for the current clipboard: the widget that has the focus is told ({@code onEventClipboard}) that it can {@link #get} it (the
+	 * text is read from the window system then, once).
 	 * @param clipboardID the clipboard
 	 */
 	public static void request(final ClipboardList clipboardID) {
 		if (clipboardID == null) {
 			return;
 		}
-		ClipBoard.get(clipboardID);
 		final GaleContext context = GaleContext.getContext();
 		if (context != null) {
 			context.clipBoardGet(clipboardID);
@@ -85,8 +88,23 @@ public final class ClipBoard {
 	}
 
 	/**
-	 * The text of a clipboard: for an external one, what the window system holds now (a text copied in another program), else the
-	 * last text of the process.
+	 * Forget the text the process keeps for a buffer: the window system says another program took it, so the copy of the process is
+	 * stale. The window calls it; it does not touch the system.
+	 * @param clipboardID the clipboard
+	 */
+	public static void forget(final ClipboardList clipboardID) {
+		if (clipboardID == null) {
+			return;
+		}
+		synchronized (ClipBoard.LOCAL) {
+			ClipBoard.LOCAL.remove(clipboardID);
+		}
+	}
+
+	/**
+	 * The text of a clipboard: for an external one with a window system, what it holds now (a text copied in another program), null
+	 * when it holds none; the last text of the process when the system could not be asked or cannot hold the text, and for the other
+	 * buffers.
 	 * @param clipboardID the clipboard
 	 * @return the text, null when there is none
 	 */
@@ -97,7 +115,12 @@ public final class ClipBoard {
 		final ClipboardBackend system = ClipBoard.backend;
 		if (system != null && ClipBoard.external(clipboardID)) {
 			final String text = system.read(clipboardID);
-			if (text != null && !text.isEmpty()) {
+			if (text != null) {
+				if (text.isEmpty()) {
+					// the system holds no text: what the process kept is stale
+					ClipBoard.forget(clipboardID);
+					return null;
+				}
 				ClipBoard.setSystem(clipboardID, text);
 				return text;
 			}

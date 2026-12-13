@@ -344,7 +344,7 @@ public final class SdlWindow implements WindowBackend {
 			public boolean write(final boolean primary, final String text) {
 				return sdl.setClipboardText(primary, text);
 			}
-		});
+		}, this::wakeUp);
 		ClipBoard.install(this.clipboard);
 		// SDL stops the screen saver as the video starts: what the application asked is applied (AWT never touched it)
 		if (!sdl.allowScreenSaver(config.screenSaverAllowed())) {
@@ -659,6 +659,11 @@ public final class SdlWindow implements WindowBackend {
 
 	/** The events of the turn were served and the actions of the application ran. */
 	private void afterEvents() {
+		final SdlClipboard system = this.clipboard;
+		if (system != null) {
+			// the texts copied from other threads reach SDL
+			system.flush();
+		}
 		this.giveMouseFocusBack();
 		this.inputsDelivered();
 	}
@@ -749,6 +754,14 @@ public final class SdlWindow implements WindowBackend {
 		}
 		if (type >= Sdl.EVENT_DROP_FILE && type <= Sdl.EVENT_DROP_POSITION) {
 			this.handleDrop(type, current);
+			return;
+		}
+		if (type == Sdl.EVENT_CLIPBOARD_UPDATE) {
+			// no window in this event: another program took the clipboard (it has no owner here), the text of the process is stale
+			final SdlClipboard system = this.clipboard;
+			if (system != null) {
+				system.updated(current.get(ValueLayout.JAVA_BOOLEAN, Sdl.CLIPBOARD_OWNER));
+			}
 			return;
 		}
 		if (type < 0x200 || type >= 0x300 || current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID) != this.windowId) {

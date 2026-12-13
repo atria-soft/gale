@@ -93,6 +93,18 @@ public final class SdlParityRun {
 			}
 		}
 
+		/** Push an {@code SDL_EVENT_CLIPBOARD_UPDATE} as a driver sends it (no window; no type of data). */
+		void clipboardUpdate(final boolean owner) throws Throwable {
+			try (Arena call = Arena.ofConfined()) {
+				final MemorySegment event = call.allocate(Sdl.EVENT_SIZE, 8);
+				event.set(ValueLayout.JAVA_INT, Sdl.EVENT_TYPE, Sdl.EVENT_CLIPBOARD_UPDATE);
+				event.set(ValueLayout.JAVA_BOOLEAN, Sdl.CLIPBOARD_OWNER, owner);
+				if (!(boolean) this.pushEvent.invokeExact(event)) {
+					throw new IllegalStateException("SDL_PushEvent failed");
+				}
+			}
+		}
+
 		long cursor() throws Throwable {
 			return ((MemorySegment) this.getCursor.invokeExact()).address();
 		}
@@ -290,7 +302,7 @@ public final class SdlParityRun {
 				return "internal".equals(ClipBoard.get(ClipboardList.CLIPBOARD_4)) ? null : "get gives '" + ClipBoard.get(ClipboardList.CLIPBOARD_4) + "'";
 			});
 			final String[] other = new String[1];
-			this.add("another thread than the window's is answered by the process and leaves SDL alone", () -> {
+			this.add("another thread than the window's reads the process copy and does not call SDL, its write is queued for the loop", () -> {
 				final Thread thread = new Thread(() -> {
 					other[0] = ClipBoard.get(ClipboardList.CLIPBOARD_STD);
 					ClipBoard.set(ClipboardList.CLIPBOARD_STD, "from the other thread");
@@ -305,8 +317,42 @@ public final class SdlParityRun {
 				if (!copy.equals(other[0])) {
 					return "the other thread read '" + other[0] + "'";
 				}
-				return copy.equals(this.sdl.clipboardText(false)) ? null : "SDL was written from the other thread: '" + this.sdl.clipboardText(false) + "'";
+				return null;
 			});
+			this.settle();
+			this.add("the write of the other thread reached SDL by the loop, and the loop reads it", () -> {
+			}, () -> {
+				final String held = this.sdl.clipboardText(false);
+				if (!"from the other thread".equals(held)) {
+					return "SDL holds '" + held + "'";
+				}
+				return "from the other thread".equals(ClipBoard.get(ClipboardList.CLIPBOARD_STD)) ? null : "get gives '" + ClipBoard.get(ClipboardList.CLIPBOARD_STD) + "'";
+			});
+			this.add("a clipboard SDL holds no text of is no text, not the stale copy of the process", () -> {
+				ClipBoard.set(ClipboardList.CLIPBOARD_STD, "stale");
+				ClipBoard.set(ClipboardList.CLIPBOARD_SELECTION, "stale selection");
+				this.sdl.setClipboardText(false, "");
+				this.sdl.setClipboardText(true, "");
+			}, () -> {
+				final String std = ClipBoard.get(ClipboardList.CLIPBOARD_STD);
+				final String primary = ClipBoard.get(ClipboardList.CLIPBOARD_SELECTION);
+				return std == null && primary == null ? null : "gale read '" + std + "' and '" + primary + "'";
+			});
+			final String[] stale = new String[1];
+			this.add("an update of the clipboard by another program drops the copy of the process (SDL_EVENT_CLIPBOARD_UPDATE, no owner)", () -> {
+				ClipBoard.set(ClipboardList.CLIPBOARD_STD, "kept by the process");
+				this.probe.clipboardUpdate(false);
+			}, null);
+			this.settle();
+			this.add("", () -> {
+				final Thread thread = new Thread(() -> stale[0] = ClipBoard.get(ClipboardList.CLIPBOARD_STD), "clipboard-stale");
+				thread.start();
+				try {
+					thread.join(10_000);
+				} catch (final InterruptedException ex) {
+					Thread.currentThread().interrupt();
+				}
+			}, () -> stale[0] == null ? null : "another thread still reads '" + stale[0] + "'");
 			final String helper = System.getProperty("parity.clipboard");
 			final String owner = System.getProperty("parity.clipboardOwner");
 			if (!real || helper == null) {
