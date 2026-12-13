@@ -48,6 +48,7 @@ final class InputLatency {
 	private int pendingCount;
 	private long dropped;
 	private long restamped;
+	private long restampedAtLastReport;
 	private final long[] samples = new long[InputLatency.WINDOW];
 	private int sampleCount;
 	private long count;
@@ -158,8 +159,11 @@ final class InputLatency {
 		}
 		this.countAtLastReport = this.count;
 		this.lastReportNs = nowNs;
+		// the timestamps that were off SDL's clock since the last report (the cause is no guess of this line: the raw motions of x11 are the known one)
+		final long recentRestamped = this.restamped - this.restampedAtLastReport;
+		this.restampedAtLastReport = this.restamped;
 		final String line = "Input latency, SDL's timestamp to the end of the actions it posted: " + summary()
-				+ (this.restamped == 0 ? "" : "; " + this.restamped + " inputs had a timestamp off SDL's clock (the raw motions of x11) and are timed from their reading");
+				+ (recentRestamped == 0 ? "" : "; " + recentRestamped + " inputs since the last report had a timestamp off SDL's clock and were timed from their reading");
 		this.recentMaxNs = 0;
 		return line;
 	}

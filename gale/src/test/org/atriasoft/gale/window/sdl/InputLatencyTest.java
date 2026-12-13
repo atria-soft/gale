@@ -123,7 +123,29 @@ class InputLatencyTest {
 		latency.delivered(34_003 * InputLatencyTest.MS);
 		assertEquals(1, latency.restamped());
 		assertEquals(3.0, latency.summary().maxMs(), 1e-9, "from the reading, not 33 966 ms from the stamp");
-		assertTrue(latency.reportIfDue(34_003 * InputLatencyTest.MS + 1_000_000_000L).contains("1 inputs had a timestamp off SDL's clock"));
+		final String line = latency.reportIfDue(34_003 * InputLatencyTest.MS + 1_000_000_000L);
+		assertTrue(line.contains("; 1 inputs since the last report had a timestamp off SDL's clock and were timed from their reading"), line);
+		assertTrue(!line.contains("x11"), "the line does not name a cause it cannot know: " + line);
+	}
+
+	@Test
+	void theRestampedInputsAreCountedSinceTheLastReportNotSinceTheStart() {
+		final InputLatency latency = new InputLatency();
+		latency.stamped(34 * InputLatencyTest.MS, 34_000 * InputLatencyTest.MS);
+		latency.delivered(34_001 * InputLatencyTest.MS);
+		assertTrue(latency.reportIfDue(34_001 * InputLatencyTest.MS + 1_000_000_000L).contains("; 1 inputs since the last report"));
+		// the second second: one input off the clock again, and one that is fine
+		latency.stamped(40 * InputLatencyTest.MS, 40_000 * InputLatencyTest.MS);
+		latency.stamped(36_000 * InputLatencyTest.MS, 36_000 * InputLatencyTest.MS);
+		latency.delivered(36_002 * InputLatencyTest.MS);
+		final String second = latency.reportIfDue(36_002 * InputLatencyTest.MS + 1_000_000_000L);
+		assertTrue(second.contains("; 1 inputs since the last report"), second);
+		// the third: only good inputs, nothing to say
+		latency.stamped(38_000 * InputLatencyTest.MS, 38_000 * InputLatencyTest.MS);
+		latency.delivered(38_001 * InputLatencyTest.MS);
+		final String third = latency.reportIfDue(38_001 * InputLatencyTest.MS + 1_000_000_000L);
+		assertTrue(!third.contains("timestamp off"), third);
+		assertEquals(2, latency.restamped(), "the whole run keeps its count");
 	}
 
 	@Test

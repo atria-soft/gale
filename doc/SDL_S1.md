@@ -807,8 +807,8 @@ Sous AWT, jamais vu. Vérifié sur gale `0449168` + ces commits, dementia `6288f
    ces mouvements le temps écoulé depuis le démarrage de SDL (33 888 ms à 09:56:41, 34 s après l'ouverture ; 130 933 ms à 09:58:18). C'est la cause exacte des chiffres aberrants du fait 4 de S1.3 ; à écarter de la mesure plus tard.
    **Écarté le 2026-12-13** : `SdlWindow.handleInput` lit aussi l'horloge de SDL (`SDL_GetTicksNS`) à la lecture de chaque entrée, et
    `InputLatency.stamped(horodatage, lecture)` ne croit l'horodatage que s'il est au plus 5 ms en avance sur la lecture et au plus 1 s en
-   retard ; sinon l'entrée est mesurée depuis sa lecture et comptée (`restamped()`), et la ligne `Input latency` le dit (« N inputs had a
-   timestamp off SDL's clock (the raw motions of x11) and are timed from their reading »). Pour ces mouvements, la mesure perd l'attente
+   retard ; sinon l'entrée est mesurée depuis sa lecture et comptée (`restamped()`), et la ligne `Input latency` le dit (« N inputs since the last report had a
+   timestamp off SDL's clock and were timed from their reading »). Pour ces mouvements, la mesure perd l'attente
    dans la file de SDL (le serveur X ne donne pas d'heure de l'horloge de SDL) ; les autres entrées gardent la mesure entière (`InputLatencyTest`).
 9. **La relance au plus une fois par seconde, et ce que cela coûte.** `MouseFocus` (pur, horloge injectée, `MouseFocusTest`) porte l'état du correctif du fait 6 : le focus souris perdu, l'intervalle d'une seconde entre deux relances, l'effacement au relâchement de la capture, à la fermeture
    de la fenêtre, à un `MOUSE_ENTER` et au retour du focus clavier (SDL a repris son focus seul : pas de mode relatif remis pour rien). **Si SDL reperd son focus souris moins d'une seconde après une relance, il laisse tomber les boutons (fait 4) jusqu'à la relance suivante**, due
