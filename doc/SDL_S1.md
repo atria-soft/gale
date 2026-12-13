@@ -855,3 +855,33 @@ Fait le 2026-12-13 (gale : `GaleApplication.setPreferredWindow`, `Gale.setPrefer
    `REF_WINDOW=sdl`, et `compare --backend vulkan` sur lavapipe : 45 contrôles `PASS`, 0 `FAIL`, dans les bornes exactes du script, jamais une référence réenregistrée.
 9. **Ce que ça ouvre.** `S4.7` (présentation du Deck : plein écran sans bordure de la fenêtre SDL, `display.json` `HANDHELD`, pause à la perte du focus) n'attend plus rien. R6.10 sous `vulkan` + `sdl` attend R6bis, qui dit quel backend
    gale prend par défaut ; `--backend=vulkan` joue déjà dans la fenêtre SDL. Reste à l'utilisatrice : rien pour S1.
+
+### S1.7 : faits de la revue
+
+Fait le 2026-12-13 (gale : `Backends`, `WindowContext`, `WindowIdentity`, tests ; dementia : `LaunchWindow`, `OptionHelp`, `CrashReport`, outils, docs). Les six constats de la revue de S1.7 :
+1. **`--window` n'était qu'une préférence.** `--window=awt|sdl` **épingle** maintenant la fenêtre : `LaunchWindow.apply` pose `-Dgale.window=NAME` (comme `LaunchBackend` pose `-Dgale.backend` : la ligne de commande est le dernier mot
+   sur un `-D`) ; seul le défaut, sans `--window`, appelle `Gale.setPreferredWindow("sdl")`. `-Dgale.window` seul et l'option se comportent pareil : ouvrir la fenêtre ou échouer avec la raison, jamais la remplacer (`--window=sdl`
+   sans SDL3 échoue, la préférence aurait pris AWT). Une paire qui ne peut pas marcher, **AWT avec Vulkan**, est refusée par `main` avant tout démarrage (statut 2, message avec la sortie : `--window=awt` avec
+   `--backend=vulkan`, mais aussi `-Dgale.window=awt` ou `-Dgale.backend=vulkan`, l'option l'emportant sur la propriété). `OptionHelp` le dit ; `LaunchWindowTest` (9 tests).
+2. **Pas de repli après la sonde.** `Backends.Selection` porte un `fallback` (la fenêtre par défaut de l'API), seulement pour une fenêtre prise **pour la préférence** (jamais pour `-Dgale.window`, jamais quand la fenêtre est déjà
+   la par défaut). `WindowContext.create` ouvre la fenêtre ; si `open` échoue (`SDL_CreateWindow`, pas de contexte GL 4.5 par EGL/GLX : la sonde ne fait que `SDL_Init`), elle est fermée, **une** ligne `WARN`
+   (`the preferred window 'sdl' failed to open (REASON): the window 'awt' (OPENGL) is used instead`) et la fenêtre par défaut s'ouvre ; si celle-ci échoue aussi, son erreur est lancée avec la première en `suppressed`.
+   **Pourquoi c'est propre** : la fenêtre s'ouvre avant tout périphérique de rendu et toute ressource ; `SdlWindow.open` détruit déjà sa fenêtre et son contexte, quitte la vidéo (`SDL_QuitSubSystem`) et, pour la dernière
+   fenêtre, SDL (`Sdl.windowClosed`) ; le chargeur GL (`GlContextLoader`, §7 « État global du chargeur ») n'est fait qu'à la création du périphérique, donc son état global n'a pas bougé ; le contexte raté rend le nom du fil
+   et vide le contexte statique (`detachFromCaller`). **Où ce n'est pas faisable** : un échec **après** l'ouverture (le périphérique de la surface : `Driver.surfaceCreated`, `stop(1)`) : la boucle tourne déjà et le périphérique
+   est un objet de cette fenêtre ; on ne rejoue pas. Le message nomme alors les autres fenêtres (`-Dgale.window=awt opens another window`, aussi pour une fenêtre épinglée qui échoue : ligne `ERROR`), et le rapport de
+   plantage de dementia ajoute `Hint: the SDL3 window failed: start the game with --window=awt` (`CrashReport.windowHint`, `CrashReportTest`). Tests : `WindowContextFallbackTest` (fournisseur factice qui lève à l'ouverture,
+   repli, fenêtre demandée jamais remplacée, repli qui échoue, 6 tests) et `BackendsTest` (le repli n'existe que pour la préférence). **Vrais essais** (`smoke.sh`, Xvfb à soi, llvmpipe, SDL3 chargée) :
+   `SMOKE_WINDOW=game SMOKE_SDL_DRIVER=dummy` (nouvelle variable : la vidéo démarre, ses fenêtres n'ont pas d'OpenGL, donc la sonde passe et l'ouverture échoue) : `Render backend 'gl' (OPENGL) in the window 'sdl'`, **un** `WARN`
+   de `WindowContext`, puis `in the window 'awt'`, le jeu joue (menu, partie, capture, statut 0) ; `SMOKE_SDL_DRIVER=bogus` (la sonde échoue : le chemin du premier repli, jamais joué avec SDL chargée dans un vrai JVM) :
+   **un** `WARN` de `Backends`, AWT, statut 0 ; `--window=sdl` avec `-Dgale.sdl.library=/nonexistent/libSDL3.so.0` : pas de repli, `ERROR` puis le rapport avec le `Hint`.
+3. **Précédence et appel tardif.** `WindowContext.create(app, args, selector)` (le sélecteur est `Backends::select`, factice dans les tests) : la préférence de l'application l'emporte sur `Gale.setPreferredWindow`, et la statique
+   atteint le choix (test). Une préférence donnée après que `Gale.run` a choisi la fenêtre (`WindowIdentity.windowChosen`, remis à zéro par `clear`) donne une ligne `WARN` de `WindowIdentity` et n'a aucun effet.
+4. **La raison de SDL dite deux fois.** Avec Vulkan au-dessus de `gl` (R6bis), SDL3 indisponible et préférée : le saut de Vulkan (`the window 'sdl' cannot open (R)`) puis l'avertissement de la préférence (`(R)` encore) : la
+   deuxième mention devient `(for the reason given above)` (`BackendsTest`, la raison apparaît une fois).
+5. **`k1smoke.sh`** tournait sous SDL par accident (`smoke.sh` vaut `sdl` par défaut depuis S1.7, avec `-Djava.awt.headless=true`) : il épingle `SMOKE_WINDOW=${SMOKE_WINDOW:-awt}`, l'état où ses vues ont été validées ; relancé une fois : `tools/k1smoke.sh 1 OUT`, statut 0, six vues, `in the window 'awt'`.
+6. **Docs fausses avant.** `OptionHelp` (`--backend`) et `RUN.md` disaient « Vulkan quand la machine l'a » : aujourd'hui `gl` (priorité 100) passe avant `vulkan` (50), Vulkan se demande ; à R6bis gale essaiera Vulkan d'abord puis `gl`.
+**Preuves** : gale, suite complète **903 tests, 0 échec (1 ignoré)** (895 avant, 8 nouveaux : `WindowContextFallbackTest` 6, `BackendsTest` 2) ; dementia **3 635 tests, 0 échec** (3 629 avant : `LaunchWindowTest` 9 au lieu de 4, `CrashReportTest` 1
+nouveau). `smoke.sh` : défaut (sdl), `--window=awt`, `--backend=vulkan`, `SMOKE_WINDOW=game`, `game` avec `--window=awt` dans les arguments du jeu : tous statut 0, la fenêtre attendue au journal. `--backend=vulkan --window=awt`,
+`-Dgale.window=awt --backend=vulkan`, `-Dgale.backend=vulkan --window=AWT` : statut 2 et le message, sans fenêtre. `smoke-inputs.sh both` : 31 contrôles `ok`, `PASS`. `REF_FUZZ=0 REF_MAX_PIXELS=0 reference-images.sh compare` :
+**9 scènes à 0 px, 0 niveau** ; `compare --backend vulkan` sur lavapipe : 45 `PASS`, 0 `FAIL` ; aucune référence réenregistrée.
