@@ -110,9 +110,12 @@ fi
 # portal is started; the window is offered the pick (a bus is there) and the portal that is not there ends it unsupported.
 if [ -x /usr/bin/dbus-daemon ]; then
 	echo "=== the eyedropper on a private session bus without a portal"
+	# the socket of the bus is in the output directory of this run (an absolute path), whatever XDG_RUNTIME_DIR is: two runs with their own
+	# OUTDIR never share it
+	BUS_SOCKET="$(cd "$OUT" && pwd)/private-bus"
 	cat > "$OUT/bus.conf" <<EOF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig><type>session</type><listen>unix:path=$XDG_RUNTIME_DIR/private-bus</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
+<busconfig><type>session</type><listen>unix:path=$BUS_SOCKET</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
 EOF
 	/usr/bin/dbus-daemon --config-file="$OUT/bus.conf" --nofork --print-address > "$OUT/bus.address" 2> "$OUT/bus.log" &
 	BUS_PID=$!
