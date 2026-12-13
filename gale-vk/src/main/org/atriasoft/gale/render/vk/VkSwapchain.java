@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.atriasoft.etk.math.Vector2i;
+import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.vk.SwapchainRules.Extent;
 import org.atriasoft.gale.render.vk.SwapchainRules.SurfaceFormat;
@@ -184,7 +185,10 @@ final class VkSwapchain {
 			final int index;
 			try (VkScratch.Mark mark = this.device.scratch().mark()) {
 				final MemorySegment out = this.device.scratch().allocate(ValueLayout.JAVA_INT);
+				final long start = System.nanoTime();
 				result = this.vk().vkAcquireNextImageKHR(this.device.handle(), this.swapchain, VkSwapchain.ACQUIRE_TIMEOUT_NANOS, semaphore, 0, out);
+				// the wait for an image is the presentation's (vsync) or the GPU's: the Perf: lines
+				Diagnostics.perf().gpuWait(System.nanoTime() - start);
 				index = out.get(ValueLayout.JAVA_INT, 0);
 			}
 			this.device.instance().raiseIfFatal("vkAcquireNextImageKHR");
@@ -305,7 +309,9 @@ final class VkSwapchain {
 			VkPresentInfoKHR.swapchainCount(info, 1);
 			VkPresentInfoKHR.pSwapchains(info, scratch.allocateFrom(ValueLayout.JAVA_LONG, this.swapchain));
 			VkPresentInfoKHR.pImageIndices(info, scratch.allocateFrom(ValueLayout.JAVA_INT, image.index()));
+			final long start = System.nanoTime();
 			result = this.vk().vkQueuePresentKHR(this.device.queue(), info);
+			Diagnostics.perf().gpuWait(System.nanoTime() - start);
 		}
 		this.device.instance().raiseIfFatal("vkQueuePresentKHR");
 		switch (SwapchainRules.afterPresent(result)) {
@@ -453,6 +459,7 @@ final class VkSwapchain {
 		final boolean first = old == 0 && this.remakes == 0 && this.presentMode < 0;
 		if (old != 0) {
 			this.remakes++;
+			Diagnostics.perf().swapchainRecreated();
 		}
 		final boolean modeChanged = mode != this.presentMode;
 		this.extent = wanted;

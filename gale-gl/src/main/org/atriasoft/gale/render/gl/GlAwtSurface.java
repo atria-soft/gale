@@ -2,6 +2,7 @@ package org.atriasoft.gale.render.gl;
 
 import java.awt.Component;
 
+import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.window.SurfaceListener;
 import org.atriasoft.gale.window.awt.AwtSurface;
@@ -56,7 +57,10 @@ final class GlAwtSurface implements AwtSurface {
 			public void paintGL() {
 				GlAwtSurface.this.applyInterval();
 				if (listener.drawFrame()) {
+					// the swap blocks on the vertical blank or on the GPU: the time of the frame spent waiting (Perf: lines)
+					final long start = System.nanoTime();
 					swapBuffers();
+					Diagnostics.perf().gpuWait(System.nanoTime() - start);
 				}
 			}
 		};

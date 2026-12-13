@@ -11,6 +11,7 @@ import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
+import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.render.DeviceLostException;
 import org.atriasoft.gale.render.FrameFences;
 import org.atriasoft.gale.render.RenderException;
@@ -446,7 +447,10 @@ public final class VulkanDevice implements AutoCloseable {
 			VkSemaphoreWaitInfo.semaphoreCount(info, 1);
 			VkSemaphoreWaitInfo.pSemaphores(info, semaphores);
 			VkSemaphoreWaitInfo.pValues(info, values);
+			final long start = System.nanoTime();
 			final int result = this.functions.vkWaitSemaphores(this.device, info, timeoutNanos);
+			// the wait of a frame's fence: the time the frame blocks on the GPU (the Perf: lines)
+			Diagnostics.perf().gpuWait(System.nanoTime() - start);
 			if (result == Vk.VK_SUCCESS) {
 				return true;
 			}

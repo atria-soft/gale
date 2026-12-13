@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory;
 /**
  * What the journal says so that a crash or a lag can be understood (doc/RUNTIME.md, "Diagnostics"). Stable prefixes, one subject
  * each: {@code System:} and {@code Power:} once when {@code Gale.run} starts, {@code Session:} and {@code Render:} when the render
- * device is made, {@code Advice:} (WARN) for what will be slow or crash, {@code Perf:} and {@code Hitch:} from {@code FramePerf}, and
+ * device is made, {@code Advice:} (WARN) for what will be slow or crash, {@code Perf:} and {@code Hitch:} from {@link FramePerf}, and
  * {@code Crash:} from {@code LastSession}. The lines never hold the name of the user or of the host, nor a path of the home folder.
  * <p>
  * The application may say how its user picks the OpenGL backend ({@link #setBackendHint}, {@code --backend=gl} for dementia), and
@@ -22,6 +22,7 @@ public final class Diagnostics {
 	/** A software device is drawn on purpose (the checks on Xvfb, llvmpipe and lavapipe): its advice is logged at INFO. */
 	public static final String SOFTWARE_EXPECTED_PROPERTY = "gale.diag.softwareExpected";
 	private static final Logger LOGGER = LoggerFactory.getLogger(Diagnostics.class);
+	private static final FramePerf PERF = FramePerf.create();
 	private static final List<Consumer<RenderReport>> LISTENERS = new CopyOnWriteArrayList<>();
 	private static volatile String backendHint = "-Dgale.backend=gl";
 	private static volatile List<String> systemLines = List.of();
@@ -31,6 +32,14 @@ public final class Diagnostics {
 	private static boolean systemLogged;
 
 	private Diagnostics() {}
+
+	/**
+	 * The monitor of the frames of the render loop.
+	 * @return the monitor of this process
+	 */
+	public static FramePerf perf() {
+		return Diagnostics.PERF;
+	}
 
 	/**
 	 * How the user of the application picks the OpenGL backend, for the advice of a Vulkan driver that is missing or crashes.

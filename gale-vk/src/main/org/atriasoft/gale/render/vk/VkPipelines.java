@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.render.BlendState;
 import org.atriasoft.gale.render.BlockLayout;
 import org.atriasoft.gale.render.DeviceCapabilities;
@@ -332,7 +333,11 @@ final class VkPipelines {
 			Vk.chain(info, rendering, feedbackInfo);
 
 			final MemorySegment out = call.allocate(ValueLayout.JAVA_LONG);
-			VkErrors.check(vk.vkCreateGraphicsPipelines(this.device.handle(), cacheHandle, 1, info, MemorySegment.NULL, out), name, "vkCreateGraphicsPipelines");
+			final long start = System.nanoTime();
+			final int created = vk.vkCreateGraphicsPipelines(this.device.handle(), cacheHandle, 1, info, MemorySegment.NULL, out);
+			// a pipeline compiled while the game runs costs a frame (the Perf: and Hitch: lines)
+			Diagnostics.perf().compiled(System.nanoTime() - start);
+			VkErrors.check(created, name, "vkCreateGraphicsPipelines");
 			handle = out.get(ValueLayout.JAVA_LONG, 0);
 			feedbackFlags = VkPipelineCreationFeedback.flags(feedback);
 			duration = VkPipelineCreationFeedback.duration(feedback);

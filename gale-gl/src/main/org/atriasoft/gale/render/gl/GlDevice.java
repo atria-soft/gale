@@ -17,6 +17,7 @@ import java.util.function.IntConsumer;
 import java.util.function.LongConsumer;
 
 import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.diag.RenderReport;
 import org.atriasoft.gale.render.PixelRect;
 import org.atriasoft.gale.render.BufferDesc;
@@ -573,7 +574,10 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 		Objects.requireNonNull(vertex, "vertex");
 		Objects.requireNonNull(fragment, "fragment");
 		drainErrors();
+		final long start = System.nanoTime();
 		final GlProgram program = GlProgram.load(this, vertex, fragment);
+		// a program compiled while the game runs costs a frame (the Perf: and Hitch: lines)
+		Diagnostics.perf().compiled(System.nanoTime() - start);
 		try {
 			checkCreation(program.label());
 		} catch (final RenderException e) {

@@ -18,6 +18,8 @@ import org.atriasoft.gale.Fps;
 import org.atriasoft.gale.Gale;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.Orientation;
+import org.atriasoft.gale.diag.Diagnostics;
+import org.atriasoft.gale.diag.FramePerf;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
@@ -587,6 +589,9 @@ public abstract class GaleContext {
 	 * @param displayEveryTime draw even when nothing asks for it
 	 */
 	private boolean drawWithContext(final boolean displayEveryTime) {
+		// the time of each frame and where it goes: the Perf: and Hitch: lines (doc/RUNTIME.md, "Diagnostics")
+		final FramePerf perf = Diagnostics.perf();
+		perf.turnBegin(1_000_000_000L / Math.max(1, getTargetFps()));
 		// process the events
 		if (this.displayFps) {
 			this.fpsSystemEvent.tic();
@@ -614,7 +619,9 @@ public abstract class GaleContext {
 						// draws at the swap of the frame.
 						final boolean overlayShown = Platforms.pump();
 						// Redraw all needed elements
+						perf.updateBegin();
 						this.application.onRegenerateDisplay(this);
+						perf.updateEnd();
 						needRedraw = this.application.isDrawingNeeded() || overlayShown;
 					} else {
 						needRedraw = true;
@@ -633,6 +640,7 @@ public abstract class GaleContext {
 				this.fpsSystemContext.tic();
 			}
 			final boolean draw = needRedraw || displayEveryTime;
+			perf.drawBegin();
 			// A frame of the render device for each frame gale draws, none for a frame it skips (nothing to redraw): the
 			// deferred destructions wait for the next one drawn. It begins before the uploads (it deletes what the frames
 			// in flight no longer use) and closes after every draw of the frame.
@@ -685,6 +693,8 @@ public abstract class GaleContext {
 			} finally {
 				this.currentFrame = null;
 			}
+			// the frame is closed: submitted, and presented under Vulkan (OpenGL swaps after this turn)
+			perf.drawEnd(hasDisplayDone);
 		}
 		if (this.displayFps) {
 			this.fpsSystemEvent.draw();
@@ -976,6 +986,8 @@ public abstract class GaleContext {
 			return;
 		}
 		LOGGER.info(" == > Gale system Un-Init (BEGIN)");
+		// the last Perf: lines, the summary of the session
+		Diagnostics.perf().sessionEnd();
 		this.periodicThread.threadStop();
 		if (hasGlContext) {
 			this.resourceManager.enterRenderThread();

@@ -4,6 +4,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntPredicate;
 import java.util.function.IntSupplier;
 
+import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
 import org.slf4j.Logger;
@@ -93,7 +94,10 @@ final class GlPresenter implements FrameDriver {
 		this.applyInterval();
 		final boolean drawn = this.driver.drawFrame();
 		if (drawn) {
+			// the swap blocks on the vertical blank or on the GPU: the time of the frame spent waiting (Perf: lines)
+			final long start = System.nanoTime();
 			this.swap.run();
+			Diagnostics.perf().gpuWait(System.nanoTime() - start);
 		}
 		return drawn;
 	}

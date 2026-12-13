@@ -1,0 +1,686 @@
+package org.atriasoft.gale.diag;
+
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.LongSupplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Why it lags: the time of each frame of the render loop and where it went (doc/RUNTIME.md, "Diagnostics"). gale's context marks a
+ * turn of its loop ({@link #turnBegin}), the update of the application ({@code onRegenerateDisplay}: the game and the layout) and the
+ * draw (the frame of the device, {@code onDraw}, the submission); the backends report the time they block on the GPU or the
+ * presentation ({@link #gpuWait}: the acquisition of a swapchain image, the wait of a frame's fence, the present, OpenGL's swap), the
+ * shaders and pipelines they compile ({@link #compiled}) and the swapchains made again ({@link #swapchainRecreated}); the garbage
+ * collector's pauses are read from its beans. A frame is closed at the next turn, so the swap after it counts.
+ * <p>
+ * Every {@value #WINDOW_SECONDS} s with frames drawn, one {@code Perf:} line: the frame rate, the percentiles of the frame time, the
+ * hitches, the split per frame and a verdict ({@link Verdict}); one {@code Hitch:} line for a frame over 100 ms (at most one a second,
+ * {@value #MAX_HITCH_LINES} a window), naming its biggest part; a {@code Perf: session} line at the end. The lines are INFO while the
+ * application says the activity matters ({@link #setActivity}, a match), DEBUG otherwise; {@code -Dgale.diag.perf=info|debug|off}
+ * forces it. Render thread only (the calls of another thread are ignored), no allocation per frame (primitive arrays, sorted in place
+ * every {@value #WINDOW_SECONDS} s).
+ */
+public final class FramePerf {
+	/** {@code auto} (the default), {@code info}, {@code debug} or {@code off}. */
+	public static final String PROPERTY = "gale.diag.perf";
+	static final int WINDOW_SECONDS = 10;
+	static final long WINDOW_NANOS = FramePerf.WINDOW_SECONDS * 1_000_000_000L;
+	/** A frame longer than this gets its own {@code Hitch:} line. */
+	static final long HITCH_LINE_NANOS = 100_000_000L;
+	/** The threshold of a hitch: twice the frame period, at most this. */
+	static final long HITCH_CAP_NANOS = 50_000_000L;
+	/** At most one {@code Hitch:} line in this time. */
+	static final long HITCH_LINE_GAP_NANOS = 1_000_000_000L;
+	static final int MAX_HITCH_LINES = 5;
+	/** The frames of a window whose times are sorted for the percentiles (the last ones when more were drawn). */
+	static final int CAPACITY = 8192;
+	private static final long DEFAULT_TARGET_NANOS = 16_666_667L;
+	/** The buckets of the frame times of the whole session: 0.1 ms up to 100 ms, 1 ms up to 2 s, then one bucket. */
+	private static final int FINE_BUCKETS = 1000;
+	private static final int COARSE_BUCKETS = 1900;
+	private static final int BUCKETS = FramePerf.FINE_BUCKETS + FramePerf.COARSE_BUCKETS + 1;
+	private static final int NONE = 0;
+	private static final int UPDATE = 1;
+	private static final int DRAW = 2;
+
+	/** How the lines are logged. */
+	enum Mode {
+		AUTO, INFO, DEBUG, OFF;
+
+		static Mode of(final String property) {
+			if (property == null || property.isBlank()) {
+				return AUTO;
+			}
+			return switch (property.strip().toLowerCase(Locale.ROOT)) {
+				case "info" -> INFO;
+				case "debug" -> DEBUG;
+				case "off", "false" -> OFF;
+				default -> AUTO;
+			};
+		}
+	}
+
+	/** What a window of frames was bound by. */
+	public enum Verdict {
+		/** The frame time holds the target and the hitches are rare. */
+		SMOOTH("smooth", "nothing"),
+		/** The frames wait for the GPU or the presentation (acquire, fence, present, swap): the device is too slow for the frame. */
+		GPU("GPU-bound", "GPU wait"),
+		/** The update of the application (the game, the layout of the widgets) takes the time. */
+		GAME("CPU-bound game", "game"),
+		/** Recording the draw (the passes, the commands, the uploads) takes the time. */
+		DRAW("CPU-bound draw", "draw"),
+		/** The pauses of the garbage collector take the time. */
+		GC("GC", "GC"),
+		/** Shaders or pipelines compiled while playing take the time. */
+		COMPILE("shader compile", "shader compile"),
+		/** The time goes outside the frame: the events, the wait of the loop. */
+		LOOP("loop", "loop (events, waits)");
+
+		private final String word;
+		private final String part;
+
+		Verdict(final String word, final String part) {
+			this.word = word;
+			this.part = part;
+		}
+
+		/**
+		 * The word of the {@code Perf:} line.
+		 * @return the word
+		 */
+		public String word() {
+			return this.word;
+		}
+
+		/**
+		 * The name of the part of a frame, for a {@code Hitch:} line.
+		 * @return the name
+		 */
+		String part() {
+			return this.part;
+		}
+	}
+
+	/** Where the lines go. */
+	@FunctionalInterface
+	public interface Sink {
+		/**
+		 * @param info true for INFO, false for DEBUG
+		 * @param line the line
+		 */
+		void log(boolean info, String line);
+	}
+
+	/** What the application is doing, as it said ({@link #setActivity}). */
+	private record Activity(String name, boolean important) {}
+
+	/** The sums of a set of frames, nanoseconds. Mutable, reused: no allocation per frame. */
+	static final class Sums {
+		int frames;
+		long total;
+		long update;
+		long draw;
+		long gpu;
+		long gc;
+		long compile;
+
+		void clear() {
+			this.frames = 0;
+			this.total = 0;
+			this.update = 0;
+			this.draw = 0;
+			this.gpu = 0;
+			this.gc = 0;
+			this.compile = 0;
+		}
+
+		void add(final long total, final long update, final long draw, final long gpu, final long gc, final long compile) {
+			this.frames++;
+			this.total += total;
+			this.update += update;
+			this.draw += draw;
+			this.gpu += gpu;
+			this.gc += gc;
+			this.compile += compile;
+		}
+	}
+
+	private final LongSupplier clock;
+	private final LongSupplier gcMillis;
+	private final Sink sink;
+	private final Mode mode;
+	private volatile Activity activity = new Activity("app", false);
+
+	// the turn in progress (render thread)
+	private Thread renderThread;
+	private boolean open;
+	private boolean drawn;
+	private long turnStart;
+	private long targetNanos = FramePerf.DEFAULT_TARGET_NANOS;
+	private int phase = FramePerf.NONE;
+	private long phaseStart;
+	private long update;
+	private long drawWall;
+	private long gpu;
+	private long gpuInUpdate;
+	private long gpuInDraw;
+	private long compile;
+	private long compileInUpdate;
+	private long compileInDraw;
+	private int compiles;
+	private int swapchains;
+	private long lastGcMillis = -1;
+	private long frameNumber;
+	private Activity windowActivity;
+
+	// the window of WINDOW_SECONDS
+	private final long[] intervals = new long[FramePerf.CAPACITY];
+	private final long[] sorted = new long[FramePerf.CAPACITY];
+	private int count;
+	private long windowStart = -1;
+	private long windowMax;
+	private int windowHitches;
+	private int windowCompiles;
+	private int windowSwapchains;
+	private int hitchLines;
+	private int hitchesNotLogged;
+	private long lastHitchLine;
+	private boolean hitchLogged;
+	private final Sums window = new Sums();
+	private final Sums windowHitchSums = new Sums();
+	private final Sums frame = new Sums();
+
+	// the session
+	private final int[] histogram = new int[FramePerf.BUCKETS];
+	private final Sums session = new Sums();
+	private final Sums sessionHitchSums = new Sums();
+	private final int[] verdicts = new int[Verdict.values().length];
+	private long sessionStart = -1;
+	private long sessionMax;
+	private int sessionCompiles;
+	private int sessionSwapchains;
+	private boolean ended;
+
+	/**
+	 * @param clock the clock, nanoseconds
+	 * @param gcMillis the total pause time of the garbage collector so far, milliseconds
+	 * @param sink where the lines go
+	 * @param mode how they are logged
+	 */
+	FramePerf(final LongSupplier clock, final LongSupplier gcMillis, final Sink sink, final Mode mode) {
+		this.clock = clock;
+		this.gcMillis = gcMillis;
+		this.sink = sink;
+		this.mode = mode;
+	}
+
+	/**
+	 * The monitor of this process: the real clock, the beans of the garbage collector, SLF4J, {@code -Dgale.diag.perf}.
+	 * @return a new monitor
+	 */
+	static FramePerf create() {
+		final Logger logger = LoggerFactory.getLogger(FramePerf.class);
+		return new FramePerf(System::nanoTime, FramePerf.gcPauseMillisOrNone(), (info, line) -> {
+			if (info) {
+				logger.info(line);
+			} else {
+				logger.debug(line);
+			}
+		}, Mode.of(System.getProperty(FramePerf.PROPERTY)));
+	}
+
+	/** {@link #gcPauseMillis()}, or always 0 in a runtime without the module {@code java.management} (an application's jlink image). */
+	private static LongSupplier gcPauseMillisOrNone() {
+		try {
+			return FramePerf.gcPauseMillis();
+		} catch (final LinkageError e) {
+			LoggerFactory.getLogger(FramePerf.class).debug("No java.management in this runtime: the Perf: lines count no GC pause");
+			return () -> 0L;
+		}
+	}
+
+	/**
+	 * The pause time of the garbage collector, from the beans that count pauses: those named {@code Pauses} when there are
+	 * (ZGC, Shenandoah), else all but the concurrent ones (G1's {@code Concurrent GC}, the {@code Cycles} of a concurrent collector).
+	 * @return the total so far, milliseconds
+	 */
+	static LongSupplier gcPauseMillis() {
+		final List<GarbageCollectorMXBean> all = ManagementFactory.getGarbageCollectorMXBeans();
+		boolean named = false;
+		for (final GarbageCollectorMXBean bean : all) {
+			named |= bean.getName().contains("Pauses");
+		}
+		final List<GarbageCollectorMXBean> kept = new ArrayList<>();
+		for (final GarbageCollectorMXBean bean : all) {
+			final String name = bean.getName();
+			if (named ? name.contains("Pauses") : !(name.contains("Cycles") || name.contains("Concurrent"))) {
+				kept.add(bean);
+			}
+		}
+		final GarbageCollectorMXBean[] beans = kept.toArray(new GarbageCollectorMXBean[0]);
+		return () -> {
+			long sum = 0;
+			for (final GarbageCollectorMXBean bean : beans) {
+				final long time = bean.getCollectionTime();
+				if (time > 0) {
+					sum += time;
+				}
+			}
+			return sum;
+		};
+	}
+
+	/**
+	 * What the application is doing: its name goes in the {@code Perf:} lines, which are INFO while it is important (a match) and DEBUG
+	 * otherwise (the menus). The window in progress ends at the change. Any thread.
+	 * @param name a short word ({@code match}, {@code menu})
+	 * @param important whether the frame rate matters now
+	 */
+	public void setActivity(final String name, final boolean important) {
+		final Activity current = this.activity;
+		if (!current.name().equals(name) || current.important() != important) {
+			this.activity = new Activity(name, important);
+		}
+	}
+
+	/**
+	 * A turn of the render loop begins: the one before is closed (a frame when it drew). Render thread.
+	 * @param target the time a frame should take, nanoseconds (the frame budget of the loop)
+	 */
+	public void turnBegin(final long target) {
+		if (this.mode == Mode.OFF) {
+			return;
+		}
+		final long now = this.clock.getAsLong();
+		final Thread current = Thread.currentThread();
+		if (this.renderThread != current) {
+			// the first turn, or a new loop on another thread (a window made again): nothing to close
+			this.renderThread = current;
+			this.open = false;
+		}
+		if (this.open) {
+			this.commit(now);
+		}
+		this.targetNanos = target > 0 ? target : FramePerf.DEFAULT_TARGET_NANOS;
+		this.open = true;
+		this.drawn = false;
+		this.turnStart = now;
+		this.phase = FramePerf.NONE;
+		this.update = 0;
+		this.drawWall = 0;
+		this.gpu = 0;
+		this.gpuInUpdate = 0;
+		this.gpuInDraw = 0;
+		this.compile = 0;
+		this.compileInUpdate = 0;
+		this.compileInDraw = 0;
+		this.compiles = 0;
+		this.swapchains = 0;
+	}
+
+	/** The update of the application begins ({@code onRegenerateDisplay}). Render thread. */
+	public void updateBegin() {
+		if (this.onRenderThread()) {
+			this.phaseStart = this.clock.getAsLong();
+			this.phase = FramePerf.UPDATE;
+		}
+	}
+
+	/** The update of the application ended. Render thread. */
+	public void updateEnd() {
+		if (this.onRenderThread() && this.phase == FramePerf.UPDATE) {
+			this.update += this.clock.getAsLong() - this.phaseStart;
+			this.phase = FramePerf.NONE;
+		}
+	}
+
+	/** The draw begins (the frame of the device, before the uploads and {@code onDraw}). Render thread. */
+	public void drawBegin() {
+		if (this.onRenderThread()) {
+			this.phaseStart = this.clock.getAsLong();
+			this.phase = FramePerf.DRAW;
+		}
+	}
+
+	/**
+	 * The draw ended: the frame of the device is closed (submitted, presented under Vulkan). Render thread.
+	 * @param drewFrame whether a frame was drawn (a turn that draws nothing is no frame)
+	 */
+	public void drawEnd(final boolean drewFrame) {
+		if (this.onRenderThread() && this.phase == FramePerf.DRAW) {
+			this.drawWall += this.clock.getAsLong() - this.phaseStart;
+			this.phase = FramePerf.NONE;
+			this.drawn |= drewFrame;
+		}
+	}
+
+	/**
+	 * Time blocked on the GPU or the presentation: the acquisition of a swapchain image, the wait of a frame's fence, the present,
+	 * OpenGL's swap. Render thread (a wait of another thread is not the frame's).
+	 * @param nanos the time
+	 */
+	public void gpuWait(final long nanos) {
+		if (!this.onRenderThread()) {
+			return;
+		}
+		this.gpu += nanos;
+		if (this.phase == FramePerf.UPDATE) {
+			this.gpuInUpdate += nanos;
+		} else if (this.phase == FramePerf.DRAW) {
+			this.gpuInDraw += nanos;
+		}
+	}
+
+	/**
+	 * A shader program or a pipeline was compiled. Render thread (the ones made before the loop starts are loading, not a frame).
+	 * @param nanos the time it took
+	 */
+	public void compiled(final long nanos) {
+		if (!this.onRenderThread()) {
+			return;
+		}
+		this.compile += nanos;
+		this.compiles++;
+		if (this.phase == FramePerf.UPDATE) {
+			this.compileInUpdate += nanos;
+		} else if (this.phase == FramePerf.DRAW) {
+			this.compileInDraw += nanos;
+		}
+	}
+
+	/** The swapchain was made again (a resize, a lost surface, a change of the vertical sync). Render thread. */
+	public void swapchainRecreated() {
+		if (this.onRenderThread()) {
+			this.swapchains++;
+		}
+	}
+
+	/**
+	 * The application ends: the last frame and the last window are closed, and the {@code Perf: session} line is logged (INFO).
+	 * Once; the render thread, or any thread after the loop ended.
+	 */
+	public void sessionEnd() {
+		if (this.mode == Mode.OFF || this.ended) {
+			return;
+		}
+		this.ended = true;
+		final long now = this.clock.getAsLong();
+		if (this.open && Thread.currentThread() == this.renderThread) {
+			this.commit(now);
+		}
+		this.open = false;
+		this.endWindow(now);
+		if (this.session.frames == 0) {
+			return;
+		}
+		final long p50 = this.sessionPercentile(50);
+		final long p95 = this.sessionPercentile(95);
+		final long p99 = this.sessionPercentile(99);
+		final double seconds = Math.max(1e-9, (now - this.sessionStart) / 1e9);
+		final Verdict verdict = FramePerf.verdict(this.session, this.sessionHitchSums, this.targetNanos, p50, p95);
+		final StringBuilder windows = new StringBuilder();
+		for (final Verdict each : Verdict.values()) {
+			if (this.verdicts[each.ordinal()] > 0) {
+				windows.append(windows.isEmpty() ? "" : ", ").append(each.word()).append(' ').append(this.verdicts[each.ordinal()]);
+			}
+		}
+		this.sink.log(true, String.format(Locale.ROOT,
+				"Perf: session, %.1f s, %d frames, %.1f fps, frame p50 %.1f / p95 %.1f / p99 %.1f / max %.1f ms, %d hitches; per frame game %.2f, draw %.2f,"
+						+ " GPU wait %.2f, GC %.2f, compile %.2f ms; %d shaders compiled, %d swapchain remakes; verdict %s; windows: %s",
+				seconds, this.session.frames, this.session.frames / seconds, FramePerf.ms(p50), FramePerf.ms(p95), FramePerf.ms(p99), FramePerf.ms(this.sessionMax),
+				this.sessionHitchSums.frames, FramePerf.perFrame(this.session.update, this.session.frames), FramePerf.perFrame(this.session.draw, this.session.frames),
+				FramePerf.perFrame(this.session.gpu, this.session.frames), FramePerf.perFrame(this.session.gc, this.session.frames),
+				FramePerf.perFrame(this.session.compile, this.session.frames), this.sessionCompiles, this.sessionSwapchains, verdict.word(),
+				windows.isEmpty() ? "none" : windows));
+	}
+
+	private boolean onRenderThread() {
+		return this.mode != Mode.OFF && Thread.currentThread() == this.renderThread;
+	}
+
+	/** Close the turn in progress: a frame when it drew, and the window when it is due or the activity changed. */
+	private void commit(final long now) {
+		final long gcNow = this.gcMillis.getAsLong();
+		final long gcNanos = this.lastGcMillis < 0 ? 0L : Math.max(0L, gcNow - this.lastGcMillis) * 1_000_000L;
+		this.lastGcMillis = gcNow;
+		if (this.windowActivity == null) {
+			this.windowActivity = this.activity;
+		}
+		if (this.windowStart < 0) {
+			this.windowStart = this.turnStart;
+		}
+		if (this.drawn) {
+			this.record(now - this.turnStart, Math.max(0L, this.update - this.gpuInUpdate - this.compileInUpdate),
+					Math.max(0L, this.drawWall - this.gpuInDraw - this.compileInDraw), gcNanos);
+		}
+		// the turn ran under the activity of the window: a new activity starts a new window
+		final Activity current = this.activity;
+		if (current != this.windowActivity) {
+			this.endWindow(now);
+			this.windowActivity = current;
+		} else if (now - this.windowStart >= FramePerf.WINDOW_NANOS) {
+			this.endWindow(now);
+		}
+	}
+
+	private void record(final long interval, final long updateCpu, final long drawCpu, final long gcNanos) {
+		this.frameNumber++;
+		if (this.sessionStart < 0) {
+			this.sessionStart = this.turnStart;
+		}
+		this.intervals[this.count % FramePerf.CAPACITY] = interval;
+		this.count++;
+		this.window.add(interval, updateCpu, drawCpu, this.gpu, gcNanos, this.compile);
+		this.session.add(interval, updateCpu, drawCpu, this.gpu, gcNanos, this.compile);
+		this.histogram[FramePerf.bucket(interval)]++;
+		this.windowMax = Math.max(this.windowMax, interval);
+		this.sessionMax = Math.max(this.sessionMax, interval);
+		this.windowCompiles += this.compiles;
+		this.windowSwapchains += this.swapchains;
+		this.sessionCompiles += this.compiles;
+		this.sessionSwapchains += this.swapchains;
+		if (interval > FramePerf.hitchThreshold(this.targetNanos)) {
+			this.windowHitches++;
+			this.windowHitchSums.add(interval, updateCpu, drawCpu, this.gpu, gcNanos, this.compile);
+			this.sessionHitchSums.add(interval, updateCpu, drawCpu, this.gpu, gcNanos, this.compile);
+		}
+		if (interval > FramePerf.HITCH_LINE_NANOS) {
+			this.hitch(interval, updateCpu, drawCpu, gcNanos);
+		}
+	}
+
+	/** The {@code Hitch:} line of a long frame, unless one was logged less than a second ago or the window had its share. */
+	private void hitch(final long interval, final long updateCpu, final long drawCpu, final long gcNanos) {
+		if (this.hitchLines >= FramePerf.MAX_HITCH_LINES || this.hitchLogged && this.turnStart - this.lastHitchLine < FramePerf.HITCH_LINE_GAP_NANOS) {
+			this.hitchesNotLogged++;
+			return;
+		}
+		this.frame.clear();
+		this.frame.add(interval, updateCpu, drawCpu, this.gpu, gcNanos, this.compile);
+		final Verdict biggest = FramePerf.dominant(this.frame, this.targetNanos);
+		this.hitchLines++;
+		this.hitchLogged = true;
+		this.lastHitchLine = this.turnStart;
+		this.sink.log(this.info(), String.format(Locale.ROOT,
+				"Hitch: frame %d took %.1f ms (target %.1f ms), mostly %s: game %.1f, draw %.1f, GPU wait %.1f, GC %.1f, compile %.1f ms (%d shaders),"
+						+ " %d swapchain remakes",
+				this.frameNumber, FramePerf.ms(interval), FramePerf.ms(this.targetNanos), biggest.part(), FramePerf.ms(updateCpu), FramePerf.ms(drawCpu),
+				FramePerf.ms(this.gpu), FramePerf.ms(gcNanos), FramePerf.ms(this.compile), this.compiles, this.swapchains));
+	}
+
+	/** Log the window that ends (nothing when it drew no frame) and start the next one. */
+	private void endWindow(final long now) {
+		if (this.window.frames > 0) {
+			final int n = Math.min(this.count, FramePerf.CAPACITY);
+			System.arraycopy(this.intervals, 0, this.sorted, 0, n);
+			Arrays.sort(this.sorted, 0, n);
+			final long p50 = FramePerf.percentile(this.sorted, n, 50);
+			final long p95 = FramePerf.percentile(this.sorted, n, 95);
+			final long p99 = FramePerf.percentile(this.sorted, n, 99);
+			final double seconds = Math.max(1e-9, (now - this.windowStart) / 1e9);
+			final Verdict verdict = FramePerf.verdict(this.window, this.windowHitchSums, this.targetNanos, p50, p95);
+			this.verdicts[verdict.ordinal()]++;
+			final Activity shown = this.windowActivity == null ? this.activity : this.windowActivity;
+			final int frames = this.window.frames;
+			this.sink.log(this.info(), String.format(Locale.ROOT,
+					"Perf: %s, %.1f s, %d frames, %.1f fps (target %.0f), frame p50 %.1f / p95 %.1f / p99 %.1f / max %.1f ms, %d hitches over %.1f ms;"
+							+ " per frame game %.2f, draw %.2f, GPU wait %.2f, GC %.2f, compile %.2f ms; %d shaders compiled, %d swapchain remakes; verdict %s%s",
+					shown.name(), seconds, frames, frames / seconds, 1e9 / this.targetNanos, FramePerf.ms(p50), FramePerf.ms(p95), FramePerf.ms(p99),
+					FramePerf.ms(this.windowMax), this.windowHitches, FramePerf.ms(FramePerf.hitchThreshold(this.targetNanos)),
+					FramePerf.perFrame(this.window.update, frames), FramePerf.perFrame(this.window.draw, frames), FramePerf.perFrame(this.window.gpu, frames),
+					FramePerf.perFrame(this.window.gc, frames), FramePerf.perFrame(this.window.compile, frames), this.windowCompiles, this.windowSwapchains,
+					verdict.word(), this.hitchesNotLogged > 0 ? "; " + this.hitchesNotLogged + " long frames without their Hitch line" : ""));
+		}
+		this.window.clear();
+		this.windowHitchSums.clear();
+		this.count = 0;
+		this.windowStart = now;
+		this.windowMax = 0;
+		this.windowHitches = 0;
+		this.windowCompiles = 0;
+		this.windowSwapchains = 0;
+		this.hitchLines = 0;
+		this.hitchesNotLogged = 0;
+	}
+
+	private boolean info() {
+		return switch (this.mode) {
+			case INFO -> true;
+			case DEBUG, OFF -> false;
+			case AUTO -> (this.windowActivity == null ? this.activity : this.windowActivity).important();
+		};
+	}
+
+	/**
+	 * The verdict of a set of frames: smooth when the median holds the target (15 % of slack), the 95th percentile is under 1.5 times
+	 * it and at most 1 % of the frames are hitches; else the part that took the most time: over all the frames when the frame time is
+	 * slow, over the hitches only when they alone spoil it.
+	 * @param all the sums of every frame
+	 * @param hitches the sums of the hitches
+	 * @param target the frame budget, nanoseconds
+	 * @param p50 the median frame time
+	 * @param p95 the 95th percentile
+	 * @return the verdict
+	 */
+	static Verdict verdict(final Sums all, final Sums hitches, final long target, final long p50, final long p95) {
+		final boolean slow = p50 > target + target * 15 / 100 || p95 > target + target / 2;
+		final boolean hitchy = hitches.frames * 100L > all.frames;
+		if (all.frames == 0 || !slow && !hitchy) {
+			return Verdict.SMOOTH;
+		}
+		return FramePerf.dominant(slow ? all : hitches, target);
+	}
+
+	/**
+	 * The part that took the most time in a set of frames: the GC when its pauses are at least half the time over the budget (they
+	 * stop whatever runs, so they are also inside the other parts); else the largest of the update, the draw, the GPU wait, the
+	 * compilation and what is left (the loop: events, waits).
+	 * @param sums the frames
+	 * @param target the frame budget
+	 * @return the part
+	 */
+	static Verdict dominant(final Sums sums, final long target) {
+		final long excess = Math.max(1L, sums.total - sums.frames * target);
+		if (sums.gc > 0 && sums.gc * 2 >= excess) {
+			return Verdict.GC;
+		}
+		final long loop = sums.total - sums.update - sums.draw - sums.gpu - sums.compile;
+		Verdict best = Verdict.GAME;
+		long most = sums.update;
+		if (sums.draw > most) {
+			best = Verdict.DRAW;
+			most = sums.draw;
+		}
+		if (sums.gpu > most) {
+			best = Verdict.GPU;
+			most = sums.gpu;
+		}
+		if (sums.compile > most) {
+			best = Verdict.COMPILE;
+			most = sums.compile;
+		}
+		if (loop > most) {
+			best = Verdict.LOOP;
+		}
+		return best;
+	}
+
+	/**
+	 * The threshold of a hitch: twice the frame budget, at most {@value #HITCH_CAP_NANOS} ns.
+	 * @param target the frame budget
+	 * @return nanoseconds
+	 */
+	static long hitchThreshold(final long target) {
+		return Math.min(2 * target, FramePerf.HITCH_CAP_NANOS);
+	}
+
+	/**
+	 * A percentile of sorted values (nearest rank).
+	 * @param sorted the values, sorted
+	 * @param n how many
+	 * @param percent the percentile
+	 * @return the value
+	 */
+	static long percentile(final long[] sorted, final int n, final int percent) {
+		final int rank = (int) Math.max(1, Math.min(n, (n * (long) percent + 99) / 100));
+		return sorted[rank - 1];
+	}
+
+	/**
+	 * The bucket of the session histogram of a frame time.
+	 * @param nanos the frame time
+	 * @return the bucket
+	 */
+	static int bucket(final long nanos) {
+		final long micros = Math.max(0L, nanos / 1000L);
+		if (micros < 100_000L) {
+			return (int) (micros / 100L);
+		}
+		if (micros < 2_000_000L) {
+			return FramePerf.FINE_BUCKETS + (int) ((micros - 100_000L) / 1000L);
+		}
+		return FramePerf.BUCKETS - 1;
+	}
+
+	/**
+	 * The upper bound of a bucket.
+	 * @param bucket the bucket
+	 * @return nanoseconds, the longest frame for the last bucket
+	 */
+	private long bucketTop(final int bucket) {
+		if (bucket < FramePerf.FINE_BUCKETS) {
+			return (bucket + 1) * 100_000L;
+		}
+		if (bucket < FramePerf.BUCKETS - 1) {
+			return 100_000_000L + (bucket - FramePerf.FINE_BUCKETS + 1) * 1_000_000L;
+		}
+		return this.sessionMax;
+	}
+
+	private long sessionPercentile(final int percent) {
+		final long rank = Math.max(1L, (this.session.frames * (long) percent + 99) / 100);
+		long seen = 0;
+		for (int bucket = 0; bucket < FramePerf.BUCKETS; bucket++) {
+			seen += this.histogram[bucket];
+			if (seen >= rank) {
+				return Math.min(this.bucketTop(bucket), this.sessionMax);
+			}
+		}
+		return this.sessionMax;
+	}
+
+	private static double ms(final long nanos) {
+		return nanos / 1e6;
+	}
+
+	private static double perFrame(final long nanos, final int frames) {
+		return frames == 0 ? 0.0 : nanos / 1e6 / frames;
+	}
+}
