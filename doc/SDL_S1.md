@@ -92,7 +92,7 @@ le fil de `Gale.run`. Le fil `GaleAsync` (`PeriodicThread`, 100 ms) ne porte que
 | Formes du curseur | non (`setCursorThreadGUI` journalise, `GaleContext.java:1224` ; `GaleApplication.setCursor:301` ignore son argument) | non |
 | Presse-papiers système | non (`ClipBoard` est un bouchon) | non |
 | DPI | taille du composant AWT | taille en pixels (`PIXEL_SIZE_CHANGED`), sans `SDL_WINDOW_HIGH_PIXEL_DENSITY` ; `setSize` en coordonnées de fenêtre |
-| Plein écran | maximisé puis `setUndecorated(true)` (`AwtWindow.java:715`), que la javadoc de `Frame` interdit sur une fenêtre affichée : à vérifier, personne ne l'appelle | **non** (`:331`) |
+| Plein écran | maximisé puis `setUndecorated(true)` (`AwtWindow.java:715`), que la javadoc de `Frame` interdit sur une fenêtre affichée : il levait `IllegalComponentStateException` ; **corrigé en S4.7** : `AwtFullScreen` confie la fenêtre à son écran (`GraphicsDevice.setFullScreenWindow`), ne lève jamais et dit l'état réellement atteint | **non** (`:331`) |
 | Écrans | liste AWT, centrer, changement d'écran | **liste vide** (`:346`), `setMonitor` journalise (`:320`) |
 | Focus | non transmis | ignoré |
 | Synchronisation verticale | intervalle d'échange (`GlSwapInterval`) | mode de présentation (R6.7) |
@@ -266,12 +266,15 @@ haute densité (§2.8), clavier et souris multiples.
   pourtant ses positions par la densité et `setSize` par son inverse (gale parle en pixels, `SDL_SetWindowSize` en coordonnées de
   fenêtre) : le jour où ewol suit le DPI (son domaine), il suffira d'allumer le drapeau. `WINDOW_DISPLAY_SCALE_CHANGED` : une ligne
   `DEBUG`.
-- **Focus** : `FOCUS_LOST` relâche ce qui est tenu (§2.3) ; `FOCUS_GAINED` rien. **Depuis S4.7 (2026-12-13)** la fenêtre dit aussi le focus à
+- **Focus** : `FOCUS_LOST` relâche ce qui est tenu (§2.3) ; `FOCUS_GAINED` rend à SDL son focus souris (§7, fait 4) et ne relâche rien. **Depuis S4.7 (2026-12-13)** la fenêtre dit aussi le focus à
   l'application (`WindowListener.focusChanged`, à l'ouverture d'après `SDL_WINDOW_INPUT_FOCUS`, puis à chaque événement ; `GaleContext.onFocusChange` appelle
   sur la boucle, avant l'image, une fois par changement) : dementia met la partie en pause à la perte (`FocusPause`).
 - **Plein écran** (fait en S4.7) : `SdlWindow.setFullScreen` appelle `SDL_SetWindowFullscreen(fenêtre, bool)` sans jamais fixer de mode : sans bordure à la
   taille du bureau, comme ci-dessus. Mesuré sous Xvfb + awesome : la fenêtre prend la taille de l'écran (1920 x 1080 pour un écran de cette taille) et le jeu
-  recommence à dessiner à cette taille. Le choix de l'écran (`setMonitor`, `monitors()`) reste journalisé : le Deck n'a qu'un écran.
+  recommence à dessiner à cette taille. L'état n'est plus noté à la demande : la fenêtre le dit (`WindowListener.fullScreenChanged`, à l'acceptation de
+  SDL puis aux événements `ENTER_FULLSCREEN` / `LEAVE_FULLSCREEN`, que le gestionnaire de fenêtres envoie même pour un changement venu de lui), un refus le
+  laisse tel quel et `GaleContext.getFullScreen()` le suit. En AWT, `AwtFullScreen` (fenêtre confiée à son écran, sans `setUndecorated`) ne lève jamais.
+  Le choix de l'écran (`setMonitor`, `monitors()`) reste journalisé : le Deck n'a qu'un écran.
 
 ### 2.9 GL dans la fenêtre SDL, et LWJGL
 
