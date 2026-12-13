@@ -29,6 +29,8 @@ public class GaleApplication {
 	private int monitorIndex = -1; //!< -1 means "use the system default / primary monitor"
 	/** Whether the frames wait for the vertical blank (RENDER_VULKAN.md decision V11): off by default. */
 	private boolean vsync = false;
+	/** Whether the screen saver may start while the window is open (lot S5.1): yes by default, as an AWT window always allowed it. */
+	private boolean screenSaverAllowed = true;
 	/** The window the application prefers (lot S1.7), null for none: the default window of the API. */
 	private String preferredWindow = null;
 
@@ -117,6 +119,14 @@ public class GaleApplication {
 	 */
 	public boolean isVsync() {
 		return this.vsync;
+	}
+
+	/**
+	 * Whether the application lets the screen saver start ({@link #setScreenSaverAllowed}).
+	 * @return what it asked last, true by default
+	 */
+	public boolean isScreenSaverAllowed() {
+		return this.screenSaverAllowed;
 	}
 
 	/**
@@ -460,6 +470,17 @@ public class GaleApplication {
 			return;
 		}
 		context.setVsync(status);
+	}
+
+	/**
+	 * Whether the screen saver, the lock and the power saving of the display may start while the window is open (lot S5.1). True by
+	 * default, which is what an AWT window always did; an editor leaves it, a game says false (a player who only moves a gamepad must
+	 * not see the screen go off). Called BEFORE {@link Gale#run}: the window reads it when it opens, and only the SDL window acts on it
+	 * (SDL stops the screen saver by default, so it is told what the application wants; AWT never touched it).
+	 * @param allowed true to let the screen saver start
+	 */
+	public void setScreenSaverAllowed(final boolean allowed) {
+		this.screenSaverAllowed = allowed;
 	}
 
 	/**

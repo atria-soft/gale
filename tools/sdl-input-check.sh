@@ -95,7 +95,8 @@ if [ "$GOT" -ne 0 ]; then
 fi
 
 echo "=== what the window gives besides the inputs: cursors, drops, eyedropper, monitors, screensaver, clipboard (offscreen video driver, Vulkan on lavapipe)"
-timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan \
+# SDL's own hint is 0 here (its default): the screen saver the run sees is allowed only by the call of the window
+SDL_VIDEO_ALLOW_SCREENSAVER=0 timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off -Dgale.backend=vulkan \
 	--enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.window.sdl.SdlParityRun offscreen > "$OUT/parity.log" 2>&1
 GOT=$?
 grep -E "^(ok|skip|FAIL|     |sdl-parity-run)" "$OUT/parity.log"
@@ -104,7 +105,8 @@ if [ "$GOT" -ne 0 ]; then
 	echo "FAIL SdlParityRun: exit status $GOT (log: $OUT/parity.log)"
 	STATUS=1
 fi
-# The eyedropper on a private session bus (never the bus of the user): a dbus-daemon of its own, without service directories, so that no
+# The same run with the application that stops the screen saver (SDL's hint is 1 here: only the call of the window can stop it), and the
+# eyedropper on a private session bus (never the bus of the user): a dbus-daemon of its own, without service directories, so that no
 # portal is started; the window is offered the pick (a bus is there) and the portal that is not there ends it unsupported.
 if [ -x /usr/bin/dbus-daemon ]; then
 	echo "=== the eyedropper on a private session bus without a portal"
@@ -119,7 +121,7 @@ EOF
 		sleep 0.1
 	done
 	DBUS_SESSION_BUS_ADDRESS=$(head -1 "$OUT/bus.address") timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx256m -Dgale.vk.device=cpu -Dgale.vk.pipelineCache=off \
-		-Dgale.backend=vulkan --enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.window.sdl.SdlParityRun offscreen bus > "$OUT/parity-bus.log" 2>&1
+		-Dgale.backend=vulkan -Dparity.screensaver=false --enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.window.sdl.SdlParityRun offscreen bus > "$OUT/parity-bus.log" 2>&1
 	GOT=$?
 	kill "$BUS_PID" 2> /dev/null
 	grep -E "^(ok|skip|FAIL|     |sdl-parity-run)" "$OUT/parity-bus.log" | grep -E "eyedropper|sdl-parity-run|FAIL"

@@ -198,7 +198,8 @@ public final class WindowContext extends GaleContext {
 		// the icon file is read only for a window that shows it: an SVG costs the loading of batik
 		final List<BufferedImage> icons = window.usesIcons() ? WindowIcons.load(WindowIdentity.icon()) : List.of();
 		return new WindowConfig(WindowContext.DEFAULT_TITLE, size, application.getPosition(), application.getMonitorIndex(),
-				WindowContext.vsync(application.isVsync()), WindowIdentity.applicationName(), icons);
+				WindowContext.vsync(application.isVsync()), WindowIdentity.applicationName(), icons,
+				application.isScreenSaverAllowed());
 	}
 
 	/** The vertical sync a window applies: the property {@code gale.vsync} forces what the application asks. */

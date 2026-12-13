@@ -122,4 +122,11 @@ class WindowIconsTest {
 		assertEquals(List.of(), config.icons());
 		assertNull(config.applicationName());
 	}
+
+	@Test
+	void theConfigAllowsTheScreenSaverUnlessItIsToldNot() {
+		assertEquals(true, new WindowConfig("t", new Vector2f(10, 10), null, -1, false, null, null).screenSaverAllowed());
+		assertEquals(true, new WindowConfig("t", new Vector2f(10, 10), null, -1).screenSaverAllowed());
+		assertEquals(false, new WindowConfig("t", new Vector2f(10, 10), null, -1, false, null, null, false).screenSaverAllowed());
+	}
 }

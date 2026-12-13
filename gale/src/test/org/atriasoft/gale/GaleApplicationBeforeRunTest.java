@@ -2,7 +2,9 @@ package org.atriasoft.gale;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.atriasoft.etk.Uri;
 import org.atriasoft.gale.context.Cursor;
@@ -47,6 +49,16 @@ class GaleApplicationBeforeRunTest {
 		assertEquals("sdl", WindowIdentity.preferredWindow());
 		WindowIdentity.clear();
 		assertNull(WindowIdentity.preferredWindow(), "it lasts for one run");
+	}
+
+	@Test
+	void theScreenSaverIsAllowedUnlessTheApplicationSaysNo() {
+		final GaleApplication application = new GaleApplication();
+		assertTrue(application.isScreenSaverAllowed(), "what an AWT window always did");
+		application.setScreenSaverAllowed(false);
+		assertFalse(application.isScreenSaverAllowed());
+		application.setScreenSaverAllowed(true);
+		assertTrue(application.isScreenSaverAllowed());
 	}
 
 	@Test

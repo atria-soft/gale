@@ -131,6 +131,7 @@ public final class SdlParityRun {
 			this.mode = mode;
 			this.bus = bus;
 			setSize(new Vector2f(SdlParityRun.WIDTH, SdlParityRun.HEIGHT));
+			this.setScreenSaverAllowed(!"false".equals(System.getProperty("parity.screensaver")));
 		}
 
 		@Override
@@ -221,6 +222,18 @@ public final class SdlParityRun {
 			this.dropSteps();
 			this.pickSteps();
 			this.monitorSteps();
+			this.screenSaverSteps();
+		}
+
+		/**
+		 * The screen saver is what the application asked (lot S5.1): allowed by default, stopped by {@code setScreenSaverAllowed(false)}
+		 * ({@code -Dparity.screensaver=false}). The script runs the default with SDL's own hint at 0 and the refusal with the hint at 1, so
+		 * that the call of the window, not SDL's default, is what is seen.
+		 */
+		private void screenSaverSteps() {
+			final boolean allowed = !"false".equals(System.getProperty("parity.screensaver"));
+			this.add("the screen saver is " + (allowed ? "allowed" : "stopped") + " as the application asked", () -> {
+			}, () -> this.window.screenSaverEnabled() == allowed ? null : "SDL_ScreenSaverEnabled is " + this.window.screenSaverEnabled());
 		}
 
 		/** Where the window must be to be centred on the first monitor, in the desktop space. */

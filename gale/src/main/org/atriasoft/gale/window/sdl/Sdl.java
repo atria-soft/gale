@@ -287,6 +287,9 @@ final class Sdl {
 	private final MethodHandle getWindowPixelDensity;
 	private final MethodHandle getDisplayForWindow;
 	private final MethodHandle getCurrentDisplayMode;
+	private final MethodHandle enableScreenSaver;
+	private final MethodHandle disableScreenSaver;
+	private final MethodHandle screenSaverEnabled;
 	private final MethodHandle free;
 	private final MethodHandle getDisplays;
 	private final MethodHandle getDisplayName;
@@ -355,6 +358,9 @@ final class Sdl {
 		this.getWindowPixelDensity = Sdl.link(library, "SDL_GetWindowPixelDensity", FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, pointer));
 		this.getDisplayForWindow = Sdl.link(library, "SDL_GetDisplayForWindow", FunctionDescriptor.of(ValueLayout.JAVA_INT, pointer));
 		this.getCurrentDisplayMode = Sdl.link(library, "SDL_GetCurrentDisplayMode", FunctionDescriptor.of(pointer, ValueLayout.JAVA_INT));
+		this.enableScreenSaver = Sdl.link(library, "SDL_EnableScreenSaver", FunctionDescriptor.of(bool));
+		this.disableScreenSaver = Sdl.link(library, "SDL_DisableScreenSaver", FunctionDescriptor.of(bool));
+		this.screenSaverEnabled = Sdl.link(library, "SDL_ScreenSaverEnabled", FunctionDescriptor.of(bool));
 		this.free = Sdl.link(library, "SDL_free", FunctionDescriptor.ofVoid(pointer));
 		this.getDisplays = Sdl.link(library, "SDL_GetDisplays", FunctionDescriptor.of(pointer, pointer));
 		this.getDisplayName = Sdl.link(library, "SDL_GetDisplayName", FunctionDescriptor.of(pointer, int32));
@@ -1051,6 +1057,31 @@ final class Sdl {
 				return 0.0f;
 			}
 			return mode.reinterpret(Sdl.DISPLAY_MODE_REFRESH_RATE + 4).get(ValueLayout.JAVA_FLOAT, Sdl.DISPLAY_MODE_REFRESH_RATE);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_EnableScreenSaver} or {@code SDL_DisableScreenSaver}: SDL stops the screen saver by default once the video starts.
+	 * @param allowed true to let it start
+	 * @return false when SDL refuses
+	 */
+	boolean allowScreenSaver(final boolean allowed) {
+		try {
+			return allowed ? (boolean) this.enableScreenSaver.invokeExact() : (boolean) this.disableScreenSaver.invokeExact();
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_ScreenSaverEnabled}.
+	 * @return whether the screen saver may start
+	 */
+	boolean screenSaverEnabled() {
+		try {
+			return (boolean) this.screenSaverEnabled.invokeExact();
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

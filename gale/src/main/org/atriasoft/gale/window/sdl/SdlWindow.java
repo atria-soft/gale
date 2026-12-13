@@ -276,6 +276,14 @@ public final class SdlWindow implements WindowBackend {
 	}
 
 	/**
+	 * What SDL says of the screen saver.
+	 * @return true when it may start
+	 */
+	boolean screenSaverEnabled() {
+		return this.sdl().screenSaverEnabled();
+	}
+
+	/**
 	 * Where SDL says the window is.
 	 * @return x and y of its top-left corner, null when SDL does not say or the window is not open
 	 */
@@ -323,6 +331,10 @@ public final class SdlWindow implements WindowBackend {
 			throw new RenderException(SdlWindow.NAME, "SDL_Init(SDL_INIT_VIDEO) failed: " + sdl.error(), "");
 		}
 		this.library = sdl;
+		// SDL stops the screen saver as the video starts: what the application asked is applied (AWT never touched it)
+		if (!sdl.allowScreenSaver(config.screenSaverAllowed())) {
+			LOGGER.debug("SDL cannot set the screen saver: {}", sdl.error());
+		}
 		Sdl.windowOpened();
 		try {
 			this.create(config, sdl);
