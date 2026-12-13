@@ -1,0 +1,169 @@
+package org.atriasoft.gale.diag;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Why the last session crashed, said at the next start (doc/RUNTIME.md, "Diagnostics"): a {@link SessionMarker} left by a process that
+ * is gone gives {@code Crash:} lines (WARN): the session (backend, device, driver), the summary of its fatal error file
+ * {@code hs_err_pid<PID>.log} when one exists ({@link HsErrSummary}: the signal, the problematic frame and its library, the first Java
+ * frames) and what to do (the OpenGL backend after a crash of a graphics driver under Vulkan, an update of the driver). The marker is
+ * deleted once told.
+ */
+public final class LastSession {
+	private static final Logger LOGGER = LoggerFactory.getLogger(LastSession.class);
+
+	/**
+	 * A session that did not end cleanly.
+	 * @param marker its marker
+	 * @param hsErr its fatal error file, null when none was found
+	 * @param summary the summary of that file, null without one
+	 * @param lines the {@code Crash:} lines
+	 */
+	public record Crash(SessionMarker.Leftover marker, Path hsErr, HsErrSummary summary, List<String> lines) {
+		public Crash {
+			lines = List.copyOf(lines);
+		}
+
+		/**
+		 * Whether the JVM wrote a fatal error file: a native crash, not a kill.
+		 * @return true with a fatal error file
+		 */
+		public boolean nativeCrash() {
+			return this.summary != null;
+		}
+
+		/**
+		 * When it crashed: the time of the fatal error file, else of the marker.
+		 * @return the time, now when unknown
+		 */
+		public Instant when() {
+			for (final Path file : new Path[] { this.hsErr, this.marker.file() }) {
+				if (file != null) {
+					try {
+						return Files.getLastModifiedTime(file).toInstant();
+					} catch (final IOException | RuntimeException e) {
+						// the next one
+					}
+				}
+			}
+			return Instant.now();
+		}
+	}
+
+	private LastSession() {}
+
+	/**
+	 * Look for the sessions that did not end cleanly, log their {@code Crash:} lines and delete their markers. The fatal error files
+	 * are looked for in the folder of the journal, then in the current folder and the temporary one (where a JVM started without
+	 * {@code -XX:ErrorFile} writes them). Never throws.
+	 * @param directory the folder of the journal (and of the markers)
+	 * @return the sessions, empty when the last one ended cleanly
+	 */
+	public static List<Crash> check(final Path directory) {
+		try {
+			final List<Path> folders = List.of(directory, Path.of(System.getProperty("user.dir", ".")), Path.of(System.getProperty("java.io.tmpdir", "/tmp")));
+			final List<Crash> crashes = LastSession.find(directory, ProcessHandle.current().pid(), SessionMarker::processAlive, folders,
+					Diagnostics.backendHint(), System.getProperty("user.home", ""));
+			for (final Crash crash : crashes) {
+				for (final String line : crash.lines()) {
+					LastSession.LOGGER.warn(line);
+				}
+				try {
+					Files.deleteIfExists(crash.marker().file());
+				} catch (final IOException | RuntimeException e) {
+					LastSession.LOGGER.debug("The session marker {} could not be deleted: {}", crash.marker().file().getFileName(), e.toString());
+				}
+			}
+			return crashes;
+		} catch (final RuntimeException e) {
+			LastSession.LOGGER.debug("The last session could not be checked: {}", e.toString());
+			return List.of();
+		}
+	}
+
+	/**
+	 * The sessions that did not end cleanly and their lines (nothing deleted).
+	 * @param directory the folder of the markers
+	 * @param ownPid the pid of this process
+	 * @param liveness whether a process still runs
+	 * @param folders where to look for the fatal error files, in order
+	 * @param backendHint how the user picks the OpenGL backend
+	 * @param home the home folder, written {@code ~} in the lines
+	 * @return the sessions
+	 */
+	static List<Crash> find(final Path directory, final long ownPid, final SessionMarker.Liveness liveness, final List<Path> folders, final String backendHint,
+			final String home) {
+		final List<Crash> crashes = new ArrayList<>();
+		for (final SessionMarker.Leftover marker : SessionMarker.leftovers(directory, ownPid, liveness)) {
+			Path hsErr = null;
+			final Set<Path> seen = new LinkedHashSet<>();
+			for (final Path folder : folders) {
+				final Path candidate = folder.resolve("hs_err_pid" + marker.pid() + ".log");
+				if (seen.add(candidate.toAbsolutePath().normalize()) && Files.isRegularFile(candidate)) {
+					hsErr = candidate;
+					break;
+				}
+			}
+			final HsErrSummary summary = hsErr == null ? null : HsErrSummary.read(hsErr);
+			crashes.add(new Crash(marker, summary == null ? null : hsErr, summary, LastSession.lines(marker, hsErr, summary, backendHint, home)));
+		}
+		return crashes;
+	}
+
+	/**
+	 * The {@code Crash:} lines of a session.
+	 * @param marker its marker
+	 * @param hsErr its fatal error file, null without one
+	 * @param summary the summary of that file, null without one
+	 * @param backendHint how the user picks the OpenGL backend
+	 * @param home the home folder
+	 * @return the lines
+	 */
+	static List<String> lines(final SessionMarker.Leftover marker, final Path hsErr, final HsErrSummary summary, final String backendHint, final String home) {
+		final List<String> lines = new ArrayList<>();
+		final String backend = marker.value("backend");
+		final String render = backend.isEmpty() ? "before its render device was made"
+				: backend + " on " + marker.value("device") + ", driver " + marker.value("driver");
+		final String version = marker.value("version");
+		lines.add("Crash: the last session did not end cleanly (pid " + marker.pid() + ", started " + (marker.value("started").isEmpty() ? "?" : marker.value("started"))
+				+ (version.isEmpty() ? "" : ", version " + version) + ", " + render + ")");
+		if (summary == null) {
+			lines.add("Crash: no fatal error file hs_err_pid" + marker.pid()
+					+ ".log: the process was killed (kill -9, the out of memory killer, a power loss) or froze and was stopped;"
+					+ " the end of the journal before this start shows what it did last");
+			return lines;
+		}
+		lines.add("Crash: " + (summary.signal().isEmpty() ? "native crash" : summary.signal()) + "; problematic frame "
+				+ (summary.problematicFrame().isEmpty() ? "unknown" : summary.problematicFrame()) + (summary.thread().isEmpty() ? "" : "; thread " + summary.thread())
+				+ "; fatal error file " + LastSession.tilde(hsErr, home));
+		if (!summary.javaFrames().isEmpty()) {
+			lines.add("Crash: Java frames: " + String.join(" | ", summary.javaFrames()));
+		}
+		lines.add("Crash: advice: " + summary.advice(backend, backendHint));
+		return lines;
+	}
+
+	/**
+	 * A path for the journal: the home folder written {@code ~} (the name of the user never shows).
+	 * @param path the path
+	 * @param home the home folder
+	 * @return the text
+	 */
+	static String tilde(final Path path, final String home) {
+		final String text = path.toAbsolutePath().normalize().toString();
+		if (!home.isEmpty() && (text.equals(home) || text.startsWith(home.endsWith("/") ? home : home + "/"))) {
+			return "~" + text.substring(home.endsWith("/") ? home.length() - 1 : home.length());
+		}
+		return text;
+	}
+}

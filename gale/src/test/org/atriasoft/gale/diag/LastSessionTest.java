@@ -1,0 +1,161 @@
+package org.atriasoft.gale.diag;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** The session marker, the summary of a fatal error file of the JVM and the Crash: lines at the next start. */
+class LastSessionTest {
+	/** The top of a fatal error file of a crash in RADV (Mesa issue 16948), shortened. */
+	static final List<String> RADV_CRASH = List.of("#", "# A fatal error has been detected by the Java Runtime Environment:", "#",
+			"#  SIGSEGV (0xb) at pc=0x00007f2b4c5f2b1c, pid=48213, tid=48240", "#",
+			"# JRE version: OpenJDK Runtime Environment (25.0.1+8) (build 25.0.1+8)",
+			"# Java VM: OpenJDK 64-Bit Server VM (25.0.1+8, mixed mode, sharing, tiered, compressed oops, g1 gc, linux-amd64)", "# Problematic frame:",
+			"# C  [libvulkan_radeon.so+0x5f2b1c]  radv_shader_part_cache_get+0x1c", "#",
+			"# Core dump will be written. Default location: Core dumps may be processed with \"/usr/lib/systemd/systemd-coredump\"", "#", "",
+			"---------------  S U M M A R Y ------------", "", "Command Line: -Xmx2g org.atriasoft.dementia.Dementia --backend=vulkan", "",
+			"---------------  T H R E A D  ---------------", "",
+			"Current thread (0x00007f2b9c0b2a30):  JavaThread \"galeThread\"        [_thread_in_native, id=48240, stack(0x00007f2b5c3fe000,0x00007f2b5c4fe000) (1024K)]",
+			"", "Stack: [0x00007f2b5c3fe000,0x00007f2b5c4fe000],  sp=0x00007f2b5c4fa1c0,  free space=1008k",
+			"Native frames: (J=compiled Java code, A=aot compiled Java code, j=interpreted, Vv=VM code, C=native code)",
+			"C  [libvulkan_radeon.so+0x5f2b1c]  radv_shader_part_cache_get+0x1c", "C  [libvulkan_radeon.so+0x5a1e02]", "",
+			"Java frames: (J=compiled Java code, j=interpreted, Vv=VM code)",
+			"j  org.atriasoft.gale.render.vk.ffi.VkDeviceFunctions.vkCmdDrawIndexed(Ljava/lang/foreign/MemorySegment;IIIII)V+17",
+			"J 4321 c2 org.atriasoft.gale.render.vk.VkPass.draw(Lorg/atriasoft/gale/render/Pipeline;I)V (412 bytes) @ 0x00007f2b8d1e2f34 [0x00007f2b8d1e2c00+0x334]",
+			"j  org.atriasoft.dementia.render.FogComposite.draw()V+88", "j  org.atriasoft.dementia.scene.SceneFrame.draw()V+120",
+			"j  org.atriasoft.ege.Something.more()V+1", "");
+
+	@TempDir
+	Path logs;
+
+	@Test
+	void theFatalErrorFileGivesTheSignalTheFrameTheLibraryTheThreadAndTheJavaFrames() {
+		final HsErrSummary summary = HsErrSummary.parse(LastSessionTest.RADV_CRASH);
+		assertEquals("SIGSEGV (0xb) at pc=0x00007f2b4c5f2b1c, pid=48213, tid=48240", summary.signal());
+		assertEquals("C [libvulkan_radeon.so+0x5f2b1c] radv_shader_part_cache_get+0x1c", summary.problematicFrame());
+		assertEquals("libvulkan_radeon.so", summary.library());
+		assertEquals("galeThread", summary.thread());
+		assertEquals("OpenJDK Runtime Environment (25.0.1+8) (build 25.0.1+8)", summary.jre());
+		assertEquals(List.of("j org.atriasoft.gale.render.vk.ffi.VkDeviceFunctions.vkCmdDrawIndexed(Ljava/lang/foreign/MemorySegment;IIIII)V+17",
+				"J 4321 c2 org.atriasoft.gale.render.vk.VkPass.draw(Lorg/atriasoft/gale/render/Pipeline;I)V (412 bytes)", "j org.atriasoft.dementia.render.FogComposite.draw()V+88",
+				"j org.atriasoft.dementia.scene.SceneFrame.draw()V+120"), summary.javaFrames(), "the first four, without the addresses");
+		assertTrue(summary.inGraphicsDriver());
+	}
+
+	@Test
+	void theAdviceDependsOnTheLibraryAndTheBackend() {
+		final HsErrSummary radv = HsErrSummary.parse(LastSessionTest.RADV_CRASH);
+		assertEquals("a native crash in the graphics driver (libvulkan_radeon.so) under Vulkan: play with the OpenGL backend (--backend=gl), and update the driver",
+				radv.advice("vulkan", "--backend=gl"));
+		final HsErrSummary radeonsi = new HsErrSummary("SIGSEGV", "C [radeonsi_dri.so+0x12]", "radeonsi_dri.so", "main", List.of(), "");
+		assertEquals("a native crash in the graphics driver (radeonsi_dri.so) under OpenGL: update the driver", radeonsi.advice("gl", "--backend=gl"));
+		assertTrue(new HsErrSummary("SIGSEGV", "C [libnvidia-glcore.so.580+0x1]", "libnvidia-glcore.so.580", "", List.of(), "").inGraphicsDriver());
+		final HsErrSummary jvm = HsErrSummary.parse(List.of("#  SIGSEGV (0xb) at pc=0x1, pid=1, tid=2", "# Problematic frame:", "# V  [libjvm.so+0xabc]  G1Something"));
+		assertFalse(jvm.inGraphicsDriver());
+		assertTrue(jvm.advice("vulkan", "x").contains("Java virtual machine itself"), jvm.advice("vulkan", "x"));
+		final HsErrSummary java = HsErrSummary.parse(List.of("#  SIGSEGV (0xb)", "# Problematic frame:", "# J 123 c2 org.Foo.bar()V (10 bytes) @ 0x1 [0x2+0x3]"));
+		assertEquals("", java.library(), "compiled Java code has no library");
+	}
+
+	@Test
+	void aMarkerIsWrittenUpdatedAndDeletedAtACleanEnd() {
+		final SessionMarker marker = SessionMarker.start(this.logs, "test", "1.2.3");
+		assertTrue(Files.isRegularFile(marker.file()));
+		assertEquals("session-" + ProcessHandle.current().pid() + ".running", marker.file().getFileName().toString());
+		marker.render(new RenderReport("vulkan", "AMD Radeon 780M (RADV PHOENIX)", "integrated GPU", "", "radv", "Mesa 26.3.1", "Vulkan 1.4", false, null, Set.of()));
+		final Map<String, String> values = SessionMarker.parse(SystemProbe.readLines(marker.file()));
+		assertEquals("1.2.3", values.get("version"));
+		assertEquals("vulkan", values.get("backend"));
+		assertEquals("AMD Radeon 780M (RADV PHOENIX) (integrated GPU)", values.get("device"));
+		assertEquals("radv Mesa 26.3.1", values.get("driver"));
+		assertTrue(SessionMarker.leftovers(this.logs, ProcessHandle.current().pid(), (pid, started) -> false).isEmpty(), "this process's own marker is not a leftover");
+		marker.close();
+		assertFalse(Files.exists(marker.file()));
+		marker.put("late", "value");
+		assertFalse(Files.exists(marker.file()), "nothing written once closed");
+	}
+
+	@Test
+	void aMarkerOfALiveProcessIsNoLeftover() throws IOException {
+		Files.writeString(this.logs.resolve("session-1234.running"), "pid=1234\nstarted=2026-12-13T10:00:00Z\n");
+		Files.writeString(this.logs.resolve("session-x.running"), "pid=x\n");
+		assertTrue(SessionMarker.leftovers(this.logs, 1, (pid, started) -> true).isEmpty());
+		final List<SessionMarker.Leftover> gone = SessionMarker.leftovers(this.logs, 1, (pid, started) -> false);
+		assertEquals(1, gone.size(), "the file with no pid in its name is skipped");
+		assertEquals(1234, gone.get(0).pid());
+		assertEquals(Instant.parse("2026-12-13T10:00:00Z").toString(), gone.get(0).value("started"));
+	}
+
+	@Test
+	void aPidTakenAgainByALaterProcessIsDead() {
+		assertTrue(SessionMarker.processAlive(ProcessHandle.current().pid(), Instant.now().plusSeconds(60)));
+		assertFalse(SessionMarker.processAlive(ProcessHandle.current().pid(), Instant.parse("2000-01-01T00:00:00Z")),
+				"this process started after a marker of 2000: the pid was taken again");
+	}
+
+	@Test
+	void aNativeCrashUnderVulkanIsToldWithItsSummaryAndAdvice() throws IOException {
+		Files.writeString(this.logs.resolve("session-48213.running"),
+				"pid=48213\nstarted=2026-12-13T10:00:00Z\napplication=dementia\nversion=0.9.0\nbackend=vulkan\ndevice=AMD Radeon 780M (RADV PHOENIX) (integrated GPU)\n"
+						+ "driver=radv Mesa 26.3.1\n");
+		Files.write(this.logs.resolve("hs_err_pid48213.log"), LastSessionTest.RADV_CRASH);
+		final String home = this.logs.getParent().toString();
+		final List<LastSession.Crash> crashes = LastSession.find(this.logs, 1, (pid, started) -> false, List.of(this.logs.resolve("none"), this.logs),
+				"--backend=gl", home);
+		assertEquals(1, crashes.size());
+		final LastSession.Crash crash = crashes.get(0);
+		assertTrue(crash.nativeCrash());
+		final List<String> lines = crash.lines();
+		assertEquals("Crash: the last session did not end cleanly (pid 48213, started 2026-12-13T10:00:00Z, version 0.9.0, vulkan on AMD Radeon 780M (RADV PHOENIX)"
+				+ " (integrated GPU), driver radv Mesa 26.3.1)", lines.get(0));
+		assertEquals("Crash: SIGSEGV (0xb) at pc=0x00007f2b4c5f2b1c, pid=48213, tid=48240; problematic frame C [libvulkan_radeon.so+0x5f2b1c]"
+				+ " radv_shader_part_cache_get+0x1c; thread galeThread; fatal error file ~/" + this.logs.getFileName() + "/hs_err_pid48213.log", lines.get(1));
+		assertTrue(lines.get(2).startsWith("Crash: Java frames: j org.atriasoft.gale.render.vk.ffi.VkDeviceFunctions.vkCmdDrawIndexed"), lines.get(2));
+		assertEquals("Crash: advice: a native crash in the graphics driver (libvulkan_radeon.so) under Vulkan: play with the OpenGL backend (--backend=gl),"
+				+ " and update the driver", lines.get(3));
+		for (final String line : lines) {
+			assertFalse(line.contains(home), "the home folder is written ~: " + line);
+		}
+	}
+
+	@Test
+	void aSessionKilledWithoutFatalErrorFileIsToldToo() throws IOException {
+		Files.writeString(this.logs.resolve("session-777.running"), "pid=777\nstarted=2026-12-13T10:00:00Z\n");
+		final List<LastSession.Crash> crashes = LastSession.find(this.logs, 1, (pid, started) -> false, List.of(this.logs), "x", "");
+		assertEquals(1, crashes.size());
+		assertFalse(crashes.get(0).nativeCrash());
+		assertNull(crashes.get(0).hsErr());
+		assertEquals(2, crashes.get(0).lines().size());
+		assertTrue(crashes.get(0).lines().get(0).endsWith("before its render device was made)"), crashes.get(0).lines().get(0));
+		assertTrue(crashes.get(0).lines().get(1).startsWith("Crash: no fatal error file hs_err_pid777.log: the process was killed"));
+	}
+
+	@Test
+	void checkDeletesTheMarkersItTold() throws IOException {
+		final Path marker = this.logs.resolve("session-2147483646.running");
+		Files.writeString(marker, "pid=2147483646\nstarted=2026-12-13T10:00:00Z\n");
+		final List<LastSession.Crash> crashes = LastSession.check(this.logs);
+		assertEquals(1, crashes.size());
+		assertFalse(Files.exists(marker));
+		assertTrue(LastSession.check(this.logs).isEmpty(), "told once");
+	}
+
+	@Test
+	void aPathUnderTheHomeIsWrittenWithATilde() {
+		assertEquals("~/.local/share/dementia/logs/hs_err_pid1.log", LastSession.tilde(Path.of("/home/someone/.local/share/dementia/logs/hs_err_pid1.log"), "/home/someone"));
+		assertEquals("/tmp/hs_err_pid1.log", LastSession.tilde(Path.of("/tmp/hs_err_pid1.log"), "/home/someone"));
+		assertEquals("/home/someoneelse/x", LastSession.tilde(Path.of("/home/someoneelse/x"), "/home/someone"));
+	}
+}
