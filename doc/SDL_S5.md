@@ -298,6 +298,7 @@ les événements de dépôt et d'écran sont lus dans `handle` ; la pipette ne t
 - **Contrôle par `cc` avant d'écrire** : un programme C sur `glcorearb.h` (`GL_GLEXT_PROTOTYPES`) imprime chaque constante (comparée),
   et pour chaque fonction `_Static_assert(__builtin_types_compatible_p(__typeof__(&glX), RET (APIENTRY *)(ARGS)), "glX")` avec les
   types C que le générateur a déduits : un argument mal lu arrête la compilation ; rien n'est écrit sur une différence (sortie 1).
+- **Fait en S5.7** : paquets `render.gl.ffi` (généré : `Gl`, `GlFunctions`, `GlProcAddress`) et `render.gl.gen` (sources de test : `GlBindgen`, `GlHeader`) ; le détail et les écarts avec ce texte sont au §8.
 - `GlBindingsFreshTest` (`mvn test`, sans `libGL`) : empreinte et condensé du contenu ; avec un en-tête de même condensé installé,
   régénération en mémoire comparée à l'octet (comme `VkBindingsFreshTest`).
 - **Pourquoi `glcorearb.h` plutôt que `gl.xml`** (Q-S5-5) : `gl.xml` n'est pas installé sur ce poste (cherché : absent, aucun paquet),
@@ -308,6 +309,7 @@ les événements de dépôt et d'écran sont lus dans `handle` ; la pipette ne t
 
 ### 3.3 Chargement des fonctions, capacités
 
+- *(S5.7 : l'interface de chargement est `GlProcAddress`, l'appel `new GlFunctions(provider, criticalCalls)` puis `linkOptional(version, extensions)` ; §8.)*
 - `GlBackendProvider.create` : la surface est une `GlContextSurface` (la seule après S5.6) ; `GlFunctions.load(surface::procAddress)`
   sur le fil de rendu, contexte courant, **par appareil** (`GlDevice` la garde : sous WGL les adresses sont propres au contexte ; sous
   GLX et EGL non, sans dommage). Plus d'état statique, plus de propriété `explicitInit`, plus rien à rendre à la fermeture : toute la
@@ -402,7 +404,7 @@ dementia.
 | **S5.4** bascule | gale 1 (+ `RUNTIME.md`) ; eMapFactory 1 et eMapFactoryZeroK 1 (Q-S5-3 (b)) ; petit | `SdlWindowProvider.defaultFor(OPENGL)` vrai ; les éditeurs retirent leur `gale.backend=gl` et suivent le défaut (Vulkan, GL en repli), **sans essai à la main préalable** ; leurs filets (`editor-reference.sh`) gardent GL épinglé | `BackendsTest` ; éditeurs 25 s sous Xvfb (`in the window 'sdl'`), fermés par `xdotool windowclose`, le processus finit seul (sous Vulkan sur lavapipe, puis `--backend gl`) ; `Showcase` d'ewol ; `smoke.sh` ; les `lab-smoke.sh` ; filet rapide | S5.7 |
 | **S5.5** essai à la main | aucun ; faits au §8 | l'utilisatrice, sur son écran : les deux éditeurs (curseurs des panneaux et séparateurs, champs avec touches mortes et méthode de saisie, pipette, molette avec modificateurs, glisser au milieu et à droite, plein écran, fermeture), le `Showcase` d'ewol (pages Curseurs, Glisser-déposer avec un fichier du gestionnaire de fichiers), une partie ; le pilote vidéo dit par le journal ; les éditeurs sont alors jugés sous Vulkan, leur défaut depuis S5.4 | son verdict ; ouvre S5.6 | S5.7 |
 | **S5.6** suppression d'AWT | gale 3 (paquet et tests ; `gale-gl` et pom ; choix, messages, cliquet), dementia 2 (code ; outils et docs) ; ≈ −3 500 lignes | §4, lignes AWT | `mvn test` complet de gale et de dementia ; filet GL complet ; `smoke.sh`, `smoke-inputs.sh` ; éditeurs compilés et lancés | S5.7 |
-| **S5.7** générateur GL | gale 2 (générateur, liste, script, test de fraîcheur ; puis les liaisons générées, sans appelant) ; ≈ 700 lignes + le code généré | §3.1, §3.2 | `tools/gl-bindings.sh` (0 écart avec `cc`), `GlBindingsFreshTest` | dès S5.0 |
+| **S5.7** générateur GL | gale 2 (générateur, liste, script, test de fraîcheur ; puis les liaisons générées, sans appelant) ; ≈ 700 lignes + le code généré | §3.1, §3.2 | `tools/gl-bindings.sh` (0 écart avec `cc`), `GlBindingsFreshTest` | dès S5.0 ; **fait le 2026-12-13**, voir §8 |
 | **S5.8** `gale-gl` en FFM | gale 4–6 : (a) `GlFunctions` chargées à la création de l'appareil, `GlCaps`, `GlScratch`, `GlDrawCost` ; (b–d) les classes par groupes (états et écrivain ; programmes ; passes, frames, envois, cibles, formats), LWJGL et FFM côte à côte sur le même contexte courant ; (e) LWJGL retiré, cliquets inversés | §3.3 à §3.5, §3.8 | chaque commit : filet rapide ; (a) et (e) : filet GL complet, `mvn test` complet, coût d'un dessin | non : tout `render.gl` ; prévenir l'autre session |
 | **S5.9** débogage GL | gale 1 ; petit | §3.6 | `gl-device-check.sh` sous `gale.debug` : un message provoqué reçu avec le nom de l'objet, 0 autre | après S5.8 |
 | **S5.10** paquet | dementia 1–2 ; petit | §3.8 | `dist-check.sh` ; `dist-smoke.sh` (Docker, réseau : l'utilisatrice) | après S5.8 |
@@ -468,3 +470,71 @@ profondeur 24, double tampon, fenêtre `SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN` d
    matériel. Un contrôle doit donc poser les deux variables et vérifier le moteur (jamais le NVIDIA : son fichier de fournisseur EGL
    n'est pas chargé avec la variable ci-dessus).
 3. Non fait : la comparaison des pixels entre ce chemin et GLX sur Xvfb (S5.0, point 2).
+
+### S5.7, le générateur GL (2026-12-13, gale, sans appelant : `gale-gl` n'est pas encore passé aux liaisons)
+
+Commits : générateur et liste ; liaisons générées avec leur test de fraîcheur ; contrôle sur llvmpipe ; documentation. Aucun fichier de
+`render.gl` (hors du nouveau paquet), de `context`, ni de `render.vk` touché.
+
+- **Fichiers.** `tools/gl-subset.txt` (la liste), `tools/gl-bindings.sh` (compile `GlHeader` et `GlBindgen` par `javac`, sans Maven, les
+  lance depuis `gale-gl`), `tools/gl-bindings-check.sh` (voir plus bas) ; sources de test de `gale-gl` : `render/gl/gen/GlHeader` (lecteur
+  de `glcorearb.h`, 178 lignes), `GlBindgen` (sélection, émission, programme C, outil ; JDK seul), `GlBindingsFreshTest`, `GlBindgenTest` ;
+  `render/gl/ffi/GlFunctionsTest`, `GlBindingsRun` ; liaisons commises : `gale-gl/src/main/.../render/gl/ffi/` (`Gl`, `GlFunctions`,
+  `GlProcAddress`, 2 494 lignes, **jamais à la main**).
+- **La liste (`gl-subset.txt`).** Lignes `function NOM [critical] [also=EXTENSION]`, `constant NOM`, `extension NOM [name-only]`.
+  **130 fonctions** : les 120 de `render.gl`, les 7 des tests, plus `glGetStringi`, `glDebugMessageCallback`, `glDebugMessageControl`
+  (S5.8 et S5.9) ; **208 constantes** : les 176 de `render.gl`, les 10 des tests, 22 pour la suite (version et profil du contexte,
+  extensions, anisotropie, sortie de débogage, résultats d'un `glClientWaitSync`, `GL_TRUE`) ; **4 extensions** :
+  `GL_ARB_polygon_offset_clamp`, `GL_ARB_texture_filter_anisotropic`, `GL_KHR_debug` et `GL_EXT_texture_filter_anisotropic` en
+  `name-only` (cette dernière n'est que dans `glext.h`, le nom seul est lié, la liste le dit). **59 fonctions `critical`** : les états,
+  liaisons, `glProgramUniform*`, `glDraw*`, `glViewport`, `glScissor`, les réglages `glVertexArray*`, `glNamedFramebuffer*` sans lecture,
+  `glSamplerParameter*` ; `GlBindgenTest` garde que ne le sont jamais `glClientWaitSync`, `glReadPixels`, `glGetTextureSubImage`,
+  `glMapNamedBufferRange`, la compilation et l'édition de liens, `glGetError`, les lectures, les envois de données, `glShaderSource`,
+  les fonctions de débogage (§3.5).
+- **Ce qui est généré.** `Gl` : constantes (`int` jusqu'à 32 bits, `long` au-delà : `GL_TIMEOUT_IGNORED`), noms des extensions
+  (`Gl.GL_KHR_DEBUG_EXTENSION_NAME`), `BINDINGS_FINGERPRINT`, `BINDINGS_CONTENT_HASH`, `HEADER_DIGEST` (condensé SHA-256 des octets
+  de `glcorearb.h`, qui n'a pas de numéro de version), `REQUIRED_VERSION` (45) et les aides `link`, `missing`, `rethrow`.
+  `GlProcAddress` : l'interface fonctionnelle `MemorySegment procAddress(String name)` (adresse nulle si inconnue) : c'est là que
+  S5.8 branche `SDL_GL_GetProcAddress`. `GlFunctions` : un champ `MethodHandle` et une méthode Java par fonction, types C en javadoc
+  (`GLenum`, `GLint`, `GLuint`, `GLsizei`, `GLbitfield` → `int` ; `GLfloat` → `float` ; `GLboolean` → `byte` ; `GLintptr`,
+  `GLsizeiptr`, `GLuint64` → `long` ; pointeurs, `GLsync`, `GLDEBUGPROC` → `MemorySegment`) ; une fonction hors de la liste n'existe pas.
+- **Chargement (écart avec §3.3).** `new GlFunctions(provider, criticalCalls)` lie sur le fil du contexte les 129 fonctions jusqu'à
+  OpenGL 4.5 ; il **ne lève rien** : `missing()` donne celles que le chargeur ne connaît pas (c'est à l'appelant de refuser, avec la
+  version et le moteur, comme le veut §3.3). La version se lit avec `glGetIntegerv` / `glGetString`, qui sont de ces 129 ; puis
+  `linkOptional(version, extensions)` lie une fois les fonctions de la version 4.6 ou d'une extension (seule `glPolygonOffsetClamp` aujourd'hui,
+  `also=GL_ARB_polygon_offset_clamp`) et rend les noms que le chargeur ne connaît pas ; l'appel d'une fonction optionnelle non liée lève
+  une `RenderException` qui la nomme ; celui d'une fonction listée par `missing()` une `NullPointerException`. `criticalCalls` vrai lie les
+  fonctions marquées `critical` avec `Linker.Option.critical(false)` ; faux (rappel de débogage posé, S5.9) aucune. **Deux jeux de
+  poignées = deux instances** de `GlFunctions` (§3.5). La liste de `GlCaps` se fait donc dans cet ordre : fonctions de base, version,
+  extensions, `linkOptional`.
+- **Vérifications de `gl-bindings.sh`** (rien n'est écrit sur un écart, sortie 1 ; 2 pour un outil absent) : un programme C sur
+  `glcorearb.h` (`GL_GLEXT_PROTOTYPES`) qui (1) pour **chaque prototype** garde un `_Static_assert(__builtin_types_compatible_p(
+  __typeof__(&glX), RET (APIENTRYP)(ARGS)))` avec les types tels que le lecteur les a lus (un argument mal découpé ne compile pas) ;
+  (2) imprime taille et classe (`__builtin_classify_type` : entier, réel, pointeur) de chaque type OpenGL passé par valeur, comparées à
+  la table du générateur (`GLsizeiptr` en `int` ferait une différence : essayé) ; (3) imprime chaque constante, comparée à la valeur lue ;
+  (4) exige que chaque extension de la liste soit déclarée par l'en-tête (`#ifndef`), sauf `name-only`. Sortie actuelle : `130 prototypes,
+  12 types, 208 constants checked against cc`. Aucune bibliothèque OpenGL n'est chargée ni liée.
+- **Tests de `mvn test`** (sans `libGL`) : `GlBindingsFreshTest` (4 : empreinte de la liste et des sources du générateur ; condensé des
+  fichiers committés ; sa propre ligne n'est pas condensée ; régénération en mémoire comparée à l'octet **si** l'en-tête installé a le
+  condensé de celui des liaisons, sinon ignorée avec le message qui le dit), `GlBindgenTest` (9, sur un petit en-tête : blocs, types,
+  options de la liste, obligatoire ou optionnel, `critical`, mot-clé Java renommé, erreurs), `GlFunctionsTest` (7, avec des chargeurs
+  factices : la liaison des seules fonctions ≤ 4.5 par le constructeur, `missing()` dans l'ordre, `linkOptional` selon la version et
+  l'extension, et des appels dans des *upcall stubs* Java qui prouvent l'ordre et le genre des arguments et du résultat : `int`,
+  `MemorySegment`, `long`, `float`).
+- **`tools/gl-bindings-check.sh`** (après `mvn -o test-compile`, sous `lourd -c`) : `GlBindingsRun` fait un contexte OpenGL 4.5 core par
+  EGL, plateforme **surfaceless** de Mesa (ni fenêtre, ni X, ni Wayland), lie les fonctions par `eglGetProcAddress`, puis compile et lie un
+  programme, écrit et relit un tampon, dessine un triangle plein écran avec un uniforme dans un framebuffer et relit le pixel, avec les
+  appels critiques puis sans, attend une barrière : **19 PASS**, `glGetError` à 0 avant et après. **Logiciel seul** : le script pose
+  `LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe` et `__EGL_VENDOR_LIBRARY_FILENAMES` (le fichier `50_mesa.json`), retire `DISPLAY` et
+  `WAYLAND_DISPLAY` ; `GlBindingsRun` **refuse de démarrer** (sortie 2) sans les deux premières ou avec l'un des écrans, et **refuse de
+  dessiner** (sortie 2) si `GL_RENDERER` ne commence pas par `llvmpipe` (essayé : l'une et l'autre refusées). Résultat : `llvmpipe (LLVM
+  23.1.5, 256 bits)`, `4.6 (Core Profile) Mesa 26.3.1`, 233 extensions, `GL_KHR_debug` présente, aucune fonction manquante.
+- **Pour S5.8** : (1) `GlCaps` lit la version et les extensions avec les fonctions de base **avant** `linkOptional` ; (2) les tableaux
+  des uniformes et les chaînes passent par des segments natifs (`GlScratch`) : la génération ne lie **pas** `critical(true)` (segments du
+  tas), seulement `critical(false)` ; si la mesure de S5.8 veut les segments du tas, il faut un second marqueur dans la liste et un
+  `GlBindgen.VERSION` de plus ; (3) `glGetString`, `glGetStringi` rendent un segment de taille 0 : `reinterpret(…)` avant `getString` ;
+  (4) les noms C remplacent ceux de LWJGL (`glGetFloatv`, `glGetIntegerv`, `glGetProgramiv`, `glGetShaderiv`, `glGetNamed…ParameterNiv`,
+  `glGetVertexArrayIndexed64iv`) ; (5) toute fonction ou constante de plus : une ligne dans `gl-subset.txt`, `tools/gl-bindings.sh`,
+  commit de la liste et de la sortie ensemble ; (6) les fonctions de test (`glClear`, `glClearColor`, `glIsEnabled`…) sont dans la table
+  de production (une instance les lie, quelques adresses de trop, sans coût) ; (7) `GlContextLoader` et `GlContextLoaderTest` ne sont
+  pas touchés ; l'adresse d'une fonction `critical` ne doit jamais être celle d'un rappel Java.
