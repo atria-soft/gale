@@ -637,3 +637,31 @@ reste jusqu'à S5.6 (la grille, elle, est toujours dans SDL).
 Mesures (llvmpipe) : `api.rgba` de la grille sous SDL, deux exécutions, deux passages du script : **md5 `8db4872b…` identique à celui du
 passage AWT d'avant** (grille et mode API, 0 px) ; le mode API sous `--window awt` donne le même md5 ; `gl-device-check.sh` 31 PASS ;
 `render-api-check.sh --backend vulkan` PASS. La grille reste sur `x11` : `offscreen` donne 2 368 px de plus (cellule 4, S5.0).
+
+### S5.3, les filets sous SDL (2026-12-13, ewol, ege, eMapFactory, eMapFactoryZeroK, dementia ; scripts seuls)
+
+Un commit par dépôt : `ui-reference.sh` (ewol), `scene-check.sh` (ege), `editor-reference.sh` (eMF, ZK : `REF_WINDOW` vaut `sdl` par défaut, `awt`
+reste jusqu'à S5.6 ; `--backend vulkan` n'a pas de fenêtre : `headless`), `reference-images.sh`, `scene-bench.sh` et `k1smoke.sh` (dementia ;
+`smoke.sh` jouait déjà `sdl` par défaut). Ils posent `-Dgale.window=sdl -Dgale.backend=gl -Dgale.gl.samples=1` (Xvfb donne 4 échantillons à SDL),
+l'environnement de SDL (`SDL_VIDEO_DRIVER=x11`, Mesa seul, pas de bus de session) et, pour ewol, ege et les éditeurs le pointeur de X garé
+(`xdotool mousemove`, sauf `reference-images.sh` et `scene-bench.sh` qui n'en ont pas besoin : 0 px sans).
+Mesures (`REF_FUZZ=0 REF_MAX_PIXELS=0`, llvmpipe, Xvfb à soi) : **ewol 24 / 24, ege 6 / 6 (+ `widgetoff` contre `widget` : 137 px, au plus 150, comme
+le filet le définit), eMapFactory 16 / 16, eMapFactoryZeroK 18 / 18, dementia `reference-images.sh` 9 / 9 et `scene-bench.sh` 5 / 5 : tous à 0 px**, aucune
+référence touchée. La grille de gale (`render-api-check.sh`) est le S5.2. Pas rejoués ici : `lab-smoke.sh` d'eFlora, eArchi, eFauna (dépôts
+non clonés pour ce lot) et les vues K1 de `k1smoke.sh` (à regarder à l'œil).
+
+### S5.4, SDL3 devient la fenêtre par défaut d'OpenGL aussi (2026-12-13)
+
+Faits et choix (interprétation du design, à relire) :
+- `SdlWindowProvider.defaultFor(api)` vaut vrai pour Vulkan **et** OpenGL dès que SDL3 est installé et que sa vidéo démarre (`unavailable(api) == null`).
+  `AwtWindowProvider.defaultFor` vaut faux pour toute API : AWT ne s'atteint plus que par `-Dgale.window=awt` (ou `--window=awt` de dementia) jusqu'à S5.6.
+- Chaîne : Vulkan + SDL ; si cette fenêtre ne s'ouvre pas, OpenGL dans une **nouvelle** fenêtre SDL (`Selection.fallbackBackend`, `fallback` = le même
+  fournisseur SDL) ; sans SDL3 (bibliothèque absente, pas de vidéo), aucune fenêtre par défaut n'existe pour aucune API : refus qui nomme la raison de SDL3
+  (le design §2.8 final, appliqué dès S5.4 et non à S5.6). dementia sans SDL3 ne retombe donc plus sur AWT tout seul.
+- Les deux `EMapFactory.main` et `LabApplication` (ege) ne fixent plus `gale.backend=gl` (décision Q-S5-3) : sous llvmpipe/lavapipe le défaut est OpenGL
+  (le Vulkan par défaut est refusé car logiciel, WARN `not taken by default`), avec un GPU c'est Vulkan. Leurs scripts de filets gardent `-Dgale.backend=gl`.
+- Sortie propre sans le `System.exit` d'AWT (xvfb à soi, fenêtre fermée par le message `WM_DELETE_WINDOW`, que `tools/x11-close.c` envoie : sur un Xvfb
+  sans gestionnaire de fenêtres `xdotool windowquit` ne fait rien et `windowclose` détruit la fenêtre sans prévenir SDL) : eMapFactory, eMapFactoryZeroK et
+  le labo d'ege (par `dementia --lab=weapon`) **se terminent seuls, code 0, sans exception**, au défaut, avec `-Dgale.backend=vulkan -Dgale.vk.device=cpu` et
+  avec `-Dgale.backend=gl`.
+- Tests : `BackendsTest` (49), `SdlWindowProviderTest`, `WindowContextFallbackTest`, `BackendsModulesTest` ; suite complète de gale : 578 + 217 + 167 + 139 tests, 0 échec.
