@@ -113,6 +113,30 @@ class GlFunctionsTest {
 		assertThrows(RenderException.class, () -> functions.glPolygonOffsetClamp(0f, 0f, 0f));
 	}
 
+	static void debugCallback(final MemorySegment callback, final MemorySegment userParam) {
+		GlFunctionsTest.callbackSeen = callback.address() == 0x77 && userParam.address() == 0x88;
+	}
+
+	static boolean callbackSeen;
+
+	@Test
+	void aDebugCallbackIsRefusedOnATableOfCriticalCallsAndAcceptedOtherwise() throws ReflectiveOperationException {
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment stub = GlFunctionsTest.stub("debugCallback", MethodType.methodType(void.class, MemorySegment.class, MemorySegment.class),
+					FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS), arena);
+			final GlProcAddress provider = name -> "glDebugMessageCallback".equals(name) ? stub : GlFunctionsTest.SOMEWHERE;
+			final MemorySegment callback = MemorySegment.ofAddress(0x77);
+			final MemorySegment user = MemorySegment.ofAddress(0x88);
+			final GlFunctions critical = new GlFunctions(provider, true);
+			final IllegalStateException error = assertThrows(IllegalStateException.class, () -> critical.glDebugMessageCallback(callback, user));
+			assertTrue(error.getMessage().contains("criticalCalls=false"), error.getMessage());
+			critical.glDebugMessageCallback(MemorySegment.NULL, MemorySegment.NULL);
+			assertFalse(GlFunctionsTest.callbackSeen, "a null callback (removal) goes through");
+			new GlFunctions(provider, false).glDebugMessageCallback(callback, user);
+			assertTrue(GlFunctionsTest.callbackSeen, "a table without critical calls takes a callback");
+		}
+	}
+
 	@Test
 	void aCallReachesTheNativeFunctionWithTheArgumentsInOrderAndTheKindOfEach() throws ReflectiveOperationException {
 		try (Arena arena = Arena.ofConfined()) {

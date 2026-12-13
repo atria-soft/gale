@@ -335,10 +335,10 @@ l'arène, ou passés en segments du tas avec `Linker.Option.critical(true)` ; me
 
 LWJGL appelle par JNI ; un appel descendant de FFM coûte autant, et `Linker.Option.critical(false)` gagne 2 à 3 ns par appel (mesuré
 pour les `vkCmd*` sur ce poste, `RENDER_VULKAN.md:1045-1046`). Même règle que Vulkan : **critique** pour les appels courts qui ne
-bloquent ni ne rappellent (états, liaisons, `glProgramUniform*`, `glDraw*`, `glViewport`, `glScissor`, les réglages `glVertexArray*` et
+bloquent ni ne rappellent (états, liaisons, `glProgramUniform*`, `glViewport`, `glScissor`, les réglages `glVertexArray*` et
 `glNamed*` sans lecture) ; **jamais** pour `glClientWaitSync`, `glReadPixels`, `glGetTextureSubImage`, `glMapNamedBufferRange`, la
 compilation et l'édition de liens, `glGetError` (un appel critique tient le fil hors des points de sûreté du ramasse-miettes) ; et
-**aucun** quand un rappel de débogage est posé (S5.9 : le pilote peut rappeler pendant l'appel). Deux jeux de poignées, comme
+**aucun** quand un rappel de débogage est posé (S5.9 : le pilote peut rappeler pendant l'appel). **Pas de `glDraw*` ni de `glUseProgram` critiques tant que S5.8 n'a pas mesuré** : un dessin peut compiler une variante de shader (llvmpipe, radeonsi) ou attendre `glthread` dans l'appel, hors point de sûreté ; S5.8 les marque (`-Xlog:safepoint`, `GlDrawCost`) seulement si la mesure le permet. `GlBindgenTest` verrouille la règle. **Garde** : `glDebugMessageCallback` d'une table `criticalCalls` lève `IllegalStateException` pour un rappel non nul (un rappel synchrone pendant un appel critique ferait planter la JVM) ; S5.8/S5.9 : poser le rappel sur une table `criticalCalls=false`, et ne jamais mêler un rappel de débogage LWJGL à des appels critiques sur un même contexte pendant la transition de S5.8. Deux jeux de poignées, comme
 `VkDeviceFunctions(…, criticalCommands)`. Mesure en S5.8 : une étape `GlDrawCost` de `gl-device-check.sh` (N dessins d'une passe,
 ns par dessin, LWJGL contre FFM normal contre FFM critique, alternés et préchauffés comme R6.5) ; l'utilisatrice juge sur son GPU
 (S5.11 ; R6bis a noté GL ≈ 158 images/s sur sa Radeon 780M à 165 Hz, `RENDER_BACKENDS.md:322`).
@@ -486,8 +486,8 @@ Commits : générateur et liste ; liaisons générées avec leur test de fraîch
   (S5.8 et S5.9) ; **208 constantes** : les 176 de `render.gl`, les 10 des tests, 22 pour la suite (version et profil du contexte,
   extensions, anisotropie, sortie de débogage, résultats d'un `glClientWaitSync`, `GL_TRUE`) ; **4 extensions** :
   `GL_ARB_polygon_offset_clamp`, `GL_ARB_texture_filter_anisotropic`, `GL_KHR_debug` et `GL_EXT_texture_filter_anisotropic` en
-  `name-only` (cette dernière n'est que dans `glext.h`, le nom seul est lié, la liste le dit). **59 fonctions `critical`** : les états,
-  liaisons, `glProgramUniform*`, `glDraw*`, `glViewport`, `glScissor`, les réglages `glVertexArray*`, `glNamedFramebuffer*` sans lecture,
+  `name-only` (cette dernière n'est que dans `glext.h`, le nom seul est lié, la liste le dit). **55 fonctions `critical`** (59 avant la revue) : les états,
+  liaisons, `glProgramUniform*`, `glViewport`, `glScissor`, les réglages `glVertexArray*`, `glNamedFramebuffer*` sans lecture,
   `glSamplerParameter*` ; `GlBindgenTest` garde que ne le sont jamais `glClientWaitSync`, `glReadPixels`, `glGetTextureSubImage`,
   `glMapNamedBufferRange`, la compilation et l'édition de liens, `glGetError`, les lectures, les envois de données, `glShaderSource`,
   les fonctions de débogage (§3.5).
@@ -529,6 +529,7 @@ Commits : générateur et liste ; liaisons générées avec leur test de fraîch
   `WAYLAND_DISPLAY` ; `GlBindingsRun` **refuse de démarrer** (sortie 2) sans les deux premières ou avec l'un des écrans, et **refuse de
   dessiner** (sortie 2) si `GL_RENDERER` ne commence pas par `llvmpipe` (essayé : l'une et l'autre refusées). Résultat : `llvmpipe (LLVM
   23.1.5, 256 bits)`, `4.6 (Core Profile) Mesa 26.3.1`, 233 extensions, `GL_KHR_debug` présente, aucune fonction manquante.
+- **Corrections de revue (2026-12-13).** `glDraw*` et `glUseProgram` ne sont plus `critical` (voir §3.5) : 55 fonctions `critical`. `GlFunctions.glDebugMessageCallback` refuse un rappel non nul quand `criticalCalls` (test dans `GlFunctionsTest`) ; la javadoc de la classe dit qu'une table ne vaut que pour le contexte où elle a été chargée (adresses propres à chaque contexte sous WGL, §3.3) ; `GlBindgen.VERSION` = 2. `GlBindingsRun` exige `__EGL_VENDOR_LIBRARY_FILENAMES` ne nommant que des `*mesa*.json` et `EGL_VENDOR` contenant « Mesa » juste après `eglInitialize`, avant tout contexte (sortie 2).
 - **Pour S5.8** : (1) `GlCaps` lit la version et les extensions avec les fonctions de base **avant** `linkOptional` ; (2) les tableaux
   des uniformes et les chaînes passent par des segments natifs (`GlScratch`) : la génération ne lie **pas** `critical(true)` (segments du
   tas), seulement `critical(false)` ; si la mesure de S5.8 veut les segments du tas, il faut un second marqueur dans la liste et un

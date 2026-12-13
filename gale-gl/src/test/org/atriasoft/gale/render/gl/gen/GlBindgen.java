@@ -34,7 +34,7 @@ import org.atriasoft.gale.render.gl.gen.GlHeader.Prototype;
  */
 public final class GlBindgen {
 	/** Version of the generator, part of the fingerprint: bump it when the output changes. */
-	public static final int VERSION = 1;
+	public static final int VERSION = 2;
 	/** The sources of the generator the fingerprint covers, in {@link #SOURCE_FOLDER}. */
 	private static final List<String> GENERATOR_SOURCES = List.of("GlBindgen.java", "GlHeader.java");
 	/** Where the generator sources are, from the module folder (where the script and the tests run). */
@@ -421,7 +421,8 @@ public final class GlBindgen {
 		out.append(" * GLX answers an address for any name, so the version and the extensions decide, not the address). The functions the loader did not know are\n");
 		out.append(" * listed by {@link #missing()}; calling one of them throws a {@link NullPointerException}, an optional one a RenderException. The\n");
 		out.append(" * functions marked critical in the list are linked as critical (short, no call back into Java) when asked, which a debug callback forbids:\n");
-		out.append(" * the driver may call it back during the call. Every method must be called on the thread of the context.\n */\n");
+		out.append(" * the driver may call it back during the call (glDebugMessageCallback refuses a callback on a table linked so). Every method must be called on the thread of the context.\n");
+		out.append(" * The table is valid only for the context it was loaded on: the addresses may differ from one context to another (WGL), so a new context gets a new table.\n */\n");
 		out.append("public final class GlFunctions {\n");
 		for (final Selected function : this.selected) {
 			out.append(function.required() ? "\tprivate final MethodHandle " : "\tprivate MethodHandle ").append(function.function().name()).append(";\n");
@@ -517,6 +518,10 @@ public final class GlBindgen {
 				.append(") {\n");
 		if (!function.required()) {
 			out.append("\t\tif (this.").append(prototype.name()).append(" == null) {\n\t\t\tthrow Gl.missing(\"").append(prototype.name()).append("\");\n\t\t}\n");
+		}
+		if ("glDebugMessageCallback".equals(prototype.name())) {
+			out.append("\t\tif (this.criticalCalls && callback.address() != 0) {\n\t\t\tthrow new IllegalStateException(\"glDebugMessageCallback: a debug callback may be called back by the driver during any call, \"\n");
+			out.append("\t\t\t\t\t+ \"which a critical call forbids: build the GlFunctions with criticalCalls=false first\");\n\t\t}\n");
 		}
 		out.append("\t\ttry {\n\t\t\t");
 		final String call = "this." + prototype.name() + ".invokeExact(" + String.join(", ", names) + ")";

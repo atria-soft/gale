@@ -4,7 +4,8 @@
 #                   a function of the header. The ones of OpenGL up to 4.5 are required (GlFunctions.missing() lists those the loader
 #                   does not know); those of 4.6 and of an extension are linked by GlFunctions.linkOptional(version, extensions).
 #                   critical: linked with Linker.Option.critical(false) when the device asks for it (short, no wait, no call back into
-#                   Java: state, bindings, uniforms, draws; never a read-back, a wait, a compilation, glGetError, nor with a debug
+#                   Java: state, bindings, uniforms; never a draw nor glUseProgram until S5.8 measures it (a draw can compile a shader variant or wait on
+#                   glthread), never a read-back, a wait, a compilation, glGetError, nor with a debug
 #                   callback set, SDL_S5.md section 3.5). also=EXTENSION: the same entry point is also provided by this extension.
 #   constant NAME   a numeric #define of the header, checked against the C compiler.
 #   extension NAME  an extension whose name is wanted (Gl.NAME_EXTENSION_NAME) and whose functions may be listed; name-only: the header
@@ -58,9 +59,9 @@ function glDepthFunc critical
 function glDepthMask critical
 function glDetachShader
 function glDisable critical
-function glDrawArrays critical
-function glDrawElements critical
-function glDrawElementsBaseVertex critical
+function glDrawArrays
+function glDrawElements
+function glDrawElementsBaseVertex
 function glEnable critical
 function glEnableVertexArrayAttrib critical
 function glFenceSync
@@ -127,7 +128,7 @@ function glTextureStorage2D
 function glTextureStorage3D
 function glTextureSubImage2D
 function glTextureSubImage3D
-function glUseProgram critical
+function glUseProgram
 function glValidateProgram
 function glVertexArrayAttribBinding critical
 function glVertexArrayAttribFormat critical

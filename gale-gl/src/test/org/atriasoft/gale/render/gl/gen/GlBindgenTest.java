@@ -172,7 +172,7 @@ class GlBindgenTest {
 		final Set<String> never = Set.of("glClientWaitSync", "glReadPixels", "glGetTextureSubImage", "glMapNamedBufferRange", "glCompileShader", "glLinkProgram",
 				"glGetError", "glFenceSync", "glGetString", "glGetStringi", "glGetIntegerv", "glGetFloatv", "glGetProgramiv", "glGetShaderiv", "glGetProgramInfoLog",
 				"glGetShaderInfoLog", "glDebugMessageCallback", "glDebugMessageControl", "glPushDebugGroup", "glPopDebugGroup", "glObjectLabel", "glShaderSource",
-				"glNamedBufferSubData", "glNamedBufferStorage", "glTextureSubImage2D", "glTextureSubImage3D", "glGetNamedBufferSubData");
+				"glNamedBufferSubData", "glNamedBufferStorage", "glTextureSubImage2D", "glTextureSubImage3D", "glGetNamedBufferSubData", "glDrawArrays", "glDrawElements", "glDrawElementsBaseVertex", "glUseProgram");
 		final Subset subset = GlBindgen.readSubset(Files.readAllLines(Path.of("../tools/gl-subset.txt")));
 		final Map<String, Boolean> critical = new TreeMap<>();
 		subset.functions().forEach(function -> critical.put(function.name(), function.critical()));
@@ -180,6 +180,6 @@ class GlBindgenTest {
 			assertTrue(critical.containsKey(name), name + " is in the list");
 			assertFalse(critical.get(name), name + " must not be critical");
 		}
-		assertTrue(critical.get("glDrawElements") && critical.get("glViewport") && critical.get("glProgramUniform4fv"), "draws, states and uniforms are");
+		assertTrue(critical.get("glViewport") && critical.get("glProgramUniform4fv"), "states and uniforms are");
 	}
 }
