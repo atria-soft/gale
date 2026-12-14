@@ -263,7 +263,7 @@ public final class GlDeviceSmoke {
 	}
 
 	private static void runChecks() {
-		try (GlDevice device = new GlDevice(new GlStateCache()); Arena arena = Arena.ofConfined()) {
+		try (GlDevice device = new GlDevice(SdlGlHarness.loader(), new GlStateCache()); Arena arena = Arena.ofConfined()) {
 			check("no OpenGL error so far", () -> {
 				final int error = org.lwjgl.opengl.GL11C.glGetError();
 				if (error != 0) {
@@ -459,7 +459,7 @@ public final class GlDeviceSmoke {
 			try {
 				GL11C.glViewport(0, 0, 640, 480);
 				GL11C.glScissor(0, 0, 640, 480);
-				try (GlDevice fresh = new GlDevice(new GlStateCache())) {
+				try (GlDevice fresh = new GlDevice(SdlGlHarness.loader(), new GlStateCache())) {
 					// the tracker never saw the viewport: OpenGL has the window's, the one the device was made for
 					final int[] box = new int[4];
 					fresh.setWindowSize(640, 480);
@@ -493,7 +493,7 @@ public final class GlDeviceSmoke {
 			}
 		});
 		check("passes: a resolve gives the scissor test back", () -> {
-			try (GlDevice fresh = new GlDevice(new GlStateCache())) {
+			try (GlDevice fresh = new GlDevice(SdlGlHarness.loader(), new GlStateCache())) {
 				final GlStateCache cache = fresh.cache();
 				final GpuTexture msaa = fresh.createTexture(new TextureDesc("scene", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 1, 4,
 						EnumSet.of(TextureUsage.COLOR_TARGET)));

@@ -53,7 +53,9 @@ import org.atriasoft.gale.render.TextureRegion;
 import org.atriasoft.gale.render.TextureUsage;
 import org.atriasoft.gale.render.UploadTracker;
 import org.atriasoft.gale.render.VertexLayout;
-import org.lwjgl.opengl.GL;
+import org.atriasoft.gale.render.gl.ffi.Gl;
+import org.atriasoft.gale.render.gl.ffi.GlProcAddress;
+import org.atriasoft.gale.window.GlContextSurface;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL12C;
 import org.lwjgl.opengl.GL13C;
@@ -100,6 +102,8 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	}
 
 	private final GlStateCache cache;
+	/** The functions of the context of this device and what it says it is. */
+	private final GlApi api;
 	private final DeviceCapabilities caps;
 	private final boolean anisotropy;
 	private final Thread renderThread = Thread.currentThread();
@@ -160,34 +164,35 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	}
 
 	/**
-	 * A device on the context current on this thread, which becomes the render thread.
+	 * A device on the context current on this thread, which becomes the render thread: the functions of the context are loaded here.
+	 * @param provider where the addresses of the functions come from, asked with the context current (see {@link #loaderOf})
 	 * @throws RenderException when the context is older than OpenGL 4.5, or has too few texture units
 	 */
-	public GlDevice() {
-		this(new GlStateCache());
+	public GlDevice(final GlProcAddress provider) {
+		this(provider, new GlStateCache());
 	}
 
 	/**
 	 * A device on the context current on this thread, which becomes the render thread.
+	 * @param provider where the addresses of the functions come from
 	 * @param cache the state cache the device writes through (a test gives its own recorder)
 	 * @throws RenderException when the context is older than OpenGL 4.5, or has too few texture units
 	 */
-	GlDevice(final GlStateCache cache) {
+	GlDevice(final GlProcAddress provider, final GlStateCache cache) {
 		this.cache = Objects.requireNonNull(cache, "cache");
+		this.api = GlApi.load(provider, true);
 		this.framebuffers = new GlFramebuffers(cache);
 		this.textureGone = name -> this.framebuffers.attachmentDeleted(name, false);
-		if (!GL.getCapabilities().OpenGL45) {
-			throw new RenderException("device", "OpenGL 4.5 is needed (direct state access), the context is "
-					+ GL11C.glGetString(GL11C.GL_VERSION), "");
-		}
 		final int combinedUnits = GL11C.glGetInteger(GL20C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS);
 		if (combinedUnits < 32) {
-			throw new RenderException("device", "the slot scheme needs 32 texture units, the context has " + combinedUnits, "");
+			throw new RenderException("device", "the slot scheme needs 32 texture units, the context has " + combinedUnits + " ("
+					+ this.api.caps.describe() + ")", "");
 		}
 		// the same two enums in the EXT and ARB extensions, core in OpenGL 4.6
-		this.anisotropy = GL.getCapabilities().OpenGL46 || GL.getCapabilities().GL_ARB_texture_filter_anisotropic
-				|| GL.getCapabilities().GL_EXT_texture_filter_anisotropic;
-		this.caps = queryCapabilities(this.anisotropy);
+		final GlCaps context = this.api.caps;
+		this.anisotropy = context.atLeast(46) || context.has(Gl.GL_ARB_TEXTURE_FILTER_ANISOTROPIC_EXTENSION_NAME)
+				|| context.has(Gl.GL_EXT_TEXTURE_FILTER_ANISOTROPIC_EXTENSION_NAME);
+		this.caps = queryCapabilities(this.anisotropy, context);
 		this.maxLabelLength = GL11C.glGetInteger(GL43C.GL_MAX_LABEL_LENGTH);
 		this.checks = GlDevice.wantsChecks(DebugSetting.enabled(), GL11C.glGetInteger(GL30C.GL_CONTEXT_FLAGS));
 		final String vendorName = GL11C.glGetString(GL11C.GL_VENDOR);
@@ -227,7 +232,7 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 		return depthBits <= 16 ? TextureFormat.DEPTH16 : TextureFormat.DEPTH24;
 	}
 
-	private static DeviceCapabilities queryCapabilities(final boolean anisotropy) {
+	private static DeviceCapabilities queryCapabilities(final boolean anisotropy, final GlCaps context) {
 		final float[] lineRange = new float[2];
 		GL11C.glGetFloatv(GL12C.GL_ALIASED_LINE_WIDTH_RANGE, lineRange);
 		final Set<TextureFormat> color = EnumSet.noneOf(TextureFormat.class);
@@ -236,7 +241,7 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 			(format.isDepth() ? depth : color).add(format);
 		}
 		// glPolygonOffsetClamp: core in 4.6, the same entry point in ARB_polygon_offset_clamp
-		final boolean biasClamp = GL.getCapabilities().OpenGL46 || GL.getCapabilities().GL_ARB_polygon_offset_clamp;
+		final boolean biasClamp = context.atLeast(46) || context.has(Gl.GL_ARB_POLYGON_OFFSET_CLAMP_EXTENSION_NAME);
 		final float maxAnisotropy = anisotropy ? Math.max(1f, Math.min(16f, GL11C.glGetFloat(GlDevice.MAX_TEXTURE_MAX_ANISOTROPY))) : 1f;
 		// every power of two up to GL_MAX_SAMPLES: a renderbuffer takes any count the implementation has below its maximum
 		final int maxSamples = Integer.highestOneBit(Math.max(1, GL30C.glGetInteger(GL30C.GL_MAX_SAMPLES)));
@@ -248,6 +253,25 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 				// glBlitFramebuffer reads and writes every format; a depth blit is NEAREST (FrameRules), the colour ones filter linearly;
 				// every format is sampled linearly, a depth texture too when it is not compared (the thumbnails of ege's shadow maps)
 				EnumSet.allOf(TextureFormat.class), EnumSet.allOf(TextureFormat.class), EnumSet.allOf(TextureFormat.class));
+	}
+
+	/**
+	 * The loader of the functions of the context of a window: {@code SDL_GL_GetProcAddress}, the window system's own, which on Wayland is
+	 * EGL where the platform library would be GLX.
+	 * @param surface the surface of a window that made its OpenGL context
+	 * @return the loader, to ask with the context current on the calling thread
+	 */
+	public static GlProcAddress loaderOf(final GlContextSurface surface) {
+		Objects.requireNonNull(surface, "surface");
+		return name -> MemorySegment.ofAddress(surface.procAddress(name));
+	}
+
+	/**
+	 * The functions of this device's context and what they came with.
+	 * @return the table
+	 */
+	GlApi api() {
+		return this.api;
 	}
 
 	/**

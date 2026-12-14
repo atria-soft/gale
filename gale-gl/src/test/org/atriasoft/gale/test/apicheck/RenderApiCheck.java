@@ -159,7 +159,7 @@ public final class RenderApiCheck {
 
 	private static void run(final Path out) throws IOException {
 		Uri.addLibrary("gale", Gale.class, "/resources/gale/");
-		try (GlDevice device = new GlDevice()) {
+		try (GlDevice device = new GlDevice(SdlGlHarness.loader())) {
 			device.setWindowSize(RenderApiCheck.WIDTH, RenderApiCheck.HEIGHT);
 			final Scene scene = new Scene(device);
 			final ApiGrid api = new ApiGrid(scene, device, false);

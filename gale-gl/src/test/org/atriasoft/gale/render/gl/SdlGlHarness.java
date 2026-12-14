@@ -10,6 +10,7 @@ import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
 import org.atriasoft.gale.key.KeyType;
 import org.atriasoft.gale.render.RenderApi;
+import org.atriasoft.gale.render.gl.ffi.GlProcAddress;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.GlContextSurface;
 import org.atriasoft.gale.window.RenderSurface;
@@ -24,7 +25,22 @@ import org.atriasoft.gale.window.sdl.SdlWindow;
  * thread of the loop with the context current, then the window closes. The device the work makes must be closed by the work.
  */
 public final class SdlGlHarness {
+	/** The loader of the functions of the context of the window that runs, for the work to make its devices with. */
+	private static volatile GlProcAddress loader;
+
 	private SdlGlHarness() {
+	}
+
+	/**
+	 * The loader of the functions of the window's context, valid inside the work given to {@link #run}.
+	 * @return the loader
+	 */
+	public static GlProcAddress loader() {
+		final GlProcAddress current = SdlGlHarness.loader;
+		if (current == null) {
+			throw new IllegalStateException("no window runs: the loader is valid inside the work given to SdlGlHarness.run");
+		}
+		return current;
 	}
 
 	/** The loop of the window drives nothing: the work runs at the creation of the surface, then the loop ends. */
@@ -158,7 +174,12 @@ public final class SdlGlHarness {
 		window.open(new WindowConfig(title, new Vector2f(width, height), null, -1), RenderApi.OPENGL, new Deaf());
 		final OneShot driver = new OneShot(() -> {
 			GlContextLoader.load((GlContextSurface) window.surface());
-			work.run();
+			SdlGlHarness.loader = GlDevice.loaderOf((GlContextSurface) window.surface());
+			try {
+				work.run();
+			} finally {
+				SdlGlHarness.loader = null;
+			}
 		});
 		final int code = window.run(driver);
 		watchdog.interrupt();
