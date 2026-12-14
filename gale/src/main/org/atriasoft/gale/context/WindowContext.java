@@ -244,8 +244,8 @@ public final class WindowContext extends GaleContext {
 			throw ex;
 		}
 		if (this.finishedOn == Thread.currentThread()) {
-			// The loop ran here (headless) and is over: the thread and the static context are given back. A window whose loop
-			// runs on its own thread finishes there, and ends the process.
+			// The loop ran here (every window of gale runs it on the calling thread) and is over: the thread and the static context are
+			// given back. A window whose loop would run on its own thread finishes there, and ends the process.
 			detachFromCaller();
 			endOfRun();
 		}
