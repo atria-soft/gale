@@ -351,6 +351,13 @@ compilation et l'édition de liens, `glGetError` (un appel critique tient le fil
 ns par dessin, LWJGL contre FFM normal contre FFM critique, alternés et préchauffés comme R6.5) ; l'utilisatrice juge sur son GPU
 (S5.11 ; R6bis a noté GL ≈ 158 images/s sur sa Radeon 780M à 165 Hz, `RENDER_BACKENDS.md:322`).
 
+**Réserve `glthread` (revue de S5.8) : par défaut les appels courts ne sont PAS critiques.** Avec Mesa `glthread` (radeonsi), un appel d'état est mis en file
+dans un lot et peut attendre qu'il y ait de la place dans la file, derrière des dessins qui compilent des variantes de shader : c'est la raison pour laquelle `glDraw*` reste
+ordinaire, et elle vaut aussi pour `glEnable`, `glBind*`, `glProgramUniform*`, `glViewport`, `glNamedFramebufferTexture*`. `GlDrawCost` n'a tourné que sur llvmpipe, qui n'a pas
+de `glthread`. La table critique reste générée et le mécanisme (`GlDevice(provider, cache, criticalCalls)`) aussi, mais `-Dgale.gl.critical` vaut `false` par défaut ;
+`-Dgale.gl.critical=true` la remet, pour la mesure de S5.11 sur la Radeon : `GlDrawCost` (appels d'état compris) en critique contre ordinaire, avec le temps d'arrivée au point de
+sûreté, puis décision du défaut.
+
 ### 3.6 Débogage (S5.9, facultatif)
 
 Aujourd'hui aucun rappel (§1.7). Avec FFM, sous `gale.debug` : contexte de débogage (`SDL_GL_CONTEXT_FLAGS` =
@@ -416,7 +423,7 @@ dementia.
 | **S5.8** `gale-gl` en FFM | gale 4–6 : (a) `GlFunctions` chargées à la création de l'appareil, `GlCaps`, `GlScratch`, `GlDrawCost` ; (b–d) les classes par groupes (états et écrivain ; programmes ; passes, frames, envois, cibles, formats), LWJGL et FFM côte à côte sur le même contexte courant ; (e) LWJGL retiré, cliquets inversés | §3.3 à §3.5, §3.8 | chaque commit : filet rapide ; (a) et (e) : filet GL complet, `mvn test` complet, coût d'un dessin | non : tout `render.gl` ; prévenir l'autre session |
 | **S5.9** débogage GL | gale 1 ; petit | §3.6 | `gl-device-check.sh` sous `gale.debug` : un message provoqué reçu avec le nom de l'objet, 0 autre | après S5.8 |
 | **S5.10** paquet | dementia 1–2 ; petit | §3.8 | `dist-check.sh` ; `dist-smoke.sh` (Docker, réseau : l'utilisatrice) | après S5.8 |
-| **S5.11** essai sur son GPU | aucun | le jeu et un éditeur sous `--backend=gl` : images par seconde avant et après S5.8 ; Vulkan inchangé | son verdict | — |
+| **S5.11** essai sur son GPU | aucun | le jeu et un éditeur sous `--backend=gl` : images par seconde avant et après S5.8 ; Vulkan inchangé ; `GlDrawCost` sur sa Radeon, appels d'état critiques contre ordinaires (`-Dgale.gl.critical`), puis décision du défaut | son verdict | — |
 
 ## 6. Risques
 
@@ -738,7 +745,7 @@ passes et transferts ; suppression de LWJGL ; `GlDrawCost` ; documentation (2). 
   périphérique aux appels courts critiques et sur un autre qui ne l'est pas, alternés, 3 tours de chauffe, médiane de 9 tours ; puis `glDrawArrays` et `glUseProgram` bruts en
   poignée ordinaire et en poignée critique), `ttsp-normal` et `ttsp-critical` (5 s de `glDrawArrays` bruts pendant qu'un fil réclame un point de sûreté chaque milliseconde ;
   durée de chaque appel, et temps d'arrivée au point de sûreté lu dans `-Xlog:safepoint`). Un périphérique se construit avec ou sans appels critiques :
-  `GlDevice(provider, cache, criticalCalls)`, `-Dgale.gl.critical=false`. Mesures sur ce poste, llvmpipe, machine partagée donc bruyante (la 1re ligne est la base LWJGL du
+  `GlDevice(provider, cache, criticalCalls)`, `-Dgale.gl.critical=true` (le défaut est faux depuis la revue, voir §3.5). Mesures sur ce poste, llvmpipe, machine partagée donc bruyante (la 1re ligne est la base LWJGL du
   commit de S5.6, le même banc par `GlDevice(cache)`, 3 passes d'un même script) :
   - passe de l'API, ns par dessin (ordinaire, puis critique entre parenthèses ; LWJGL : le même banc sur le commit de S5.6, ses deux colonnes sont deux périphériques ordinaires,
     donc le bruit) : LWJGL 952 (943) | 658 (666) | 753 (770) ; FFM 927 (926) | 646 (602) | 2921 (1790, machine chargée) | 1274 (1175) ; FFM n'est pas plus lent que LWJGL
@@ -750,6 +757,11 @@ passes et transferts ; suppression de LWJGL ; `GlDrawCost` ; documentation (2). 
   quatre, et le contraire en une autre) alors que le temps d'arrivée au point de sûreté est le même ou pire, et que les dessins de llvmpipe attendent jusqu'à des dizaines de
   millisecondes : un appel critique y tiendrait un ramasse-miettes en attente. Aucun marqueur ajouté à `gl-subset.txt` (les liaisons sont inchangées, `GlBindgenTest` aussi).
   Le jugement sur le GPU réel reste à S5.11 : relancer `GlDrawCost` sur la Radeon, où un dessin est court.
+  **Revue : le défaut devient « non critique ».** Ces mesures sont celles de llvmpipe, sans `glthread` : sur radeonsi un appel d'état marshalé peut bloquer quand le lot est plein,
+  derrière des dessins qui compilent (§3.5). `-Dgale.gl.critical` vaut `false` par défaut, `true` allume la table critique. `GlDrawCost` mesure aussi des appels d'état bruts
+  (`glEnable`, `glBindTextureUnit`) en poignée ordinaire et critique.
+  **Tâche de S5.11** : lancer `GlDrawCost` (`ns`, `ttsp-normal`, `ttsp-critical`) sur la Radeon, les appels d'état critiques contre ordinaires avec le temps d'arrivée au point de
+  sûreté, puis décider du défaut.
 - **Mesure avant/après de l'image** (`render-api-check`, `gl-device-check`) : mêmes pixels qu'avant, md5 de `api.rgba` et `api-mode.rgba` `8db4872b1b4b0e3dbbf1c94e066adfb6`
   à chaque commit.
 - **Vérifié sur la branche fusionnée avec develop et `s5.6-awt-removal`** (lourd, dépôt Maven privé, llvmpipe et lavapipe seuls ; les autres dépôts à leur branche `s5.6-awt-removal`

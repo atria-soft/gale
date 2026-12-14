@@ -86,7 +86,7 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	private static final int MAX_PENDING_ERRORS = 16;
 	/** The system property that turns the checks of the creations and the labels on ({@code -Dgale.debug=true}, alias {@code gale.glDebug}). */
 	public static final String DEBUG_PROPERTY = DebugSetting.PROPERTY;
-	/** The system property that links the short calls as ordinary ones, not critical ({@code -Dgale.gl.critical=false}). */
+	/** The system property that links the short calls as critical ({@code -Dgale.gl.critical=true}; they are ordinary calls by default). */
 	public static final String CRITICAL_PROPERTY = "gale.gl.critical";
 
 	private record Retired(GlObject object, long frame) {
@@ -269,12 +269,14 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	}
 
 	/**
-	 * Whether the short calls of a device are linked as critical: yes, unless {@code -Dgale.gl.critical=false} (a way to rule them out
-	 * when a driver is suspected; a debug callback, which the drivers may call during a call, always rules them out).
-	 * @return true unless the property says false
+	 * Whether the short calls of a device are linked as critical: no, unless {@code -Dgale.gl.critical=true}. With a threaded driver
+	 * (Mesa glthread, radeonsi) a state call is marshalled and may wait for room in the batch queue, behind draws that compile shader
+	 * variants: a critical call would then hold back every safepoint of the JVM (doc/SDL_S5.md section 3.5). The critical table stays
+	 * for the measure of S5.11 on a real GPU; a debug callback, which the drivers may call during a call, always rules it out.
+	 * @return true only when the property says true
 	 */
 	static boolean criticalCallsAllowed() {
-		return !"false".equalsIgnoreCase(System.getProperty(GlDevice.CRITICAL_PROPERTY));
+		return "true".equalsIgnoreCase(System.getProperty(GlDevice.CRITICAL_PROPERTY));
 	}
 
 	/**
