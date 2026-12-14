@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import org.atriasoft.gale.diag.HostOs;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderBackendProvider;
 import org.atriasoft.gale.window.WindowBackendProvider;
@@ -519,11 +520,10 @@ public final class Backends {
 	 * @return the phrase: Windows names the DLL of the game folder, never a Linux package
 	 */
 	static String sdlHint(final String osName) {
-		final String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
-		if (os.contains("win") && !os.contains("darwin")) {
+		if (HostOs.isWindows(osName)) {
 			return "SDL3.dll is missing from the game folder (or cannot be loaded: -Dgale.sdl.library names the file to use); reinstall the game";
 		}
-		if (os.contains("mac") || os.contains("darwin")) {
+		if (HostOs.isMac(osName)) {
 			return "install SDL3 (libSDL3.0.dylib) and start from a graphical session";
 		}
 		return "install SDL3 (libSDL3.so.0) and start from a graphical session";
