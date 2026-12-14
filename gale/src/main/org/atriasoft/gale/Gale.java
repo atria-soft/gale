@@ -48,11 +48,9 @@ public class Gale {
 	 * taskbar and matches the {@code StartupWMClass} of a {@code .desktop} file. Call it before {@link #run}: the class is read
 	 * when the first window is made, and a later call changes nothing of the window already open. It is not the title.
 	 * <p>
-	 * AWT under X11 has no API for it: gale sets the private field {@code awtAppClassName} of {@code sun.awt.X11.XToolkit}
-	 * by reflection, which needs the JVM started with {@code --add-opens java.desktop/sun.awt.X11=ALL-UNNAMED} (or
-	 * {@code Add-Opens: java.desktop/sun.awt.X11} in the manifest of an executable jar). Without it one {@code WARN} line is
-	 * logged and the window keeps the class AWT derives from the main class. Other systems (Windows, macOS, SDL) ignore it.
-	 * @param name the name (for example {@code Showcase}); null or blank for the toolkit's own
+	 * The SDL3 window takes it as its application id ({@code SDL_HINT_APP_ID}, the {@code WM_CLASS} of X11 and the {@code app_id} of
+	 * Wayland); no JVM option is needed. The headless window ignores it.
+	 * @param name the name (for example {@code Showcase}); null or blank for the one SDL derives
 	 */
 	public static void setApplicationName(final String name) {
 		WindowIdentity.applicationName(name);
@@ -76,7 +74,7 @@ public class Gale {
 	 * {@link GaleApplication#setPreferredWindow}: {@code -Dgale.window} overrides it, and a window that cannot open here gives
 	 * the default window of the API with one {@code WARN}, also when it fails to open after passing its probe. Set after
 	 * {@link #run} chose the window it is ignored, with a {@code WARN}. It lasts for one run.
-	 * @param window the name of the window ({@code awt}, {@code sdl}, {@code headless}), null or blank for none
+	 * @param window the name of the window ({@code sdl}, {@code headless}), null or blank for none
 	 */
 	public static void setPreferredWindow(final String window) {
 		WindowIdentity.preferredWindow(window);
@@ -101,12 +99,11 @@ public class Gale {
 	 *       and stop function, to permit to have only one code
 	 * @note The main can not be in the gale, due to the fact thet is an librairy
 	 * @note The window and the render backend are chosen by {@code -Dgale.window} and {@code -Dgale.backend} (Vulkan in the
-	 *       SDL3 window by default, OpenGL in AWT as the automatic fallback, see {@link org.atriasoft.gale.context.Backends}; an
+	 *       SDL3 window by default, OpenGL in the SDL3 window too as the automatic fallback, see {@link org.atriasoft.gale.context.Backends}; an
 	 *       application that must stay in OpenGL sets {@code gale.backend=gl} when the property is absent, before this call).
 	 * @param application just created instance of the applicationo
 	 * @param arg Standard argv
-	 * @return the exit code of the application for a window that runs its loop here (headless), 0 for one that runs it on
-	 *         its own thread (AWT, which ends the process itself)
+	 * @return the exit code of the application for a window that runs its loop here (SDL3, headless)
 	 * @throws GaleStartException when no window can be made (an unknown backend or window, no backend on the class path):
 	 *             it is never a silent return, a caller that ignores the result still ends with a failure
 	 */

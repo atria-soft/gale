@@ -12,9 +12,9 @@
 #   A2. same, no window asked either                      -> vulkan in the sdl window when SDL3 loads and its video initialises (lot R6.7;
 #                                                            the probe makes SDL_Init(VIDEO) then quits it: here on SDL's offscreen
 #                                                            driver, never on the display of the machine), else (S5.4) no window is a default for any API: refused, naming SDL3
-#                                                            and the way out until lot S5.6 (-Dgale.window=awt -Dgale.backend=gl)
+#                                                            and the way out (the AWT window is removed since lot S5.6: -Dgale.window=headless draws Vulkan off screen)
 #   A3. same, SDL's x11 driver without DISPLAY (a machine without display, over SSH)
-#                                                         -> refused (S5.4: AWT is never a default), the reason names the sdl window (its video does not initialise)
+#                                                         -> refused (the SDL3 window is the only one), the reason names the sdl window (its video does not initialise)
 #   A4. lavapipe, no -Dgale.vk.device, nothing asked      -> gl, announced once: the render backend 'vulkan' is not taken by default (the only
 #                                                            Vulkan device is a software one); with -Dgale.window=headless (which OpenGL
 #                                                            cannot show): vulkan, taken after all (the one line says OpenGL cannot show it)
@@ -90,12 +90,12 @@ count() {
 	[ "$n" -eq "$3" ] || { echo "FAIL $1: '$2' on $n lines, expected $3"; STATUS=1; }
 }
 # no_default_window NAME DRIVER_FILE EXPECTED_STATUS JAVA_ARGS... : where SDL3 is not installed, the default choice has no window for any API:
-# refused, the refusal names SDL3 and the way out until lot S5.6 (the window of the Vulkan and OpenGL backends alike)
+# refused, the refusal names SDL3 and the way out (the window of the Vulkan and OpenGL backends alike)
 no_default_window() {
 	run "$@"
 	has "$1" "NO-WINDOW No window opens by default for the render backends 'vulkan' (VULKAN), 'gl' (OPENGL)"
 	has "$1" "SDL3"
-	has "$1" "-Dgale.window=awt -Dgale.backend=gl"
+	has "$1" "-Dgale.window=headless draws Vulkan off screen"
 	count "$1" "SELECTED" 0
 }
 
@@ -133,7 +133,7 @@ if [ -n "$SDL3" ]; then
 	VIDEO=x11 run A3-no-display "$LAVAPIPE" 1 -Dgale.vk.device=cpu org.atriasoft.gale.render.vk.VkFallbackRun implicit vulkan default
 	has A3-no-display "NO-WINDOW No window opens by default for the render backends 'vulkan' (VULKAN), 'gl' (OPENGL)"
 	has A3-no-display "the window 'sdl' cannot open (SDL3 cannot initialise its video"
-	has A3-no-display "-Dgale.window=awt -Dgale.backend=gl"
+	has A3-no-display "-Dgale.window=headless draws Vulkan off screen"
 	count A3-no-display "SELECTED" 0
 fi
 

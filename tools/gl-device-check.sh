@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Makes a GlDevice on a real OpenGL context and one object of each kind (GlDeviceSmoke), in the SDL3 window (lot S5.2, doc/SDL_S5.md,
 # SDL's x11 video driver): in its own virtual X server (Xvfb) with the software OpenGL of Mesa (llvmpipe), like dementia/tools/reference-images.sh.
-# GALE_GL_SAMPLES (default 1, what the former AWT canvas had on that server) sets the samples of the window. Needs a build of the
+# GALE_GL_SAMPLES (default 1, what the check recorded on that server) sets the samples of the window. Needs a build of the
 # module with its test classes (mvn -o test-compile). The native sample shader (gale/src/test/resources/.../sample/litShadow.*,
 # not in gale's main jar) is built here, into $OUT/shaders, with glslc and spirv-cross. Prints PASS/FAIL per check;
 # exit status 0 when all passed, 1 when one failed, 2 for a missing tool. Runs with -Dgale.debug=true: the creations

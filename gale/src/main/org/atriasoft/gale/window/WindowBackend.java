@@ -12,7 +12,7 @@ import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
 
 /**
- * A window system (RENDER_API.md section 6): AWT now, SDL3 later, headless for the tests. Made by its
+ * A window system (RENDER_API.md section 6): SDL3 for the application, headless for the tests and the off-screen runs. Made by its
  * {@link WindowBackendProvider} (found by {@link java.util.ServiceLoader}, chosen by {@code -Dgale.window=NAME}), it opens the
  * window with the surface of one graphic API, sends the input events to a {@link WindowListener} and runs the loop that asks
  * a {@link FrameDriver} for the frames. It knows nothing of the render backend: the backend makes its device on
@@ -21,7 +21,7 @@ import org.atriasoft.gale.render.RenderApi;
 public interface WindowBackend extends AutoCloseable {
 	/**
 	 * The name given to {@code -Dgale.window}.
-	 * @return the name, lower case ({@code awt}, {@code headless})
+	 * @return the name, lower case ({@code sdl}, {@code headless})
 	 */
 	String name();
 
@@ -44,8 +44,8 @@ public interface WindowBackend extends AutoCloseable {
 	 * Run the loop of the window: the events, a frame when one is due, until the application asks its end; then the
 	 * application is closed ({@link FrameDriver#shutdown}) and the window with it.
 	 * @param driver what draws the frames and ends the application
-	 * @return the exit code, for a window that runs its loop on the calling thread; a window whose loop runs on another
-	 *         thread (AWT: the event dispatch thread) returns 0 at once and ends the process itself
+	 * @return the exit code, for a window that runs its loop on the calling thread; a window whose loop would run on another
+	 *         thread returns 0 at once and ends the process itself (none does since the AWT window was removed)
 	 */
 	int run(final FrameDriver driver);
 
@@ -75,7 +75,7 @@ public interface WindowBackend extends AutoCloseable {
 	/**
 	 * An action was posted to the GUI queue from a thread other than the one of the loop: a loop that sleeps in the event wait of
 	 * its window system (SDL) must wake up and serve it. Called on any thread, the loop's own excluded; it must not block. A loop that
-	 * waits on the queue itself (AWT, headless) has nothing to do: the default does nothing.
+	 * waits on the queue itself (headless) has nothing to do: the default does nothing.
 	 */
 	default void wakeUp() {
 	}

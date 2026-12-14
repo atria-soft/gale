@@ -133,7 +133,7 @@ public final class RenderApiCheck {
 		final Path out = Path.of(args.length > 0 ? args[0] : "target/render-api-check");
 		Files.createDirectories(out);
 		// the SDL3 window with its OpenGL context (lot S5.2, doc/SDL_S5.md); tools/render-api-check.sh gives the video driver (x11, its
-		// own Xvfb) and the samples of the window (1: what the AWT canvas had on that server)
+		// own Xvfb) and the samples of the window (1: what the check recorded on that server)
 		final int code = SdlGlHarness.run("render api check", RenderApiCheck.WIDTH, RenderApiCheck.HEIGHT, 120000, () -> {
 			try {
 				run(out);

@@ -19,7 +19,7 @@ import org.atriasoft.gale.window.sdl.SdlWindow;
 
 /**
  * Not a unit test: the SDL3 window with its OpenGL context for the checks that make a {@link GlDevice} themselves (lot S5.2,
- * doc/SDL_S5.md), in place of the AWT frame and canvas they used. The window opens (the video driver is the one of SDL, the script
+ * doc/SDL_S5.md), in place of the frame and canvas they used before. The window opens (the video driver is the one of SDL, the script
  * gives {@code x11} on its own Xvfb), the functions of its context are loaded as the backend loads them, the work runs on the
  * thread of the loop with the context current, then the window closes. The device the work makes must be closed by the work.
  */

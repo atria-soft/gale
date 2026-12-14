@@ -15,9 +15,8 @@ import org.atriasoft.gale.render.RenderBackendProvider;
  * Shared by the tests of the four modules through the test-jar of gale.
  */
 public final class ModuleBoundary {
-	/** A class of each jar of LWJGL that gale-gl takes: the core, OpenGL, the AWT bridge of the core, lwjgl3-awt. */
-	public static final List<String> LWJGL = List.of("org.lwjgl.system.Library", "org.lwjgl.opengl.GL", "org.lwjgl.system.jawt.JAWT",
-			"org.lwjgl.opengl.awt.AWTGLCanvas");
+	/** A class of each jar of LWJGL that gale-gl takes: the core and OpenGL. */
+	public static final List<String> LWJGL = List.of("org.lwjgl.system.Library", "org.lwjgl.opengl.GL");
 	/** The OpenGL backend, module gale-gl. */
 	public static final String GL = "org.atriasoft.gale.render.gl.GlDevice";
 	/** The Vulkan backend, module gale-vk. */

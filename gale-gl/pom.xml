@@ -6,13 +6,12 @@
 		<artifactId>gale-parent</artifactId>
 		<version>0.1.0</version>
 	</parent>
-	<!-- The OpenGL render backend of gale (render.gl, -Dgale.backend=gl), with the OpenGL canvas of the AWT window: the only module
+	<!-- The OpenGL render backend of gale (render.gl, -Dgale.backend=gl): the only module
 		of gale that pulls LWJGL and its natives. Its tests also run what needs every backend together (the choice of the
 		backends, the render API check), and its test class path is the one of gale's tools (tools/classpath.sh). -->
 	<artifactId>gale-gl</artifactId>
 	<properties>
 		<lwjgl.version>3.3.3</lwjgl.version>
-		<lwjgl3-awt.version>0.1.8</lwjgl3-awt.version>
 		<lwjgl.natives>natives-linux</lwjgl.natives>
 	</properties>
 <!--
@@ -150,16 +149,10 @@
 			<artifactId>gale</artifactId>
 			<version>${project.version}</version>
 		</dependency>
-		<!-- LWJGL (generate with https://www.lwjgl.org/customize): OpenGL, the AWT canvas (lwjgl-jawt, lwjgl3-awt), the natives
-			of the core and of OpenGL; no glfw, openal, stb, assimp -->
+		<!-- LWJGL (generate with https://www.lwjgl.org/customize): OpenGL, the natives of the core and of OpenGL; no glfw, openal, stb, assimp -->
 		<dependency>
 			<groupId>org.lwjgl</groupId>
 			<artifactId>lwjgl</artifactId>
-			<version>${lwjgl.version}</version>
-		</dependency>
-		<dependency>
-			<groupId>org.lwjgl</groupId>
-			<artifactId>lwjgl-jawt</artifactId>
 			<version>${lwjgl.version}</version>
 		</dependency>
 		<dependency>
@@ -178,11 +171,6 @@
 			<artifactId>lwjgl-opengl</artifactId>
 			<version>${lwjgl.version}</version>
 			<classifier>${lwjgl.natives}</classifier>
-		</dependency>
-		<dependency>
-			<groupId>org.lwjglx</groupId>
-			<artifactId>lwjgl3-awt</artifactId>
-			<version>${lwjgl3-awt.version}</version>
 		</dependency>
 		<dependency>
 			<groupId>org.atriasoft</groupId>

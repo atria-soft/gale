@@ -6,13 +6,13 @@ import org.atriasoft.gale.render.RenderApi;
  * A window system (RENDER_API.md section 6), found by {@link java.util.ServiceLoader} (declared in
  * {@code META-INF/services/org.atriasoft.gale.window.WindowBackendProvider}) and chosen by {@code -Dgale.window=NAME}.
  * Without the property the window of the highest priority that is a default for the API of the render backend is chosen
- * ({@link #defaultFor}): SDL3 for Vulkan and OpenGL (since lot S5.4; AWT is never a default), headless for the null backend. A window may
+ * ({@link #defaultFor}): SDL3 for Vulkan and OpenGL (since lot S5.4; the AWT window was removed by lot S5.6), headless for the null backend. A window may
  * show an API without being its default: the headless window shows Vulkan off screen, on request only.
  */
 public interface WindowBackendProvider {
 	/**
 	 * The name given to {@code -Dgale.window}.
-	 * @return the name, lower case ({@code awt}, {@code headless})
+	 * @return the name, lower case ({@code sdl}, {@code headless})
 	 */
 	String name();
 

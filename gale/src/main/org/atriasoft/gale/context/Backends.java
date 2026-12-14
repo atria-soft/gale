@@ -23,17 +23,18 @@ import org.slf4j.LoggerFactory;
  * <li>{@code -Dgale.backend=NAME} ({@code gl}, {@code vulkan}, {@code null}); without it the backend of the highest priority
  * that draws (Vulkan, then OpenGL, since R6bis), never the null one; Vulkan on a software device alone is passed over for OpenGL
  * ({@link RenderBackendProvider#unsuitableByDefault()});</li>
- * <li>{@code -Dgale.window=NAME} ({@code awt}, {@code headless}, {@code sdl}); without it the window of the highest priority
+ * <li>{@code -Dgale.window=NAME} ({@code headless}, {@code sdl}); without it the window of the highest priority
  * that is a default for the API of the backend ({@link WindowBackendProvider#defaultFor}): SDL3 for Vulkan and, since lot S5.4, for
  * OpenGL when SDL3 is installed and its video starts (lot R6.7; without it neither has a default window: Vulkan is skipped, OpenGL is refused
- * with the reasons), headless for the null backend; {@code -Dgale.window=headless} draws Vulkan off screen. AWT is never a default (it opens
- * when it is asked for by name, until lot S5.6 removes it); a window that shows OpenGL only ({@code awt}), pinned or preferred, makes the
- * default choice take OpenGL: Vulkan never runs in AWT;</li>
+ * with the reasons), headless for the null backend; {@code -Dgale.window=headless} draws Vulkan off screen. The AWT window is gone since lot
+ * S5.6 ({@code -Dgale.window=awt} is refused with a message that names SDL3); a window that shows one API only, pinned or preferred, makes
+ * the default choice take the backend that it shows;</li>
  * <li>the preference of the application ({@code GaleApplication.setPreferredWindow}, lot S1.7): without {@code -Dgale.window}, the
  * window it names when it shows the API of the backend and its probe ({@link WindowBackendProvider#unavailable}) says nothing,
- * else the default window of the API and one {@code WARN} line with the reason. {@code -Dgale.window} always wins. A window taken
- * for the preference is also given a {@link Selection#fallback()}, the default window of the API, for the case where it passes its
- * probe and then fails to open ({@link WindowContext#create}); a window pinned by {@code -Dgale.window} has none.</li>
+ * else the default window of the API and one {@code WARN} line with the reason. {@code -Dgale.window} always wins. There is no
+ * other window to replace one that passes its probe and then fails to open since lot S5.6 (the window of Vulkan, SDL3's, is replaced by
+ * a new SDL3 window for OpenGL: {@link Selection#fallbackBackend()}, {@link WindowContext#create}); a window pinned by
+ * {@code -Dgale.window} is never replaced.</li>
  * </ul>
  * A backend that cannot run on this machine ({@link RenderBackendProvider#unavailable()}, a cheap probe made before any window
  * exists) is skipped by the default choice, which takes the next one and announces it once in the log; asked for by name it is
@@ -49,6 +50,11 @@ public final class Backends {
 	public static final String BACKEND_PROPERTY = "gale.backend";
 	/** The system property that names the window. */
 	public static final String WINDOW_PROPERTY = "gale.window";
+	/** The name of the window that lot S5.6 removed: asked for with {@code -Dgale.window}, it is refused with {@link #AWT_REMOVED}. */
+	private static final String AWT_WINDOW = "awt";
+	/** The refusal of {@code -Dgale.window=awt}: the window is SDL3's, and OpenGL is asked for with the render backend. */
+	static final String AWT_REMOVED = "The AWT window is removed since lot S5 (doc/SDL_S5.md of gale): the window is the SDL3 one (-D"
+			+ Backends.WINDOW_PROPERTY + "=sdl, the default); OpenGL is asked for with -D" + Backends.BACKEND_PROPERTY + "=gl, and opens in the SDL3 window too";
 	private static final Logger LOGGER = LoggerFactory.getLogger(Backends.class);
 
 	/**
@@ -68,13 +74,13 @@ public final class Backends {
 	 * What was chosen.
 	 * @param backend the render backend
 	 * @param window the window
-	 * @param fallback the window to open instead when {@code window} cannot open after its probe said nothing (the default window
-	 *        of the API), only when {@code window} is the application's preference or the default window of the backend and nothing
-	 *        pinned it with {@code -Dgale.window}; null otherwise (a window that was asked for is never replaced)
+	 * @param fallback the window to open instead when {@code window} cannot open after its probe said nothing, only when {@code window} is
+	 *        the application's preference or the default window of the backend and nothing pinned it with {@code -Dgale.window}, and
+	 *        {@code fallbackBackend} is set; null otherwise (a window that was asked for is never replaced)
 	 * @param fallbackBackend the render backend that goes with {@code fallback} when it is not {@code backend}: the default choice took
 	 *        Vulkan for the window {@code sdl} (preferred, or the default one), no other window shows Vulkan, so a window that fails to open is replaced by a
 	 *        new one of the default window of the next backend that can run (OpenGL, in a new SDL3 window since lot S5.4: {@code fallback} is then
-	 *        the provider of the window that failed, which makes another window; never Vulkan in AWT); null when {@code backend} stays
+	 *        the provider of the window that failed, which makes another window); null when {@code backend} stays
 	 */
 	public record Selection(RenderBackendProvider backend, WindowBackendProvider window, WindowBackendProvider fallback,
 			RenderBackendProvider fallbackBackend) {
@@ -229,6 +235,9 @@ public final class Backends {
 			throw new IllegalArgumentException("No window found on the class path: the service file META-INF/services/"
 					+ WindowBackendProvider.class.getName() + " is missing (a shaded or jlinked jar that dropped it?)");
 		}
+		if (!Backends.isBlank(windowName) && Backends.normalized(windowName).equals(Backends.AWT_WINDOW)) {
+			throw new IllegalArgumentException(Backends.AWT_REMOVED);
+		}
 		if (!Backends.isBlank(windowName) && !Backends.hasWindowNamed(windows, Backends.normalized(windowName))) {
 			throw new IllegalArgumentException("Unknown window '" + windowName + "' (-D" + Backends.WINDOW_PROPERTY + "): available "
 					+ Backends.names(windows, WindowBackendProvider::name));
@@ -250,7 +259,7 @@ public final class Backends {
 				if (preferred.warning() != null) {
 					announcement.accept(Backends.replacement(preferred.warning(), window, backend));
 				}
-				return new Selection(backend, window, preferred.window() != null ? preferred.fallback() : null);
+				return new Selection(backend, window);
 			}
 		}
 		for (final Module module : Backends.MODULES) {
@@ -361,7 +370,7 @@ public final class Backends {
 		}
 		if (!probeFailed && windowRefused != null) {
 			if (Backends.isBlank(windowName) && windowRefusals.size() == drawing) {
-				// every drawing backend lacks a default window (SDL3 is unusable here, AWT is no default): the refusal of the whole choice,
+				// every drawing backend lacks a default window (SDL3 is unusable here): the refusal of the whole choice,
 				// not of the backend of the highest priority alone
 				throw new IllegalArgumentException(Backends.noDefaultWindow(backends, windows));
 			}
@@ -395,7 +404,7 @@ public final class Backends {
 			announcement.accept(String.join("; ", lines));
 		}
 		RenderBackendProvider fallbackBackend = null;
-		if (pick.fallback() == null && (pick.preferred() || Backends.isBlank(windowName))) {
+		if (pick.preferred() || Backends.isBlank(windowName)) {
 			// a window nobody pinned (the preference of the application, or the default window of the backend) shows this backend alone
 			// (Vulkan in SDL): if it fails to open, the next backend takes its default window
 			fallbackBackend = Backends.nextBackendWithDefaultWindow(backend, laterBackends, windows);
@@ -405,7 +414,7 @@ public final class Backends {
 			// nothing of the first one stays
 			return new Selection(backend, pick.window(), Backends.defaultWindow(fallbackBackend, null, windows), fallbackBackend);
 		}
-		return new Selection(backend, pick.window(), pick.fallback());
+		return new Selection(backend, pick.window());
 	}
 
 	/**
@@ -493,8 +502,7 @@ public final class Backends {
 		return "No window opens by default for the render backends " + String.join(", ", names) + ": "
 				+ (reasons.isEmpty() ? "the SDL3 window, the default window of every drawing backend since lot S5.4, is not available"
 						: String.join("; ", reasons))
-				+ ". AWT is no default window any more; until lot S5.6 removes it, -D" + Backends.WINDOW_PROPERTY + "=awt -D"
-				+ Backends.BACKEND_PROPERTY + "=gl opens OpenGL in the AWT window (-D" + Backends.WINDOW_PROPERTY
+				+ ". There is no other window since lot S5.6, which removed the AWT one (-D" + Backends.WINDOW_PROPERTY
 				+ "=headless draws Vulkan off screen); install SDL3 (libSDL3.so.0) and start from a graphical session to get the default window";
 	}
 
@@ -522,12 +530,11 @@ public final class Backends {
 	 * @param window the window, null when there is none
 	 * @param warning the line that tells the preferred window of the application was not taken, null when it was or none was asked
 	 * @param why the reason inside {@code warning} (the probe of the window), null when there is none
-	 * @param fallback the default window of the API, for a window taken for the preference of the application, null otherwise
 	 * @param preferred whether the window was taken for the preference of the application
 	 */
-	private record Pick(WindowBackendProvider window, String warning, String why, WindowBackendProvider fallback, boolean preferred) {
+	private record Pick(WindowBackendProvider window, String warning, String why, boolean preferred) {
 		Pick(final WindowBackendProvider window, final String warning) {
-			this(window, warning, null, null, false);
+			this(window, warning, null, false);
 		}
 	}
 
@@ -548,7 +555,7 @@ public final class Backends {
 			}
 			if (wanted == null ? window.defaultFor(backend.api()) : window.name().equals(wanted)) {
 				return new Pick(window, preference.warning() == null ? null : Backends.replacement(preference.warning(), window, backend),
-						preference.why(), null, false);
+						preference.why(), false);
 			}
 		}
 		return new Pick(null, null);
@@ -587,17 +594,17 @@ public final class Backends {
 				reason = "the probe of the window failed: " + e;
 			}
 			if (reason == null) {
-				return new Pick(window, null, null, Backends.defaultWindow(backend, window, windows), true);
+				return new Pick(window, null, null, true);
 			}
 			final String why = Backends.oneLine(reason.isBlank() ? "no reason given" : reason);
-			return new Pick(null, "the preferred window '" + wanted + "' cannot open (" + why + ")", why, null, false);
+			return new Pick(null, "the preferred window '" + wanted + "' cannot open (" + why + ")", why, false);
 		}
 		return new Pick(null, "the preferred window '" + preferred.trim() + "' is unknown (available " + Backends.names(windows, WindowBackendProvider::name) + ")");
 	}
 
 	/**
-	 * The default window of the API of the backend other than {@code chosen} (null for any), that no probe says it cannot open: the one that
-	 * takes the place of a preferred window which opens badly. Null when there is none.
+	 * The default window of the API of the backend other than {@code chosen} (null for any), that no probe says it cannot open: the one a
+	 * window that fails to open is replaced by, for the next backend. Null when there is none.
 	 */
 	private static WindowBackendProvider defaultWindow(final RenderBackendProvider backend, final WindowBackendProvider chosen,
 			final List<WindowBackendProvider> windows) {

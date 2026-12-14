@@ -8,7 +8,7 @@ import java.util.Map;
  * ({@link ClipboardList#CLIPBOARD_STD}) and the selection of the middle button ({@link ClipboardList#CLIPBOARD_SELECTION}). The
  * process keeps the last text of each; the window that has a system clipboard installs it ({@link ClipboardBackend}, lot S5.1: the SDL
  * window), and the two external buffers then go through it, in both directions, so that a text copied in another program pastes here
- * and the other way round. Without one (the AWT window, a test) everything stays in the process.
+ * and the other way round. Without one (the headless window, a test) everything stays in the process.
  * <p>With a system clipboard the process copy is a fallback and nothing more: it answers only when the system could not be asked (another
  * thread than the window's) or when it cannot hold the text (a driver without a primary selection). When the system answers that it holds
  * no text (another program copied an image, the owner of the selection quit), {@link #get} gives null: gale never pastes a text the

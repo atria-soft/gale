@@ -16,7 +16,7 @@ import org.atriasoft.etk.math.Vector2f;
  *            null for the toolkit's own
  * @param icons the images of the window icon, smallest first ({@link WindowIcons}); empty for none
  * @param screenSaverAllowed whether the screen saver and the power saving of the display may start while the window is open (true
- *            is what an AWT window always did; false is for a game, whose player does not touch the keyboard for minutes)
+ *            is the default; false is for a game, whose player does not touch the keyboard for minutes)
  */
 public record WindowConfig(String title, Vector2f size, Vector2f position, int monitorIndex, boolean vsync, String applicationName,
 		List<BufferedImage> icons, boolean screenSaverAllowed) {

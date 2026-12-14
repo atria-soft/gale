@@ -17,7 +17,7 @@ import org.atriasoft.gale.render.RenderDevice;
  * in the frames gale opens ({@link GaleContext#getFrame()}), on whatever backend {@code Gale.run} chose. It runs on the null
  * backend in a headless window as well. It draws with the
  * native twins of the programs of the check ({@code data/apicheck/native}: the only ones a Vulkan device loads). The grid is
- * made at the first frame (the AWT window makes its device at its first paint, after onCreate); the readback of each frame is
+ * made at the first frame (a window makes its device when its surface exists, after onCreate); the readback of each frame is
  * read at the next one, or at the end. It stops itself after its frames; the last one may be captured
  * ({@link Frame#captureWindow}, what {@link ApiCheckRun} writes as {@code api-mode.rgba}).
  */
@@ -48,8 +48,8 @@ public final class ApiCheckApplication extends GaleApplication {
 	 * @param frames the frames to draw before it stops
 	 * @param prepare given the device before the grid is made on it (a null device must learn the reflections of the programs)
 	 * @param capture given the window as the device holds it at the end of the last frame (rows top-down), null for none
-	 * @param finished run at the very end of onDestroy, null for none (an AWT window ends the process itself: {@code Gale.run}
-	 *            does not return to the caller)
+	 * @param finished run at the very end of onDestroy, null for none (the verdict of a run that has a window is given
+	 *            there, before {@code Gale.run} returns)
 	 */
 	public ApiCheckApplication(final int frames, final Consumer<RenderDevice> prepare, final Consumer<PixelData> capture,
 			final Runnable finished) {

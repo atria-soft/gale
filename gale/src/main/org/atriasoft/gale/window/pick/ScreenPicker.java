@@ -6,7 +6,7 @@ import org.atriasoft.gale.context.ColorPickHandle;
 import org.atriasoft.gale.context.ColorPickResult;
 
 /**
- * One way to pick a color anywhere on the screen: the portal of the desktop, an AWT {@code Robot}, ... The window chains them
+ * One way to pick a color anywhere on the screen: the portal of the desktop, ... The window chains them
  * ({@link ChainedScreenPicker}).
  */
 public interface ScreenPicker {

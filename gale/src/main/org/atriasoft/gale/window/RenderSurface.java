@@ -14,7 +14,7 @@ public interface RenderSurface {
 	RenderApi api();
 
 	/**
-	 * Whether the surface can still draw (an AWT canvas removed from its window cannot).
+	 * Whether the surface can still draw (a surface whose window is gone cannot).
 	 * @return true while valid
 	 */
 	boolean isValid();

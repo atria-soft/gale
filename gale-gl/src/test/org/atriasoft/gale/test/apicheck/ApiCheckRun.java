@@ -19,13 +19,12 @@ import org.atriasoft.gale.render.vk.VkValidationWatch;
 
 /**
  * Not a unit test: the API mode of the render API check, through {@code Gale.run} on the backend and the window the
- * properties choose ({@code -Dgale.backend}, {@code -Dgale.window}; the script pins {@code gl} (Vulkan is the default since R6bis), in an AWT window by default, so under Xvfb for
+ * properties choose ({@code -Dgale.backend}, {@code -Dgale.window}; the script pins {@code gl} (Vulkan is the default since R6bis), in the SDL3 window, so under Xvfb for
  * {@code tools/render-api-check.sh}). Draws the grid of {@link RenderApiCheck} with the native twins of its programs (the
  * only ones a Vulkan device loads) through the frames gale opens, three of them (the ring regions are reused from the third),
  * and writes what the device holds at the end of the last as {@code api-mode.rgba} (raw RGBA, rows top-down, the format of
  * the {@code api.rgba} of {@link RenderApiCheck}) and {@code api-mode.png} in the folder given as first argument. Every cell must equal those of {@code api.rgba}. Prints
- * {@code api-mode-run: PASS} and exits with 0 when the run went through, 1 otherwise (at the end of the application: an AWT
- * window ends the process itself). Without a window ({@code -Dgale.window=headless}, the Vulkan run of
+ * {@code api-mode-run: PASS} and exits with 0 when the run went through, 1 otherwise (at the end of the application: the verdict halts the process). Without a window ({@code -Dgale.window=headless}, the Vulkan run of
  * {@code render-api-check.sh --backend vulkan}) {@code Gale.run} returns once the device is closed: the verdict is given then,
  * and under {@code -Dgale.debug=true} on Vulkan it also requires 0 validation message from the whole run (the loader's notes on
  * the implicit layers the script turns off aside). The other arguments go to {@code Gale.run}.
@@ -46,7 +45,7 @@ public final class ApiCheckRun {
 		final AtomicReference<Boolean> result = new AtomicReference<>();
 		final boolean headless = "headless".equals(System.getProperty("gale.window"));
 		// the capture is delivered before onDestroy at the latest (Frame.captureWindow contract), where the verdict reads it
-		// an AWT window ends the process itself and Gale.run returns at once: the verdict is given when the application ends
+		// a window: the verdict is given when the application ends (it halts the process)
 		final ApiCheckApplication application = new ApiCheckApplication(ApiCheckRun.FRAMES, device -> {
 			// a null device reads no shader: it is told what the programs are made of
 			if (device instanceof NullDevice nullDevice) {

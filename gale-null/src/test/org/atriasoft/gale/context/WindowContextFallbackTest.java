@@ -335,13 +335,13 @@ class WindowContextFallbackTest {
 		assertSame(stop, assertThrows(IllegalStateException.class, () -> WindowContext.create(application, new String[0], selector)));
 		assertEquals("sdl", seen.get());
 		// the application's own preference comes first
-		application.setPreferredWindow("awt");
+		application.setPreferredWindow("headless");
 		assertSame(stop, assertThrows(IllegalStateException.class, () -> WindowContext.create(application, new String[0], selector)));
-		assertEquals("awt", seen.get());
+		assertEquals("headless", seen.get());
 		// and a preference of the application only
 		WindowIdentity.clear();
 		assertSame(stop, assertThrows(IllegalStateException.class, () -> WindowContext.create(application, new String[0], selector)));
-		assertEquals("awt", seen.get());
+		assertEquals("headless", seen.get());
 	}
 
 	@Test
@@ -356,10 +356,10 @@ class WindowContextFallbackTest {
 			final Backends.Selection selection = new Backends.Selection(WindowContextFallbackTest.NONE,
 					WindowContextFallbackTest.provider("sdl", new IllegalStateException("stop"), new Made()), null);
 			assertThrows(IllegalStateException.class, () -> WindowContext.create(application, new String[0], preferred -> selection));
-			Gale.setPreferredWindow("awt");
-			application.setPreferredWindow("awt");
+			Gale.setPreferredWindow("headless");
+			application.setPreferredWindow("headless");
 			assertEquals(2, late.lines(Level.WARN).size(), late.lines(Level.WARN).toString());
-			assertTrue(late.lines(Level.WARN).get(0).contains("'awt'") && late.lines(Level.WARN).get(0).contains("before Gale.run"), late.lines(Level.WARN).get(0));
+			assertTrue(late.lines(Level.WARN).get(0).contains("'headless'") && late.lines(Level.WARN).get(0).contains("before Gale.run"), late.lines(Level.WARN).get(0));
 			// forgetting a preference is not a late preference, nor is the end of the run
 			Gale.setPreferredWindow(null);
 			application.setPreferredWindow(" ");
