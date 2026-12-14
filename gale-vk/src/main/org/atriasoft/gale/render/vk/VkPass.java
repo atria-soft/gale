@@ -11,7 +11,6 @@ import org.atriasoft.gale.render.IndexType;
 import org.atriasoft.gale.render.PassRules;
 import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.PixelRect;
-import org.atriasoft.gale.render.ProgramReflection;
 import org.atriasoft.gale.render.RenderPassEncoder;
 import org.atriasoft.gale.render.ResourceSet;
 import org.atriasoft.gale.render.SetLayout;
@@ -336,8 +335,9 @@ final class VkPass implements RenderPassEncoder {
 		if (indexed) {
 			this.applyIndices();
 		}
-		final VkLayouts.ProgramLayout programLayout = pipeline.program().layout();
-		this.applySets(pipeline.program().reflection(), programLayout);
+		final VulkanProgram program = pipeline.program();
+		final VkLayouts.ProgramLayout programLayout = program.layout();
+		this.applySets(program, programLayout);
 		final UniformData push = this.rules.takePendingPushConstants();
 		if (push != null) {
 			final int size = push.layout().size() + 3 & ~3;
@@ -461,14 +461,14 @@ final class VkPass implements RenderPassEncoder {
 	 * to, and the offset of that copy), then, from the lowest set that changed or that is no longer compatible (bound with a
 	 * pipeline layout whose set layouts up to it differ), every set the program uses again, a call per run of consecutive sets.
 	 */
-	private void applySets(final ProgramReflection reflection, final VkLayouts.ProgramLayout programLayout) {
+	private void applySets(final VulkanProgram program, final VkLayouts.ProgramLayout programLayout) {
 		for (int set = 0; set < SetLayout.SET_COUNT; set++) {
-			final SetLayout setLayout = reflection.set(set);
+			final SetLayout setLayout = program.set(set);
 			if (setLayout == null) {
 				this.wantedHandles[set] = VkPass.NO_SET;
 				continue;
 			}
-			this.want(set, setLayout, programLayout);
+			this.want(set, setLayout, program.hasRingBlock(set), programLayout);
 		}
 		final int from = VkPass.firstToBind(this.wantedHandles, this.wantedOffsets, this.setHandles, this.setOffsets, this.setBoundWith, programLayout);
 		if (from == SetLayout.SET_COUNT) {
@@ -556,9 +556,9 @@ final class VkPass implements RenderPassEncoder {
 	}
 
 	/** What set {@code set} of the draw binds: its VkDescriptorSet and the offset of its ring block in the frame ring (-1 without). */
-	private void want(final int set, final SetLayout setLayout, final VkLayouts.ProgramLayout programLayout) {
+	private void want(final int set, final SetLayout setLayout, final boolean ringBlock, final VkLayouts.ProgramLayout programLayout) {
 		final ResourceSet bound = this.rules.boundSet(set);
-		if (!setLayout.hasRingBlock()) {
+		if (!ringBlock) {
 			this.wantedHandles[set] = ((VulkanResourceSet) bound).handle(null);
 			this.wantedOffsets[set] = -1;
 			return;

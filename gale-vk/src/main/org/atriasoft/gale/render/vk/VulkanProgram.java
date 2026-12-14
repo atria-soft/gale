@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import org.atriasoft.gale.render.ProgramReflection;
+import org.atriasoft.gale.render.SetLayout;
 import org.atriasoft.gale.render.ShaderProgram;
 import org.atriasoft.gale.render.vk.ffi.VkDeviceFunctions;
 
@@ -19,6 +20,10 @@ final class VulkanProgram extends VulkanObject implements ShaderProgram {
 	private final long vertexModule;
 	private final long fragmentModule;
 	private final VkLayouts.ProgramLayout layout;
+	/** The layout of each set of the reflection, null for a set it does not use: what a draw reads, without a search. */
+	private final SetLayout[] sets = new SetLayout[SetLayout.SET_COUNT];
+	/** Whether each set has a ring block (binding 0). */
+	private final boolean[] ringBlocks = new boolean[SetLayout.SET_COUNT];
 	/** Its VkPipelines (render thread). */
 	private final Map<VkPipelineKey, Long> pipelines = new HashMap<>();
 
@@ -37,6 +42,28 @@ final class VulkanProgram extends VulkanObject implements ShaderProgram {
 		this.vertexModule = vertexModule;
 		this.fragmentModule = fragmentModule;
 		this.layout = layout;
+		for (final SetLayout set : reflection.sets()) {
+			this.sets[set.set()] = set;
+			this.ringBlocks[set.set()] = set.hasRingBlock();
+		}
+	}
+
+	/**
+	 * The layout of a set, as {@code reflection().set(set)} gives it.
+	 * @param set 0 to 2
+	 * @return the layout, null when the program does not use the set
+	 */
+	SetLayout set(final int set) {
+		return this.sets[set];
+	}
+
+	/**
+	 * Whether a set the program uses has a ring block, as {@code set(set).hasRingBlock()} says.
+	 * @param set 0 to 2, used by the program
+	 * @return true for a View or a Draw block
+	 */
+	boolean hasRingBlock(final int set) {
+		return this.ringBlocks[set];
 	}
 
 	@Override
