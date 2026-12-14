@@ -31,10 +31,11 @@ import org.slf4j.LoggerFactory;
  * the default choice take the backend that it shows;</li>
  * <li>the preference of the application ({@code GaleApplication.setPreferredWindow}, lot S1.7): without {@code -Dgale.window}, the
  * window it names when it shows the API of the backend and its probe ({@link WindowBackendProvider#unavailable}) says nothing,
- * else the default window of the API and one {@code WARN} line with the reason. {@code -Dgale.window} always wins. There is no
- * other window to replace one that passes its probe and then fails to open since lot S5.6 (the window of Vulkan, SDL3's, is replaced by
- * a new SDL3 window for OpenGL: {@link Selection#fallbackBackend()}, {@link WindowContext#create}); a window pinned by
- * {@code -Dgale.window} is never replaced.</li>
+ * else the default window of the API and one {@code WARN} line with the reason. {@code -Dgale.window} always wins. A window that
+ * nobody pinned (a preferred one, even when it is not the default of the API, or the default one) and that passes its probe, then fails
+ * to open, is replaced by a new SDL3 window for the next backend of another API that can run, OpenGL in place of Vulkan
+ * ({@link Selection#fallbackBackend()}, {@link WindowContext#create}); a window pinned by {@code -Dgale.window} and a backend named
+ * with {@code -Dgale.backend} are never replaced.</li>
  * </ul>
  * A backend that cannot run on this machine ({@link RenderBackendProvider#unavailable()}, a cheap probe made before any window
  * exists) is skipped by the default choice, which takes the next one and announces it once in the log; asked for by name it is
@@ -384,9 +385,14 @@ public final class Backends {
 
 	/**
 	 * Take a backend of the default choice: announce what was skipped before it, once, and carry the fallback of its window.
-	 * @param windowName the window pinned with {@code -Dgale.window}, null or blank when none: without one, the window (preferred or default)
-	 *        may be replaced when it fails to open
-	 * @param laterBackends the backends to look at for a window that fails to open (none when the backend is the last resort)
+	 * The fallback is the one case of replacement left since lot S5.6: a window that nobody pinned (the preference of the application, even
+	 * a window that is not the default one of the API, or the default window) shows this API alone, so when it fails to open the next backend of
+	 * another API that can run, with a default window, takes its place: OpenGL in a new SDL3 window ({@link Selection#fallbackBackend()}).
+	 * There is none when no such backend exists, when the window was pinned with {@code -Dgale.window}, and when the backend was named with
+	 * {@code -Dgale.backend} (that choice never reaches this method: it is refused or taken as it is).
+	 * @param windowName the window pinned with {@code -Dgale.window}, null or blank when none: only without one may the window (preferred or default) be
+	 *        replaced, by the new SDL3 window of the next backend, when it fails to open
+	 * @param laterBackends the backends to look at for that replacement (none when the backend is the last resort)
 	 */
 	private static Selection accept(final RenderBackendProvider backend, final Pick pick, final String windowName, final List<String> skipped,
 			final List<RenderBackendProvider> laterBackends, final List<WindowBackendProvider> windows, final Consumer<String> announcement) {
@@ -405,8 +411,9 @@ public final class Backends {
 		}
 		RenderBackendProvider fallbackBackend = null;
 		if (pick.preferred() || Backends.isBlank(windowName)) {
-			// a window nobody pinned (the preference of the application, or the default window of the backend) shows this backend alone
-			// (Vulkan in SDL): if it fails to open, the next backend takes its default window
+			// a window nobody pinned (the preference of the application, whatever it is, or the default window of the backend) is the only one
+			// that shows this API here: if it fails to open, the next backend of another API (OpenGL) opens its default window, a new SDL3 one;
+			// the choice of a backend by name never comes here, it has no replacement
 			fallbackBackend = Backends.nextBackendWithDefaultWindow(backend, laterBackends, windows);
 		}
 		if (fallbackBackend != null) {
