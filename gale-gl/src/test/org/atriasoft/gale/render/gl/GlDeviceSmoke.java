@@ -73,6 +73,8 @@ import org.atriasoft.gale.render.gl.ffi.Gl;
  */
 public final class GlDeviceSmoke {
 	private static final AtomicInteger FAILURES = new AtomicInteger();
+	/** {@code -Dgale.glcheck.provoke=true}: makes one invalid call before the debug output is checked, so that the check must fail (the negative run of the script). */
+	private static final String PROVOKE_PROPERTY = "gale.glcheck.provoke";
 
 	private GlDeviceSmoke() {
 	}
@@ -388,7 +390,51 @@ public final class GlDeviceSmoke {
 					throw new IllegalStateException("glGetError 0x" + Integer.toHexString(error));
 				}
 			});
+			if (Boolean.getBoolean(GlDeviceSmoke.PROVOKE_PROPERTY)) {
+				// the negative run of tools/gl-device-check.sh: one invalid call hides in the scenes, the check below must fail on it
+				api.gl.glUseProgram(api.gl.glCreateProgram());
+				api.gl.glGetError();
+			}
+			debugOutputChecks(device);
 		}
+	}
+
+	/**
+	 * The debug output (lot S5.9): the run is under {@code -Dgale.debug=true}, so the driver reported to the callback of the device what it
+	 * found wrong in every call the checks above made; then one invalid call is provoked and must be reported, with the name of its object.
+	 */
+	private static void debugOutputChecks(final GlDevice device) {
+		check("debug output: 0 error, 0 high and 0 medium-severity message over all the scenes above", () -> {
+			final GlDebugOutput output = device.debugOutput();
+			require(output != null, "no debug output under -Dgale.debug=true");
+			System.out.println("     " + output.summary());
+			for (final String problem : output.problems()) {
+				System.out.println("     " + problem);
+			}
+			require(output.highCount() == 0 && output.errorCount() == 0, "the driver reported " + output.summary() + ": " + output.problems());
+			require(output.mediumCount() == 0, "the driver reported " + output.mediumCount() + " medium-severity messages: " + output.problems());
+		});
+		check("debug output: an invalid call is reported, with the label of its object, once", () -> {
+			final GlDebugOutput output = device.debugOutput();
+			// a program that was never linked, named as the device names its programs: using it is GL_INVALID_OPERATION, and the driver says
+			// "program N not linked" in the message
+			final int program = api.gl.glCreateProgram();
+			device.objectLabel(Gl.GL_PROGRAM, program, "provoked program");
+			final int highBefore = output.highCount();
+			final int errorsBefore = output.errorCount();
+			final int listed = output.problems().size();
+			api.gl.glUseProgram(program);
+			final int error = api.gl.glGetError();
+			api.gl.glDeleteProgram(program);
+			require(error == Gl.GL_INVALID_OPERATION, "glGetError 0x" + Integer.toHexString(error) + ", GL_INVALID_OPERATION expected");
+			require(output.highCount() == highBefore + 1 && output.errorCount() == errorsBefore + 1,
+					"the invalid call was not reported once: " + output.summary());
+			final List<String> problems = output.problems();
+			final String reported = problems.get(problems.size() - 1);
+			System.out.println("     reported: " + reported);
+			require(problems.size() == listed + 1 && reported.startsWith("HIGH "), "not a high-severity message: " + reported);
+			require(reported.contains("glUseProgram") && reported.contains("\"provoked program\""), "the message does not name the call and the object: " + reported);
+		});
 	}
 
 	private static void frameChecks(final GlDevice device, final Arena arena) {
