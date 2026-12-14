@@ -271,6 +271,22 @@ final class VkPipelineChecks {
 		}
 		VkDeviceSmoke.require(new HashSet<>(handles).size() == 6 && !handles.contains(0L) && render.pipelines().compiled() == 6,
 				"handles " + handles + ", " + render.pipelines().compiled() + " made");
+		// the pipeline remembers the last four directly (the program's key map would answer for the others as well)
+		final PassLayout[] layouts = new PassLayout[6];
+		int slot = 0;
+		for (final TextureFormat depth : depths) {
+			for (final TextureFormat color : colors) {
+				layouts[slot++] = new PassLayout(List.of(color), depth, 1);
+			}
+		}
+		for (int i = 0; i < layouts.length; i++) {
+			final long remembered = lit.specialised(layouts[i]);
+			if (i < 2) {
+				VkDeviceSmoke.require(remembered == 0L, "layout " + i + " should have been evicted, got " + remembered);
+			} else {
+				VkDeviceSmoke.require(remembered == handles.get(i), "layout " + i + " should be remembered as " + handles.get(i) + ", got " + remembered);
+			}
+		}
 		// the first two left the memory of the pipeline (four places): the program finds them by their key
 		for (int round = 0; round < 2; round++) {
 			int index = 0;
