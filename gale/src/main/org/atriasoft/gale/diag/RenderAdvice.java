@@ -14,7 +14,8 @@ import java.util.regex.Pattern;
 /**
  * What a render device tells about the speed and the crashes to come (doc/RUNTIME.md, "Diagnostics"): a software device, a driver
  * of the table of known bugs, a debug layer. Pure but for {@link #graphicsCards()}, which lists the cards of {@code /sys/class/drm}
- * to name the package of the missing driver.
+ * to name the package of the missing driver. The advice depends on the system (lot S4W.1): Linux names the package of Mesa that misses,
+ * Windows only tells to update the driver of the card at its vendor, never a Linux package.
  */
 public final class RenderAdvice {
 	/** The name of gale's workaround of Mesa issue 16948 in {@link RenderReport#workarounds()} (gale-vk {@code VulkanDevice}). */
@@ -59,9 +60,23 @@ public final class RenderAdvice {
 	 * @return the advice, empty when nothing
 	 */
 	public static List<String> advice(final RenderReport report, final List<Card> cards, final Map<String, String> environment, final String backendHint) {
+		return RenderAdvice.advice(report, cards, environment, backendHint, HostOs.isWindows());
+	}
+
+	/**
+	 * The advice for a render device of a given system.
+	 * @param report the device
+	 * @param cards the graphics cards of the machine (always empty on Windows)
+	 * @param environment the environment (the variables that force a software driver)
+	 * @param backendHint how the user picks the OpenGL backend
+	 * @param windows true for the advice of Windows, false for Linux
+	 * @return the advice, empty when nothing
+	 */
+	public static List<String> advice(final RenderReport report, final List<Card> cards, final Map<String, String> environment, final String backendHint,
+			final boolean windows) {
 		final List<String> advice = new ArrayList<>();
 		if (report.software()) {
-			advice.add(RenderAdvice.software(report, cards, environment, backendHint));
+			advice.add(RenderAdvice.software(report, cards, environment, backendHint, windows));
 		}
 		final String known = RenderAdvice.knownIssue(report, backendHint);
 		if (known != null) {
@@ -84,6 +99,20 @@ public final class RenderAdvice {
 	 * @return the advice
 	 */
 	static String software(final RenderReport report, final List<Card> cards, final Map<String, String> environment, final String backendHint) {
+		return RenderAdvice.software(report, cards, environment, backendHint, false);
+	}
+
+	/**
+	 * The advice for a software device of a given system.
+	 * @param report the device (software)
+	 * @param cards the graphics cards of the machine
+	 * @param environment the environment
+	 * @param backendHint how the user picks the OpenGL backend
+	 * @param windows true for the advice of Windows
+	 * @return the advice
+	 */
+	static String software(final RenderReport report, final List<Card> cards, final Map<String, String> environment, final String backendHint,
+			final boolean windows) {
 		final boolean vulkan = report.backend().equals("vulkan");
 		final StringBuilder text = new StringBuilder("rendering on a software device (").append(report.deviceText())
 				.append("): the processor draws every frame, it will be slow");
@@ -97,11 +126,20 @@ public final class RenderAdvice {
 		if (!forced.isEmpty()) {
 			text.append("; ").append(String.join(" and ", forced)).append(forced.size() == 1 ? " is" : " are").append(" set and may force it");
 		}
-		if (cards.isEmpty()) {
+		if (windows) {
+			// no /sys/class/drm and no package of Mesa: the driver comes from the vendor of the card
+			text.append("; update the graphics driver from the vendor of the card (NVIDIA, AMD or Intel), a virtual machine or a remote session has"
+					+ " no graphics card of its own");
+			if (vulkan) {
+				text.append("; the Vulkan driver is installed with it (vulkan-1.dll finds no device otherwise)");
+			}
+		} else if (cards.isEmpty()) {
 			text.append("; no graphics card is listed in /sys/class/drm (a virtual machine, or a container without /dev/dri)");
 		}
-		for (final Card card : cards) {
-			text.append("; ").append(RenderAdvice.missingDriver(card, vulkan));
+		if (!windows) {
+			for (final Card card : cards) {
+				text.append("; ").append(RenderAdvice.missingDriver(card, vulkan));
+			}
 		}
 		if (vulkan) {
 			text.append("; or try the OpenGL backend (").append(backendHint).append(')');

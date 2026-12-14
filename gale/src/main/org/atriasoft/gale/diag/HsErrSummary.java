@@ -33,7 +33,13 @@ public record HsErrSummary(String signal, String problematicFrame, String librar
 	private static final Pattern THREAD = Pattern.compile("\"([^\"]*)\"");
 	/** The pieces of the name of a library of a graphics driver (lower case). */
 	private static final List<String> DRIVER_LIBRARIES = List.of("libvulkan", "_dri.so", "libgallium", "libnvidia", "libglx", "libgl.so", "libegl", "libdrm",
-			"libllvm", "libamdgpu", "libradeon", "libvk_", "libnvoptix", "libcuda");
+			"libllvm", "libamdgpu", "libradeon", "libvk_", "libnvoptix", "libcuda",
+			// Windows: the loader and the system's OpenGL, the drivers of NVIDIA (nvoglv64, nvwgf2umx, nvapi64, nvcuda), AMD (atio6axx,
+			// atig6pxx, aticfx64, amdvlk64, amdxc64), Intel (ig*icd64, igvk64, igd*umd64) and Mesa for Windows
+			"vulkan-1", "opengl32", "nvoglv", "nvwgf", "nvapi", "nvcuda", "atio6", "atig6", "aticfx", "amdvlk", "amdxc", "icd64", "igvk", "igd10", "igd11",
+			"igd12", "libgallium_wgl", "vulkan_lvp", "vulkan_radeon", "vulkan_intel");
+	/** The pieces of the name of a library of a Vulkan loader or driver (lower case). */
+	private static final List<String> VULKAN_LIBRARIES = List.of("libvulkan", "libvk_", "vulkan-1", "amdvlk", "amdxc", "igvk", "vulkan_");
 
 	public HsErrSummary {
 		javaFrames = List.copyOf(javaFrames);
@@ -114,7 +120,8 @@ public record HsErrSummary(String signal, String problematicFrame, String librar
 	}
 
 	/**
-	 * Whether the crash is in a library of a graphics driver (Vulkan, Mesa's DRI and Gallium, NVIDIA's, the loader, LLVM of Mesa).
+	 * Whether the crash is in a library of a graphics driver (Vulkan, Mesa's DRI and Gallium, NVIDIA's, the loader, LLVM of Mesa; on Windows
+	 * the DLLs of the drivers of NVIDIA, AMD and Intel, {@code vulkan-1.dll} and {@code opengl32.dll}).
 	 * @return true for a driver
 	 */
 	public boolean inGraphicsDriver() {
@@ -131,13 +138,18 @@ public record HsErrSummary(String signal, String problematicFrame, String librar
 	}
 
 	/**
-	 * Whether the crash is in the Vulkan loader or in an ICD ({@code libvulkan*}, {@code libvk_*}): the probe of the default choice
+	 * Whether the crash is in the Vulkan loader or in an ICD ({@code libvulkan*}, {@code libvk_*}, {@code vulkan-1.dll}, {@code amdvlk64.dll}): the probe of the default choice
 	 * (R6bis) loads them before the session knows its backend, so a crash there leaves a marker without backend and is Vulkan's all the same.
 	 * @return true for a Vulkan library
 	 */
 	public boolean inVulkanDriver() {
 		final String name = this.library.toLowerCase(Locale.ROOT);
-		return name.contains("libvulkan") || name.contains("libvk_");
+		for (final String piece : HsErrSummary.VULKAN_LIBRARIES) {
+			if (name.contains(piece)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -157,11 +169,12 @@ public record HsErrSummary(String signal, String problematicFrame, String librar
 			}
 			return "a native crash in the graphics driver (" + this.library + "): update the driver; under Vulkan, try the OpenGL backend (" + backendHint + ")";
 		}
-		if (this.library.toLowerCase(Locale.ROOT).startsWith("libsdl")) {
+		final String lower = this.library.toLowerCase(Locale.ROOT);
+		if (lower.startsWith("libsdl") || lower.startsWith("sdl3")) {
 			return "a native crash in SDL (" + this.library + "): update SDL3, or report it with the fatal error file";
 		}
-		if (this.library.equals("libjvm.so")) {
-			return "a crash of the Java virtual machine itself (libjvm.so): update Java, or report it with the fatal error file";
+		if (lower.equals("libjvm.so") || lower.equals("jvm.dll")) {
+			return "a crash of the Java virtual machine itself (" + this.library + "): update Java, or report it with the fatal error file";
 		}
 		if (this.library.isEmpty()) {
 			return "a native crash: report it with the fatal error file";

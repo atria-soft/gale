@@ -510,7 +510,23 @@ public final class Backends {
 				+ (reasons.isEmpty() ? "the SDL3 window, the default window of every drawing backend since lot S5.4, is not available"
 						: String.join("; ", reasons))
 				+ ". There is no other window since lot S5.6, which removed the AWT one (-D" + Backends.WINDOW_PROPERTY
-				+ "=headless draws Vulkan off screen); install SDL3 (libSDL3.so.0) and start from a graphical session to get the default window";
+				+ "=headless draws Vulkan off screen); " + Backends.sdlHint(System.getProperty("os.name")) + " to get the default window";
+	}
+
+	/**
+	 * What to do when SDL3 does not load, for a system.
+	 * @param osName the value of {@code os.name}
+	 * @return the phrase: Windows names the DLL of the game folder, never a Linux package
+	 */
+	static String sdlHint(final String osName) {
+		final String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
+		if (os.contains("win") && !os.contains("darwin")) {
+			return "SDL3.dll is missing from the game folder (or cannot be loaded: -Dgale.sdl.library names the file to use); reinstall the game";
+		}
+		if (os.contains("mac") || os.contains("darwin")) {
+			return "install SDL3 (libSDL3.0.dylib) and start from a graphical session";
+		}
+		return "install SDL3 (libSDL3.so.0) and start from a graphical session";
 	}
 
 	private static List<String> windowReasonList(final RenderBackendProvider backend, final List<WindowBackendProvider> windows) {

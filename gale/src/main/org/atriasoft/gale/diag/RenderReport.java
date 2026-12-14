@@ -23,8 +23,9 @@ import java.util.Set;
  */
 public record RenderReport(String backend, String device, String deviceType, String vendor, String driver, String driverInfo, String api,
 		boolean validation, List<String> details, Set<String> workarounds) {
-	/** The pieces of a name that mark a device drawn by the processor (Mesa's llvmpipe, lavapipe, softpipe, swrast). */
-	private static final List<String> SOFTWARE_NAMES = List.of("llvmpipe", "lavapipe", "softpipe", "swrast", "software rasterizer");
+	/** The pieces of a name that mark a device drawn by the processor (Mesa's llvmpipe, lavapipe, softpipe, swrast; the GDI generic renderer and the basic render driver of Microsoft). */
+	private static final List<String> SOFTWARE_NAMES = List.of("llvmpipe", "lavapipe", "softpipe", "swrast", "software rasterizer",
+			"gdi generic", "microsoft basic render");
 
 	public RenderReport {
 		backend = RenderReport.orEmpty(backend);
