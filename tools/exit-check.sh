@@ -112,7 +112,9 @@ export XDG_RUNTIME_DIR=$OUT/xdg DBUS_SESSION_BUS_ADDRESS="unix:path=$OUT/xdg/nob
 # lavapipe and llvmpipe, never a real GPU
 unset VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE GALE_VK_ALLOW_GPU
 export VK_DRIVER_FILES=$LAVAPIPE VK_LOADER_LAYERS_DISABLE='~implicit~' LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe __GLX_VENDOR_LIBRARY_NAME=mesa
-[ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+EGL_VENDOR=${EGL_VENDOR_FILE:-/usr/share/glvnd/egl_vendor.d/50_mesa.json}
+[ -f "$EGL_VENDOR" ] || { echo "$(basename "$0" .sh): $EGL_VENDOR is missing (package mesa): without it another EGL vendor (NVIDIA) could load a real GPU" >&2; exit 2; }
+export __EGL_VENDOR_LIBRARY_FILENAMES="$EGL_VENDOR"
 export SDL_VIDEO_DRIVER=x11 SDL_VIDEO_ALLOW_SCREENSAVER=1
 # the pointer of the server starts over the middle of the screen: parked in the corner, outside the window
 xdotool mousemove 1279 799 || { echo "exit-check: the pointer could not be parked" >&2; exit 2; }
