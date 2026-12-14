@@ -5,7 +5,8 @@
 # module with its test classes (mvn -o test-compile). The native sample shader (gale/src/test/resources/.../sample/litShadow.*,
 # not in gale's main jar) is built here, into $OUT/shaders, with glslc and spirv-cross. Prints PASS/FAIL per check;
 # exit status 0 when all passed, 1 when one failed, 2 for a missing tool. Runs with -Dgale.debug=true: the creations
-# check the OpenGL errors and label their objects, which a release run does not.
+# check the OpenGL errors and label their objects, which a release run does not. Then GlDrawCost prints what a call costs, critical or not,
+# and the time to safepoint with a draw critical or not (the numbers behind doc/SDL_S5.md section 3.5), unless GALE_DRAW_COST=0.
 set -u
 cd "$(dirname "$0")/.." || exit 2
 . tools/classpath.sh
@@ -43,3 +44,21 @@ export SDL_VIDEO_DRIVER=x11 SDL_VIDEO_ALLOW_SCREENSAVER=1 __GLX_VENDOR_LIBRARY_N
 [ -f /usr/share/glvnd/egl_vendor.d/50_mesa.json ] && export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
 timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.debug=true -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED \
 	-cp "$OUT/shaders:$CP" org.atriasoft.gale.render.gl.GlDeviceSmoke
+STATUS=$?
+[ "$STATUS" -eq 0 ] || exit "$STATUS"
+# The cost of a call and whether a draw may be critical (GlDrawCost, doc/SDL_S5.md section 3.5): numbers, not checks, so a failure to run
+# it is the only way it can fail the script. GALE_DRAW_COST=0 skips it. Without -Dgale.debug: a release device, as a game runs.
+[ "${GALE_DRAW_COST:-1}" = 0 ] && exit 0
+echo "GlDrawCost: the cost of the calls (numbers of this machine, llvmpipe: the call cost, not the raster)"
+timeout -k 5 300 "$JAVA_HOME/bin/java" -Xmx512m -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true --enable-native-access=ALL-UNNAMED \
+	-cp "$CP" org.atriasoft.gale.render.gl.GlDrawCost ns || { echo "FAIL GlDrawCost ns"; exit 1; }
+# the time the JVM waits for a thread in a draw before it reaches a safepoint, with and without critical, from the safepoint log
+for MODE in normal critical; do
+	timeout -k 5 120 "$JAVA_HOME/bin/java" -Xmx512m -Xlog:safepoint:file="$OUT/safepoint-$MODE.log" -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" \
+		-Djava.awt.headless=true --enable-native-access=ALL-UNNAMED -cp "$CP" org.atriasoft.gale.render.gl.GlDrawCost "ttsp-$MODE" \
+		|| { echo "FAIL GlDrawCost ttsp-$MODE"; exit 1; }
+	# "Reaching safepoint: N ns" is the time to safepoint of every operation
+	awk -v mode="$MODE" '/Reaching safepoint:/ { for (i = 1; i <= NF; i++) if ($i == "safepoint:") { n++; t = $(i + 1); if (t > max) max = t; sum += t } }
+		END { printf "ttsp %s: %d safepoints, time to safepoint mean %.0f ns, max %d ns (-Xlog:safepoint, %s)\n", mode, n, n ? sum / n : 0, max, "'"$OUT"'/safepoint-" mode ".log" }' \
+		"$OUT/safepoint-$MODE.log"
+done

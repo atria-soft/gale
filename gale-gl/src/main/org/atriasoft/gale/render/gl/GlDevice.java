@@ -86,6 +86,8 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	private static final int MAX_PENDING_ERRORS = 16;
 	/** The system property that turns the checks of the creations and the labels on ({@code -Dgale.debug=true}, alias {@code gale.glDebug}). */
 	public static final String DEBUG_PROPERTY = DebugSetting.PROPERTY;
+	/** The system property that links the short calls as ordinary ones, not critical ({@code -Dgale.gl.critical=false}). */
+	public static final String CRITICAL_PROPERTY = "gale.gl.critical";
 
 	private record Retired(GlObject object, long frame) {
 	}
@@ -176,8 +178,20 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	 * @throws RenderException when the context is older than OpenGL 4.5, or has too few texture units
 	 */
 	GlDevice(final GlProcAddress provider, final GlStateCache cache) {
+		this(provider, cache, GlDevice.criticalCallsAllowed());
+	}
+
+	/**
+	 * A device on the context current on this thread, which becomes the render thread.
+	 * @param provider where the addresses of the functions come from
+	 * @param cache the state cache the device writes through
+	 * @param criticalCalls whether the short calls (states, bindings, uniforms) are made critical: never when a debug callback is
+	 *            set (doc/SDL_S5.md section 3.5)
+	 * @throws RenderException when the context is older than OpenGL 4.5, or has too few texture units
+	 */
+	GlDevice(final GlProcAddress provider, final GlStateCache cache, final boolean criticalCalls) {
 		this.cache = Objects.requireNonNull(cache, "cache");
-		this.api = GlApi.load(provider, true);
+		this.api = GlApi.load(provider, criticalCalls);
 		this.writer = new GlWriter(this.api.gl);
 		this.framebuffers = new GlFramebuffers(cache, this.api);
 		this.fences = new FrameFences(new GlFences(this.api.gl), GlDevice.FRAMES_IN_FLIGHT);
@@ -252,6 +266,15 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 				// glBlitFramebuffer reads and writes every format; a depth blit is NEAREST (FrameRules), the colour ones filter linearly;
 				// every format is sampled linearly, a depth texture too when it is not compared (the thumbnails of ege's shadow maps)
 				EnumSet.allOf(TextureFormat.class), EnumSet.allOf(TextureFormat.class), EnumSet.allOf(TextureFormat.class));
+	}
+
+	/**
+	 * Whether the short calls of a device are linked as critical: yes, unless {@code -Dgale.gl.critical=false} (a way to rule them out
+	 * when a driver is suspected; a debug callback, which the drivers may call during a call, always rules them out).
+	 * @return true unless the property says false
+	 */
+	static boolean criticalCallsAllowed() {
+		return !"false".equalsIgnoreCase(System.getProperty(GlDevice.CRITICAL_PROPERTY));
 	}
 
 	/**
