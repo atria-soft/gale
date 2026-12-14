@@ -21,6 +21,7 @@ import org.atriasoft.gale.context.ColorPickHandle;
 import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.MonitorInfo;
+import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.window.CursorImages;
@@ -432,8 +433,9 @@ public final class SdlWindow implements WindowBackend {
 					if (samples == 0 && asked > 0) {
 						LOGGER.info("The OpenGL window has no multisample visual ({}): it is made again with 1 sample", failure);
 					}
-					LOGGER.info("SDL OpenGL context: {} samples, {} alpha bits, {} depth bits", Math.max(1, sdl.glAttribute(Sdl.GL_MULTISAMPLESAMPLES)),
-							sdl.glAttribute(Sdl.GL_ALPHA_SIZE), sdl.glAttribute(Sdl.GL_DEPTH_SIZE));
+					LOGGER.info("SDL OpenGL context: {} samples, {} alpha bits, {} depth bits{}", Math.max(1, sdl.glAttribute(Sdl.GL_MULTISAMPLESAMPLES)),
+							sdl.glAttribute(Sdl.GL_ALPHA_SIZE), sdl.glAttribute(Sdl.GL_DEPTH_SIZE),
+							(sdl.glAttribute(Sdl.GL_CONTEXT_FLAGS) & Sdl.GL_CONTEXT_DEBUG_FLAG) != 0 ? ", debug context" : "");
 					return made;
 				}
 				failure = "SDL_GL_CreateContext failed: " + sdl.error();
@@ -470,7 +472,17 @@ public final class SdlWindow implements WindowBackend {
 		return samples > 1 ? samples : 0;
 	}
 
-	/** The attributes of the next OpenGL window: those of AWT's canvas (its visual has no alpha), a compatibility profile, the samples asked (0: none). */
+	/**
+	 * The flags of the OpenGL context: a debug context under {@code -Dgale.debug=true} (lot S5.9: the driver then reports the faulty calls to the
+	 * callback of the OpenGL backend, which the window does not know), none otherwise. Set before the context is created.
+	 * @param debug whether {@link DebugSetting#enabled()}
+	 * @return the value of {@code SDL_GL_CONTEXT_FLAGS}
+	 */
+	static int glContextFlags(final boolean debug) {
+		return debug ? Sdl.GL_CONTEXT_DEBUG_FLAG : 0;
+	}
+
+	/** The attributes of the next OpenGL window: those of AWT's canvas (its visual has no alpha), a compatibility profile, the samples asked (0: none), a debug context in debug. */
 	private static void glAttributes(final Sdl sdl, final int samples) {
 		sdl.glSetAttribute(Sdl.GL_RED_SIZE, 8);
 		sdl.glSetAttribute(Sdl.GL_GREEN_SIZE, 8);
@@ -481,6 +493,7 @@ public final class SdlWindow implements WindowBackend {
 		sdl.glSetAttribute(Sdl.GL_DEPTH_SIZE, 24);
 		sdl.glSetAttribute(Sdl.GL_STENCIL_SIZE, 0);
 		sdl.glSetAttribute(Sdl.GL_CONTEXT_PROFILE_MASK, Sdl.GL_CONTEXT_PROFILE_COMPATIBILITY);
+		sdl.glSetAttribute(Sdl.GL_CONTEXT_FLAGS, SdlWindow.glContextFlags(DebugSetting.enabled()));
 		sdl.glSetAttribute(Sdl.GL_MULTISAMPLEBUFFERS, samples > 0 ? 1 : 0);
 		sdl.glSetAttribute(Sdl.GL_MULTISAMPLESAMPLES, samples);
 	}
