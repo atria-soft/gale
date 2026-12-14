@@ -293,12 +293,18 @@ final class GlFrame implements Frame {
 		public void pushDebugGroup(final String label) {
 			GlFrame.this.rules.pushDebugGroup(label);
 			GlFrame.this.device.api().pushDebugGroup(label);
+			if (GlFrame.this.device.debugOutput() != null) {
+				GlFrame.this.device.debugOutput().pushGroup(label);
+			}
 		}
 
 		@Override
 		public void popDebugGroup() {
 			GlFrame.this.rules.popDebugGroup();
 			GlFrame.this.device.api().gl.glPopDebugGroup();
+			if (GlFrame.this.device.debugOutput() != null) {
+				GlFrame.this.device.debugOutput().popGroup();
+			}
 		}
 	}
 }

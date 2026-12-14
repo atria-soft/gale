@@ -96,6 +96,20 @@ final class GlApi {
 	}
 
 	/**
+	 * glGetPointerv of one value.
+	 * @param pname the parameter ({@code GL_DEBUG_CALLBACK_FUNCTION}...)
+	 * @return the address, 0 for a null pointer
+	 */
+	long pointer(final int pname) {
+		try (GlScratch.Mark mark = this.scratch.mark()) {
+			final MemorySegment out = this.scratch.allocate(8L, 8L);
+			out.set(ValueLayout.JAVA_LONG, 0L, 0L);
+			this.gl.glGetPointerv(pname, out);
+			return out.get(ValueLayout.JAVA_LONG, 0L);
+		}
+	}
+
+	/**
 	 * glGetIntegerv of several values.
 	 * @param pname the parameter
 	 * @param values receives them, as many as the parameter has
