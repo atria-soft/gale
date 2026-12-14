@@ -6,7 +6,7 @@
 		named after its artifact. -->
 	<groupId>org.atriasoft</groupId>
 	<artifactId>gale-parent</artifactId>
-	<version>0.1.0-SNAPSHOT</version>
+	<version>0.1.0</version>
 	<packaging>pom</packaging>
 	<licenses>
 		<license>

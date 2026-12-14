@@ -4,7 +4,7 @@
 	<parent>
 		<groupId>org.atriasoft</groupId>
 		<artifactId>gale-parent</artifactId>
-		<version>0.1.0-SNAPSHOT</version>
+		<version>0.1.0</version>
 	</parent>
 	<!-- The base of gale (doc/RENDER_R5.md): the render API, the windows (SDL3, headless), the inputs, the resources and the
 		shader tools. A library depends on it alone; an application adds the render backends it runs (gale-gl, gale-vk, gale-null)
@@ -20,7 +20,7 @@
 		<dependency>
 			<groupId>org.atriasoft</groupId>
 			<artifactId>etk</artifactId>
-			<version>0.1.0-SNAPSHOT</version>
+			<version>0.1.0</version>
 		</dependency>
 		<!-- SVG support via TwelveMonkeys ImageIO + Batik -->
 		<dependency>

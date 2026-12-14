@@ -4,7 +4,7 @@
 	<parent>
 		<groupId>org.atriasoft</groupId>
 		<artifactId>gale-parent</artifactId>
-		<version>0.1.0-SNAPSHOT</version>
+		<version>0.1.0</version>
 	</parent>
 	<!-- The OpenGL render backend of gale (render.gl, -Dgale.backend=gl): OpenGL through FFM (doc/SDL_S5.md), the functions of the context of
 		the SDL3 window loaded by SDL_GL_GetProcAddress. No LWJGL, no native library of its own. Its tests also run what needs every backend
