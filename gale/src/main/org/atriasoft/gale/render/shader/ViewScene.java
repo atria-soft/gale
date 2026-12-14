@@ -20,6 +20,16 @@ public final class ViewScene {
 	/** Number of cascade splits. */
 	public static final int CASCADES = 4;
 
+	/** Both layouts are immutable and compared by their records: built once, as a view asks for them every frame and a cache of sets compares identities first. */
+	private static final BlockLayout VIEW = BlockLayout.builder("View").add("in_matrixProjection", UniformType.MAT4)
+			.add("in_matrixView", UniformType.MAT4).addArray("in_lightSpaceMatrix", UniformType.MAT4, ViewScene.SHADOW_MAPS)
+			.addArray("in_cascadeSplits", UniformType.FLOAT, ViewScene.CASCADES).add("in_shadowCasterCount", UniformType.INT)
+			.add("in_cascadeCount", UniformType.INT).add("in_pcfHalfKernel", UniformType.INT).build();
+	private static final SetLayout SET0 = new SetLayout(0,
+			List.of(BindingLayout.block(0, BindingKind.RING_BLOCK, ViewScene.VIEW, GlSlots.block(0, 0)),
+					BindingLayout.textures(1, "in_shadowMap", ViewScene.SHADOW_MAPS, TextureKind.TEXTURE_2D, true,
+							GlSlots.texture(0, 1, ViewScene.SHADOW_MAPS))));
+
 	private ViewScene() {
 	}
 
@@ -28,10 +38,7 @@ public final class ViewScene {
 	 * @return its layout
 	 */
 	public static BlockLayout view() {
-		return BlockLayout.builder("View").add("in_matrixProjection", UniformType.MAT4).add("in_matrixView", UniformType.MAT4)
-				.addArray("in_lightSpaceMatrix", UniformType.MAT4, SHADOW_MAPS).addArray("in_cascadeSplits", UniformType.FLOAT, CASCADES)
-				.add("in_shadowCasterCount", UniformType.INT).add("in_cascadeCount", UniformType.INT)
-				.add("in_pcfHalfKernel", UniformType.INT).build();
+		return ViewScene.VIEW;
 	}
 
 	/**
@@ -39,9 +46,6 @@ public final class ViewScene {
 	 * @return the layout
 	 */
 	public static SetLayout set0() {
-		return new SetLayout(0,
-				List.of(BindingLayout.block(0, BindingKind.RING_BLOCK, view(), GlSlots.block(0, 0)),
-						BindingLayout.textures(1, "in_shadowMap", SHADOW_MAPS, TextureKind.TEXTURE_2D, true,
-								GlSlots.texture(0, 1, SHADOW_MAPS))));
+		return ViewScene.SET0;
 	}
 }
