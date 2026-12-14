@@ -474,7 +474,8 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 
 	/**
 	 * Run something on native memory holding the data: a native segment is used where it is, a heap one is copied first (a call of
-	 * OpenGL takes a pointer, which a heap segment is not).
+	 * OpenGL takes a pointer, which a heap segment is not). The native segment itself goes to the downcall: one from a confined arena
+	 * owned by another thread throws a WrongThreadException, as in the Vulkan device.
 	 * @param data the data
 	 * @param use what to run on the native segment, which is valid during the call only
 	 */
