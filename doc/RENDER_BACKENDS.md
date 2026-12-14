@@ -362,7 +362,7 @@ MoltenVK (macOS, presque gratuit avec Vulkan : extension *portability*), WebGPU.
 
 | # | Question | Recommandation |
 |---|---|---|
-| D1 | Fenêtre du jeu : rester sur AWT/Swing ou passer à GLFW ? | **GLFW pour le jeu** (Vulkan et GL natifs, thread de rendu dédié, plus d'EDT) ; **AWT gardé pour les éditeurs** s'ils mêlent des composants Swing. |
+| D1 | Fenêtre du jeu : rester sur AWT/Swing ou passer à GLFW ? | **GLFW pour le jeu** (Vulkan et GL natifs, thread de rendu dédié, plus d'EDT) ; **AWT gardé pour les éditeurs** s'ils mêlent des composants Swing. **Remplacée par S5 (2026-12-13) : D1 est levée** — SDL3 à la place de GLFW (S1), aucun éditeur ne mêle de Swing, la fenêtre AWT est supprimée (S5.6, `SDL_S5.md` §1.6). |
 | D2 | Version GL minimale ? | **4.5** (`glClipControl`, DSA) ; 4.1 seulement si macOS en GL compte. |
 | D3 | Shaders compilés à la construction ou à l'exécution ? | Exécution + cache d'abord, construction quand c'est stable. |
 | D4 | Paquets dans gale ou modules Maven tout de suite ? | Paquets d'abord (R2), modules en R5 quand l'API est figée. |
@@ -464,4 +464,4 @@ JRE `jlink`, natifs par plateforme, script de lancement, essai sur Steam Deck.
 
 > **Conception de S5 : `doc/SDL_S5.md`** (2026-12-13, à valider) : tout passe dans la fenêtre SDL3 (éditeurs, outils, exemples),
 > la fenêtre AWT, `lwjgl3-awt` et `lwjgl-jawt` sont supprimés, puis OpenGL est appelé par FFM : gale ne dépend plus que de Java et
-> de SDL3. Après S5, la chaîne de R6bis finit en `vulkan` + `sdl` → `gl` + `sdl` → échec nommé.
+> de SDL3. Après S5, la chaîne de R6bis finit en `vulkan` + `sdl` → `gl` + `sdl` → échec nommé. **S5.6 (la fenêtre AWT supprimée) est faite** : `-Dgale.window=awt` est refusé, la chaîne finit ainsi.

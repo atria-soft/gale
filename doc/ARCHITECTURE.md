@@ -4,8 +4,7 @@
 Gale (entry point: Gale.run → WindowContext, chosen by -Dgale.backend / -Dgale.window)
  └─ GaleContext (abstract context, render loop, resource management)
      ├─ WindowContext (a WindowBackend + a RenderBackendProvider, found by ServiceLoader)
-     │   ├─ window.awt.AwtWindow (JFrame, input, EDT loop) + render.gl.GlAwtSurface (AWTGLCanvas, module gale-gl)
-     │   ├─ window.sdl.SdlWindow (SDL3 through FFM) + render.vk (module gale-vk) or render.gl
+     │   ├─ window.sdl.SdlWindow (SDL3 through FFM) + render.vk (module gale-vk) or render.gl (module gale-gl); the AWT window was removed by lot S5.6
      │   └─ window.headless.HeadlessWindow (no screen, loop on the caller) + render.nil (NullDevice, module gale-null)
      ├─ ResourceManager (GPU resource lifecycle)
      ├─ MessageSystem (thread-safe async/GUI message queue)
@@ -22,7 +21,7 @@ Gale (entry point: Gale.run → WindowContext, chosen by -Dgale.backend / -Dgale
 |---------|-------------|
 | `org.atriasoft.gale` | Entry point (`Gale`), application base (`GaleApplication`), enums |
 | `org.atriasoft.gale.context` | Context management (`GaleContext`, `WindowContext`), choice of the backends (`Backends`) |
-| `org.atriasoft.gale.window` | Window systems: `WindowBackend` and its provider, `awt` (`AwtWindow`), `headless` (`HeadlessWindow`) |
+| `org.atriasoft.gale.window` | Window systems: `WindowBackend` and its provider, `sdl` (`SdlWindow`, SDL3 through FFM), `headless` (`HeadlessWindow`) |
 | `org.atriasoft.gale.render` | Backend-neutral render API (`RenderDevice`, `RenderBackendProvider`); the backends are modules of their own: `render.gl` OpenGL (`gale-gl`), `render.vk` Vulkan (`gale-vk`), `render.nil` null (`gale-null`) |
 | `org.atriasoft.gale.resource` | GPU resource management (textures, VAOs) |
 | `org.atriasoft.gale.key` | Input event types (keyboard, mouse, pointer) |
@@ -57,7 +56,7 @@ gale/gale/
 │   │   └── Backends.java           # -Dgale.backend / -Dgale.window, ServiceLoader
 │   ├── platform/                   # Platform services (lot S2): Platform, PlatformProvider, Platforms, NullPlatform, GuardedPlatform, RecordingPlatform
 │   ├── window/                     # WindowBackend, FrameDriver, WindowListener, RenderSurface
-│   │   ├── awt/AwtWindow.java      # JFrame, input listeners, EDT loop (canvas from AwtSurfaceFactory)
+│   │   ├── sdl/SdlWindow.java      # SDL3 window (FFM): inputs, loop, Vulkan or OpenGL context
 │   │   └── headless/HeadlessWindow.java # No screen: loop on the calling thread
 │   ├── key/
 │   │   ├── KeyKeyboard.java        # Keyboard key enum
