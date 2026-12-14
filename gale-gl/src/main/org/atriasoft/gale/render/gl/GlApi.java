@@ -166,6 +166,37 @@ final class GlApi {
 		return text.reinterpret(Integer.MAX_VALUE).getString(0L, StandardCharsets.UTF_8);
 	}
 
+	/**
+	 * glGetNamedFramebufferParameteriv.
+	 * @param framebuffer the framebuffer (0: the window)
+	 * @param pname the parameter
+	 * @return its value
+	 */
+	int framebufferParameter(final int framebuffer, final int pname) {
+		try (GlScratch.Mark mark = this.scratch.mark()) {
+			final MemorySegment out = this.scratch.allocate(4L, 4L);
+			out.set(ValueLayout.JAVA_INT, 0L, 0);
+			this.gl.glGetNamedFramebufferParameteriv(framebuffer, pname, out);
+			return out.get(ValueLayout.JAVA_INT, 0L);
+		}
+	}
+
+	/**
+	 * glGetNamedFramebufferAttachmentParameteriv.
+	 * @param framebuffer the framebuffer (0: the window)
+	 * @param attachment the attachment
+	 * @param pname the parameter
+	 * @return its value
+	 */
+	int framebufferAttachmentParameter(final int framebuffer, final int attachment, final int pname) {
+		try (GlScratch.Mark mark = this.scratch.mark()) {
+			final MemorySegment out = this.scratch.allocate(4L, 4L);
+			out.set(ValueLayout.JAVA_INT, 0L, 0);
+			this.gl.glGetNamedFramebufferAttachmentParameteriv(framebuffer, attachment, pname, out);
+			return out.get(ValueLayout.JAVA_INT, 0L);
+		}
+	}
+
 	// ---- names ----
 
 	/**

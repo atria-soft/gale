@@ -10,10 +10,7 @@ import org.atriasoft.gale.render.BufferUsage;
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.RingAllocator;
 import org.atriasoft.gale.render.TransientSlice;
-import org.lwjgl.opengl.GL15C;
-import org.lwjgl.opengl.GL30C;
-import org.lwjgl.opengl.GL44C;
-import org.lwjgl.opengl.GL45C;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 
 /**
  * The ring of the OpenGL device (RENDER_API.md section 3): one buffer, persistently mapped and coherent, with a region per
@@ -22,7 +19,7 @@ import org.lwjgl.opengl.GL45C;
  * needs more, a larger buffer replaces it and the old one goes through the device's deferred destruction. Render thread only.
  */
 final class GlRing {
-	private static final int FLAGS = GL30C.GL_MAP_WRITE_BIT | GL44C.GL_MAP_PERSISTENT_BIT | GL44C.GL_MAP_COHERENT_BIT;
+	private static final int FLAGS = Gl.GL_MAP_WRITE_BIT | Gl.GL_MAP_PERSISTENT_BIT | Gl.GL_MAP_COHERENT_BIT;
 
 	private final GlDevice device;
 	private final RingAllocator allocator;
@@ -54,11 +51,12 @@ final class GlRing {
 	 * @throws RenderException when the buffer cannot be mapped (what was made is deleted)
 	 */
 	private MappedBuffer makeBuffer(final long size) {
-		final int name = GL45C.glCreateBuffers();
-		GL45C.glNamedBufferStorage(name, size, GlRing.FLAGS);
-		final long address = GL45C.nglMapNamedBufferRange(name, 0L, size, GlRing.FLAGS);
-		if (address == 0L) {
-			GL15C.glDeleteBuffers(name);
+		final GlApi api = this.device.api();
+		final int name = api.createBuffer();
+		api.gl.glNamedBufferStorage(name, size, MemorySegment.NULL, GlRing.FLAGS);
+		final MemorySegment mapped = api.gl.glMapNamedBufferRange(name, 0L, size, GlRing.FLAGS);
+		if (mapped.address() == 0L) {
+			api.deleteBuffer(name);
 			throw new RenderException("ring", "the ring buffer of " + size + " bytes cannot be mapped", "");
 		}
 		this.generation++;
@@ -66,7 +64,7 @@ final class GlRing {
 		// the mapping lives as long as the buffer: its arena closes when the buffer is deleted, so a slice kept past that
 		// fails (IllegalStateException) instead of writing into memory that is no longer mapped
 		final Arena mapping = Arena.ofShared();
-		final MemorySegment memory = MemorySegment.ofAddress(address).reinterpret(size, mapping, null);
+		final MemorySegment memory = mapped.reinterpret(size, mapping, null);
 		final GlBuffer buffer = this.device.adopt(new GlBuffer(this.device,
 				new BufferDesc(label, size, EnumSet.of(BufferUsage.VERTEX, BufferUsage.INDEX, BufferUsage.UNIFORM), BufferUpdate.DYNAMIC), name, mapping));
 		return new MappedBuffer(buffer, memory);

@@ -1,14 +1,14 @@
 package org.atriasoft.gale.render.gl;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
 import org.atriasoft.gale.render.RenderException;
-import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.GL30C;
-import org.lwjgl.opengl.GL45C;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 
 /**
  * The framebuffer objects of a device, one per {@link FramebufferKey}, made on first use with direct state access (no
@@ -16,10 +16,12 @@ import org.lwjgl.opengl.GL45C;
  */
 final class GlFramebuffers {
 	private final GlStateCache cache;
+	private final GlApi api;
 	private final Map<FramebufferKey, Integer> framebuffers = new HashMap<>();
 
-	GlFramebuffers(final GlStateCache cache) {
+	GlFramebuffers(final GlStateCache cache, final GlApi api) {
 		this.cache = cache;
+		this.api = api;
 	}
 
 	/**
@@ -40,44 +42,48 @@ final class GlFramebuffers {
 	}
 
 	private int create(final FramebufferKey key, final String label) {
-		final int name = GL45C.glCreateFramebuffers();
+		final int name = this.api.createFramebuffer();
 		final List<FramebufferKey.Attachment> colors = key.colors();
 		final int[] drawBuffers = new int[colors.size()];
 		for (int i = 0; i < colors.size(); i++) {
-			attach(name, GL30C.GL_COLOR_ATTACHMENT0 + i, colors.get(i));
-			drawBuffers[i] = GL30C.GL_COLOR_ATTACHMENT0 + i;
+			attach(name, Gl.GL_COLOR_ATTACHMENT0 + i, colors.get(i));
+			drawBuffers[i] = Gl.GL_COLOR_ATTACHMENT0 + i;
 		}
 		if (key.depth() != null) {
-			attach(name, key.depth().stencil() ? GL30C.GL_DEPTH_STENCIL_ATTACHMENT : GL30C.GL_DEPTH_ATTACHMENT, key.depth());
+			attach(name, key.depth().stencil() ? Gl.GL_DEPTH_STENCIL_ATTACHMENT : Gl.GL_DEPTH_ATTACHMENT, key.depth());
 		}
 		if (drawBuffers.length == 0) {
-			GL45C.glNamedFramebufferDrawBuffer(name, GL11C.GL_NONE);
-			GL45C.glNamedFramebufferReadBuffer(name, GL11C.GL_NONE);
+			this.api.gl.glNamedFramebufferDrawBuffer(name, Gl.GL_NONE);
+			this.api.gl.glNamedFramebufferReadBuffer(name, Gl.GL_NONE);
 		} else {
-			GL45C.glNamedFramebufferDrawBuffers(name, drawBuffers);
-			GL45C.glNamedFramebufferReadBuffer(name, GL30C.GL_COLOR_ATTACHMENT0);
+			try (GlScratch.Mark mark = this.api.scratch.mark()) {
+				final MemorySegment buffers = this.api.scratch.allocate(4L * drawBuffers.length, 4L);
+				MemorySegment.copy(drawBuffers, 0, buffers, ValueLayout.JAVA_INT, 0L, drawBuffers.length);
+				this.api.gl.glNamedFramebufferDrawBuffers(name, drawBuffers.length, buffers);
+			}
+			this.api.gl.glNamedFramebufferReadBuffer(name, Gl.GL_COLOR_ATTACHMENT0);
 		}
-		final int status = GL45C.glCheckNamedFramebufferStatus(name, GL30C.GL_FRAMEBUFFER);
-		if (status != GL30C.GL_FRAMEBUFFER_COMPLETE) {
+		final int status = this.api.gl.glCheckNamedFramebufferStatus(name, Gl.GL_FRAMEBUFFER);
+		if (status != Gl.GL_FRAMEBUFFER_COMPLETE) {
 			delete(name);
 			throw new RenderException(label, "the framebuffer of " + key + " is not complete: status 0x" + Integer.toHexString(status), "");
 		}
 		return name;
 	}
 
-	private static void attach(final int framebuffer, final int point, final FramebufferKey.Attachment attachment) {
+	private void attach(final int framebuffer, final int point, final FramebufferKey.Attachment attachment) {
 		if (attachment.renderbuffer()) {
-			GL45C.glNamedFramebufferRenderbuffer(framebuffer, point, GL30C.GL_RENDERBUFFER, attachment.name());
+			this.api.gl.glNamedFramebufferRenderbuffer(framebuffer, point, Gl.GL_RENDERBUFFER, attachment.name());
 		} else if (attachment.layered()) {
-			GL45C.glNamedFramebufferTextureLayer(framebuffer, point, attachment.name(), attachment.level(), attachment.layer());
+			this.api.gl.glNamedFramebufferTextureLayer(framebuffer, point, attachment.name(), attachment.level(), attachment.layer());
 		} else {
-			GL45C.glNamedFramebufferTexture(framebuffer, point, attachment.name(), attachment.level());
+			this.api.gl.glNamedFramebufferTexture(framebuffer, point, attachment.name(), attachment.level());
 		}
 	}
 
 	private void delete(final int name) {
 		this.cache.framebufferDeleted(name);
-		GL30C.glDeleteFramebuffers(name);
+		this.api.deleteFramebuffer(name);
 	}
 
 	/**

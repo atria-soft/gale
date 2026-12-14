@@ -5,8 +5,7 @@ import java.util.Arrays;
 import org.atriasoft.gale.render.VertexAttribute;
 import org.atriasoft.gale.render.VertexBinding;
 import org.atriasoft.gale.render.VertexLayout;
-import org.lwjgl.opengl.GL30C;
-import org.lwjgl.opengl.GL45C;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 
 /**
  * The vertex array object of one {@link VertexLayout} (RENDER_API.md section 3): its attribute formats are set once, at
@@ -15,6 +14,7 @@ import org.lwjgl.opengl.GL45C;
  * buffer being deleted is forgotten (its name may come back for another buffer). Render thread only.
  */
 final class GlVertexInput {
+	private final GlApi api;
 	private final VertexLayout layout;
 	private final int name;
 	private final int[] buffers;
@@ -22,9 +22,10 @@ final class GlVertexInput {
 	private final int[] strides;
 	private int index = -1;
 
-	GlVertexInput(final VertexLayout layout) {
+	GlVertexInput(final GlApi api, final VertexLayout layout) {
+		this.api = api;
 		this.layout = layout;
-		this.name = GL45C.glCreateVertexArrays();
+		this.name = api.createVertexArray();
 		int slots = 0;
 		for (final VertexBinding binding : layout.bindings()) {
 			slots = Math.max(slots, binding.binding() + 1);
@@ -35,18 +36,18 @@ final class GlVertexInput {
 		Arrays.fill(this.buffers, -1);
 		for (final VertexBinding binding : layout.bindings()) {
 			this.strides[binding.binding()] = binding.stride();
-			GL45C.glVertexArrayBindingDivisor(this.name, binding.binding(), binding.perInstance() ? 1 : 0);
+			api.gl.glVertexArrayBindingDivisor(this.name, binding.binding(), binding.perInstance() ? 1 : 0);
 		}
 		for (final VertexAttribute attribute : layout.attributes()) {
 			final GlFormats.AttributeFormat format = GlFormats.attribute(attribute.format());
-			GL45C.glEnableVertexArrayAttrib(this.name, attribute.location());
+			api.gl.glEnableVertexArrayAttrib(this.name, attribute.location());
 			if (format.integer()) {
-				GL45C.glVertexArrayAttribIFormat(this.name, attribute.location(), format.size(), format.type(), attribute.offset());
+				api.gl.glVertexArrayAttribIFormat(this.name, attribute.location(), format.size(), format.type(), attribute.offset());
 			} else {
-				GL45C.glVertexArrayAttribFormat(this.name, attribute.location(), format.size(), format.type(), format.normalized(),
-						attribute.offset());
+				api.gl.glVertexArrayAttribFormat(this.name, attribute.location(), format.size(), format.type(),
+						(byte) (format.normalized() ? Gl.GL_TRUE : Gl.GL_FALSE), attribute.offset());
 			}
-			GL45C.glVertexArrayAttribBinding(this.name, attribute.location(), attribute.binding());
+			api.gl.glVertexArrayAttribBinding(this.name, attribute.location(), attribute.binding());
 		}
 	}
 
@@ -77,7 +78,7 @@ final class GlVertexInput {
 		if (this.buffers[slot] == buffer && this.offsets[slot] == offset) {
 			return false;
 		}
-		GL45C.glVertexArrayVertexBuffer(this.name, slot, buffer, offset, this.strides[slot]);
+		this.api.gl.glVertexArrayVertexBuffer(this.name, slot, buffer, offset, this.strides[slot]);
 		this.buffers[slot] = buffer;
 		this.offsets[slot] = offset;
 		return true;
@@ -89,7 +90,7 @@ final class GlVertexInput {
 	 */
 	void bindIndexBuffer(final int buffer) {
 		if (this.index != buffer) {
-			GL45C.glVertexArrayElementBuffer(this.name, buffer);
+			this.api.gl.glVertexArrayElementBuffer(this.name, buffer);
 			this.index = buffer;
 		}
 	}
@@ -115,6 +116,6 @@ final class GlVertexInput {
 	 */
 	void delete(final GlStateCache cache) {
 		cache.vertexArrayDeleted(this.name);
-		GL30C.glDeleteVertexArrays(this.name);
+		this.api.deleteVertexArray(this.name);
 	}
 }
