@@ -159,6 +159,13 @@ done
 grep -q "^I window " "$LOG" || { echo "sdl-x11-input-check: the application did not draw its first frame (see $APP_LOG)" >&2; tail -20 "$APP_LOG" >&2; exit 2; }
 grep -E "SDL window .* on the video driver" "$APP_LOG" | sed 's/^[^ ]* \[[^]]*\] //'
 grep -q "on the video driver 'x11'" "$APP_LOG" || { echo "FAIL not the x11 video driver of SDL"; STATUS=1; }
+# The keyboard layout the window API reports (GaleContext.getKeyboardLayout, lot S4W.1): setxkbmap fr above, so AZERTY.
+if grep -q "^I keyboard layout AZERTY$" "$LOG"; then
+	echo "ok   the keyboard layout the window reports under setxkbmap fr is AZERTY"
+else
+	echo "FAIL the keyboard layout the window reports under setxkbmap fr: $(grep '^I keyboard layout' "$LOG" || echo none), AZERTY expected"
+	STATUS=1
+fi
 PID_OF_JAVA=$(pgrep -f "^$JAVA_HOME/bin/java .*SdlInputRun x11 $LOG" | tail -1)
 WID=$(xd search --onlyvisible --pid "${PID_OF_JAVA:-0}" 2> /dev/null | tail -1)
 [ -n "$WID" ] || { echo "sdl-x11-input-check: the window of the application was not found" >&2; exit 2; }

@@ -20,6 +20,7 @@ import org.atriasoft.gale.context.ClipBoard;
 import org.atriasoft.gale.context.ColorPickHandle;
 import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
+import org.atriasoft.gale.context.KeyboardLayout;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.DebugSetting;
 import org.atriasoft.gale.render.RenderApi;
@@ -190,6 +191,8 @@ public final class SdlWindow implements WindowBackend {
 	private SdlClipboard clipboard;
 	/** The displays of SDL as monitors (lot S5.1), read at the opening and at each event of the displays. */
 	private volatile SdlMonitors monitors = new SdlMonitors(List.of(), 0);
+	/** The family of the keyboard layout (lot S4W.1): the snapshot of the loop's thread, any thread reads it. */
+	private volatile KeyboardLayout keyboardLayout = KeyboardLayout.UNKNOWN;
 	/** The way to pick a color on the screen (lot S5.1): the portal of the desktop alone, which touches no SDL (any thread). */
 	private final ScreenPicker screenPicker;
 	/**
@@ -387,6 +390,7 @@ public final class SdlWindow implements WindowBackend {
 		final long flags = sdl.windowFlags(made);
 		this.minimized = (flags & Sdl.WINDOW_MINIMIZED) != 0;
 		this.input = new SdlInput(this.listener, (scancode, mod) -> sdl.keyFromScancode(scancode, mod, false));
+		this.refreshKeyboardLayout();
 		this.drop = new SdlDrop(this.listener);
 		this.surfaceChanged();
 		this.input.focus((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
@@ -754,6 +758,10 @@ public final class SdlWindow implements WindowBackend {
 		}
 		if (type == Sdl.EVENT_QUIT) {
 			this.listener.closeRequested();
+			return;
+		}
+		if (type == Sdl.EVENT_KEYMAP_CHANGED) {
+			this.refreshKeyboardLayout();
 			return;
 		}
 		if (type >= Sdl.EVENT_KEY_DOWN && type <= Sdl.EVENT_MOUSE_WHEEL) {
@@ -1201,6 +1209,24 @@ public final class SdlWindow implements WindowBackend {
 			LOGGER.warn("SDL_StopTextInput failed: {}", this.sdl().error());
 		}
 		this.input.textMode(false);
+	}
+
+	/** The family of the keyboard layout as SDL maps the keys now: read on the loop's thread, read by any. */
+	private void refreshKeyboardLayout() {
+		final Sdl sdl = this.sdl();
+		try {
+			this.keyboardLayout = KeyboardLayouts.detect((scancode, mod) -> sdl.keyFromScancode(scancode, mod, false));
+		} catch (final RuntimeException e) {
+			LOGGER.debug("The keyboard layout could not be read: {}", e.toString());
+			this.keyboardLayout = KeyboardLayout.UNKNOWN;
+		}
+		LOGGER.debug("Keyboard layout: {}", this.keyboardLayout);
+	}
+
+	/** The family of the keyboard layout: the snapshot of the loop's thread, any thread (unknown before the window is open). */
+	@Override
+	public KeyboardLayout keyboardLayout() {
+		return this.keyboardLayout;
 	}
 
 	/** The monitors, the primary one first: the snapshot of the loop's thread, any thread (empty before the window is open). */

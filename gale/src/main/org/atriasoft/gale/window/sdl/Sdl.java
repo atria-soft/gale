@@ -122,6 +122,8 @@ final class Sdl {
 	static final int EVENT_KEY_DOWN = 0x300;
 	/** {@code SDL_EVENT_KEY_UP}. */
 	static final int EVENT_KEY_UP = 0x301;
+	/** {@code SDL_EVENT_KEYMAP_CHANGED}: the keyboard layout changed (the user switched layouts, or plugged another keyboard). */
+	static final int EVENT_KEYMAP_CHANGED = 0x304;
 	/** {@code SDL_EVENT_TEXT_INPUT}. */
 	static final int EVENT_TEXT_INPUT = 0x303;
 	/** {@code SDL_EVENT_CLIPBOARD_UPDATE}: the clipboard changed; no window, {@link #CLIPBOARD_OWNER} says whether it was this process. */

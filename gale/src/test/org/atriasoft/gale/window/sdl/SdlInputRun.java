@@ -326,6 +326,8 @@ public final class SdlInputRun {
 			this.frames++;
 			if (this.frames == 1) {
 				line("I window " + (int) getSize().x() + "x" + (int) getSize().y() + ", the grab asked is " + drawing.isGrabPointerEvents());
+				// lot S4W.1: the layout the window maps the keys to (the x11 run sets a French keyboard: AZERTY)
+				line("I keyboard layout " + drawing.getKeyboardLayout());
 			}
 			if (!this.pushing) {
 				return;

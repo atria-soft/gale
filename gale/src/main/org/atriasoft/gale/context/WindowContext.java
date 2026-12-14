@@ -415,6 +415,11 @@ public final class WindowContext extends GaleContext {
 		return this.window.monitors();
 	}
 
+	@Override
+	public KeyboardLayout getKeyboardLayout() {
+		return this.window.keyboardLayout();
+	}
+
 	/** The events of the window, queued for the application. */
 	private final class Events implements WindowListener {
 		@Override

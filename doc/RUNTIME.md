@@ -69,6 +69,15 @@ without `gale-vk`: `add the module org.atriasoft:gale-vk at runtime scope`): `Ga
 the result still dies with a failure. The window opens with the size, position and monitor the application asked
 (`GaleApplication.setSize` & co before `Gale.run`).
 
+#### The operating system Windows (lot S4W.1, `dementia/doc/PACKAGING_S4W.md`)
+
+What differs from Linux for an application that ships its own SDL3 (the game's Windows package):
+
+- **Libraries.** `SDL3.dll` (the entries of `-Dgale.sdl.library` are separated by `;`, an entry with `/` or `\` is a path); the Vulkan loader is the `vulkan-1.dll` of the driver (never shipped), OpenGL is `opengl32.dll` through SDL (`SDL_GL_GetProcAddress`). The pipeline cache is under `%LOCALAPPDATA%\atriasoft\gale\vulkan` unless the application sets its own folder.
+- **OpenGL addresses.** `wglGetProcAddress` may return 1, 2, 3 or -1 (not 0) for a function it does not know; `Gl.link` treats those four, like 0, as absent on every system (`Gl.isAbsent`, written by `GlBindgen`; `GlApiLoadTest`), so a missing function is named in the refusal instead of crashing at its first call.
+- **Diagnostics by system.** `diag.HostOs` names the system. A fatal error file of a crash in the DLL of a driver (`nvoglv64.dll`, `atio6axx.dll`, `amdvlk64.dll`, `ig*icd64.dll`, `igvk64.dll`, `vulkan-1.dll`, `opengl32.dll`) gets the advice of a graphics driver (OpenGL backend under Vulkan, update the driver), `SDL3.dll` the one of SDL, `jvm.dll` the one of the virtual machine. The advice of a software device (`GDI Generic` and the basic render driver of Microsoft count as software) tells to update the driver at the vendor of the card; it never lists `/sys/class/drm` nor names a package of Mesa. The refusal of a missing window says `SDL3.dll is missing from the game folder` (`Backends.sdlHint`). `System:` and `Power:` read `/proc` and `/sys`: on Windows they say `unknown`.
+- **The keyboard layout.** `GaleContext.getKeyboardLayout()` gives the family (`KeyboardLayout`: `AZERTY`, `QWERTZ`, `QWERTY`, `UNKNOWN`) of the layout the system maps the keys to, from what the physical keys Q, W, Y and Z type (`SDL_GetKeyFromScancode` without modifier, read on the loop's thread when the window opens and at each `SDL_EVENT_KEYMAP_CHANGED`; any thread reads the snapshot; `UNKNOWN` before the window is open, headless, Dvorak or another alphabet). `KeyboardLayouts.detect` is pure (`KeyboardLayoutsTest`); `tools/sdl-x11-input-check.sh` checks AZERTY under `setxkbmap fr`.
+
 #### Choice and fallback
 
 Before any window exists, `Backends` asks the backend it is about to take whether it can run here

@@ -1510,6 +1510,16 @@ public abstract class GaleContext {
 	}
 
 	/**
+	 * The family of the keyboard layout the operating system maps the keys to, as the window says it (what the physical keys Q, W, Y and
+	 * Z type: lot S4W.1, the SDL window asks {@code SDL_GetKeyFromScancode}). Valid once the window is open, any thread; it follows a change of
+	 * layout. A game uses it to preselect its movement keys, never to decide for the player.
+	 * @return the family; {@link KeyboardLayout#UNKNOWN} when the window cannot tell (headless, another alphabet, no window yet)
+	 */
+	public KeyboardLayout getKeyboardLayout() {
+		return KeyboardLayout.UNKNOWN;
+	}
+
+	/**
 	 * The Application request that the current windows be moved to a specific monitor.
 	 * The window keeps its current size and is centered on the target monitor.
 	 * @param index Monitor index (0-based). Use -1 for system default / primary monitor.

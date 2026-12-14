@@ -8,6 +8,7 @@ import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.context.ColorPickHandle;
 import org.atriasoft.gale.context.ColorPickResult;
 import org.atriasoft.gale.context.Cursor;
+import org.atriasoft.gale.context.KeyboardLayout;
 import org.atriasoft.gale.context.MonitorInfo;
 import org.atriasoft.gale.render.RenderApi;
 
@@ -201,6 +202,15 @@ public interface WindowBackend extends AutoCloseable {
 	 */
 	default boolean onScreen() {
 		return true;
+	}
+
+	/**
+	 * The family of the layout of the keyboard as the window system maps it (lot S4W.1): what the physical keys Q, W, Y and Z type.
+	 * Any thread; a snapshot of the GUI thread, taken when the window opens and when the layout changes.
+	 * @return the family; {@link KeyboardLayout#UNKNOWN} by default (a window without a keyboard)
+	 */
+	default KeyboardLayout keyboardLayout() {
+		return KeyboardLayout.UNKNOWN;
 	}
 
 	/**
