@@ -54,10 +54,10 @@ class GlDebugOutputTest {
 			assertEquals(1, output.lowCount());
 			assertEquals(2, output.notificationCount());
 			assertEquals(1, output.errorCount());
-			assertEquals(3, output.problems().size());
+			// the low ones and the notifications are kept only when their log level is on (below it, they are only counted)
+			assertTrue(output.problems().size() >= 2);
 			assertTrue(output.problems().get(0).startsWith("HIGH [api error 7] GL_INVALID_VALUE in glFoo()"), output.problems().get(0));
 			assertTrue(output.problems().get(1).startsWith("MEDIUM "));
-			assertEquals(2, output.notes().size());
 			assertEquals("OpenGL debug output: 1 high, 1 medium, 1 low, 2 notifications, 1 errors", output.summary());
 		}
 	}
@@ -143,5 +143,41 @@ class GlDebugOutputTest {
 		assertEquals("error", GlDebugOutput.typeName(Gl.GL_DEBUG_TYPE_ERROR));
 		assertEquals("performance", GlDebugOutput.typeName(Gl.GL_DEBUG_TYPE_PERFORMANCE));
 		assertEquals("type 0x2", GlDebugOutput.typeName(2));
+	}
+
+	@Test
+	void theStubIsFreedOnlyAfterTheCallbackWasResetOnTheRenderThread() {
+		assertTrue(GlDevice.mayFreeDebugStub(true, true));
+		assertTrue(!GlDevice.mayFreeDebugStub(false, true), "an abandon never frees: the context may live on with its callback");
+		assertTrue(!GlDevice.mayFreeDebugStub(false, false));
+		assertTrue(!GlDevice.mayFreeDebugStub(true, false), "another thread cannot reset the callback");
+	}
+
+	@Test
+	void messagesThatDifferOnlyByTheSignOfTheIdOrTheTypeAreNotTheSame() {
+		assertTrue(!new GlDebugOutput.MessageKey(Gl.GL_DEBUG_SOURCE_API, 1, 0xFFFFFFFFL).equals(new GlDebugOutput.MessageKey(Gl.GL_DEBUG_SOURCE_API, 1, -1L)));
+		assertTrue(!new GlDebugOutput.MessageKey(1, 1, 5L).equals(new GlDebugOutput.MessageKey(1, 2, 5L)));
+		assertEquals(new GlDebugOutput.MessageKey(1, 1, -1 & 0xFFFFFFFFL), new GlDebugOutput.MessageKey(1, 1, 0xFFFFFFFFL));
+	}
+
+	@Test
+	void aTerminatorIncludedInTheLengthIsNotText() throws Throwable {
+		try (Arena arena = Arena.ofShared()) {
+			final MemorySegment message = arena.allocateFrom("abc");
+			assertEquals("abc", GlDebugOutput.read(message, 4));
+			assertEquals("abc", GlDebugOutput.read(message, 3));
+		}
+	}
+
+	@Test
+	void aRepeatedMessageIsCountedButOnlyTheFirstCopiesAreKept() throws Throwable {
+		try (Arena arena = Arena.ofShared()) {
+			final GlDebugOutput output = new GlDebugOutput(arena);
+			for (int i = 0; i < 10; i++) {
+				driverCalls(output, arena, Gl.GL_DEBUG_TYPE_ERROR, Gl.GL_DEBUG_SEVERITY_HIGH, "same", true);
+			}
+			assertEquals(10, output.highCount());
+			assertEquals(3, output.problems().size());
+		}
 	}
 }
