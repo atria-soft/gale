@@ -150,8 +150,8 @@ nothing to probe.
   `WARN` of `org.atriasoft.gale.context.WindowContext` that gives the reason (`the window 'sdl' failed to open (...); the window
   'sdl' (OPENGL) is used instead, with the render backend 'gl' in place of 'vulkan'`; the window-to-window fallback of lot S1.7 went with the AWT window: there is no other window to open). This is possible because the window opens before any render device or resource exists, so only the
   window itself is to give back: `SdlWindow.open` destroys its window and context, quits the video (`SDL_QuitSubSystem`) and, for the last
-  window, SDL itself (`Sdl.windowClosed`), and the OpenGL loader (`GlContextLoader`, `GlContextSurface.onClose`) was not made yet, so
-  its global state (SDL_S1.md section 7, "État global du chargeur") is untouched; the failed context also gives the thread its name and
+  window, SDL itself (`Sdl.windowClosed`), and no OpenGL device exists yet (its functions are a table of the device, no global state since S5.8: the
+  loader `GlContextLoader` of SDL_S1.md section 7 is gone); the failed context also gives the thread its name and
   the static context back. The choice carries the window to fall back to (`Backends.Selection.fallback()`, set only with `fallbackBackend`), only for a window taken
   **for the preference or by default**: a window pinned by `-Dgale.window` (or the `--window` of a game that sets it) has none, and fails with its reason.
   Not covered, on purpose: a failure **after** the window is open (the render device of the
