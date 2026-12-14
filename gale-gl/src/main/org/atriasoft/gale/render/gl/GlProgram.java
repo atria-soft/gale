@@ -1,5 +1,6 @@
 package org.atriasoft.gale.render.gl;
 
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
@@ -42,41 +43,90 @@ final class GlProgram extends GlObject implements ShaderProgram {
 	private final UniformBlockWriter.Sink sink = new UniformBlockWriter.Sink() {
 		@Override
 		public void floats(final int location, final UniformType type, final int count, final float[] values) {
-			final GlApi api = GlProgram.this.owner().api();
-			try (GlScratch.Mark mark = api.scratch.mark()) {
-				final MemorySegment data = api.scratch.allocate(4L * values.length, 4L);
-				MemorySegment.copy(values, 0, data, ValueLayout.JAVA_FLOAT, 0L, values.length);
-				final int program = GlProgram.this.name;
-				switch (type) {
-				case FLOAT -> api.gl.glProgramUniform1fv(program, location, count, data);
-				case VEC2 -> api.gl.glProgramUniform2fv(program, location, count, data);
-				case VEC3 -> api.gl.glProgramUniform3fv(program, location, count, data);
-				case VEC4 -> api.gl.glProgramUniform4fv(program, location, count, data);
-				case MAT3 -> api.gl.glProgramUniformMatrix3fv(program, location, count, (byte) Gl.GL_FALSE, data);
-				case MAT4 -> api.gl.glProgramUniformMatrix4fv(program, location, count, (byte) Gl.GL_FALSE, data);
-				default -> throw new IllegalStateException("not a float uniform: " + type);
-				}
-			}
+			GlProgram.uploadFloats(GlProgram.this.owner().api(), GlProgram.this.name, location, type, count, values);
 		}
 
 		@Override
 		public void ints(final int location, final UniformType type, final int count, final int[] values) {
-			final GlApi api = GlProgram.this.owner().api();
-			try (GlScratch.Mark mark = api.scratch.mark()) {
-				final MemorySegment data = api.scratch.allocate(4L * values.length, 4L);
-				MemorySegment.copy(values, 0, data, ValueLayout.JAVA_INT, 0L, values.length);
-				final int program = GlProgram.this.name;
-				switch (type) {
-				case INT, BOOL -> api.gl.glProgramUniform1iv(program, location, count, data);
-				case IVEC2 -> api.gl.glProgramUniform2iv(program, location, count, data);
-				case IVEC3 -> api.gl.glProgramUniform3iv(program, location, count, data);
-				case IVEC4 -> api.gl.glProgramUniform4iv(program, location, count, data);
-				case UINT -> api.gl.glProgramUniform1uiv(program, location, count, data);
-				default -> throw new IllegalStateException("not an integer uniform: " + type);
-				}
-			}
+			GlProgram.uploadInts(GlProgram.this.owner().api(), GlProgram.this.name, location, type, count, values);
 		}
 	};
+
+	/**
+	 * Write float uniforms of a program: through the scratch memory, or through a confined arena when the values do not fit in what is
+	 * left of it (a default-block array may be larger than the 64 KB).
+	 * @param api the functions
+	 * @param program the program
+	 * @param location the location of the first element
+	 * @param type the type of the uniform
+	 * @param count the number of elements
+	 * @param values the values
+	 */
+	static void uploadFloats(final GlApi api, final int program, final int location, final UniformType type, final int count, final float[] values) {
+		final long bytes = 4L * values.length;
+		if (bytes + 4L > api.scratch.remaining()) {
+			try (Arena arena = Arena.ofConfined()) {
+				final MemorySegment data = arena.allocate(Math.max(1L, bytes), 4L);
+				MemorySegment.copy(values, 0, data, ValueLayout.JAVA_FLOAT, 0L, values.length);
+				sendFloats(api, program, location, type, count, data);
+			}
+			return;
+		}
+		try (GlScratch.Mark mark = api.scratch.mark()) {
+			final MemorySegment data = api.scratch.allocate(bytes, 4L);
+			MemorySegment.copy(values, 0, data, ValueLayout.JAVA_FLOAT, 0L, values.length);
+			sendFloats(api, program, location, type, count, data);
+		}
+	}
+
+	/**
+	 * Write integer uniforms of a program, as {@link #uploadFloats} does.
+	 * @param api the functions
+	 * @param program the program
+	 * @param location the location of the first element
+	 * @param type the type of the uniform
+	 * @param count the number of elements
+	 * @param values the values
+	 */
+	static void uploadInts(final GlApi api, final int program, final int location, final UniformType type, final int count, final int[] values) {
+		final long bytes = 4L * values.length;
+		if (bytes + 4L > api.scratch.remaining()) {
+			try (Arena arena = Arena.ofConfined()) {
+				final MemorySegment data = arena.allocate(Math.max(1L, bytes), 4L);
+				MemorySegment.copy(values, 0, data, ValueLayout.JAVA_INT, 0L, values.length);
+				sendInts(api, program, location, type, count, data);
+			}
+			return;
+		}
+		try (GlScratch.Mark mark = api.scratch.mark()) {
+			final MemorySegment data = api.scratch.allocate(bytes, 4L);
+			MemorySegment.copy(values, 0, data, ValueLayout.JAVA_INT, 0L, values.length);
+			sendInts(api, program, location, type, count, data);
+		}
+	}
+
+	private static void sendFloats(final GlApi api, final int program, final int location, final UniformType type, final int count, final MemorySegment data) {
+		switch (type) {
+		case FLOAT -> api.gl.glProgramUniform1fv(program, location, count, data);
+		case VEC2 -> api.gl.glProgramUniform2fv(program, location, count, data);
+		case VEC3 -> api.gl.glProgramUniform3fv(program, location, count, data);
+		case VEC4 -> api.gl.glProgramUniform4fv(program, location, count, data);
+		case MAT3 -> api.gl.glProgramUniformMatrix3fv(program, location, count, (byte) Gl.GL_FALSE, data);
+		case MAT4 -> api.gl.glProgramUniformMatrix4fv(program, location, count, (byte) Gl.GL_FALSE, data);
+		default -> throw new IllegalStateException("not a float uniform: " + type);
+		}
+	}
+
+	private static void sendInts(final GlApi api, final int program, final int location, final UniformType type, final int count, final MemorySegment data) {
+		switch (type) {
+		case INT, BOOL -> api.gl.glProgramUniform1iv(program, location, count, data);
+		case IVEC2 -> api.gl.glProgramUniform2iv(program, location, count, data);
+		case IVEC3 -> api.gl.glProgramUniform3iv(program, location, count, data);
+		case IVEC4 -> api.gl.glProgramUniform4iv(program, location, count, data);
+		case UINT -> api.gl.glProgramUniform1uiv(program, location, count, data);
+		default -> throw new IllegalStateException("not an integer uniform: " + type);
+		}
+	}
 
 	private GlProgram(final GlDevice owner, final String label, final int name, final ProgramReflection reflection,
 			final UniformBlockWriter pushWriter, final UniformBlockWriter drawWriter) {
