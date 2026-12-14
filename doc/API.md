@@ -205,7 +205,7 @@ Tracks modifier keys state. Convenience methods: `getShift()`, `getCtrl()`, `get
 
 What new code draws with: `org.atriasoft.gale.render` (design, rules, status of each lot: `doc/RENDER_API.md`; R2 is done, the
 callers move to it in R4). It is the model of Vulkan in Java, with OpenGL (`render.gl`) and a null backend (`render.nil`) behind it;
-no LWJGL type is in it.
+no LWJGL type is in it (nor anywhere in gale since S5.8).
 
 - **Device**: `context.getRenderDevice()` is a `RenderDevice`, which makes buffers, textures, samplers, programs (`loadProgram`),
   immutable pipelines (cached by their description), resource sets, and uploads. It is required: below OpenGL 4.5 (or 32 combined

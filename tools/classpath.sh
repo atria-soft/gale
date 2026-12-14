@@ -4,7 +4,7 @@
 # tree, never the jars of ~/.m2: the test class path of a module is written by one Maven call in the reactor of gale
 # (test-compile, then dependency:build-classpath), where every module of gale resolves to its target/classes and its test-jar
 # to its target/test-classes. It is written again when it is missing or older than a pom. The test class path of gale-gl holds
-# every module of gale, their test classes included; the one of gale-vk holds gale and gale-vk, and no LWJGL: the checks of
+# every module of gale, their test classes included; the one of gale-vk holds gale and gale-vk, and no LWJGL (none of the modules has any since S5.8): the checks of
 # Vulkan alone (vk-device-check.sh, vk-swapchain-check.sh, sdl-input-check.sh) run on it.
 #
 #   gale_classpath MODULE NAME    sets CP to MODULE/target/test-classes, MODULE/target/classes and the test class path of

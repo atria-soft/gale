@@ -19,7 +19,7 @@
 # RenderApiCheck (SdlGlHarness) and the API mode alike, on SDL's x11 video driver on the same Xvfb (the grid stays on x11:
 # SDL's offscreen driver, which makes its context by EGL, blends the alpha of cell 4 differently from GLX, 2368 px, S5.0), with nothing of the
 # session of the user (no session bus, no input method); the OpenGL backend loads the functions of its context through the window
-# itself, never pass LWJGL's explicit initialisation. GALE_GL_SAMPLES (default 1, the samples the AWT canvas of the former grid had
+# itself (SDL_GL_GetProcAddress). GALE_GL_SAMPLES (default 1, the samples the AWT canvas of the former grid had
 # under Xvfb, which has no multisample visual for it; SDL gets 4 there) sets those of the SDL window: the pictures are the ones
 # AWT drew, to the pixel. The AWT window is removed (lot S5.6): --window awt is refused.
 # Exit status 0 when all passed, 1 when a check failed or the two runs differ, 2 for a missing tool.

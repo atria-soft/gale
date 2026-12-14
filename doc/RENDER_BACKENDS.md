@@ -415,6 +415,13 @@ Recommandation :
 À terme, `gale` ne dépend plus que de Java, et chaque backend charge seulement la bibliothèque système dont il
 a besoin.
 
+**Fait (2026-12-14, S5.8, branche `s5.8-gl-ffm`) :** `gale-gl` appelle OpenGL par les liaisons FFM générées de S5.7
+(`render.gl.ffi`), chargées à la création du périphérique par `SDL_GL_GetProcAddress` ; `BufferUtils`, `MemoryStack` et
+`MemoryUtil` sont remplacés par la mémoire de travail `GlScratch` et des `Arena` ; `GlContextLoader` et l'état global de LWJGL
+sont supprimés ; les poms de gale ne déclarent plus ni LWJGL ni ses natifs, et `RenderApiLwjglRatchetTest` interdit tout
+`org.lwjgl` dans les quatre modules (sources, tests, poms, classes compilées). Le natif à livrer se réduit à SDL3
+(`SDL_S5.md`, S5.10).
+
 > **Conception de S5 : `doc/SDL_S5.md`** (2026-12-13, décision de l'utilisatrice du même jour, à valider) : la fenêtre AWT
 > supprimée, tout dans la fenêtre SDL3 (éditeurs compris), puis `gale-gl` en FFM avec des liaisons générées depuis
 > `glcorearb.h` : plus aucun LWJGL. Inventaire de ce qu'AWT donne, parité SDL, sous-lots S5.0-S5.11, Q-S5-1..5.

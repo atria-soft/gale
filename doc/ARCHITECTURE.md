@@ -39,7 +39,7 @@ gale/
 ├── gale/                          # the base, artifact gale (below)
 ├── gale-null/src/main/org/atriasoft/gale/render/nil/ # null backend
 ├── gale-vk/src/main/org/atriasoft/gale/render/vk/   # Vulkan backend, FFM (ffi generated)
-└── gale-gl/src/main/org/atriasoft/gale/render/gl/   # OpenGL backend, the only module with LWJGL
+└── gale-gl/src/main/org/atriasoft/gale/render/gl/   # OpenGL backend (FFM bindings, no LWJGL)
 ```
 
 The base, `gale/gale`:
