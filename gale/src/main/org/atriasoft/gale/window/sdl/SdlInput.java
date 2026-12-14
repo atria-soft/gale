@@ -372,7 +372,7 @@ public final class SdlInput {
 
 	/**
 	 * The pointer entered the window ({@code SDL_EVENT_WINDOW_MOUSE_ENTER}) at a position SDL gave. Nothing is sent while
-	 * grabbed: that position is absolute, the aim would read it as a delta (as AWT's {@code GrabbedMotion.crossing}).
+	 * grabbed: that position is absolute, the aim would read it as a delta (as the former AWT window did).
 	 * @param x the position in the window, in coordinates of the window
 	 * @param y the position in the window, origin at the top
 	 */

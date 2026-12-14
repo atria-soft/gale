@@ -15,10 +15,10 @@
 ### Starting the application
 
 `Gale.run(application, args)` opens the window and the render backend that `-Dgale.window` and `-Dgale.backend` choose
-(Vulkan in the SDL3 window by default, OpenGL in the same window as its fallback; AWT only by `-Dgale.window=awt`, until S5.6 removes it; `-Dgale.backend=null` runs without a screen in a headless window; `-Dgale.backend=vulkan` in the
+(Vulkan in the SDL3 window by default, OpenGL in the same window as its fallback; the AWT window was removed by S5.6, `-Dgale.window=awt` is refused with a message that names SDL3; `-Dgale.backend=null` runs without a screen in a headless window; `-Dgale.backend=vulkan` in the
 SDL3 window): see `RUNTIME.md#startup-the-window-and-the-render-backend`. Size, position, monitor and vertical sync set on the
-application before `Gale.run` are those of the window when it opens (the SDL window opens hidden, is placed, centred on the monitor asked or the primary one when no position is given, then shown; `monitors()` lists SDL's displays, the primary one first; `setMonitor(i)` centres the window on one). `GaleApplication.setScreenSaverAllowed(boolean)` (and, from a `main` that holds no application, `Gale.setScreenSaverAllowed`) says whether the screen saver may start while the window is open: true by default, as AWT always allowed it; only the SDL window acts on it, because SDL stops the screen saver unless told (a game says false). `onCreate` may run before the render device exists (the AWT window makes
-it at its first paint): objects of the device are made from the first `onDraw` on (`context.getRenderDevice()`).
+application before `Gale.run` are those of the window when it opens (the SDL window opens hidden, is placed, centred on the monitor asked or the primary one when no position is given, then shown; `monitors()` lists SDL's displays, the primary one first; `setMonitor(i)` centres the window on one). `GaleApplication.setScreenSaverAllowed(boolean)` (and, from a `main` that holds no application, `Gale.setScreenSaverAllowed`) says whether the screen saver may start while the window is open: true by default; only the SDL window acts on it, because SDL stops the screen saver unless told (a game says false). `onCreate` may run before the render device exists (a window makes
+it when its surface is there): objects of the device are made from the first `onDraw` on (`context.getRenderDevice()`).
 
 ### Closing the application
 
@@ -26,9 +26,8 @@ Closing the window calls `onKillDemand` on the GUI thread; its default answer is
 (`GaleContext.stop(code)`). At its next loop the window stops the periodic thread, calls
 `onPause`, `onStop` and `onDestroy` **on the GUI thread with the OpenGL context current**
 (release your resources there: the device cleans up what is released as it closes, right after),
-closes the render device and the resource manager, then the AWT window ends the process with the exit code (the
-headless window returns it from `Gale.run`). The AWT window is not disposed first: the X server destroys it with the
-process, and a window destroyed during the exit could hang it (`AwtWindow.shutdownAndExit`). Override
+closes the render device and the resource manager, then `Gale.run` returns the exit code, from the SDL3 window as from the headless one (the AWT window,
+removed by S5.6, ended the process itself with `System.exit`: a `main` that ignores the code ends when its non-daemon threads stop, `tools/exit-check.sh`). Override
 `onKillDemand` to ask a confirmation; call `exit(code)` to end the application from code
 (never `System.exit`, which skips `onDestroy`).
 
@@ -46,16 +45,16 @@ process, and a window destroyed during the exit could hang it (`AwtWindow.shutdo
 |----------|------------|
 | `onKeyboard(special, type, value, state)` | `KeySpecial`, `KeyKeyboard`, `Character`, `KeyStatus` |
 | `onPointer(special, type, pointerID, pos, state)` | `KeySpecial`, `KeyType`, `int`, `Vector2f`, `KeyStatus` |
-| `onClipboardEvent(clipboardID)` | Clipboard event: `ClipBoard.request(id)` tells the application (on its queue) that `ClipBoard.get(id)` can be read (the system is read once, by that `get`). `ClipBoard.set/get` keep the last text of each of the ten internal buffers and of the two external ones (`CLIPBOARD_STD`, `CLIPBOARD_SELECTION`) in the process; the SDL window (lot S5.1) installs the clipboard of the system (`ClipboardBackend`, text only: `SDL_SetClipboardText`/`SDL_GetClipboardText` and `SDL_SetPrimarySelectionText`/`SDL_GetPrimarySelectionText`) while it is open, so the two external buffers go to and come from other programs; on a thread other than the window's, SDL is not called for a read (one `WARN`, the process value answers) and a write is queued, then given to SDL by the window's loop before its next read. `get` reads the system each time; when the system answers that it holds no text (another program copied an image, the owner of the selection quit) `get` gives `null`, never the stale text of the process; it falls back to the process text only when the system could not be asked (another thread) or refused the text (a video driver without a primary selection). `SDL_EVENT_CLIPBOARD_UPDATE` from another program drops the process copy of `CLIPBOARD_STD`. The AWT window installs nothing: the buffers stay in the process |
+| `onClipboardEvent(clipboardID)` | Clipboard event: `ClipBoard.request(id)` tells the application (on its queue) that `ClipBoard.get(id)` can be read (the system is read once, by that `get`). `ClipBoard.set/get` keep the last text of each of the ten internal buffers and of the two external ones (`CLIPBOARD_STD`, `CLIPBOARD_SELECTION`) in the process; the SDL window (lot S5.1) installs the clipboard of the system (`ClipboardBackend`, text only: `SDL_SetClipboardText`/`SDL_GetClipboardText` and `SDL_SetPrimarySelectionText`/`SDL_GetPrimarySelectionText`) while it is open, so the two external buffers go to and come from other programs; on a thread other than the window's, SDL is not called for a read (one `WARN`, the process value answers) and a write is queued, then given to SDL by the window's loop before its next read. `get` reads the system each time; when the system answers that it holds no text (another program copied an image, the owner of the selection quit) `get` gives `null`, never the stale text of the process; it falls back to the process text only when the system could not be asked (another thread) or refused the text (a video driver without a primary selection). `SDL_EVENT_CLIPBOARD_UPDATE` from another program drops the process copy of `CLIPBOARD_STD`. A window without a system clipboard (headless) installs nothing: the buffers stay in the process |
 | `onExternalDrag(status, pos, data)` | `DragStatus` (`ENTER`, `OVER`, `LEAVE`, `DROP`), `Vector2f`, `DropData` |
 
 **Drops from other programs.** Files or a text dragged from another program (a file manager, a browser) reach
 `onExternalDrag` on the GUI thread, the position with its origin at the bottom-left of the window. While the drag
-moves (`ENTER`, `OVER`) the data says only its kind (`DropData.SOME_FILES`, `DropData.SOME_TEXT`, empty content: AWT
-gives the content at the drop only); `DROP` carries it (`DropData.files()`, a `List<Path>`, or `DropData.text()`).
+moves (`ENTER`, `OVER`) the data says only its kind (`DropData.SOME_FILES`, `DropData.SOME_TEXT`, empty content: the
+former AWT window gave the content at the drop only); `DROP` carries it (`DropData.files()`, a `List<Path>`, or `DropData.text()`).
 The application answers for where the pointer is with `GaleContext.acceptExternalDrop(boolean)` (taken by default,
 reset at each `ENTER`): the window shows the copy or the refused cursor, and a refused drop never comes as `DROP`
-(a `LEAVE` instead). The AWT window reads the Java file list, X11's `text/uri-list` (`UriList.parse`, `file:` URIs
+(a `LEAVE` instead). The AWT window (removed by S5.6) read the Java file list, X11's `text/uri-list` (`UriList.parse`, `file:` URIs
 only) and plain text. The SDL window (lot S5.1, `SdlDrop`, `SDL_EVENT_DROP_*`) cannot tell the kind of a drag while it moves
 (SDL says it at the drop only): `ENTER` and `OVER` carry `DropData.SOME_DATA` (kind `UNKNOWN`, which ewol's `DragManager` takes
 for no payload: no target lights up), and `DROP` carries the files (one SDL event each) or the text (SDL cuts it at every line
@@ -76,8 +75,8 @@ way is given up with `ColorPickHandle.cancel()` (any thread, more than once). `G
 cheap and says whether to offer the feature at all (an eyedropper button is hidden when it is false); a `true` is not a
 promise, the pick can still end `UNSUPPORTED`.
 
-The AWT window tries, in order (`window.pick.ChainedScreenPicker`: an `UNSUPPORTED` hands over to the next way, any
-other result ends the pick, so a user who closed the first picker is not shown a second one):
+The SDL window picks through one way (`window.pick.ChainedScreenPicker`, a chain of one since S5.6: an `UNSUPPORTED` would hand over to the next
+way, any other result ends the pick, so a user who closed the first picker is not shown a second one):
 
 1. **The freedesktop portal**, `org.freedesktop.portal.Screenshot.PickColor` (`PortalScreenPicker`): the desktop shows
    its own picker; the only way under Wayland. gale keeps a D-Bus connection of its own (`DBusPortalBus`, on
@@ -92,17 +91,12 @@ other result ends the pick, so a user who closed the first picker is not shown a
    bus through the `PortalBus` interface, so `PortalScreenPickerTest` uses a fake one. The bus address is
    `DBUS_SESSION_BUS_ADDRESS` (the library reads path and abstract sockets), else `$XDG_RUNTIME_DIR/bus`. No answer
    within 300 s (`-Dgale.pick.timeoutSeconds=N`) counts as a cancel. Everything that goes wrong before the portal has
-   given a request is `UNSUPPORTED`, so the chain falls through to the `Robot`: no session bus, no portal (the bus tries
+   given a request is `UNSUPPORTED`, so the pick ends `UNSUPPORTED`: no session bus, no portal (the bus tries
    to start it), no `PickColor`, an error reply (`Spawn.*`, `ServiceUnknown`, `NoReply`...), no reply in 20 s.
    `-Dgale.pick.portal=false` skips this way.
-2. **A `Robot`** (`AwtScreenPicker`), on X11, Windows and macOS, never under Wayland (`SessionKind`: a client reads a
-   black screen there): the screens are captured first, then one undecorated, always-on-top window per screen shows its
-   capture with a cross cursor and a magnifier of the pixels around the pointer (the hex value under it). A click takes
-   the color of the capture, Escape or another button gives up. Working on a capture needs no transparent window, so it
-   works under Xvfb and on any window manager; the color is the one seen when the pick began.
-
-There is no third way "inside the application window only": a `Robot` covers the window of the application wherever one
-exists, and the OpenGL surface cannot be read back without a frame capture.
+There is no second way since S5.6 (decision Q-S5-1): the `Robot` one (`AwtScreenPicker`: the screens captured, one always-on-top window per screen with a
+cross cursor and a magnifier) went with the AWT window, so a machine without the portal has no eyedropper (`isScreenPickSupported()` is false, ewol hides it).
+There is no way "inside the application window only" either: the OpenGL surface cannot be read back without a frame capture.
 
 `HeadlessWindow` plays the platform in a test: `simulatePickSupport(true)` (not supported by default, so the tests that
 do not look at a picker are not shown one), then `simulatePick(Color)`, `simulatePickCancel()` or
@@ -123,11 +117,11 @@ offered, then unsupported).
 | `setSize(Vector2f)` | Set window size |
 | `getSize()` | Get current window size |
 | `setTitle(String)` | Set window title |
-| `setIcon(Uri)` | Set the window icon (SVG or PNG, drawn at 16-256 px); before `Gale.run` also `Gale.setIcon(Uri)` and `Gale.setApplicationName(String)` (X11 `WM_CLASS`, needs `--add-opens java.desktop/sun.awt.X11=ALL-UNNAMED`): doc/RUNTIME.md, "Icon and class of the window" |
+| `setIcon(Uri)` | Set the window icon (SVG or PNG, drawn at 16-256 px); before `Gale.run` also `Gale.setIcon(Uri)` and `Gale.setApplicationName(String)` (X11 `WM_CLASS`, Wayland app id: `SDL_HINT_APP_ID`, no JVM option): doc/RUNTIME.md, "Icon and class of the window" |
 | `setVsync(boolean)`, `isVsync()` | Wait for the vertical blank at each frame or not: off by default, changed at run time (swap interval under OpenGL, present mode under Vulkan); `-Dgale.vsync=true\|false` forces it |
-| `setPreferredWindow(String)`, `getPreferredWindow()`; `Gale.setPreferredWindow(String)` | The window the application prefers (`sdl` for a game), before `Gale.run` (the static one is for a `main` without an application yet, ewol's `Ewol.run` making its own); `-Dgale.window` overrides it; when it cannot open here (SDL3 absent, no display), or passes that check and then fails to open (`SDL_CreateWindow`, no OpenGL 4.5 context), the default window of the API is taken with one `WARN`; set after `Gale.run` chose the window it is ignored, with a `WARN` (doc/RUNTIME.md, "Choice and fallback"). The editors ask nothing: AWT for OpenGL |
+| `setPreferredWindow(String)`, `getPreferredWindow()`; `Gale.setPreferredWindow(String)` | The window the application prefers (`sdl` for a game), before `Gale.run` (the static one is for a `main` without an application yet, ewol's `Ewol.run` making its own); `-Dgale.window` overrides it; when it cannot open here (SDL3 absent, no display), or passes that check and then fails to open (`SDL_CreateWindow`, no OpenGL 4.5 context), the default window of the API is taken with one `WARN`; set after `Gale.run` chose the window it is ignored, with a `WARN` (doc/RUNTIME.md, "Choice and fallback"). The editors ask nothing: the SDL3 window, the default of every API (`setPreferredWindow("awt")` is an unknown name since S5.6: one `WARN`) |
 | `getAspectRatio()` | Get width/height ratio |
-| `setCursor(Cursor)`, `getCursor()` | Change the cursor of the window (recorded at once, applied on the GUI thread). The AWT backend maps every `Cursor` value to an AWT cursor: the predefined ones where AWT has one, glyphs drawn with Java2D for `grab`, `grabbing`, `notAllowed`, `resizeColumn`, `resizeRow`, `resizeNwSe`, `resizeNeSw` and `none` (a transparent cursor). No custom image cursor with a hotspot. The SDL window (lot S5.1) maps the 30 values to the 20 system cursors of SDL (`SdlCursors`, total `switch`), the same glyphs drawn for the seven that have none (`CursorImages`, shared with AWT) and a hidden cursor for `none`; while the pointer is grabbed (relative mouse) the shape is kept and put back at the release. Headless has no cursor (it records it: `HeadlessWindow.cursor()`) |
+| `setCursor(Cursor)`, `getCursor()` | Change the cursor of the window (recorded at once, applied on the GUI thread). No custom image cursor with a hotspot. The SDL window (lot S5.1) maps the 30 values to the 20 system cursors of SDL (`SdlCursors`, total `switch`), the same glyphs drawn for the seven that have none (`CursorImages`) and a hidden cursor for `none`; while the pointer is grabbed (relative mouse) the shape is kept and put back at the release. Headless has no cursor (it records it: `HeadlessWindow.cursor()`) |
 | `markDrawingIsNeeded()` | Request next frame redraw |
 | `exit()` | Exit the application |
 
@@ -174,7 +168,7 @@ Diagnostics.summary();                                 // System:, Power:, Sessi
 
 ### KeyKeyboard (keyboard keys)
 
-Tab is a `CHARACTER` (`'\t'`, Shift or Control in `KeySpecial`): the AWT window turns off the focus traversal of AWT on its surface, which consumed Tab and Shift+Tab before any listener, so the application gets them as any other key.
+Tab is a `CHARACTER` (`'\t'`, Shift or Control in `KeySpecial`): the window gives them as any other key (the AWT window had to turn off the focus traversal of AWT, which consumed them; SDL has none).
 
 Common values: `CHARACTER`, `LEFT`, `RIGHT`, `UP`, `DOWN`, `PAGE_UP`, `PAGE_DOWN`, `START`, `END`, `INSERT`, `F1`-`F12`, `SHIFT_LEFT`, `SHIFT_RIGHT`, `CTRL_LEFT`, `CTRL_RIGHT`, `ALT_LEFT`, `ALT_RIGHT`, `META_LEFT`, `META_RIGHT`, `CAP_LOCK`, `NUM_LOCK`, `BACK`, `HOME`, `MENU`
 
@@ -196,10 +190,8 @@ Common values: `CHARACTER`, `LEFT`, `RIGHT`, `UP`, `DOWN`, `PAGE_UP`, `PAGE_DOWN
 | `transfer` | Event received by transfer |
 
 A held key gives one `down`, a `downRepeat` for each auto-repeat of the system, then exactly one `up` at its real release, in
-every window (since 2026-12-06). On X11 the AWT window holds back the release of the auto-repeat pair (a release and a press of
-the same time) until the press that follows it, the next key event, the start of the next frame (unless the press of the pair
-waits in the queue) or the loss of the focus (`window.awt.KeyRepeats`, pure); elsewhere a press of a key already held is a
-`downRepeat`. The SDL window sends SDL's `repeat` presses as `downRepeat`.
+every window (since 2026-12-06). The SDL window sends SDL's `repeat` presses as `downRepeat` (the AWT window, removed by S5.6, held back the release of the X11 auto-repeat pair
+until the press that follows it: `KeyRepeats`).
 
 ### KeyType (input device)
 
@@ -213,7 +205,7 @@ Tracks modifier keys state. Convenience methods: `getShift()`, `getCtrl()`, `get
 
 What new code draws with: `org.atriasoft.gale.render` (design, rules, status of each lot: `doc/RENDER_API.md`; R2 is done, the
 callers move to it in R4). It is the model of Vulkan in Java, with OpenGL (`render.gl`) and a null backend (`render.nil`) behind it;
-no LWJGL type is in it.
+no LWJGL type is in it (nor anywhere in gale since S5.8).
 
 - **Device**: `context.getRenderDevice()` is a `RenderDevice`, which makes buffers, textures, samplers, programs (`loadProgram`),
   immutable pipelines (cached by their description), resource sets, and uploads. It is required: below OpenGL 4.5 (or 32 combined

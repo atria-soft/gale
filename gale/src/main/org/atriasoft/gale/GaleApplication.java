@@ -29,7 +29,7 @@ public class GaleApplication {
 	private int monitorIndex = -1; //!< -1 means "use the system default / primary monitor"
 	/** Whether the frames wait for the vertical blank (RENDER_VULKAN.md decision V11): off by default. */
 	private boolean vsync = false;
-	/** Whether the screen saver may start while the window is open (lot S5.1): yes by default, as an AWT window always allowed it. */
+	/** Whether the screen saver may start while the window is open (lot S5.1): yes by default. */
 	private boolean screenSaverAllowed = true;
 	/** The window the application prefers (lot S1.7), null for none: the default window of the API. */
 	private String preferredWindow = null;
@@ -474,9 +474,9 @@ public class GaleApplication {
 
 	/**
 	 * Whether the screen saver, the lock and the power saving of the display may start while the window is open (lot S5.1). True by
-	 * default, which is what an AWT window always did; an editor leaves it, a game says false (a player who only moves a gamepad must
+	 * default; an editor leaves it, a game says false (a player who only moves a gamepad must
 	 * not see the screen go off). Called BEFORE {@link Gale#run}: the window reads it when it opens, and only the SDL window acts on it
-	 * (SDL stops the screen saver by default, so it is told what the application wants; AWT never touched it).
+	 * (SDL stops the screen saver by default, so it is told what the application wants).
 	 * @param allowed true to let the screen saver start
 	 */
 	public void setScreenSaverAllowed(final boolean allowed) {
@@ -491,8 +491,8 @@ public class GaleApplication {
 	 * The same replacement happens when the preferred window passes that check and then fails to open (no OpenGL 4.5 context through
 	 * it, for one): the application is not stopped, the default window opens after one {@code WARN} with the reason. Set after
 	 * {@link Gale#run} chose the window it is ignored, with a {@code WARN}.
-	 * An application that asks nothing (the editors) keeps the default window: AWT for OpenGL.
-	 * @param window the name of the window ({@code awt}, {@code sdl}, {@code headless}), null or blank for none
+	 * An application that asks nothing (the editors) keeps the default window, SDL3's, for every API.
+	 * @param window the name of the window ({@code sdl}, {@code headless}), null or blank for none
 	 */
 	public void setPreferredWindow(final String window) {
 		WindowIdentity.warnIfLate(window);

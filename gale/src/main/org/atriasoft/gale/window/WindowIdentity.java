@@ -78,7 +78,7 @@ public final class WindowIdentity {
 
 	/**
 	 * Remember the window the application prefers.
-	 * @param name the name of the window ({@code awt}, {@code sdl}...), null or blank to forget it
+	 * @param name the name of the window ({@code sdl}, {@code headless}), null or blank to forget it
 	 */
 	public static void preferredWindow(final String name) {
 		WindowIdentity.warnIfLate(name);

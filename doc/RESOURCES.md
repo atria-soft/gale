@@ -26,7 +26,7 @@ Every resource follows the pattern:
 **Releasing:** call `release()` once per `create()`/`keep()`, from any thread. At count 0 the
 resource leaves the manager (a later `create` of the same name builds a new one), queued
 updates are ignored, and `cleanUp()` deletes its OpenGL objects. With the render device of the
-context (`GaleContext.setRenderDevice`, made by the AWT backend) the clean-up goes through its
+context (`GaleContext.setRenderDevice`, made by the window context) the clean-up goes through its
 deferred destruction (`RenderDevice.deferDestruction`): on the render thread, when the second
 frame after the release begins, whichever thread released it (the frames in flight may still
 draw with it; a frame gale skips, nothing to redraw, does not count: until the next frame drawn,

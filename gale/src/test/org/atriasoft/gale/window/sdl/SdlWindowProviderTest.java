@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Locale;
 
 import org.atriasoft.gale.render.RenderApi;
-import org.atriasoft.gale.window.awt.AwtWindowProvider;
+import org.atriasoft.gale.window.headless.HeadlessWindowProvider;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -27,7 +27,7 @@ class SdlWindowProviderTest {
 		// question about an API it does not show is answered before SDL is looked for
 		assertFalse(provider.defaultFor(RenderApi.NONE));
 		assertNull(provider.unavailable(RenderApi.NONE));
-		assertTrue(provider.priority() > new AwtWindowProvider().priority());
+		assertTrue(provider.priority() > new HeadlessWindowProvider().priority());
 	}
 
 	@Test

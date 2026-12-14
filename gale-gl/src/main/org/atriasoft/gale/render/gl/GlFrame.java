@@ -27,10 +27,7 @@ import org.atriasoft.gale.render.TextureView;
 import org.atriasoft.gale.render.TransientSlice;
 import org.atriasoft.gale.render.UniformData;
 import org.atriasoft.gale.render.WindowTarget;
-import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.GL30C;
-import org.lwjgl.opengl.GL43C;
-import org.lwjgl.opengl.GL45C;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 
 /**
  * A frame of the OpenGL device (RENDER_API.md section 2.10): the common rules of the frame, its slices of the ring, its
@@ -161,21 +158,21 @@ final class GlFrame implements Frame {
 		final long size = (long) rowBytes * rect.height();
 		final byte[] data = new byte[(int) size];
 		final GlStateCache cache = this.device.cache();
-		cache.packAlignment(1, GlWriter.INSTANCE);
+		cache.packAlignment(1, this.device.writer());
 		try (Arena arena = Arena.ofConfined()) {
 			final MemorySegment read = arena.allocate(Math.max(1L, size));
 			if (texture.isRenderbuffer()) {
 				final int framebuffer = this.device.framebuffers().get(GlRenderPass.key(view), "readback");
 				final int previous = cache.tracker().getReadFramebuffer();
-				cache.bindReadFramebuffer(framebuffer, GlWriter.INSTANCE);
+				cache.bindReadFramebuffer(framebuffer, this.device.writer());
 				try {
-					GL11C.nglReadPixels(rect.x(), rect.y(), rect.width(), rect.height(), pixel.format(), pixel.type(), read.address());
+					this.device.api().gl.glReadPixels(rect.x(), rect.y(), rect.width(), rect.height(), pixel.format(), pixel.type(), read);
 				} finally {
-					cache.bindReadFramebuffer(previous, GlWriter.INSTANCE);
+					cache.bindReadFramebuffer(previous, this.device.writer());
 				}
 			} else {
-				GL45C.nglGetTextureSubImage(texture.name(), view.mipLevel(), rect.x(), rect.y(), view.layer(), rect.width(), rect.height(), 1,
-						pixel.format(), pixel.type(), (int) size, read.address());
+				this.device.api().gl.glGetTextureSubImage(texture.name(), view.mipLevel(), rect.x(), rect.y(), view.layer(), rect.width(), rect.height(), 1,
+						pixel.format(), pixel.type(), (int) size, read);
 			}
 			for (int row = 0; row < rect.height(); row++) {
 				// OpenGL gives the bottom row first, PixelData starts at the top
@@ -236,7 +233,7 @@ final class GlFrame implements Frame {
 			GlFrame.this.device.owned(source, "copyBuffer");
 			GlFrame.this.device.owned(target, "copyBuffer");
 			GlFrame.this.rules.copyBuffer(source, sourceOffset, target, targetOffset, size);
-			GL45C.glCopyNamedBufferSubData(((GlBuffer) source).name(), ((GlBuffer) target).name(), sourceOffset, targetOffset, size);
+			GlFrame.this.device.api().gl.glCopyNamedBufferSubData(((GlBuffer) source).name(), ((GlBuffer) target).name(), sourceOffset, targetOffset, size);
 		}
 
 		@Override
@@ -246,8 +243,8 @@ final class GlFrame implements Frame {
 			GlFrame.this.rules.copyTexture(source, rect, target, x, y);
 			final GlTexture from = (GlTexture) source.texture();
 			final GlTexture to = (GlTexture) target.texture();
-			GL43C.glCopyImageSubData(from.name(), from.isRenderbuffer() ? GL30C.GL_RENDERBUFFER : from.target(), source.mipLevel(), rect.x(),
-					rect.y(), source.layer(), to.name(), to.isRenderbuffer() ? GL30C.GL_RENDERBUFFER : to.target(), target.mipLevel(), x, y,
+			GlFrame.this.device.api().gl.glCopyImageSubData(from.name(), from.isRenderbuffer() ? Gl.GL_RENDERBUFFER : from.target(), source.mipLevel(), rect.x(),
+					rect.y(), source.layer(), to.name(), to.isRenderbuffer() ? Gl.GL_RENDERBUFFER : to.target(), target.mipLevel(), x, y,
 					target.layer(), rect.width(), rect.height(), 1);
 		}
 
@@ -263,18 +260,18 @@ final class GlFrame implements Frame {
 			final GlTexture targetTexture = (GlTexture) target.texture();
 			final int to = targetTexture.isWindow() ? 0 : device.framebuffers().get(GlRenderPass.key(target), "blit target");
 			// a blit is clipped by the scissor test
-			device.cache().flag(GlFlag.flag_scissorTest, false, GlWriter.INSTANCE);
-			final int mask = source.texture().desc().format().isDepth() ? GL11C.GL_DEPTH_BUFFER_BIT : GL11C.GL_COLOR_BUFFER_BIT;
+			device.cache().flag(GlFlag.flag_scissorTest, false, device.writer());
+			final int mask = source.texture().desc().format().isDepth() ? Gl.GL_DEPTH_BUFFER_BIT : Gl.GL_COLOR_BUFFER_BIT;
 			final boolean srgb = source.texture().desc().format() == TextureFormat.RGBA8_SRGB || target.texture().desc().format() == TextureFormat.RGBA8_SRGB;
 			final boolean srgbBefore = device.cache().isFlagApplied(GlFlag.flag_framebufferSRGB);
 			if (srgb) {
-				device.cache().flag(GlFlag.flag_framebufferSRGB, true, GlWriter.INSTANCE);
+				device.cache().flag(GlFlag.flag_framebufferSRGB, true, device.writer());
 			}
-			GL45C.glBlitNamedFramebuffer(from, to, sourceRect.x(), sourceRect.y(), sourceRect.x() + sourceRect.width(),
+			device.api().gl.glBlitNamedFramebuffer(from, to, sourceRect.x(), sourceRect.y(), sourceRect.x() + sourceRect.width(),
 					sourceRect.y() + sourceRect.height(), targetRect.x(), targetRect.y(), targetRect.x() + targetRect.width(),
-					targetRect.y() + targetRect.height(), mask, filter == Filter.LINEAR ? GL11C.GL_LINEAR : GL11C.GL_NEAREST);
+					targetRect.y() + targetRect.height(), mask, filter == Filter.LINEAR ? Gl.GL_LINEAR : Gl.GL_NEAREST);
 			if (srgb) {
-				device.cache().flag(GlFlag.flag_framebufferSRGB, srgbBefore, GlWriter.INSTANCE);
+				device.cache().flag(GlFlag.flag_framebufferSRGB, srgbBefore, device.writer());
 			}
 		}
 
@@ -282,7 +279,7 @@ final class GlFrame implements Frame {
 		public void generateMipmaps(final GpuTexture texture) {
 			GlFrame.this.device.owned(texture, "generateMipmaps");
 			GlFrame.this.rules.generateMipmaps(texture);
-			GL45C.glGenerateTextureMipmap(((GlTexture) texture).name());
+			GlFrame.this.device.api().gl.glGenerateTextureMipmap(((GlTexture) texture).name());
 		}
 
 		@Override
@@ -295,13 +292,19 @@ final class GlFrame implements Frame {
 		@Override
 		public void pushDebugGroup(final String label) {
 			GlFrame.this.rules.pushDebugGroup(label);
-			GL43C.glPushDebugGroup(GL43C.GL_DEBUG_SOURCE_APPLICATION, 0, label);
+			GlFrame.this.device.api().pushDebugGroup(label);
+			if (GlFrame.this.device.debugOutput() != null) {
+				GlFrame.this.device.debugOutput().pushGroup(label);
+			}
 		}
 
 		@Override
 		public void popDebugGroup() {
 			GlFrame.this.rules.popDebugGroup();
-			GL43C.glPopDebugGroup();
+			GlFrame.this.device.api().gl.glPopDebugGroup();
+			if (GlFrame.this.device.debugOutput() != null) {
+				GlFrame.this.device.debugOutput().popGroup();
+			}
 		}
 	}
 }

@@ -15,9 +15,9 @@ import org.atriasoft.gale.render.RenderException;
  */
 public final class Gl {
 	/** Fingerprint of tools/gl-subset.txt and of the sources of the generator (GlBindingsFreshTest). */
-	public static final String BINDINGS_FINGERPRINT = "6eac7ba448037c7d";
+	public static final String BINDINGS_FINGERPRINT = "59bdb745306124dc";
 	/** Hash of the content of the generated files, without this line (GlBindingsFreshTest). */
-	public static final String BINDINGS_CONTENT_HASH = "5ef28a48f7fb1305";
+	public static final String BINDINGS_CONTENT_HASH = "f588ae08b254a1b8";
 	/** Digest of the glcorearb.h these bindings come from (the header has no version number). */
 	public static final String HEADER_DIGEST = "20d5168d6ab35fc3";
 	/** The functions of OpenGL up to this version (major * 10 + minor) are required, the others are linked on request. */
@@ -67,6 +67,7 @@ public final class Gl {
 	public static final int GL_CULL_FACE = 0x0B44;
 	public static final int GL_CURRENT_PROGRAM = 0x8B8D;
 	public static final int GL_CW = 0x0900;
+	public static final int GL_DEBUG_CALLBACK_FUNCTION = 0x8244;
 	public static final int GL_DEBUG_OUTPUT = 0x92E0;
 	public static final int GL_DEBUG_OUTPUT_SYNCHRONOUS = 0x8242;
 	public static final int GL_DEBUG_SEVERITY_HIGH = 0x9146;
@@ -75,8 +76,19 @@ public final class Gl {
 	public static final int GL_DEBUG_SEVERITY_NOTIFICATION = 0x826B;
 	public static final int GL_DEBUG_SOURCE_API = 0x8246;
 	public static final int GL_DEBUG_SOURCE_APPLICATION = 0x824A;
+	public static final int GL_DEBUG_SOURCE_OTHER = 0x824B;
+	public static final int GL_DEBUG_SOURCE_SHADER_COMPILER = 0x8248;
+	public static final int GL_DEBUG_SOURCE_THIRD_PARTY = 0x8249;
+	public static final int GL_DEBUG_SOURCE_WINDOW_SYSTEM = 0x8247;
+	public static final int GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR = 0x824D;
 	public static final int GL_DEBUG_TYPE_ERROR = 0x824C;
 	public static final int GL_DEBUG_TYPE_MARKER = 0x8268;
+	public static final int GL_DEBUG_TYPE_OTHER = 0x8251;
+	public static final int GL_DEBUG_TYPE_PERFORMANCE = 0x8250;
+	public static final int GL_DEBUG_TYPE_POP_GROUP = 0x826A;
+	public static final int GL_DEBUG_TYPE_PORTABILITY = 0x824F;
+	public static final int GL_DEBUG_TYPE_PUSH_GROUP = 0x8269;
+	public static final int GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR = 0x824E;
 	public static final int GL_DEPTH = 0x1801;
 	public static final int GL_DEPTH24_STENCIL8 = 0x88F0;
 	public static final int GL_DEPTH_ATTACHMENT = 0x8D00;
@@ -88,6 +100,7 @@ public final class Gl {
 	public static final int GL_DEPTH_STENCIL_ATTACHMENT = 0x821A;
 	public static final int GL_DEPTH_TEST = 0x0B71;
 	public static final int GL_DITHER = 0x0BD0;
+	public static final int GL_DONT_CARE = 0x1100;
 	public static final int GL_DRAW_FRAMEBUFFER = 0x8CA9;
 	public static final int GL_DRAW_FRAMEBUFFER_BINDING = 0x8CA6;
 	public static final int GL_DST_ALPHA = 0x0304;
@@ -118,10 +131,14 @@ public final class Gl {
 	public static final int GL_GEQUAL = 0x0206;
 	public static final int GL_GREATER = 0x0204;
 	public static final int GL_HALF_FLOAT = 0x140B;
+	public static final int GL_INFO_LOG_LENGTH = 0x8B84;
 	public static final int GL_INT = 0x1404;
 	public static final int GL_INT_VEC2 = 0x8B53;
 	public static final int GL_INT_VEC3 = 0x8B54;
 	public static final int GL_INT_VEC4 = 0x8B55;
+	public static final int GL_INVALID_ENUM = 0x0500;
+	public static final int GL_INVALID_OPERATION = 0x0502;
+	public static final int GL_INVALID_VALUE = 0x0501;
 	public static final int GL_LEQUAL = 0x0203;
 	public static final int GL_LESS = 0x0201;
 	public static final int GL_LINE = 0x1B01;
@@ -186,6 +203,7 @@ public final class Gl {
 	public static final int GL_RGBA = 0x1908;
 	public static final int GL_RGBA16F = 0x881A;
 	public static final int GL_RGBA8 = 0x8058;
+	public static final int GL_SAMPLER = 0x82E6;
 	public static final int GL_SAMPLER_2D = 0x8B5E;
 	public static final int GL_SAMPLER_2D_ARRAY = 0x8DC1;
 	public static final int GL_SAMPLER_2D_ARRAY_SHADOW = 0x8DC4;
@@ -197,6 +215,7 @@ public final class Gl {
 	public static final int GL_SAMPLE_COVERAGE = 0x80A0;
 	public static final int GL_SCISSOR_BOX = 0x0C10;
 	public static final int GL_SCISSOR_TEST = 0x0C11;
+	public static final int GL_SHADER = 0x82E1;
 	public static final int GL_SRC_ALPHA = 0x0302;
 	public static final int GL_SRC_ALPHA_SATURATE = 0x0308;
 	public static final int GL_SRC_COLOR = 0x0300;
@@ -232,6 +251,7 @@ public final class Gl {
 	public static final int GL_UNSIGNED_SHORT = 0x1403;
 	public static final int GL_VENDOR = 0x1F00;
 	public static final int GL_VERSION = 0x1F02;
+	public static final int GL_VERTEX_ARRAY = 0x8074;
 	public static final int GL_VERTEX_ARRAY_BINDING = 0x85B5;
 	public static final int GL_VERTEX_BINDING_OFFSET = 0x82D7;
 	public static final int GL_VERTEX_SHADER = 0x8B31;

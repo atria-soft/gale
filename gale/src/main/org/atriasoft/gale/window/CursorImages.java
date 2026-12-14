@@ -14,8 +14,8 @@ import java.awt.image.BufferedImage;
 
 /**
  * The shapes of mouse cursor that no window system has by name, drawn here (the hands that grab, the double arrows, the circle with a
- * bar, the hidden cursor) on an image: Java2D on a {@link BufferedImage}, which needs no screen. The AWT window makes its cursors of
- * them, the SDL window (lot S5.1) the two hands of them. Pure: tested without a window ({@code CursorImagesTest}).
+ * bar, the hidden cursor) on an image: Java2D on a {@link BufferedImage}, which needs no screen. The SDL window (lot S5.1) makes
+ * the two hands of them. Pure: tested without a window ({@code CursorImagesTest}).
  */
 public final class CursorImages {
 	/** A shape drawn here, for the cursors a window system has not. */

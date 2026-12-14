@@ -87,8 +87,7 @@ class SystemProbeTest {
 	void aWaylandSessionWithAnX11WindowIsXWayland() {
 		final Map<String, String> wayland = Map.of("XDG_SESSION_TYPE", "wayland", "XDG_CURRENT_DESKTOP", "KDE");
 		assertEquals("wayland (XWayland), desktop KDE", SystemProbe.session(wayland, "sdl (SDL 3.2.24, video driver x11), display 60.0 Hz, pixel density 1.00"));
-		assertEquals("wayland (XWayland), desktop KDE", SystemProbe.session(wayland, "awt (XToolkit), display 60 Hz, scale 1.00"));
-		assertEquals("wayland, desktop KDE", SystemProbe.session(wayland, "awt (WLToolkit), display 60 Hz, scale 1.00"));
+		assertEquals("wayland, desktop KDE", SystemProbe.session(wayland, "sdl (SDL 3.2.24, video driver wayland), display 60.0 Hz"));
 		assertEquals("wayland, desktop KDE", SystemProbe.session(wayland, ""), "no window yet: not known");
 		assertEquals("x11, desktop KDE", SystemProbe.session(Map.of("XDG_SESSION_TYPE", "x11", "XDG_CURRENT_DESKTOP", "KDE"), "sdl (SDL 3.2.24, video driver x11)"),
 				"an x11 session is x11");

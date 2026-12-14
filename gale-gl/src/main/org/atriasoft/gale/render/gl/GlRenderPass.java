@@ -1,5 +1,7 @@
 package org.atriasoft.gale.render.gl;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -26,10 +28,7 @@ import org.atriasoft.gale.render.TextureView;
 import org.atriasoft.gale.render.TransientSlice;
 import org.atriasoft.gale.render.UniformData;
 import org.atriasoft.gale.render.VertexBinding;
-import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.GL30C;
-import org.lwjgl.opengl.GL32C;
-import org.lwjgl.opengl.GL45C;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 
 /**
  * A pass of the OpenGL device (RENDER_API.md sections 2.8, 3 and 4). Opening it binds its framebuffer (0 for the window,
@@ -43,6 +42,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	private final GlFrame frame;
 	private final GlDevice device;
 	private final GlStateCache cache;
+	private final GlWriter writer;
 	private final PassRules rules;
 	private final RenderPassDesc desc;
 	private final int framebuffer;
@@ -60,11 +60,12 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.frame = frame;
 		this.device = device;
 		this.cache = device.cache();
+		this.writer = device.writer();
 		this.rules = rules;
 		this.desc = rules.desc();
 		this.area = this.desc.area() != null ? this.desc.area() : new PixelRect(0, 0, rules.width(), rules.height());
 		this.framebuffer = isWindow(this.desc) ? 0 : device.framebuffers().get(GlRenderPass.key(this.desc), this.desc.label());
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		this.cache.bindDrawFramebuffer(this.framebuffer, writer);
 		this.cache.bindReadFramebuffer(this.framebuffer, writer);
 		this.viewport = this.area;
@@ -113,15 +114,15 @@ final class GlRenderPass implements RenderPassEncoder {
 	}
 
 	private int colorPoint(final int index) {
-		return this.framebuffer == 0 ? GL11C.GL_COLOR : GL30C.GL_COLOR_ATTACHMENT0 + index;
+		return this.framebuffer == 0 ? Gl.GL_COLOR : Gl.GL_COLOR_ATTACHMENT0 + index;
 	}
 
 	private int depthPoint() {
 		final boolean stencil = this.desc.depth().view().texture().desc().format() == TextureFormat.DEPTH24_STENCIL8;
 		if (this.framebuffer == 0) {
-			return GL11C.GL_DEPTH;
+			return Gl.GL_DEPTH;
 		}
-		return stencil ? GL30C.GL_DEPTH_STENCIL_ATTACHMENT : GL30C.GL_DEPTH_ATTACHMENT;
+		return stencil ? Gl.GL_DEPTH_STENCIL_ATTACHMENT : Gl.GL_DEPTH_ATTACHMENT;
 	}
 
 	private void load() {
@@ -153,8 +154,13 @@ final class GlRenderPass implements RenderPassEncoder {
 		for (int i = 0; i < attachments.length; i++) {
 			attachments[i] = points.get(i);
 		}
-		GL45C.glInvalidateNamedFramebufferSubData(this.framebuffer, attachments, this.area.x(), this.area.y(), this.area.width(),
-				this.area.height());
+		final GlApi api = this.device.api();
+		try (GlScratch.Mark mark = api.scratch.mark()) {
+			final MemorySegment list = api.scratch.allocate(4L * attachments.length, 4L);
+			MemorySegment.copy(attachments, 0, list, ValueLayout.JAVA_INT, 0L, attachments.length);
+			api.gl.glInvalidateNamedFramebufferSubData(this.framebuffer, attachments.length, list, this.area.x(), this.area.y(), this.area.width(),
+					this.area.height());
+		}
 	}
 
 	/**
@@ -162,7 +168,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	 * test and the colour mask are set back to their value right after the clear (the box is the pass's).
 	 */
 	private void clearColorAttachment(final PixelRect rect, final int index, final Color color) {
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		final boolean scissorTest = this.cache.isFlagApplied(GlFlag.flag_scissorTest);
 		final int colorMask = this.cache.colorMaskBits();
 		this.cache.flag(GlFlag.flag_scissorTest, true, writer);
@@ -172,14 +178,24 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.clearValue[1] = color.g();
 		this.clearValue[2] = color.b();
 		this.clearValue[3] = color.a();
-		GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_COLOR, this.framebuffer == 0 ? 0 : index, this.clearValue);
+		clearFramebuffer(Gl.GL_COLOR, this.framebuffer == 0 ? 0 : index);
 		this.cache.flag(GlFlag.flag_scissorTest, scissorTest, writer);
 		// nothing set the mask: OpenGL has every channel, which the clear just wrote too
 		this.cache.colorMask(colorMask < 0 ? 15 : colorMask, writer);
 	}
 
+	/** glClearNamedFramebufferfv with the values of the pass (4 floats for a colour, the first for a depth). */
+	private void clearFramebuffer(final int buffer, final int drawBuffer) {
+		final GlApi api = this.device.api();
+		try (GlScratch.Mark mark = api.scratch.mark()) {
+			final MemorySegment value = api.scratch.allocate(16L, 4L);
+			MemorySegment.copy(this.clearValue, 0, value, ValueLayout.JAVA_FLOAT, 0L, this.clearValue.length);
+			api.gl.glClearNamedFramebufferfv(this.framebuffer, buffer, drawBuffer, value);
+		}
+	}
+
 	private void clearDepthAttachment(final PixelRect rect, final float depth) {
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		final boolean scissorTest = this.cache.isFlagApplied(GlFlag.flag_scissorTest);
 		final boolean depthMask = this.cache.tracker().isDepthMask();
 		this.cache.flag(GlFlag.flag_scissorTest, true, writer);
@@ -189,7 +205,7 @@ final class GlRenderPass implements RenderPassEncoder {
 		// depth only, also on a depth-stencil attachment: a combined clear would clear the stencil too, under a write mask
 		// the pass does not own (the API has no stencil clear)
 		this.clearValue[0] = depth;
-		GL45C.glClearNamedFramebufferfv(this.framebuffer, GL11C.GL_DEPTH, 0, this.clearValue);
+		clearFramebuffer(Gl.GL_DEPTH, 0);
 		this.cache.flag(GlFlag.flag_scissorTest, scissorTest, writer);
 		this.cache.depthMask(depthMask, writer);
 	}
@@ -248,7 +264,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	public void setViewport(final PixelRect rect) {
 		this.rules.setViewport(rect);
 		this.viewport = rect;
-		this.cache.viewport(rect.x(), rect.y(), rect.width(), rect.height(), GlWriter.INSTANCE);
+		this.cache.viewport(rect.x(), rect.y(), rect.width(), rect.height(), this.writer);
 	}
 
 	@Override
@@ -265,7 +281,7 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.blendG = g;
 		this.blendB = b;
 		this.blendA = a;
-		this.cache.blendColor(r, g, b, a, GlWriter.INSTANCE);
+		this.cache.blendColor(r, g, b, a, this.writer);
 	}
 
 	@Override
@@ -284,14 +300,14 @@ final class GlRenderPass implements RenderPassEncoder {
 
 	/** The scissor box of the pass again, after a clear of a rectangle. */
 	private void restoreScissor() {
-		this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), GlWriter.INSTANCE);
+		this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), this.writer);
 	}
 
 	@Override
 	public void draw(final int vertexCount, final int firstVertex) {
 		this.rules.draw(vertexCount, firstVertex);
 		final GlPipeline pipeline = applyDraw(false);
-		GL11C.glDrawArrays(pipeline.glState().primitive(), firstVertex, vertexCount);
+		this.device.api().gl.glDrawArrays(pipeline.glState().primitive(), firstVertex, vertexCount);
 	}
 
 	@Override
@@ -301,15 +317,15 @@ final class GlRenderPass implements RenderPassEncoder {
 		final IndexType type = this.rules.indexType();
 		final long offset = this.rules.indexOffset() + (long) firstIndex * type.size();
 		if (baseVertex == 0) {
-			GL11C.glDrawElements(pipeline.glState().primitive(), indexCount, GlFormats.indexType(type), offset);
+			this.device.api().gl.glDrawElements(pipeline.glState().primitive(), indexCount, GlFormats.indexType(type), MemorySegment.ofAddress(offset));
 		} else {
-			GL32C.glDrawElementsBaseVertex(pipeline.glState().primitive(), indexCount, GlFormats.indexType(type), offset, baseVertex);
+			this.device.api().gl.glDrawElementsBaseVertex(pipeline.glState().primitive(), indexCount, GlFormats.indexType(type), MemorySegment.ofAddress(offset), baseVertex);
 		}
 	}
 
 	/** Write, by difference with the cache, everything a draw needs. */
 	private GlPipeline applyDraw(final boolean indexed) {
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		final GlPipeline pipeline = (GlPipeline) this.rules.pipeline();
 		this.cache.apply(pipeline.glState(), writer);
 		this.cache.clipControl(true, writer);
@@ -397,7 +413,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	 * back to its value right after, as the clears do.
 	 */
 	private void resolveAndStore() {
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		final List<Integer> discarded = new ArrayList<>();
 		final boolean scissorTest = this.cache.isFlagApplied(GlFlag.flag_scissorTest);
 		for (int i = 0; i < this.desc.colors().size(); i++) {
@@ -405,10 +421,10 @@ final class GlRenderPass implements RenderPassEncoder {
 			if (color.resolveTo() != null) {
 				this.cache.flag(GlFlag.flag_scissorTest, false, writer);
 				final int target = this.device.framebuffers().get(GlRenderPass.key(color.resolveTo()), this.desc.label() + " resolve");
-				GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0 + i);
-				blit(target, GL11C.GL_COLOR_BUFFER_BIT);
+				this.device.api().gl.glNamedFramebufferReadBuffer(this.framebuffer, Gl.GL_COLOR_ATTACHMENT0 + i);
+				blit(target, Gl.GL_COLOR_BUFFER_BIT);
 				if (i != 0) {
-					GL45C.glNamedFramebufferReadBuffer(this.framebuffer, GL30C.GL_COLOR_ATTACHMENT0);
+					this.device.api().gl.glNamedFramebufferReadBuffer(this.framebuffer, Gl.GL_COLOR_ATTACHMENT0);
 				}
 			}
 			if (color.store() == StoreOp.DONT_CARE) {
@@ -421,7 +437,7 @@ final class GlRenderPass implements RenderPassEncoder {
 				this.cache.flag(GlFlag.flag_scissorTest, false, writer);
 				final int target = this.device.framebuffers().get(GlRenderPass.key(depth.resolveTo()), this.desc.label() + " depth resolve");
 				// DepthResolve.ANY: a blit of the depth gives one value between the min and the max of the samples
-				blit(target, GL11C.GL_DEPTH_BUFFER_BIT);
+				blit(target, Gl.GL_DEPTH_BUFFER_BIT);
 			}
 			if (depth.store() == StoreOp.DONT_CARE) {
 				discarded.add(depthPoint());
@@ -434,8 +450,8 @@ final class GlRenderPass implements RenderPassEncoder {
 	private void blit(final int target, final int mask) {
 		final int x1 = this.area.x() + this.area.width();
 		final int y1 = this.area.y() + this.area.height();
-		GL45C.glBlitNamedFramebuffer(this.framebuffer, target, this.area.x(), this.area.y(), x1, y1, this.area.x(), this.area.y(), x1, y1, mask,
-				GL11C.GL_NEAREST);
+		this.device.api().gl.glBlitNamedFramebuffer(this.framebuffer, target, this.area.x(), this.area.y(), x1, y1, this.area.x(), this.area.y(), x1, y1, mask,
+				Gl.GL_NEAREST);
 	}
 
 	/** The pass is over (or abandoned by a frame closed with it open): the frame is told. */

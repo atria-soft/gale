@@ -54,7 +54,7 @@ class GaleApplicationBeforeRunTest {
 	@Test
 	void theScreenSaverIsAllowedUnlessTheApplicationSaysNo() {
 		final GaleApplication application = new GaleApplication();
-		assertTrue(application.isScreenSaverAllowed(), "what an AWT window always did");
+		assertTrue(application.isScreenSaverAllowed(), "the default: the screen saver may start");
 		application.setScreenSaverAllowed(false);
 		assertFalse(application.isScreenSaverAllowed());
 		application.setScreenSaverAllowed(true);

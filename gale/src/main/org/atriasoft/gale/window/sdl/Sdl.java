@@ -74,6 +74,10 @@ final class Sdl {
 	static final int GL_MULTISAMPLEBUFFERS = 13;
 	/** {@code SDL_GL_MULTISAMPLESAMPLES}. */
 	static final int GL_MULTISAMPLESAMPLES = 14;
+	/** {@code SDL_GL_CONTEXT_FLAGS}. */
+	static final int GL_CONTEXT_FLAGS = 19;
+	/** {@code SDL_GL_CONTEXT_DEBUG_FLAG}, a bit of {@link #GL_CONTEXT_FLAGS}: a debug context (KHR_debug messages are then produced). */
+	static final int GL_CONTEXT_DEBUG_FLAG = 0x0001;
 	/** {@code SDL_GL_CONTEXT_PROFILE_MASK}. */
 	static final int GL_CONTEXT_PROFILE_MASK = 20;
 	/** {@code SDL_GL_CONTEXT_PROFILE_COMPATIBILITY}. */

@@ -1,6 +1,6 @@
 package org.atriasoft.gale.render;
 
-/** The window of the frame: colour and depth views, size, samples (4 today, GlAwtSurface.SAMPLES). */
+/** The window of the frame: colour and depth views, size, samples (4 by default, {@code -Dgale.gl.samples} of the SDL window). */
 public interface WindowTarget {
 	/**
 	 * The colour of the window.

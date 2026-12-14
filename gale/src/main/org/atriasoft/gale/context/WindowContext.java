@@ -34,7 +34,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The context of an application shown in a window (RENDER_API.md section 6), made by {@link org.atriasoft.gale.Gale#run}:
- * it owns a {@link WindowBackend} (AWT, headless), which brings the events and runs the loop, and a
+ * it owns a {@link WindowBackend} (SDL3, headless), which brings the events and runs the loop, and a
  * {@link RenderBackendProvider} (OpenGL, null), which makes the render device on the surface of the window; the life cycle of
  * the application, the event queues and the frames stay in {@link GaleContext}.
  * <p>
@@ -101,11 +101,13 @@ public final class WindowContext extends GaleContext {
 	}
 
 	/**
-	 * Open the window of the choice. A window that was only preferred or taken by default (nothing pinned it) and that fails to open, after its probe said
-	 * nothing, is closed and replaced by the default window of the API with one {@code WARN} that gives the reason: the window opens
-	 * before any render device or resource exists, so nothing but the window itself is to give back ({@code SdlWindow.open} quits SDL's
-	 * video and, for the last window, SDL itself when it fails). A window that was asked for ({@code -Dgale.window}, no fallback in the
-	 * choice) is never replaced: its failure goes up, with the window that would open instead named in the log.
+	 * Open the window of the choice. When the choice carries a fallback ({@link Backends.Selection#fallback()}), a window that was only preferred
+	 * or taken by default (nothing pinned it, and the backend was not named) and that fails to open, after its probe said nothing, is closed and
+	 * replaced by a new SDL3 window for the next render backend that can run, in practice OpenGL in place of Vulkan ({@link Backends.Selection#fallbackBackend()}),
+	 * with one {@code WARN} that gives the reason: the window opens before any render device or resource exists, so nothing but the window itself
+	 * is to give back ({@code SdlWindow.open} quits SDL's video and, for the last window, SDL itself when it fails). There is no replacement when
+	 * no other backend can run, nor for a window that was asked for ({@code -Dgale.window}) or a backend named ({@code -Dgale.backend}): their failure
+	 * goes up, with the window that would open instead named in the log.
 	 */
 	private static WindowContext open(final GaleApplication application, final String[] args, final Backends.Selection selection) {
 		try {
@@ -117,7 +119,7 @@ public final class WindowContext extends GaleContext {
 						WindowContext.otherWindows(selection.window().name(), selection.backend().api()));
 				throw first;
 			}
-			// Vulkan in the preferred SDL window, which fails to open: no other window shows Vulkan, the next backend takes its own (never Vulkan in AWT)
+			// Vulkan in the preferred SDL window, which fails to open: no other window shows Vulkan, the next backend takes its own (OpenGL, in a new SDL3 window)
 			final RenderBackendProvider backend = selection.fallbackBackend() != null ? selection.fallbackBackend() : selection.backend();
 			LOGGER.warn("The window '{}' failed to open ({}): the window '{}' ({}) is used instead{} (ask for one with -D{}=NAME to refuse any replacement)",
 					selection.window().name(), WindowContext.reason(first), fallback.name(), backend.api(),
@@ -143,7 +145,7 @@ public final class WindowContext extends GaleContext {
 	 * {@code -Dgale.window}.
 	 * @param failed the name of the window that failed
 	 * @param api the API of the render backend
-	 * @return {@code "; -Dgale.window=awt opens the AWT window instead"}-like text, empty when no other window shows the API by default
+	 * @return {@code "; -Dgale.window=headless opens another window"}-like text, empty when no other window shows the API by default
 	 */
 	static String otherWindows(final String failed, final RenderApi api) {
 		final List<String> names = new ArrayList<>();
@@ -242,8 +244,8 @@ public final class WindowContext extends GaleContext {
 			throw ex;
 		}
 		if (this.finishedOn == Thread.currentThread()) {
-			// The loop ran here (headless) and is over: the thread and the static context are given back. A window whose loop
-			// runs on its own thread (AWT) finishes there, and ends the process.
+			// The loop ran here (every window of gale runs it on the calling thread) and is over: the thread and the static context are
+			// given back. A window whose loop would run on its own thread finishes there, and ends the process.
 			detachFromCaller();
 			endOfRun();
 		}
@@ -318,7 +320,7 @@ public final class WindowContext extends GaleContext {
 	}
 
 	/**
-	 * The window changes its icon when it has one (AWT); one that has none (headless, SDL) is not asked and no file is read.
+	 * The window changes its icon when it has one (SDL3); one that has none (headless) is not asked and no file is read.
 	 * An SVG costs the loading of batik and a drawing at six sizes: that is done by a worker, never on the GUI thread, and the
 	 * images are given to the window on the GUI thread (an empty list gives back the default icon). The worker is a single
 	 * thread, so two changes in a row reach the window in the order they were asked.
@@ -480,7 +482,7 @@ public final class WindowContext extends GaleContext {
 	private final class Driver implements FrameDriver {
 		@Override
 		public void surfaceCreated() {
-			// A new context (the AWT canvas added to a window anew): the device of the dead one is abandoned, as a lost context,
+			// A new context (the surface of a window made anew): the device of the dead one is abandoned, as a lost context,
 			// so that its listeners go and the resources forget the objects of the dead context rather than delete them here.
 			if (getRenderDevice() != null) {
 				operatingSystemOpenGlContextDestroy();
@@ -577,7 +579,7 @@ public final class WindowContext extends GaleContext {
 
 		@Override
 		public void shutdown(final RenderSurface surface) {
-			// Its join must not wait under the lock of the drawing surface (the global AWT lock on X11).
+			// Its join must not wait under the lock of the drawing surface (a lock of the windowing system).
 			WindowContext.this.periodicThread.threadStop();
 			if (surface != null && surface.isValid()) {
 				try {

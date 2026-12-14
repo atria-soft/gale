@@ -62,7 +62,7 @@ public final class VkFallbackRun {
 		try {
 			selection = Backends.select(null, window, backends, Backends.windowBackends());
 		} catch (final IllegalArgumentException e) {
-			// no window shows any API by default (SDL3 cannot open its video, AWT is never a default since lot S5.4)
+			// no window shows any API by default (SDL3 cannot open its video, and it is the only window since lot S5.6)
 			System.out.println("NO-WINDOW " + e.getMessage());
 			return 1;
 		}

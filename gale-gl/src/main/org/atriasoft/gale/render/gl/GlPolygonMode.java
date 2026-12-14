@@ -1,15 +1,15 @@
 package org.atriasoft.gale.render.gl;
 
-import org.lwjgl.opengl.GL11;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 
 /** How the polygons are rasterized (front and back faces alike). */
 enum GlPolygonMode {
 	/** Filled (the default). */
-	FILL(GL11.GL_FILL),
+	FILL(Gl.GL_FILL),
 	/** Wireframe. */
-	LINE(GL11.GL_LINE),
+	LINE(Gl.GL_LINE),
 	/** Only the vertices. */
-	POINT(GL11.GL_POINT);
+	POINT(Gl.GL_POINT);
 
 	private final int glValue;
 

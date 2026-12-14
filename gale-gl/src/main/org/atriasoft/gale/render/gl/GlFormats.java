@@ -16,13 +16,7 @@ import org.atriasoft.gale.render.UniformType;
 import org.atriasoft.gale.render.VertexFormat;
 import org.atriasoft.gale.render.TextureDesc;
 import org.atriasoft.gale.render.Wrap;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL13;
-import org.lwjgl.opengl.GL14;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL21;
-import org.lwjgl.opengl.GL30;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 
 /**
  * The tables between the neutral API and OpenGL constants (RENDER_API.md section 3). Pure: nothing here calls
@@ -49,17 +43,17 @@ public final class GlFormats {
 	 */
 	public static PixelFormat pixelFormat(final TextureFormat format) {
 		return switch (format) {
-			case RGBA8 -> new PixelFormat(GL11.GL_RGBA8, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE);
-			case RGBA8_SRGB -> new PixelFormat(GL21.GL_SRGB8_ALPHA8, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE);
-			case BGRA8 -> new PixelFormat(GL11.GL_RGBA8, GL12.GL_BGRA, GL11.GL_UNSIGNED_BYTE);
-			case R8 -> new PixelFormat(GL30.GL_R8, GL11.GL_RED, GL11.GL_UNSIGNED_BYTE);
-			case RG8 -> new PixelFormat(GL30.GL_RG8, GL30.GL_RG, GL11.GL_UNSIGNED_BYTE);
-			case RGBA16F -> new PixelFormat(GL30.GL_RGBA16F, GL11.GL_RGBA, GL30.GL_HALF_FLOAT);
-			case R32F -> new PixelFormat(GL30.GL_R32F, GL11.GL_RED, GL11.GL_FLOAT);
-			case DEPTH16 -> new PixelFormat(GL14.GL_DEPTH_COMPONENT16, 0, 0);
-			case DEPTH24 -> new PixelFormat(GL14.GL_DEPTH_COMPONENT24, 0, 0);
-			case DEPTH32F -> new PixelFormat(GL30.GL_DEPTH_COMPONENT32F, 0, 0);
-			case DEPTH24_STENCIL8 -> new PixelFormat(GL30.GL_DEPTH24_STENCIL8, 0, 0);
+			case RGBA8 -> new PixelFormat(Gl.GL_RGBA8, Gl.GL_RGBA, Gl.GL_UNSIGNED_BYTE);
+			case RGBA8_SRGB -> new PixelFormat(Gl.GL_SRGB8_ALPHA8, Gl.GL_RGBA, Gl.GL_UNSIGNED_BYTE);
+			case BGRA8 -> new PixelFormat(Gl.GL_RGBA8, Gl.GL_BGRA, Gl.GL_UNSIGNED_BYTE);
+			case R8 -> new PixelFormat(Gl.GL_R8, Gl.GL_RED, Gl.GL_UNSIGNED_BYTE);
+			case RG8 -> new PixelFormat(Gl.GL_RG8, Gl.GL_RG, Gl.GL_UNSIGNED_BYTE);
+			case RGBA16F -> new PixelFormat(Gl.GL_RGBA16F, Gl.GL_RGBA, Gl.GL_HALF_FLOAT);
+			case R32F -> new PixelFormat(Gl.GL_R32F, Gl.GL_RED, Gl.GL_FLOAT);
+			case DEPTH16 -> new PixelFormat(Gl.GL_DEPTH_COMPONENT16, 0, 0);
+			case DEPTH24 -> new PixelFormat(Gl.GL_DEPTH_COMPONENT24, 0, 0);
+			case DEPTH32F -> new PixelFormat(Gl.GL_DEPTH_COMPONENT32F, 0, 0);
+			case DEPTH24_STENCIL8 -> new PixelFormat(Gl.GL_DEPTH24_STENCIL8, 0, 0);
 		};
 	}
 
@@ -84,9 +78,9 @@ public final class GlFormats {
 	 */
 	public static int target(final TextureKind kind) {
 		return switch (kind) {
-			case TEXTURE_2D -> GL11.GL_TEXTURE_2D;
-			case TEXTURE_2D_ARRAY -> GL30.GL_TEXTURE_2D_ARRAY;
-			case CUBE -> GL13.GL_TEXTURE_CUBE_MAP;
+			case TEXTURE_2D -> Gl.GL_TEXTURE_2D;
+			case TEXTURE_2D_ARRAY -> Gl.GL_TEXTURE_2D_ARRAY;
+			case CUBE -> Gl.GL_TEXTURE_CUBE_MAP;
 		};
 	}
 
@@ -109,12 +103,12 @@ public final class GlFormats {
 	 */
 	public static int primitive(final Topology topology) {
 		return switch (topology) {
-			case POINTS -> GL11.GL_POINTS;
-			case LINES -> GL11.GL_LINES;
-			case LINE_STRIP -> GL11.GL_LINE_STRIP;
-			case TRIANGLES -> GL11.GL_TRIANGLES;
-			case TRIANGLE_STRIP -> GL11.GL_TRIANGLE_STRIP;
-			case TRIANGLE_FAN -> GL11.GL_TRIANGLE_FAN;
+			case POINTS -> Gl.GL_POINTS;
+			case LINES -> Gl.GL_LINES;
+			case LINE_STRIP -> Gl.GL_LINE_STRIP;
+			case TRIANGLES -> Gl.GL_TRIANGLES;
+			case TRIANGLE_STRIP -> Gl.GL_TRIANGLE_STRIP;
+			case TRIANGLE_FAN -> Gl.GL_TRIANGLE_FAN;
 		};
 	}
 
@@ -124,7 +118,7 @@ public final class GlFormats {
 	 * @return GL_UNSIGNED_SHORT or GL_UNSIGNED_INT
 	 */
 	public static int indexType(final IndexType type) {
-		return type == IndexType.UINT16 ? GL11.GL_UNSIGNED_SHORT : GL11.GL_UNSIGNED_INT;
+		return type == IndexType.UINT16 ? Gl.GL_UNSIGNED_SHORT : Gl.GL_UNSIGNED_INT;
 	}
 
 	/**
@@ -143,14 +137,14 @@ public final class GlFormats {
 	 */
 	public static int compare(final CompareFunc func) {
 		return switch (func) {
-			case NEVER -> GL11.GL_NEVER;
-			case LESS -> GL11.GL_LESS;
-			case EQUAL -> GL11.GL_EQUAL;
-			case LEQUAL -> GL11.GL_LEQUAL;
-			case GREATER -> GL11.GL_GREATER;
-			case NOTEQUAL -> GL11.GL_NOTEQUAL;
-			case GEQUAL -> GL11.GL_GEQUAL;
-			case ALWAYS -> GL11.GL_ALWAYS;
+			case NEVER -> Gl.GL_NEVER;
+			case LESS -> Gl.GL_LESS;
+			case EQUAL -> Gl.GL_EQUAL;
+			case LEQUAL -> Gl.GL_LEQUAL;
+			case GREATER -> Gl.GL_GREATER;
+			case NOTEQUAL -> Gl.GL_NOTEQUAL;
+			case GEQUAL -> Gl.GL_GEQUAL;
+			case ALWAYS -> Gl.GL_ALWAYS;
 		};
 	}
 
@@ -161,11 +155,11 @@ public final class GlFormats {
 	 */
 	public static int blendOp(final BlendOp op) {
 		return switch (op) {
-			case ADD -> GL14.GL_FUNC_ADD;
-			case SUBTRACT -> GL14.GL_FUNC_SUBTRACT;
-			case REVERSE_SUBTRACT -> GL14.GL_FUNC_REVERSE_SUBTRACT;
-			case MIN -> GL14.GL_MIN;
-			case MAX -> GL14.GL_MAX;
+			case ADD -> Gl.GL_FUNC_ADD;
+			case SUBTRACT -> Gl.GL_FUNC_SUBTRACT;
+			case REVERSE_SUBTRACT -> Gl.GL_FUNC_REVERSE_SUBTRACT;
+			case MIN -> Gl.GL_MIN;
+			case MAX -> Gl.GL_MAX;
 		};
 	}
 
@@ -178,7 +172,7 @@ public final class GlFormats {
 		if (mode == CullMode.NONE) {
 			throw new IllegalArgumentException("NONE culls nothing: the flag is off");
 		}
-		return mode == CullMode.FRONT ? GL11.GL_FRONT : GL11.GL_BACK;
+		return mode == CullMode.FRONT ? Gl.GL_FRONT : Gl.GL_BACK;
 	}
 
 	/**
@@ -187,7 +181,7 @@ public final class GlFormats {
 	 * @return GL_CCW or GL_CW
 	 */
 	public static int frontFace(final FrontFace frontFace) {
-		return frontFace == FrontFace.CCW ? GL11.GL_CCW : GL11.GL_CW;
+		return frontFace == FrontFace.CCW ? Gl.GL_CCW : Gl.GL_CW;
 	}
 
 	/**
@@ -198,9 +192,9 @@ public final class GlFormats {
 	 */
 	public static int minFilter(final Filter min, final MipFilter mip) {
 		return switch (mip) {
-			case NONE -> min == Filter.NEAREST ? GL11.GL_NEAREST : GL11.GL_LINEAR;
-			case NEAREST -> min == Filter.NEAREST ? GL11.GL_NEAREST_MIPMAP_NEAREST : GL11.GL_LINEAR_MIPMAP_NEAREST;
-			case LINEAR -> min == Filter.NEAREST ? GL11.GL_NEAREST_MIPMAP_LINEAR : GL11.GL_LINEAR_MIPMAP_LINEAR;
+			case NONE -> min == Filter.NEAREST ? Gl.GL_NEAREST : Gl.GL_LINEAR;
+			case NEAREST -> min == Filter.NEAREST ? Gl.GL_NEAREST_MIPMAP_NEAREST : Gl.GL_LINEAR_MIPMAP_NEAREST;
+			case LINEAR -> min == Filter.NEAREST ? Gl.GL_NEAREST_MIPMAP_LINEAR : Gl.GL_LINEAR_MIPMAP_LINEAR;
 		};
 	}
 
@@ -210,7 +204,7 @@ public final class GlFormats {
 	 * @return GL_NEAREST or GL_LINEAR
 	 */
 	public static int magFilter(final Filter mag) {
-		return mag == Filter.NEAREST ? GL11.GL_NEAREST : GL11.GL_LINEAR;
+		return mag == Filter.NEAREST ? Gl.GL_NEAREST : Gl.GL_LINEAR;
 	}
 
 	/**
@@ -220,10 +214,10 @@ public final class GlFormats {
 	 */
 	public static int wrap(final Wrap wrap) {
 		return switch (wrap) {
-			case REPEAT -> GL11.GL_REPEAT;
-			case MIRRORED_REPEAT -> GL14.GL_MIRRORED_REPEAT;
-			case CLAMP_TO_EDGE -> GL12.GL_CLAMP_TO_EDGE;
-			case CLAMP_TO_BORDER -> GL13.GL_CLAMP_TO_BORDER;
+			case REPEAT -> Gl.GL_REPEAT;
+			case MIRRORED_REPEAT -> Gl.GL_MIRRORED_REPEAT;
+			case CLAMP_TO_EDGE -> Gl.GL_CLAMP_TO_EDGE;
+			case CLAMP_TO_BORDER -> Gl.GL_CLAMP_TO_BORDER;
 		};
 	}
 
@@ -257,16 +251,16 @@ public final class GlFormats {
 	 */
 	public static AttributeFormat attribute(final VertexFormat format) {
 		return switch (format) {
-			case FLOAT -> new AttributeFormat(1, GL11.GL_FLOAT, false, false);
-			case FLOAT2 -> new AttributeFormat(2, GL11.GL_FLOAT, false, false);
-			case FLOAT3 -> new AttributeFormat(3, GL11.GL_FLOAT, false, false);
-			case FLOAT4 -> new AttributeFormat(4, GL11.GL_FLOAT, false, false);
-			case UNORM8X4 -> new AttributeFormat(4, GL11.GL_UNSIGNED_BYTE, true, false);
-			case INT -> new AttributeFormat(1, GL11.GL_INT, false, true);
-			case INT2 -> new AttributeFormat(2, GL11.GL_INT, false, true);
-			case INT3 -> new AttributeFormat(3, GL11.GL_INT, false, true);
-			case INT4 -> new AttributeFormat(4, GL11.GL_INT, false, true);
-			case UINT -> new AttributeFormat(1, GL11.GL_UNSIGNED_INT, false, true);
+			case FLOAT -> new AttributeFormat(1, Gl.GL_FLOAT, false, false);
+			case FLOAT2 -> new AttributeFormat(2, Gl.GL_FLOAT, false, false);
+			case FLOAT3 -> new AttributeFormat(3, Gl.GL_FLOAT, false, false);
+			case FLOAT4 -> new AttributeFormat(4, Gl.GL_FLOAT, false, false);
+			case UNORM8X4 -> new AttributeFormat(4, Gl.GL_UNSIGNED_BYTE, true, false);
+			case INT -> new AttributeFormat(1, Gl.GL_INT, false, true);
+			case INT2 -> new AttributeFormat(2, Gl.GL_INT, false, true);
+			case INT3 -> new AttributeFormat(3, Gl.GL_INT, false, true);
+			case INT4 -> new AttributeFormat(4, Gl.GL_INT, false, true);
+			case UINT -> new AttributeFormat(1, Gl.GL_UNSIGNED_INT, false, true);
 		};
 	}
 
@@ -278,18 +272,18 @@ public final class GlFormats {
 	 */
 	public static UniformType uniformType(final int glType) {
 		return switch (glType) {
-			case GL11.GL_FLOAT -> UniformType.FLOAT;
-			case GL20.GL_FLOAT_VEC2 -> UniformType.VEC2;
-			case GL20.GL_FLOAT_VEC3 -> UniformType.VEC3;
-			case GL20.GL_FLOAT_VEC4 -> UniformType.VEC4;
-			case GL11.GL_INT -> UniformType.INT;
-			case GL20.GL_INT_VEC2 -> UniformType.IVEC2;
-			case GL20.GL_INT_VEC3 -> UniformType.IVEC3;
-			case GL20.GL_INT_VEC4 -> UniformType.IVEC4;
-			case GL11.GL_UNSIGNED_INT -> UniformType.UINT;
-			case GL20.GL_BOOL -> UniformType.BOOL;
-			case GL20.GL_FLOAT_MAT3 -> UniformType.MAT3;
-			case GL20.GL_FLOAT_MAT4 -> UniformType.MAT4;
+			case Gl.GL_FLOAT -> UniformType.FLOAT;
+			case Gl.GL_FLOAT_VEC2 -> UniformType.VEC2;
+			case Gl.GL_FLOAT_VEC3 -> UniformType.VEC3;
+			case Gl.GL_FLOAT_VEC4 -> UniformType.VEC4;
+			case Gl.GL_INT -> UniformType.INT;
+			case Gl.GL_INT_VEC2 -> UniformType.IVEC2;
+			case Gl.GL_INT_VEC3 -> UniformType.IVEC3;
+			case Gl.GL_INT_VEC4 -> UniformType.IVEC4;
+			case Gl.GL_UNSIGNED_INT -> UniformType.UINT;
+			case Gl.GL_BOOL -> UniformType.BOOL;
+			case Gl.GL_FLOAT_MAT3 -> UniformType.MAT3;
+			case Gl.GL_FLOAT_MAT4 -> UniformType.MAT4;
 			default -> null;
 		};
 	}
@@ -301,9 +295,9 @@ public final class GlFormats {
 	 */
 	public static TextureKind samplerKind(final int glType) {
 		return switch (glType) {
-			case GL20.GL_SAMPLER_2D, GL20.GL_SAMPLER_2D_SHADOW -> TextureKind.TEXTURE_2D;
-			case GL20.GL_SAMPLER_CUBE -> TextureKind.CUBE;
-			case GL30.GL_SAMPLER_2D_ARRAY, GL30.GL_SAMPLER_2D_ARRAY_SHADOW -> TextureKind.TEXTURE_2D_ARRAY;
+			case Gl.GL_SAMPLER_2D, Gl.GL_SAMPLER_2D_SHADOW -> TextureKind.TEXTURE_2D;
+			case Gl.GL_SAMPLER_CUBE -> TextureKind.CUBE;
+			case Gl.GL_SAMPLER_2D_ARRAY, Gl.GL_SAMPLER_2D_ARRAY_SHADOW -> TextureKind.TEXTURE_2D_ARRAY;
 			default -> null;
 		};
 	}
@@ -314,7 +308,7 @@ public final class GlFormats {
 	 * @return true for the shadow samplers
 	 */
 	public static boolean isShadowSampler(final int glType) {
-		return glType == GL20.GL_SAMPLER_2D_SHADOW || glType == GL30.GL_SAMPLER_2D_ARRAY_SHADOW;
+		return glType == Gl.GL_SAMPLER_2D_SHADOW || glType == Gl.GL_SAMPLER_2D_ARRAY_SHADOW;
 	}
 
 	/**

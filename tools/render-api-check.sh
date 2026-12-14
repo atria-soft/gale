@@ -19,10 +19,9 @@
 # RenderApiCheck (SdlGlHarness) and the API mode alike, on SDL's x11 video driver on the same Xvfb (the grid stays on x11:
 # SDL's offscreen driver, which makes its context by EGL, blends the alpha of cell 4 differently from GLX, 2368 px, S5.0), with nothing of the
 # session of the user (no session bus, no input method); the OpenGL backend loads the functions of its context through the window
-# itself, never pass LWJGL's explicit initialisation. GALE_GL_SAMPLES (default 1, the samples the AWT canvas of the former grid had
+# itself (SDL_GL_GetProcAddress). GALE_GL_SAMPLES (default 1, the samples the AWT canvas of the former grid had
 # under Xvfb, which has no multisample visual for it; SDL gets 4 there) sets those of the SDL window: the pictures are the ones
-# AWT drew, to the pixel. --window awt (until lot S5.6 removes the AWT window) runs the API mode in the AWT window instead, to compare
-# it with the grid of the SDL window.
+# AWT drew, to the pixel. The AWT window is removed (lot S5.6): --window awt is refused.
 # Exit status 0 when all passed, 1 when a check failed or the two runs differ, 2 for a missing tool.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -35,12 +34,13 @@ while [ $# -gt 0 ]; do
 		--backend=*) BACKEND=${1#--backend=}; shift ;;
 		--window) WINDOW=${2:-}; shift 2 || shift ;;
 		--window=*) WINDOW=${1#--window=}; shift ;;
-		*) echo "render-api-check: unknown argument $1 (only --backend gl|vulkan, --window sdl|awt)" >&2; exit 2 ;;
+		*) echo "render-api-check: unknown argument $1 (only --backend gl|vulkan, --window sdl)" >&2; exit 2 ;;
 	esac
 done
 case "$WINDOW" in
-	awt|sdl) ;;
-	*) echo "render-api-check: unknown window '$WINDOW' (sdl or awt)" >&2; exit 2 ;;
+	sdl) ;;
+	awt) echo "render-api-check: the AWT window is removed (lot S5.6, doc/SDL_S5.md): the window is sdl" >&2; exit 2 ;;
+	*) echo "render-api-check: unknown window '$WINDOW' (sdl)" >&2; exit 2 ;;
 esac
 case "$BACKEND" in
 	gl|vulkan) ;;
@@ -104,11 +104,7 @@ export __EGL_VENDOR_LIBRARY_FILENAMES="$EGL_VENDOR"
 # the grid: always the SDL window (the checks make a device on its context)
 GRID_FLAGS=(-Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true)
 MODE_FLAGS=(-Dgale.backend=gl -Dgale.diag.softwareExpected=true)
-if [ "$WINDOW" = sdl ]; then
-	MODE_FLAGS+=(-Dgale.window=sdl -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true)
-else
-	MODE_FLAGS+=(-Dgale.window=awt)
-fi
+MODE_FLAGS+=(-Dgale.window=sdl -Dgale.gl.samples="${GALE_GL_SAMPLES:-1}" -Djava.awt.headless=true)
 for RUN in run1 run2; do
 	echo "== $RUN"
 	timeout -k 5 150 "$JAVA_HOME/bin/java" -Xmx512m "${GRID_FLAGS[@]}" --enable-native-access=ALL-UNNAMED \

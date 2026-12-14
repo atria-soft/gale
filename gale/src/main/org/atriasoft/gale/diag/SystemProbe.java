@@ -74,8 +74,7 @@ public final class SystemProbe {
 
 	/**
 	 * The session of the desktop: {@code XDG_SESSION_TYPE} and {@code XDG_CURRENT_DESKTOP}, each as short words. A wayland session
-	 * whose window is an X11 client ({@code XWayland}: the video driver of SDL is {@code x11}, or the toolkit of AWT is
-	 * {@code XToolkit}) says so: it is not the native Wayland the word alone suggests, and it changes the input, the scale and the
+	 * whose window is an X11 client ({@code XWayland}: the video driver of SDL is {@code x11}) says so: it is not the native Wayland the word alone suggests, and it changes the input, the scale and the
 	 * presentation.
 	 * @param environment the environment
 	 * @param window the window in words ({@code WindowBackend.describe()}), empty before it is open
@@ -92,12 +91,12 @@ public final class SystemProbe {
 	}
 
 	/**
-	 * Whether a window is an X11 client: SDL's {@code video driver x11}, AWT's {@code XToolkit}.
+	 * Whether a window is an X11 client: SDL's {@code video driver x11}.
 	 * @param window the window in words, as {@code WindowBackend.describe()} gives it
 	 * @return true for an X11 window
 	 */
 	static boolean x11Window(final String window) {
-		return window.contains("video driver x11") || window.contains("XToolkit");
+		return window.contains("video driver x11");
 	}
 
 	/**

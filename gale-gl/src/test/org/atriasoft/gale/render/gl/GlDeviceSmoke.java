@@ -3,8 +3,6 @@ package org.atriasoft.gale.render.gl;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.nio.ByteBuffer;
-import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -66,14 +64,7 @@ import org.atriasoft.gale.render.VertexAttribute;
 import org.atriasoft.gale.render.VertexBinding;
 import org.atriasoft.gale.render.VertexFormat;
 import org.atriasoft.gale.render.VertexLayout;
-import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.GL13C;
-import org.lwjgl.opengl.GL14C;
-import org.lwjgl.opengl.GL20C;
-import org.lwjgl.opengl.GL30C;
-import org.lwjgl.opengl.GL43C;
-import org.lwjgl.opengl.GL45C;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 
 /**
  * Not a unit test: makes a {@link GlDevice} on a real context (the SDL3 window of an X server, run it under Xvfb with the
@@ -82,6 +73,8 @@ import org.lwjgl.opengl.GL45C;
  */
 public final class GlDeviceSmoke {
 	private static final AtomicInteger FAILURES = new AtomicInteger();
+	/** {@code -Dgale.glcheck.provoke=true}: makes one invalid call before the debug output is checked, so that the check must fail (the negative run of the script). */
+	private static final String PROVOKE_PROPERTY = "gale.glcheck.provoke";
 
 	private GlDeviceSmoke() {
 	}
@@ -113,6 +106,37 @@ public final class GlDeviceSmoke {
 		});
 		System.out.flush();
 		Runtime.getRuntime().halt(FAILURES.get() == 0 && code == 0 ? 0 : 1);
+	}
+
+	/** The functions and the helpers of the device under test: the checks read the state of the context back through them. */
+	private static GlApi api;
+
+	private static boolean enabled(final int capability) {
+		return api.gl.glIsEnabled(capability) != 0;
+	}
+
+	private static void uniformFloats(final int program, final String name, final float[] values) {
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment out = arena.allocate(4L * values.length, 4L);
+			api.gl.glGetUniformfv(program, api.uniformLocation(program, name), out);
+			MemorySegment.copy(out, ValueLayout.JAVA_FLOAT, 0L, values, 0, values.length);
+		}
+	}
+
+	private static void bufferFloats(final int buffer, final float[] values) {
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment out = arena.allocate(4L * values.length, 4L);
+			api.gl.glGetNamedBufferSubData(buffer, 0L, 4L * values.length, out);
+			MemorySegment.copy(out, ValueLayout.JAVA_FLOAT, 0L, values, 0, values.length);
+		}
+	}
+
+	private static int vertexBindingOffset(final int vertexArray, final int index) {
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment out = arena.allocate(8L, 8L);
+			api.gl.glGetVertexArrayIndexed64iv(vertexArray, index, Gl.GL_VERTEX_BINDING_OFFSET, out);
+			return (int) out.get(ValueLayout.JAVA_LONG, 0L);
+		}
 	}
 
 	private static MemorySegment floats(final Arena arena, final float... values) {
@@ -150,10 +174,10 @@ public final class GlDeviceSmoke {
 			final int written = gl.writePushConstants(push);
 			require(written >= 2, "written " + written);
 			final float[] colors = new float[4];
-			org.lwjgl.opengl.GL20C.glGetUniformfv(gl.name(), org.lwjgl.opengl.GL20C.glGetUniformLocation(gl.name(), "gale_push.in_colors"), colors);
+			uniformFloats(gl.name(), "gale_push.in_colors", colors);
 			require(Arrays.equals(colors, new float[] { 1f, 2f, 3f, 4f }), "in_colors = " + Arrays.toString(colors));
 			final float[] weight = new float[1];
-			org.lwjgl.opengl.GL20C.glGetUniformfv(gl.name(), org.lwjgl.opengl.GL20C.glGetUniformLocation(gl.name(), "gale_push.in_weights[1]"), weight);
+			uniformFloats(gl.name(), "gale_push.in_weights[1]", weight);
 			require(weight[0] == 7f, "in_weights[1] = " + weight[0]);
 			require(gl.writePushConstants(push) == 0, "an unchanged block is written again");
 			push.set(program.uniform("in_colors"), 1f, 2f, 3f, 5f);
@@ -195,7 +219,7 @@ public final class GlDeviceSmoke {
 			final GlProgram gl = (GlProgram) program;
 			require(gl.writeDrawUniforms(draw) == 4, "all four uniforms are written the first time");
 			final float[] colors = new float[4];
-			org.lwjgl.opengl.GL20C.glGetUniformfv(gl.name(), org.lwjgl.opengl.GL20C.glGetUniformLocation(gl.name(), "in_colors"), colors);
+			uniformFloats(gl.name(), "in_colors", colors);
 			require(Arrays.equals(colors, new float[] { 0.25f, 0.5f, 0.75f, 1f }), "in_colors = " + Arrays.toString(colors));
 		});
 		check("pipelines are cached, translate their state and go with their program", () -> {
@@ -211,21 +235,21 @@ public final class GlDeviceSmoke {
 			require(wire != pipeline && wire.id() != pipeline.id(), "same pipeline");
 			// the cache writes the pipeline for real, and the context says so
 			final GlStateCache cache = device.stateCache();
-			cache.apply(((GlPipeline) pipeline).glState(), GlWriter.INSTANCE);
-			require(GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM) == ((GlProgram) program).name(), "program not in use");
-			require(GL11C.glIsEnabled(GL11C.GL_BLEND) && GL11C.glIsEnabled(GL11C.GL_CULL_FACE) && GL11C.glIsEnabled(GL11C.GL_DEPTH_TEST), "flags");
-			require(GL11C.glGetInteger(GL14C.GL_BLEND_SRC_RGB) == GL11C.GL_SRC_ALPHA && GL11C.glGetInteger(GL14C.GL_BLEND_DST_ALPHA) == GL11C.GL_ONE_MINUS_SRC_ALPHA,
+			cache.apply(((GlPipeline) pipeline).glState(), device.writer());
+			require(api.integer(Gl.GL_CURRENT_PROGRAM) == ((GlProgram) program).name(), "program not in use");
+			require(enabled(Gl.GL_BLEND) && enabled(Gl.GL_CULL_FACE) && enabled(Gl.GL_DEPTH_TEST), "flags");
+			require(api.integer(Gl.GL_BLEND_SRC_RGB) == Gl.GL_SRC_ALPHA && api.integer(Gl.GL_BLEND_DST_ALPHA) == Gl.GL_ONE_MINUS_SRC_ALPHA,
 					"blend func");
-			cache.apply(((GlPipeline) wire).glState(), GlWriter.INSTANCE);
-			require(!GL11C.glIsEnabled(GL11C.GL_BLEND) && !GL11C.glIsEnabled(GL11C.GL_CULL_FACE) && !GL11C.glIsEnabled(GL11C.GL_DEPTH_TEST), "flags off");
-			require(GL11C.glIsEnabled(GL11C.GL_POLYGON_OFFSET_LINE), "polygon offset line");
-			require(GL11C.glGetInteger(GL11C.GL_POLYGON_MODE) == GL11C.GL_LINE, "polygon mode");
-			require(GL11C.glGetFloat(GL11C.GL_LINE_WIDTH) == 2f, "line width");
-			cache.clipControl(true, GlWriter.INSTANCE);
-			require(GL11C.glGetInteger(GL45C.GL_CLIP_DEPTH_MODE) == GL45C.GL_ZERO_TO_ONE, "clip control");
+			cache.apply(((GlPipeline) wire).glState(), device.writer());
+			require(!enabled(Gl.GL_BLEND) && !enabled(Gl.GL_CULL_FACE) && !enabled(Gl.GL_DEPTH_TEST), "flags off");
+			require(enabled(Gl.GL_POLYGON_OFFSET_LINE), "polygon offset line");
+			require(api.integer(Gl.GL_POLYGON_MODE) == Gl.GL_LINE, "polygon mode");
+			require(api.floating(Gl.GL_LINE_WIDTH) == 2f, "line width");
+			cache.clipControl(true, device.writer());
+			require(api.integer(Gl.GL_CLIP_DEPTH_MODE) == Gl.GL_ZERO_TO_ONE, "clip control");
 			// back to a neutral state for the checks that follow
 			cache.apply(GlPipelineState.of(0, new PipelineState(program, positions, Topology.TRIANGLES,
-					new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.OFF, BlendState.OPAQUE)), GlWriter.INSTANCE);
+					new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.OFF, BlendState.OPAQUE)), device.writer());
 			final int before = device.liveObjectCount();
 			device.destroyLater(program);
 			require(device.pendingDestroyCount() >= 3, "the program and its two pipelines must be retired");
@@ -246,16 +270,16 @@ public final class GlDeviceSmoke {
 					floats(arena, 0, 0, 0, 1, 0, 0, 0, 1, 0));
 			final GpuBuffer uvs = device.createBuffer(new BufferDesc("uv", 24, EnumSet.of(BufferUsage.VERTEX), BufferUpdate.STATIC),
 					floats(arena, 0, 0, 1, 0, 0, 1));
-			final int boundBefore = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
+			final int boundBefore = api.integer(Gl.GL_VERTEX_ARRAY_BINDING);
 			final GlVertexInput input = device.vertexInput(litLayout);
 			require(input == device.vertexInput(litLayout), "one vertex array per layout");
-			require(GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING) == boundBefore, "a vertex array was bound by its creation");
-			require(GL30C.glIsVertexArray(input.name()), "not a vertex array");
+			require(api.integer(Gl.GL_VERTEX_ARRAY_BINDING) == boundBefore, "a vertex array was bound by its creation");
+			require(api.gl.glIsVertexArray(input.name()) != 0, "not a vertex array");
 			final int uvName = ((GlBuffer) uvs).name();
 			require(input.bindVertexBuffer(0, ((GlBuffer) positions).name(), 0) && input.bindVertexBuffer(1, uvName, 0), "first binds");
 			require(!input.bindVertexBuffer(1, uvName, 0), "the same buffer bound again");
 			require(input.bindVertexBuffer(1, uvName, 8), "a new offset");
-			require(GL45C.glGetVertexArrayIndexed64i(input.name(), 1, GL43C.GL_VERTEX_BINDING_OFFSET) == 8, "offset in the vertex array");
+			require(vertexBindingOffset(input.name(), 1) == 8, "offset in the vertex array");
 			device.destroyLater(uvs);
 			device.collectRetired(200);
 			require(input.bindVertexBuffer(1, uvName, 8), "a deleted buffer is forgotten: its name may come back");
@@ -263,9 +287,10 @@ public final class GlDeviceSmoke {
 	}
 
 	private static void runChecks() {
-		try (GlDevice device = new GlDevice(new GlStateCache()); Arena arena = Arena.ofConfined()) {
+		try (GlDevice device = new GlDevice(SdlGlHarness.loader(), new GlStateCache()); Arena arena = Arena.ofConfined()) {
+			api = device.api();
 			check("no OpenGL error so far", () -> {
-				final int error = org.lwjgl.opengl.GL11C.glGetError();
+				final int error = api.gl.glGetError();
 				if (error != 0) {
 					throw new IllegalStateException("glGetError 0x" + Integer.toHexString(error));
 				}
@@ -295,7 +320,7 @@ public final class GlDeviceSmoke {
 				GlUploads.uploadBuffer(buffer, floats(arena, 13, 14, 15, 16));
 				GlUploads.uploadBuffer(buffer, floats(arena, 21, 22, 23));
 				final float[] back = new float[5];
-				GL45C.glGetNamedBufferSubData(((GlBuffer) buffer).name(), 0L, back);
+				bufferFloats(((GlBuffer) buffer).name(), back);
 				require(back[0] == 21 && back[2] == 23 && back[3] == 16 && back[4] == 5, "the content is not the one written in place");
 				device.destroyLater(buffer);
 			});
@@ -329,14 +354,14 @@ public final class GlDeviceSmoke {
 				device.sampler(SamplerDesc.NEAREST_CLAMP);
 			});
 			check("no OpenGL error after the objects", () -> {
-				final int error = org.lwjgl.opengl.GL11C.glGetError();
+				final int error = api.gl.glGetError();
 				if (error != 0) {
 					throw new IllegalStateException("glGetError 0x" + Integer.toHexString(error));
 				}
 			});
 			programChecks(device, arena);
 			check("no OpenGL error after the programs", () -> {
-				final int error = org.lwjgl.opengl.GL11C.glGetError();
+				final int error = api.gl.glGetError();
 				if (error != 0) {
 					throw new IllegalStateException("glGetError 0x" + Integer.toHexString(error));
 				}
@@ -360,12 +385,56 @@ public final class GlDeviceSmoke {
 			});
 			frameChecks(device, arena);
 			check("no OpenGL error after the frames", () -> {
-				final int error = org.lwjgl.opengl.GL11C.glGetError();
+				final int error = api.gl.glGetError();
 				if (error != 0) {
 					throw new IllegalStateException("glGetError 0x" + Integer.toHexString(error));
 				}
 			});
+			if (Boolean.getBoolean(GlDeviceSmoke.PROVOKE_PROPERTY)) {
+				// the negative run of tools/gl-device-check.sh: one invalid call hides in the scenes, the check below must fail on it
+				api.gl.glUseProgram(api.gl.glCreateProgram());
+				api.gl.glGetError();
+			}
+			debugOutputChecks(device);
 		}
+	}
+
+	/**
+	 * The debug output (lot S5.9): the run is under {@code -Dgale.debug=true}, so the driver reported to the callback of the device what it
+	 * found wrong in every call the checks above made; then one invalid call is provoked and must be reported, with the name of its object.
+	 */
+	private static void debugOutputChecks(final GlDevice device) {
+		check("debug output: 0 error, 0 high and 0 medium-severity message over all the scenes above", () -> {
+			final GlDebugOutput output = device.debugOutput();
+			require(output != null, "no debug output under -Dgale.debug=true");
+			System.out.println("     " + output.summary());
+			for (final String problem : output.problems()) {
+				System.out.println("     " + problem);
+			}
+			require(output.highCount() == 0 && output.errorCount() == 0, "the driver reported " + output.summary() + ": " + output.problems());
+			require(output.mediumCount() == 0, "the driver reported " + output.mediumCount() + " medium-severity messages: " + output.problems());
+		});
+		check("debug output: an invalid call is reported, with the label of its object, once", () -> {
+			final GlDebugOutput output = device.debugOutput();
+			// a program that was never linked, named as the device names its programs: using it is GL_INVALID_OPERATION, and the driver says
+			// "program N not linked" in the message
+			final int program = api.gl.glCreateProgram();
+			device.objectLabel(Gl.GL_PROGRAM, program, "provoked program");
+			final int highBefore = output.highCount();
+			final int errorsBefore = output.errorCount();
+			final int listed = output.problems().size();
+			api.gl.glUseProgram(program);
+			final int error = api.gl.glGetError();
+			api.gl.glDeleteProgram(program);
+			require(error == Gl.GL_INVALID_OPERATION, "glGetError 0x" + Integer.toHexString(error) + ", GL_INVALID_OPERATION expected");
+			require(output.highCount() == highBefore + 1 && output.errorCount() == errorsBefore + 1,
+					"the invalid call was not reported once: " + output.summary());
+			final List<String> problems = output.problems();
+			final String reported = problems.get(problems.size() - 1);
+			System.out.println("     reported: " + reported);
+			require(problems.size() == listed + 1 && reported.startsWith("HIGH "), "not a high-severity message: " + reported);
+			require(reported.contains("glUseProgram") && reported.contains("\"provoked program\""), "the message does not name the call and the object: " + reported);
+		});
 	}
 
 	private static void frameChecks(final GlDevice device, final Arena arena) {
@@ -387,8 +456,8 @@ public final class GlDeviceSmoke {
 				final TransientSlice block = frame.transientUniforms(64);
 				require(block.offset() % device.capabilities().uniformOffsetAlignment() == 0, "uniform slice alignment " + block.offset());
 				require(vertices.buffer() == block.buffer(), "one ring buffer");
-				GL11C.glClearColor(0.25f, 0.5f, 0.75f, 1f);
-				GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
+				api.gl.glClearColor(0.25f, 0.5f, 0.75f, 1f);
+				api.gl.glClear(Gl.GL_COLOR_BUFFER_BIT);
 				frame.captureWindow(captured::add);
 			}
 			require(device.framesInFlight() == 1, "frames in flight " + device.framesInFlight());
@@ -416,19 +485,19 @@ public final class GlDeviceSmoke {
 					EnumSet.of(TextureUsage.COLOR_TARGET)));
 			final GpuTexture depth = device.createTexture(new TextureDesc("msaaDepth", TextureKind.TEXTURE_2D, TextureFormat.DEPTH24, 32, 32,
 					1, 1, 4, EnumSet.of(TextureUsage.DEPTH_TARGET)));
-			GL11C.glViewport(1, 2, 3, 4);
+			api.gl.glViewport(1, 2, 3, 4);
 			device.cache().tracker().setViewport(1, 2, 3, 4);
-			final int framebufferBefore = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
+			final int framebufferBefore = api.integer(Gl.GL_DRAW_FRAMEBUFFER_BINDING);
 			int made = 0;
 			for (int round = 0; round < 2; round++) {
 				try (Frame frame = device.beginFrame()) {
 					try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("smoke",
 							List.of(new ColorAttachment(TextureView.of(msaa), LoadOp.CLEAR, StoreOp.DONT_CARE, Color.RED, TextureView.of(resolved))),
 							new DepthAttachment(TextureView.of(depth), LoadOp.CLEAR, StoreOp.DONT_CARE, 1f, null, null), null))) {
-						require(GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING) != framebufferBefore, "the pass binds its framebuffer");
+						require(api.integer(Gl.GL_DRAW_FRAMEBUFFER_BINDING) != framebufferBefore, "the pass binds its framebuffer");
 						pass.clearColor(new PixelRect(0, 0, 8, 4), 0, Color.GREEN);
 					}
-					require(!GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST), "the scissor test of the API is off again");
+					require(!enabled(Gl.GL_SCISSOR_TEST), "the scissor test of the API is off again");
 					final PixelData pixels = frame.encoder().readback(TextureView.of(resolved), new PixelRect(0, 0, 32, 32)).await();
 					// rows top-down: the bottom-left green rectangle is in the last rows
 					final byte[] data = pixels.data();
@@ -454,46 +523,46 @@ public final class GlDeviceSmoke {
 		check("window: a resize takes the viewport and the scissor box that covered the window along, a viewport the application chose stays", () -> {
 			final int[] savedViewport = new int[4];
 			final int[] savedScissor = new int[4];
-			GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, savedViewport);
-			GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, savedScissor);
+			api.integers(Gl.GL_VIEWPORT, savedViewport);
+			api.integers(Gl.GL_SCISSOR_BOX, savedScissor);
 			try {
-				GL11C.glViewport(0, 0, 640, 480);
-				GL11C.glScissor(0, 0, 640, 480);
-				try (GlDevice fresh = new GlDevice(new GlStateCache())) {
+				api.gl.glViewport(0, 0, 640, 480);
+				api.gl.glScissor(0, 0, 640, 480);
+				try (GlDevice fresh = new GlDevice(SdlGlHarness.loader(), new GlStateCache())) {
 					// the tracker never saw the viewport: OpenGL has the window's, the one the device was made for
 					final int[] box = new int[4];
 					fresh.setWindowSize(640, 480);
 					fresh.setWindowSize(1000, 700);
-					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					api.integers(Gl.GL_VIEWPORT, box);
 					require(Arrays.equals(box, new int[] { 0, 0, 1000, 700 }), "OpenGL's viewport follows the window " + Arrays.toString(box));
-					GL11C.glGetIntegerv(GL11C.GL_SCISSOR_BOX, box);
+					api.integers(Gl.GL_SCISSOR_BOX, box);
 					require(Arrays.equals(box, new int[] { 0, 0, 1000, 700 }), "OpenGL's scissor box follows the window " + Arrays.toString(box));
 					require(fresh.cache().tracker().getViewport().equals(new PixelRect(0, 0, 1000, 700)), "the tracker's viewport is the new window");
 					// a second resize, the tracker now knows the first
 					fresh.setWindowSize(1600, 1200);
 					require(fresh.cache().tracker().getViewport().equals(new PixelRect(0, 0, 1600, 1200)), "the viewport follows again");
-					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					api.integers(Gl.GL_VIEWPORT, box);
 					require(Arrays.equals(box, new int[] { 0, 0, 1600, 1200 }), "OpenGL's viewport follows again " + Arrays.toString(box));
 					// a viewport the application chose (a part of the window) is not touched
-					GL11C.glViewport(10, 20, 300, 200);
+					api.gl.glViewport(10, 20, 300, 200);
 					fresh.cache().tracker().setViewport(10, 20, 300, 200);
 					fresh.setWindowSize(800, 600);
-					GL11C.glGetIntegerv(GL11C.GL_VIEWPORT, box);
+					api.integers(Gl.GL_VIEWPORT, box);
 					require(Arrays.equals(box, new int[] { 10, 20, 300, 200 }), "a chosen viewport stays " + Arrays.toString(box));
 					require(fresh.cache().tracker().getViewport().equals(new PixelRect(10, 20, 300, 200)), "the tracker keeps the chosen viewport");
 					// the same size twice changes nothing
-					GL11C.glViewport(0, 0, 800, 600);
+					api.gl.glViewport(0, 0, 800, 600);
 					fresh.cache().tracker().setViewport(0, 0, 800, 600);
 					fresh.setWindowSize(800, 600);
 					require(fresh.cache().tracker().getViewport().equals(new PixelRect(0, 0, 800, 600)), "the same size keeps the viewport");
 				}
 			} finally {
-				GL11C.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
-				GL11C.glScissor(savedScissor[0], savedScissor[1], savedScissor[2], savedScissor[3]);
+				api.gl.glViewport(savedViewport[0], savedViewport[1], savedViewport[2], savedViewport[3]);
+				api.gl.glScissor(savedScissor[0], savedScissor[1], savedScissor[2], savedScissor[3]);
 			}
 		});
 		check("passes: a resolve gives the scissor test back", () -> {
-			try (GlDevice fresh = new GlDevice(new GlStateCache())) {
+			try (GlDevice fresh = new GlDevice(SdlGlHarness.loader(), new GlStateCache())) {
 				final GlStateCache cache = fresh.cache();
 				final GpuTexture msaa = fresh.createTexture(new TextureDesc("scene", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 16, 16, 1, 1, 4,
 						EnumSet.of(TextureUsage.COLOR_TARGET)));
@@ -505,11 +574,11 @@ public final class GlDeviceSmoke {
 						16, 16, 1, 1, 1, EnumSet.of(TextureUsage.DEPTH_TARGET, TextureUsage.SAMPLED)));
 				for (final boolean scissorTest : new boolean[] { false, true }) {
 					if (scissorTest) {
-						GL11C.glEnable(GL11C.GL_SCISSOR_TEST);
+						api.gl.glEnable(Gl.GL_SCISSOR_TEST);
 					} else {
-						GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
+						api.gl.glDisable(Gl.GL_SCISSOR_TEST);
 					}
-					cache.flag(GlFlag.flag_scissorTest, scissorTest, GlWriter.INSTANCE);
+					cache.flag(GlFlag.flag_scissorTest, scissorTest, fresh.writer());
 					try (Frame frame = fresh.beginFrame()) {
 						try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("resolve",
 								List.of(new ColorAttachment(TextureView.of(msaa), LoadOp.CLEAR, StoreOp.DONT_CARE, Color.BLUE, TextureView.of(color))),
@@ -518,13 +587,13 @@ public final class GlDeviceSmoke {
 								null))) {
 							// the clears are done at the opening
 						}
-						require(GL11C.glIsEnabled(GL11C.GL_SCISSOR_TEST) == scissorTest && cache.isFlagApplied(GlFlag.flag_scissorTest) == scissorTest,
+						require(enabled(Gl.GL_SCISSOR_TEST) == scissorTest && cache.isFlagApplied(GlFlag.flag_scissorTest) == scissorTest,
 								"the scissor test is back: " + scissorTest);
 						final PixelData pixels = frame.encoder().readback(TextureView.of(color), new PixelRect(0, 0, 16, 16)).await();
 						require((pixels.data()[0] & 0xFF) == 0 && (pixels.data()[2] & 0xFF) == 255, "the colour was resolved, blue");
 					}
 				}
-				GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
+				api.gl.glDisable(Gl.GL_SCISSOR_TEST);
 				for (final GpuTexture texture : List.of(msaa, msaaDepth, color, depth)) {
 					fresh.destroyLater(texture);
 				}
@@ -543,11 +612,11 @@ public final class GlDeviceSmoke {
 			TransferScenarios.blitIntoTheWindow(device, System.out::println);
 		});
 		check("transfers: sRGB blits decode and encode, the mips of an sRGB texture in linear light", () -> {
-			require(!GL11C.glIsEnabled(GL30C.GL_FRAMEBUFFER_SRGB), "GL_FRAMEBUFFER_SRGB is off before the blits");
+			require(!enabled(Gl.GL_FRAMEBUFFER_SRGB), "GL_FRAMEBUFFER_SRGB is off before the blits");
 			TransferScenarios.srgbBlits(device, System.out::println);
 			TransferScenarios.srgbMips(device, System.out::println);
 			// the blit turned it on for itself only: the clear of the next pass must not be encoded
-			require(!GL11C.glIsEnabled(GL30C.GL_FRAMEBUFFER_SRGB), "GL_FRAMEBUFFER_SRGB is off again after the blits");
+			require(!enabled(Gl.GL_FRAMEBUFFER_SRGB), "GL_FRAMEBUFFER_SRGB is off again after the blits");
 		});
 		check("transfers: texture copies and blits read back", () -> {
 			TransferScenarios.textureCopies(device, System.out::println);
@@ -569,7 +638,7 @@ public final class GlDeviceSmoke {
 			InterruptScenarios.multisampleResolvesAcrossSegments(device, System.out::println);
 		});
 		check("dither: off on the context the device was made for", () -> {
-			require(!GL11C.glIsEnabled(GL11C.GL_DITHER), "GL_DITHER is on: the device switches it off once, the interface no longer does it every frame");
+			require(!enabled(Gl.GL_DITHER), "GL_DITHER is on: the device switches it off once, the interface no longer does it every frame");
 		});
 		check("frames: the ring grows when a frame asks for more than its region", () -> {
 			final TransientSlice before;

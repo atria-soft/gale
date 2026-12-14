@@ -4,7 +4,6 @@ import java.lang.foreign.Arena;
 
 import org.atriasoft.gale.render.BufferDesc;
 import org.atriasoft.gale.render.GpuBuffer;
-import org.lwjgl.opengl.GL15C;
 
 /** A buffer of the OpenGL device: one immutable-storage buffer object (DSA), or the persistently mapped buffer of the ring. */
 final class GlBuffer extends GlObject implements GpuBuffer {
@@ -58,6 +57,6 @@ final class GlBuffer extends GlObject implements GpuBuffer {
 			this.mapping.close();
 		}
 		// a mapped buffer is unmapped by its deletion
-		GL15C.glDeleteBuffers(this.name);
+		owner().api().deleteBuffer(this.name);
 	}
 }

@@ -27,7 +27,7 @@ le moins de changements ; ils restent ouverts.
 | `gale-vk` | `render.vk`, `render.vk.ffi` | `gale` (FFM, aucun natif livré : `libvulkan` vient du pilote) |
 | `gale-null` | `render.nil` | `gale` |
 
-- **La fenêtre AWT reste dans `gale`** : `window.awt` est du JDK pur (Swing, entrées, curseurs, glisser-déposer, pipette) et
+- *(Historique : la fenêtre AWT, `window.awt`, `GlAwtSurface`, `lwjgl3-awt` et `lwjgl-jawt` ont été supprimés par le lot S5.6, `SDL_S5.md`.)* **La fenêtre AWT reste dans `gale`** : `window.awt` est du JDK pur (Swing, entrées, curseurs, glisser-déposer, pipette) et
   demande son canevas au backend par le service `AwtSurfaceFactory`. Le canevas GL (`GlAwtSurface`, `lwjgl3-awt`, `lwjgl-jawt`)
   part avec `gale-gl`. **Pas de module `gale-awt`** : le seul canevas AWT est GL (pas d'`AWTVKCanvas`, `RENDER_VULKAN.md`), il
   viendrait toujours avec `gale-gl`. Le prix : le jeu en SDL + GL tire `lwjgl3-awt` (un petit jar, sans natif à lui) sans s'en

@@ -152,7 +152,7 @@ function glGetStringi
 function glDebugMessageCallback
 function glDebugMessageControl
 
-# Constants of render.gl (176)
+# Constants of render.gl (177)
 constant GL_ACTIVE_ATTRIBUTES
 constant GL_ACTIVE_ATTRIBUTE_MAX_LENGTH
 constant GL_ACTIVE_UNIFORMS
@@ -220,6 +220,7 @@ constant GL_FUNC_SUBTRACT
 constant GL_GEQUAL
 constant GL_GREATER
 constant GL_HALF_FLOAT
+constant GL_INFO_LOG_LENGTH
 constant GL_INT
 constant GL_INT_VEC2
 constant GL_INT_VEC3
@@ -365,3 +366,27 @@ constant GL_TIMEOUT_IGNORED
 constant GL_ALREADY_SIGNALED
 constant GL_CONDITION_SATISFIED
 constant GL_TRUE
+
+# Added for S5.9 (the debug output): the sources and the types of a message, the identifiers of the objects that carry a label, two errors
+# for the check that provokes one
+constant GL_DEBUG_SOURCE_WINDOW_SYSTEM
+constant GL_DEBUG_SOURCE_SHADER_COMPILER
+constant GL_DEBUG_SOURCE_THIRD_PARTY
+constant GL_DEBUG_SOURCE_OTHER
+constant GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR
+constant GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR
+constant GL_DEBUG_TYPE_PORTABILITY
+constant GL_DEBUG_TYPE_PERFORMANCE
+constant GL_DEBUG_TYPE_OTHER
+constant GL_DEBUG_TYPE_PUSH_GROUP
+constant GL_DEBUG_TYPE_POP_GROUP
+constant GL_DONT_CARE
+constant GL_VERTEX_ARRAY
+constant GL_SAMPLER
+constant GL_SHADER
+constant GL_INVALID_ENUM
+constant GL_INVALID_VALUE
+constant GL_INVALID_OPERATION
+# the callback already set on a context (a second device on it leaves the first one's alone)
+function glGetPointerv
+constant GL_DEBUG_CALLBACK_FUNCTION

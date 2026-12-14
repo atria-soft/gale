@@ -82,6 +82,7 @@ public final class GlFunctions {
 	private final MethodHandle glGetNamedBufferSubData;
 	private final MethodHandle glGetNamedFramebufferAttachmentParameteriv;
 	private final MethodHandle glGetNamedFramebufferParameteriv;
+	private final MethodHandle glGetPointerv;
 	private final MethodHandle glGetProgramInfoLog;
 	private final MethodHandle glGetProgramiv;
 	private final MethodHandle glGetShaderInfoLog;
@@ -225,6 +226,7 @@ public final class GlFunctions {
 		this.glGetNamedBufferSubData = Gl.link(provider, "glGetNamedBufferSubData", FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS), false, absent);
 		this.glGetNamedFramebufferAttachmentParameteriv = Gl.link(provider, "glGetNamedFramebufferAttachmentParameteriv", FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS), false, absent);
 		this.glGetNamedFramebufferParameteriv = Gl.link(provider, "glGetNamedFramebufferParameteriv", FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS), false, absent);
+		this.glGetPointerv = Gl.link(provider, "glGetPointerv", FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT, ValueLayout.ADDRESS), false, absent);
 		this.glGetProgramInfoLog = Gl.link(provider, "glGetProgramInfoLog", FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS), false, absent);
 		this.glGetProgramiv = Gl.link(provider, "glGetProgramiv", FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS), false, absent);
 		this.glGetShaderInfoLog = Gl.link(provider, "glGetShaderInfoLog", FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS), false, absent);
@@ -1192,6 +1194,19 @@ public final class GlFunctions {
 	public void glGetNamedFramebufferParameteriv(final int framebuffer, final int pname, final MemorySegment param) {
 		try {
 			this.glGetNamedFramebufferParameteriv.invokeExact(framebuffer, pname, param);
+		} catch (final Throwable error) {
+			throw Gl.rethrow(error);
+		}
+	}
+
+	/**
+	 * glGetPointerv (OpenGL 1.1).
+	 * @param pname {@code GLenum}
+	 * @param params {@code void **}
+	 */
+	public void glGetPointerv(final int pname, final MemorySegment params) {
+		try {
+			this.glGetPointerv.invokeExact(pname, params);
 		} catch (final Throwable error) {
 			throw Gl.rethrow(error);
 		}

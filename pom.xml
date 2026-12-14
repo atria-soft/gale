@@ -41,7 +41,7 @@
 		<module>gale-null</module>
 		<!-- the Vulkan backend (render.vk): FFM, no LWJGL, libvulkan comes from the driver -->
 		<module>gale-vk</module>
-		<!-- the OpenGL backend (render.gl), the only module of gale that pulls LWJGL and its natives -->
+		<!-- the OpenGL backend (render.gl): FFM too, the functions of the context come from SDL3 -->
 		<module>gale-gl</module>
 	</modules>
 

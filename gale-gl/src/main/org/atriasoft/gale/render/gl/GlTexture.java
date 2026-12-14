@@ -2,8 +2,6 @@ package org.atriasoft.gale.render.gl;
 
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.TextureDesc;
-import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.GL30C;
 
 /**
  * A texture of the OpenGL device: a texture object, or a renderbuffer when it is only an attachment (RENDER_API.md
@@ -88,10 +86,10 @@ final class GlTexture extends GlObject implements GpuTexture {
 		}
 		if (this.renderbuffer) {
 			owner().attachmentReleased(this);
-			GL30C.glDeleteRenderbuffers(this.name);
+			owner().api().deleteRenderbuffer(this.name);
 		} else {
 			owner().textureReleased(this);
-			GL11C.glDeleteTextures(this.name);
+			owner().api().deleteTexture(this.name);
 		}
 	}
 }

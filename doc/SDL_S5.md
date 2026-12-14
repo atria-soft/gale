@@ -346,17 +346,24 @@ pour les `vkCmd*` sur ce poste, `RENDER_VULKAN.md:1045-1046`). Même règle que 
 bloquent ni ne rappellent (états, liaisons, `glProgramUniform*`, `glViewport`, `glScissor`, les réglages `glVertexArray*` et
 `glNamed*` sans lecture) ; **jamais** pour `glClientWaitSync`, `glReadPixels`, `glGetTextureSubImage`, `glMapNamedBufferRange`, la
 compilation et l'édition de liens, `glGetError` (un appel critique tient le fil hors des points de sûreté du ramasse-miettes) ; et
-**aucun** quand un rappel de débogage est posé (S5.9 : le pilote peut rappeler pendant l'appel). **Pas de `glDraw*` ni de `glUseProgram` critiques tant que S5.8 n'a pas mesuré** : un dessin peut compiler une variante de shader (llvmpipe, radeonsi) ou attendre `glthread` dans l'appel, hors point de sûreté ; S5.8 les marque (`-Xlog:safepoint`, `GlDrawCost`) seulement si la mesure le permet. `GlBindgenTest` verrouille la règle. **Garde** : `glDebugMessageCallback` d'une table `criticalCalls` lève `IllegalStateException` pour un rappel non nul (un rappel synchrone pendant un appel critique ferait planter la JVM) ; S5.8/S5.9 : poser le rappel sur une table `criticalCalls=false`, et ne jamais mêler un rappel de débogage LWJGL à des appels critiques sur un même contexte pendant la transition de S5.8. Deux jeux de poignées, comme
+**aucun** quand un rappel de débogage est posé (S5.9 : le pilote peut rappeler pendant l'appel). **`glDraw*` et `glUseProgram` restent des appels ordinaires : S5.8 a mesuré (section 8)** : un dessin peut compiler une variante de shader (llvmpipe, radeonsi) ou attendre `glthread` dans l'appel, hors point de sûreté ; S5.8 les marque (`-Xlog:safepoint`, `GlDrawCost`) seulement si la mesure le permet. `GlBindgenTest` verrouille la règle. **Garde** : `glDebugMessageCallback` d'une table `criticalCalls` lève `IllegalStateException` pour un rappel non nul (un rappel synchrone pendant un appel critique ferait planter la JVM) ; S5.8/S5.9 : poser le rappel sur une table `criticalCalls=false`, et ne jamais mêler un rappel de débogage LWJGL à des appels critiques sur un même contexte pendant la transition de S5.8. Deux jeux de poignées, comme
 `VkDeviceFunctions(…, criticalCommands)`. Mesure en S5.8 : une étape `GlDrawCost` de `gl-device-check.sh` (N dessins d'une passe,
 ns par dessin, LWJGL contre FFM normal contre FFM critique, alternés et préchauffés comme R6.5) ; l'utilisatrice juge sur son GPU
 (S5.11 ; R6bis a noté GL ≈ 158 images/s sur sa Radeon 780M à 165 Hz, `RENDER_BACKENDS.md:322`).
+
+**Réserve `glthread` (revue de S5.8) : par défaut les appels courts ne sont PAS critiques.** Avec Mesa `glthread` (radeonsi), un appel d'état est mis en file
+dans un lot et peut attendre qu'il y ait de la place dans la file, derrière des dessins qui compilent des variantes de shader : c'est la raison pour laquelle `glDraw*` reste
+ordinaire, et elle vaut aussi pour `glEnable`, `glBind*`, `glProgramUniform*`, `glViewport`, `glNamedFramebufferTexture*`. `GlDrawCost` n'a tourné que sur llvmpipe, qui n'a pas
+de `glthread`. La table critique reste générée et le mécanisme (`GlDevice(provider, cache, criticalCalls)`) aussi, mais `-Dgale.gl.critical` vaut `false` par défaut ;
+`-Dgale.gl.critical=true` la remet, pour la mesure de S5.11 sur la Radeon : `GlDrawCost` (appels d'état compris) en critique contre ordinaire, avec le temps d'arrivée au point de
+sûreté, puis décision du défaut.
 
 ### 3.6 Débogage (S5.9, facultatif)
 
 Aujourd'hui aucun rappel (§1.7). Avec FFM, sous `gale.debug` : contexte de débogage (`SDL_GL_CONTEXT_FLAGS` =
 `SDL_GL_CONTEXT_DEBUG_FLAG`), `glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS)`, `glDebugMessageCallback` sur un *upcall stub*
 (`Linker.upcallStub`, arène de l'appareil ; le rappel journalise avec le nom de l'objet, ne lève jamais, compte, comme
-`VkDebugMessenger`), liaison non critique. Pas nécessaire à la parité : le chemin LWJGL n'en avait pas.
+`VkDebugMessenger`), liaison non critique. Pas nécessaire à la parité : le chemin LWJGL n'en avait pas. **Fait en S5.9 (§8).**
 
 ### 3.7 OpenGL sans écran
 
@@ -414,9 +421,9 @@ dementia.
 | **S5.6** suppression d'AWT | gale 3 (paquet et tests ; `gale-gl` et pom ; choix, messages, cliquet), dementia 2 (code ; outils et docs) ; ≈ −3 500 lignes | §4, lignes AWT | `mvn test` complet de gale et de dementia ; filet GL complet ; `smoke.sh`, `smoke-inputs.sh` ; éditeurs compilés et lancés | S5.7 |
 | **S5.7** générateur GL | gale 2 (générateur, liste, script, test de fraîcheur ; puis les liaisons générées, sans appelant) ; ≈ 700 lignes + le code généré | §3.1, §3.2 | `tools/gl-bindings.sh` (0 écart avec `cc`), `GlBindingsFreshTest` | dès S5.0 ; **fait le 2026-12-13**, voir §8 |
 | **S5.8** `gale-gl` en FFM | gale 4–6 : (a) `GlFunctions` chargées à la création de l'appareil, `GlCaps`, `GlScratch`, `GlDrawCost` ; (b–d) les classes par groupes (états et écrivain ; programmes ; passes, frames, envois, cibles, formats), LWJGL et FFM côte à côte sur le même contexte courant ; (e) LWJGL retiré, cliquets inversés | §3.3 à §3.5, §3.8 | chaque commit : filet rapide ; (a) et (e) : filet GL complet, `mvn test` complet, coût d'un dessin | non : tout `render.gl` ; prévenir l'autre session |
-| **S5.9** débogage GL | gale 1 ; petit | §3.6 | `gl-device-check.sh` sous `gale.debug` : un message provoqué reçu avec le nom de l'objet, 0 autre | après S5.8 |
+| **S5.9** débogage GL | gale 1 ; petit | §3.6 | `gl-device-check.sh` sous `gale.debug` : un message provoqué reçu avec le nom de l'objet, 0 autre (**fait 2026-12-14, §8**) | après S5.8 |
 | **S5.10** paquet | dementia 1–2 ; petit | §3.8 | `dist-check.sh` ; `dist-smoke.sh` (Docker, réseau : l'utilisatrice) | après S5.8 |
-| **S5.11** essai sur son GPU | aucun | le jeu et un éditeur sous `--backend=gl` : images par seconde avant et après S5.8 ; Vulkan inchangé | son verdict | — |
+| **S5.11** essai sur son GPU | aucun | le jeu et un éditeur sous `--backend=gl` : images par seconde avant et après S5.8 ; Vulkan inchangé ; `GlDrawCost` sur sa Radeon, appels d'état critiques contre ordinaires (`-Dgale.gl.critical`), puis décision du défaut | son verdict | — |
 
 ## 6. Risques
 
@@ -681,3 +688,104 @@ Faits et choix (interprétation du design, à relire) :
   la racine porte `_NET_SUPPORTING_WM_CHECK` (un gestionnaire de fenêtres : ce n'est pas un Xvfb nu). Rejoué : eMapFactory, eMapFactoryZeroK et les labos d'eFlora,
   eArchi, eFauna, au défaut, en `-Dgale.backend=gl` et en `-Dgale.backend=vulkan -Dgale.vk.device=cpu` : 15 / 15, code 0.
 - `WindowContextFallbackTest` couvre le cas de S5.4 où le repli est le même fournisseur SDL (Vulkan qui ne s'ouvre pas, OpenGL dans une nouvelle fenêtre SDL).
+
+### S5.6 : suppression de la fenêtre AWT (2026-12-14, branche `s5.6-awt-removal`, hors develop)
+
+Faite sur la branche `s5.6-awt-removal` de chaque dépôt touché (gale, dementia, ewol, ege, eMapFactory, eMapFactoryZeroK), **pas sur develop** : l'essai à la
+main de S5.5 n'est pas fait ; fusion en avance rapide quand l'utilisatrice l'aura fait.
+
+- **Supprimé (gale)** : `window/awt` (14 fichiers) et ses 8 tests, `GlAwtSurface`, `GlAwtSurfaceFactory`, `GlSwapInterval` (+ test), la ligne `awt` des services
+  (`WindowBackendProvider`, `AwtSurfaceFactory`), `lwjgl3-awt` et `lwjgl-jawt` des poms de `gale-gl`. `-Dgale.window=awt` : `GaleStartException` dont le message
+  nomme SDL3 et `-Dgale.backend=gl` (`Backends.AWT_REMOVED`) ; `setPreferredWindow("awt")` donne le `WARN` des noms inconnus. Le repli de fenêtre de S1.7
+  (`Pick.fallback`) est supprimé ; `fallbackBackend` (OpenGL dans une nouvelle fenêtre SDL3 quand celle de Vulkan ne s'ouvre pas) reste. Les tests de
+  `Backends` utilisent une fenêtre factice `glonly` à la place d'`AwtWindowProvider`. `SystemProbe` ne regarde plus `XToolkit`.
+- **Cliquet** `AwtWindowRatchetTest` (gale) : aucun source de `src/main` des quatre modules (`gale`, `gale-null`, `gale-vk`, `gale-gl`) ne nomme `javax.swing`,
+  `java.awt.{event,dnd,datatransfer,im}`, ni `java.awt.{Frame, Window, Dialog, Component, Container, Canvas, Robot, Toolkit, EventQueue, KeyboardFocusManager,
+  GraphicsEnvironment, GraphicsDevice, MouseInfo, Cursor}` ; l'imagerie (`java.awt.image`, `geom`, `Graphics2D`, `Color`, `RenderingHints`, `BasicStroke`,
+  `Rectangle`) reste permise. Il vérifie aussi que `window/awt`, son fichier de services et `GlAwtSurface` restent absents.
+- **dementia** : `--window=awt` et `-Dgale.window=awt` refusés (sortie 2, même message) ; `--window=sdl` seul reste ; `releaseFocusTraversalKeys`, `DementiaTest`
+  (AWT seul), la source « AWT input locale » de `KeyboardLayoutDetector`, `--add-opens java.desktop/sun.awt.X11` (lanceur, `play.sh`, `smoke.sh`,
+  `reference-images.sh`, `scene-bench.sh`, `launcher-test.sh`) et `lwjgl3-awt` de `licenses.txt` supprimés ; `CrashReport.windowHint` conseille SDL3 et
+  `--backend=gl`. Scripts : `smoke.sh` (`awt` refusé), `smoke-inputs.sh` (`sdl` seul ; `awt` et `both` refusés), `dist-smoke.sh` (plus de passe `awt`),
+  `reference-images.sh` (`REF_WINDOW=awt` refusé). eMapFactory et ZeroK : `editor-reference.sh` refuse `REF_WINDOW=awt` / `--window awt`. ewol : plus d'`--add-opens`
+  dans `showcase.sh`, docs.
+- **Reste pour S5.8** : LWJGL (`GlContextLoader`, `GlContextLoaderTest`, les liaisons `org.lwjgl.*`) est toujours là ; `ModuleBoundary.LWJGL` ne liste plus que
+  `org.lwjgl.system.Library` et `org.lwjgl.opengl.GL`. L'éprouvette de couleur n'a plus que le portail (plus de `Robot`). Plus aucune `--add-opens` n'est utile.
+- **Vérifié sur la branche** (dépôts construits contre le gale de la branche, dépôt Maven privé, `lourd`, lavapipe et llvmpipe seuls) : suites complètes gale
+  (526 + 218 + 167 + 139 tests), ewol 2094, ege 360, eMapRender 100, loader3d 57, eMapFactory 69, eMapFactoryZeroK 60, eFlora 636, eArchi 517, eFauna 22,
+  dementia 3683, 0 échec ; filets de pixels à 0 pixel : ewol `ui-reference` 24/24, ege `scene-check` (6 scènes), éditeurs 16/16 et 18/18, dementia
+  `reference-images` 9/9 et `scene-bench` ; gale `render-api-check`, `gl-device-check`, `sdl-input-check`, `sdl-x11-input-check`, `vk-fallback-check` ;
+  `exit-check.sh` des deux éditeurs et des trois labos, au défaut, en `gl` et en `vulkan` (cpu) : 15/15, code 0 ; `lab-smoke.sh` des trois labos : code 0 ;
+  dementia `--window=awt` : sortie 2 avec le message.
+
+### S5.8 : `gale-gl` en FFM, plus aucun LWJGL (2026-12-14, branche `s5.8-gl-ffm` de gale, issue de `s5.6-awt-removal`, hors develop)
+
+Commits (gale, 8, plus les fusions de develop et de `s5.6-awt-removal`) : `GlApi`, `GlCaps`, `GlScratch` ; l'écrivain d'états ; les programmes ; les objets,
+passes et transferts ; suppression de LWJGL ; `GlDrawCost` ; documentation (2). Aucun autre dépôt touché (le paquet est S5.10).
+
+- **Ce qui remplace LWJGL.** `GL.create` / `GlContextLoader` (global à la JVM) : `GlDevice` charge **sa** table `GlFunctions` par `GlContextSurface.procAddress`
+  (`SDL_GL_GetProcAddress`) à sa création ; plus d'état global à défaire à la fermeture de la fenêtre. `GlCaps` (enregistrement, `Source`, `parseVersion`,
+  `describe()`) lit la version et les extensions avec les fonctions de base **avant** `linkOptional` ; un contexte plus ancien que 4.5, ou à qui manque une
+  fonction de base, est refusé avec `describe()` dans le message (`GlBackendProvider` ajoute « gale needs OpenGL 4.5 and 32 texture units »). `GlApi` : les
+  fonctions, `GlScratch` (64 Ko, allocateur à marques, comme `VkScratch`) et les petits lecteurs (`integer`, `floats`, `string`, `programi`, journaux, `create*` /
+  `delete*`, `objectLabel`, `pushDebugGroup`). `MemoryStack` / `BufferUtils` : le scratch, ou une `Arena` confinée pour une source de shader ou un tableau variable ;
+  `GlWriter` n'est plus un singleton mais un objet du périphérique (`GlDevice.writer()`) ; les pointeurs sont des `MemorySegment` natifs (`GlDevice.withNative`
+  recopie un tas), `glGetString` rend un segment de taille 0 (`reinterpret` avant `getString`), les décalages de `glDrawElements` sont `MemorySegment.ofAddress`,
+  les fences sont des adresses (`GlFences`). Constantes : `GLnn.GL_X` devient `Gl.GL_X`. Un seul ajout à `tools/gl-subset.txt` : `GL_INFO_LOG_LENGTH`
+  (`gl-bindings.sh` : 130 prototypes, 12 types, 209 constantes vérifiés par `cc`).
+- **Supprimé.** `GlContextLoader` et `GlContextLoaderTest` (9 tests de l'état global), les dépendances `lwjgl` et `lwjgl-opengl`, les profils et propriétés de natifs de
+  `gale-gl/pom.xml`, `-Dorg.lwjgl.opengl.explicitInit` (jamais plus posé ; `RUNTIME.md`). Les classes de gale ne nomment plus `org.lwjgl` ; le jar de `gale-gl` n'en contient
+  aucune entrée.
+- **Cliquets.** `RenderApiLwjglRatchetTest` (4 tests) : aucun `org.lwjgl` dans les sources de `src/main` et de `src/test` des quatre modules, aucun groupe, artefact ni
+  propriété `lwjgl` dans leurs poms, aucune classe compilée de `target/classes` qui le nomme (il vérifie par un essai à vide qu'il attrape `// org.lwjgl.opengl.GL11`) ; les
+  fichiers permis à le nommer sont lui-même, `ModuleBoundary` et `BackendSeamRatchetTest`. `ModuleBoundary.LWJGL` ne sert plus qu'à affirmer l'absence (et `LWJGL_NATIVES`) :
+  `GaleGlBoundaryTest.lwjglIsGone`, `noNativeOfLwjglComesWithIt`, et les trois autres tests de module. La classe de test des modules en aval n'a plus aucun jar `lwjgl` (classpath des
+  éditeurs et des labos vérifiés).
+- **`GlDrawCost`** (sources de test de `gale-gl`, dernière étape de `gl-device-check.sh` ; `GALE_DRAW_COST=0` la passe). Trois modes : `ns` (20 000 dessins d'une passe sur un
+  périphérique aux appels courts critiques et sur un autre qui ne l'est pas, alternés, 3 tours de chauffe, médiane de 9 tours ; puis `glDrawArrays` et `glUseProgram` bruts en
+  poignée ordinaire et en poignée critique), `ttsp-normal` et `ttsp-critical` (5 s de `glDrawArrays` bruts pendant qu'un fil réclame un point de sûreté chaque milliseconde ;
+  durée de chaque appel, et temps d'arrivée au point de sûreté lu dans `-Xlog:safepoint`). Un périphérique se construit avec ou sans appels critiques :
+  `GlDevice(provider, cache, criticalCalls)`, `-Dgale.gl.critical=true` (le défaut est faux depuis la revue, voir §3.5). Mesures sur ce poste, llvmpipe, machine partagée donc bruyante (la 1re ligne est la base LWJGL du
+  commit de S5.6, le même banc par `GlDevice(cache)`, 3 passes d'un même script) :
+  - passe de l'API, ns par dessin (ordinaire, puis critique entre parenthèses ; LWJGL : le même banc sur le commit de S5.6, ses deux colonnes sont deux périphériques ordinaires,
+    donc le bruit) : LWJGL 952 (943) | 658 (666) | 753 (770) ; FFM 927 (926) | 646 (602) | 2921 (1790, machine chargée) | 1274 (1175) ; FFM n'est pas plus lent que LWJGL
+    et les appels courts critiques ne donnent que 0 à 8 % d'un dessin, dans le bruit des deux colonnes LWJGL ;
+  - `glDrawArrays` brut : 891 ns ordinaire, 901 critique | 806, 783 | 2543, 2533 | 1220, 1050 ; `glUseProgram` : 179, 164 | 158, 154 | 311, 375 | 283, 247 ns ;
+  - temps d'arrivée au point de sûreté pendant les dessins : moyenne 48 µs (ordinaire) contre 72 µs (critique) | 57 contre 95 | 84 contre 227 | 56 contre 59 ; maximum 21 à 40 ms dans les deux
+    cas (le fil attend le pilote, le fil de dessin de llvmpipe ou le planificateur) ; **plus de 100 µs : 94 fois contre 204** (1re mesure).
+  **Décision : `glDraw*` et `glUseProgram` ne sont pas critiques.** Le gain n'est pas distinguable du bruit (au mieux 15 % d'un dessin de 1 µs, soit 150 ns, en une mesure sur
+  quatre, et le contraire en une autre) alors que le temps d'arrivée au point de sûreté est le même ou pire, et que les dessins de llvmpipe attendent jusqu'à des dizaines de
+  millisecondes : un appel critique y tiendrait un ramasse-miettes en attente. Aucun marqueur ajouté à `gl-subset.txt` (les liaisons sont inchangées, `GlBindgenTest` aussi).
+  Le jugement sur le GPU réel reste à S5.11 : relancer `GlDrawCost` sur la Radeon, où un dessin est court.
+  **Revue : le défaut devient « non critique ».** Ces mesures sont celles de llvmpipe, sans `glthread` : sur radeonsi un appel d'état marshalé peut bloquer quand le lot est plein,
+  derrière des dessins qui compilent (§3.5). `-Dgale.gl.critical` vaut `false` par défaut, `true` allume la table critique. `GlDrawCost` mesure aussi des appels d'état bruts
+  (`glEnable`, `glBindTextureUnit`) en poignée ordinaire et critique.
+  **Tâche de S5.11** : lancer `GlDrawCost` (`ns`, `ttsp-normal`, `ttsp-critical`) sur la Radeon, les appels d'état critiques contre ordinaires avec le temps d'arrivée au point de
+  sûreté, puis décider du défaut.
+- **Mesure avant/après de l'image** (`render-api-check`, `gl-device-check`) : mêmes pixels qu'avant, md5 de `api.rgba` et `api-mode.rgba` `8db4872b1b4b0e3dbbf1c94e066adfb6`
+  à chaque commit.
+- **Vérifié sur la branche fusionnée avec develop et `s5.6-awt-removal`** (lourd, dépôt Maven privé, llvmpipe et lavapipe seuls ; les autres dépôts à leur branche `s5.6-awt-removal`
+  ou à develop, sans changement) : suites de gale 528 (4 ignorés) + 218 + 167 + 139, 0 échec ; `gl-bindings-check`, `vk-fallback-check`, `sdl-input-check`, `sdl-x11-input-check
+  --backend gl`, `gl-device-check` (31 PASS), `render-api-check` GL et `--backend vulkan` : sortie 0 ; ewol 2096 tests (3 échecs de minuterie, `CarouselTest` x2 et `FolderTreeTest`, sous charge
+  de la machine ; verts en les relançant seuls), ege, eMapRender, loader3d, eMapFactory, eMapFactoryZeroK : 0 échec ; filets à 0 pixel : ewol `ui-reference` 24/24, ege `scene-check` (6 scènes),
+  éditeurs 16/16 et 18/18 ; `exit-check.sh` des deux éditeurs et des trois labos, au défaut, en `gl` et en `vulkan` (cpu) : 15/15 ; `lab-smoke.sh` des trois labos ; dementia 3690 tests, 0 échec ; `reference-images` GL 9/9 et `scene-bench` (5) à 0 pixel (`REF_FUZZ=0 REF_MAX_PIXELS=0`) ; `smoke.sh range --backend=gl` : code 0. Aucun nom de GPU réel (RADV, radeonsi, NVIDIA) dans les journaux : llvmpipe et lavapipe seuls.
+- **Pour S5.9** : le périphérique crée sa table avec `GlDevice.criticalCallsAllowed()` ; un rappel de débogage veut `criticalCalls=false` pour **toute** la table de ce contexte
+  (`glDebugMessageCallback` d'une table critique lève). `GlApi.objectLabel` et `pushDebugGroup` existent déjà (`KHR_debug`, coupés à 8192 octets). Aucun rappel de débogage LWJGL n'existait.
+- **Pour S5.10** : plus aucun jar `lwjgl*` dans le classpath d'une application (vérifié pour les éditeurs et les labos) ; dementia garde à nettoyer ses natifs LWJGL, `-Dorg.lwjgl.librarypath`, la
+  ligne `smoke.sh:69` sur `explicitInit`, la mention LWJGL de son `pom.xml:67`, `licenses.txt`, `jdk.unsupported` si `jdeps` le permet ; `ewol` `Widget.java:1140` filtre encore le préfixe
+  de classe `org.lwjgl.` (sans effet) ; les poms d'`ewol`/`ege`/éditeurs ont un commentaire « OpenGL (LWJGL) ».
+
+### S5.9 : le débogage GL (2026-12-14, branche `s5.9-gl-debug` de gale, issue de `s5.8-gl-ffm`, hors develop)
+
+Commits (gale, 5) : le contexte de débogage de la fenêtre SDL ; `GlDebugOutput` et son branchement dans `GlDevice` ; le contrôle de `gl-device-check.sh` et son essai négatif ; documentation (2). Aucun autre dépôt touché.
+
+- **Comment le drapeau arrive au contexte.** `SdlWindow.glAttributes` pose `SDL_GL_CONTEXT_FLAGS` (`Sdl.GL_CONTEXT_FLAGS` = 19) à `SDL_GL_CONTEXT_DEBUG_FLAG` (1) sous `DebugSetting.enabled()`, avant `SDL_GL_CreateContext`, avec les autres attributs (`SdlWindow.glContextFlags`, pur, testé ; les deux constantes sont dans `SdlConstantsCheck`, vérifiées contre `SDL_video.h`). La fenêtre ne nomme rien de `render.gl` : `GlDevice` voit le contexte par `GL_CONTEXT_FLAGS` et la ligne `SDL OpenGL context: ...` finit par `debug context`. Sans `gale.debug` le drapeau vaut 0 : le contexte demandé est celui d'avant (ewol 24/24 et dementia 9/9 à 0 pixel, `api.rgba` et `api-mode.rgba` toujours `8db4872b1b4b0e3dbbf1c94e066adfb6`).
+- **`GlDebugOutput`** (`render.gl`, public, une instance par appareil sous `gale.debug`) : `glEnable(GL_DEBUG_OUTPUT)` et `GL_DEBUG_OUTPUT_SYNCHRONOUS`, puis `glDebugMessageCallback` sur un `Linker.upcallStub` d'une arène `Arena.ofShared()` de l'appareil. Retirer le rappel (`NULL`) puis fermer l'arène se fait à la fermeture de l'appareil, **après** les suppressions différées ; si le contexte est vivant mais que le fil n'est pas celui du rendu, le rappel ne peut pas être retiré : l'arène reste ouverte (quelques octets) plutôt que de laisser au pilote un pointeur mort ; contexte perdu (`abandon`) : l'arène **n'est jamais fermée** (le contexte peut vivre encore, rappel posé, jusqu'à `SDL_GL_DestroyContext` : un message du pilote sauterait dans une mémoire libérée) ; elle ne se ferme que si le rappel a été remis à `NULL` sur le fil de rendu, contexte courant, et seulement s'il était encore le nôtre (`glGetPointerv`). **Un rappel par contexte** : un second appareil sur un contexte qui a déjà un rappel (le nôtre ou un autre) n'en pose pas et le dit au niveau INFO ; ses messages vont au premier, et s'arrêtent avec lui. Une table `criticalCalls` demandée sur un contexte qui a déjà un rappel retombe en appels ordinaires (WARN).
+- **Sûreté de l'upcall.** Le corps entier est dans `try { ... } catch (Throwable)` (le journal d'erreur de la panne est lui-même protégé) ; **le compte de la gravité passe d'abord** et ne peut pas échouer, le texte vient après (lu avec sa longueur, ou jusqu'au zéro, à 4096 octets au plus ; un pointeur nul donne un texte vide). Test `GlDebugOutputTest` : le pilote est joué par un appel descendant sur le stub lui-même, un message dont la mémoire est déjà libérée n'échappe pas et se compte. Même règle que `VkDebugMessenger`.
+- **Comptes et journal.** `highCount`, `mediumCount`, `lowCount`, `notificationCount`, `errorCount` (type erreur, quelle que soit la gravité), `problems()` (1024 derniers, haute, moyenne, basse), `notes()` (64), `summary()` ; une ligne `OpenGL debug output: N high, ...` à la fermeture de l'appareil. Haute : `error` avec la pile Java de l'appel (le rappel est synchrone, sur le fil de l'appel fautif) ; moyenne : `warn` avec la pile ; basse : `debug` ; notification : `trace`. **Limite** : un message (source, type, id) est journalisé 3 fois, puis seulement compté (4096 messages suivis au plus). Le texte du pilote reçoit à la suite les groupes de débogage ouverts (`GlFrame.pushDebugGroup` / `popDebugGroup`, comme Vulkan) et, pour un objet nommé **par son numéro** dans le texte (`program 3`, `texture 7`, `buffer 2`...), son étiquette : `GL_INVALID_OPERATION in glUseProgram(program 1 not linked) [program 1 = "provoked program"]`. Mesa dit le numéro pour certains appels (programme, framebuffer) et pas pour d'autres (`glNamedBufferSubData(offset 0 + size 64 > buffer size 16)` ne nomme pas le tampon) : le nom de l'objet n'est donné que quand le pilote le désigne ; une étiquette est celle du dernier `glObjectLabel` pour ce numéro (un numéro réutilisé après une suppression garde la dernière étiquette posée).
+- **Table non critique.** `GlDevice(provider, cache)` fait sa table avec `criticalCallsAllowed() && !DebugSetting.enabled()` : sous `gale.debug`, `-Dgale.gl.critical=true` est ignoré. Le constructeur à trois paramètres avec `criticalCalls=true` sous `gale.debug` ne pose aucun rappel (il le journalise) ; la garde de `GlFunctions.glDebugMessageCallback` (table critique : `IllegalStateException`) est inchangée.
+- **Un seul rappel par contexte.** Premier essai : chaque appareil posait son rappel et le retirait à sa fermeture ; `GlDeviceSmoke` fait deux appareils de plus sur le contexte du premier (les essais « fresh »), dont la fermeture effaçait le rappel du premier : l'étape négative ne voyait plus rien (0 message, c'est elle qui l'a montré). Désormais `glGetPointerv(GL_DEBUG_CALLBACK_FUNCTION)` : un appareil qui trouve un rappel déjà posé n'en pose pas (son `debugOutput()` est `null`) et les messages vont au premier, qui les compte tous.
+- **Liste** (`tools/gl-subset.txt`, régénérée par `gl-bindings.sh`, 131 prototypes, 228 constantes) : `glGetPointerv` et 19 constantes (sources et types des messages, `GL_DONT_CARE`, identifiants `GL_VERTEX_ARRAY`, `GL_SAMPLER`, `GL_SHADER`, trois erreurs) ; `glDebugMessageCallback` et `glDebugMessageControl` y étaient déjà (S5.7).
+- **Filets.** `gl-device-check.sh` (34 PASS) : sous `gale.debug` la fenêtre a un contexte de débogage ; l'étape « debug output: 0 error, 0 high and 0 medium-severity message over all the scenes above » (0 haute, 0 moyenne, 0 basse, 2 notifications sur les scènes de `GlDeviceSmoke`, `TransferScenarios` et `InterruptScenarios` comprises) ; l'étape « an invalid call is reported » (un programme jamais lié, utilisé : une seule fois, `HIGH`, avec `glUseProgram` et `"provoked program"`) ; puis l'essai négatif (`-Dgale.glcheck.provoke=true`, une erreur cachée dans les scènes : sortie 1, **un seul** `FAIL`, celui du zéro). `GlDebugOutputTest` (7), `SdlWindowGlContextFlagsTest` (2).
+- **Vérifié** (lourd, dépôt Maven privé, llvmpipe et lavapipe seuls) : suites de gale 530 (4 ignorés) + 222 + 167 + 154, 0 échec ; `gl-bindings-check`, `render-api-check` (GL) : sortie 0 ; ewol `ui-reference` 24/24 et dementia `reference-images` 9/9 à 0 pixel, **sans** `gale.debug` et **avec** (les deux scripts effacent `JAVA_TOOL_OPTIONS` : l'essai sous débogage ajoute `-Dgale.debug=true` à leur ligne de la JVM, sans commit) ; dementia sous débogage : 18 appareils, chacun `0 high, 0 medium, 0 low, 0 notifications, 0 errors` ; `smoke.sh --backend=gl` (`SMOKE_GALE_OPTS=-Dgale.debug=true`, menu, champ de tir, tir, arrêt par l'API) : code 0, 0 message ; ewol sous débogage : aucune ligne `OpenGL:` d'avertissement ni d'erreur (son journal est au niveau WARN : la ligne de bilan, INFO, n'y est pas) ; `exit-check.sh` de l'éditeur eMapFactory au défaut, en `gl`, en `gl` avec `gale.debug` (4 échantillons, bilan `0 high, ...`, le rappel retiré avant la fermeture du contexte) et en `vulkan` (cpu) : 4/4. Aucune erreur GL réelle révélée dans le jeu ni dans ewol. Aucun nom de GPU réel (RADV, radeonsi, NVIDIA) dans les journaux : llvmpipe et lavapipe seuls (« Radeon 780M Graphics » n'y figure que comme nom du processeur, ligne `System:`).
+- **Pour S5.11 (la Radeon)** : radeonsi et NVIDIA envoient bien plus de notifications et d'avertissements de performance que llvmpipe (rien ici : 2 notifications) ; elles sont comptées, jamais journalisées plus de 3 fois par message, au niveau `trace` ; l'étape de zéro de `gl-device-check.sh` n'exige que 0 erreur, 0 haute et 0 moyenne, et ne tourne que sur llvmpipe. `-Dgale.debug=true` sur la Radeon coûte la synchronisation du rappel synchrone : pour déboguer, pas pour mesurer.

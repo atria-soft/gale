@@ -8,7 +8,7 @@ import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuTexture;
 import org.atriasoft.gale.render.TextureDesc;
 import org.atriasoft.gale.render.TextureRegion;
-import org.lwjgl.opengl.GL45C;
+import org.atriasoft.gale.render.gl.ffi.GlFunctions;
 
 /**
  * The immediate uploads of gale's resources on the OpenGL device (lot R4.6h): a {@code ResourceTexture2}, a cube map or a
@@ -47,14 +47,15 @@ public final class GlUploads {
 		}
 		final GlFormats.PixelFormat format = GlFormats.pixelFormat(desc.format());
 		// the rows are tightly packed: the alignment is 1, written only when the cache does not know it already
-		own.owner().cache().unpackAlignment(1, GlWriter.INSTANCE);
+		own.owner().cache().unpackAlignment(1, own.owner().writer());
 		final int name = own.name();
-		GlDevice.withAddress(pixels, address -> {
+		final GlFunctions gl = own.owner().api().gl;
+		GlDevice.withNative(pixels, data -> {
 			switch (desc.kind()) {
-			case TEXTURE_2D -> GL45C.nglTextureSubImage2D(name, region.mipLevel(), region.x(), region.y(), region.width(), region.height(),
-					format.format(), format.type(), address);
-			case TEXTURE_2D_ARRAY, CUBE -> GL45C.nglTextureSubImage3D(name, region.mipLevel(), region.x(), region.y(), region.layer(),
-					region.width(), region.height(), 1, format.format(), format.type(), address);
+			case TEXTURE_2D -> gl.glTextureSubImage2D(name, region.mipLevel(), region.x(), region.y(), region.width(), region.height(),
+					format.format(), format.type(), data);
+			case TEXTURE_2D_ARRAY, CUBE -> gl.glTextureSubImage3D(name, region.mipLevel(), region.x(), region.y(), region.layer(),
+					region.width(), region.height(), 1, format.format(), format.type(), data);
 			}
 		});
 	}
@@ -109,7 +110,8 @@ public final class GlUploads {
 		}
 		if (data.byteSize() > 0) {
 			final int name = own.name();
-			GlDevice.withAddress(data, address -> GL45C.nglNamedBufferSubData(name, 0L, data.byteSize(), address));
+			final GlFunctions gl = own.owner().api().gl;
+			GlDevice.withNative(data, segment -> gl.glNamedBufferSubData(name, 0L, data.byteSize(), segment));
 		}
 	}
 

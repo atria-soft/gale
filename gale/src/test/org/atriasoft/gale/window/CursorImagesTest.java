@@ -11,7 +11,7 @@ import java.util.Set;
 import org.atriasoft.gale.window.CursorImages.Glyph;
 import org.junit.jupiter.api.Test;
 
-/** The shapes the windows draw themselves: images without a screen (lot S5.1: moved from the test of the AWT cursors, the SDL window draws two). */
+/** The shapes the windows draw themselves: images without a screen (lot S5.1, the SDL window draws two). */
 class CursorImagesTest {
 	private static int opaquePixels(final BufferedImage image) {
 		int count = 0;
