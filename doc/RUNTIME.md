@@ -315,7 +315,7 @@ a message repeated (same source, type and id) is logged 3 times then only counte
 (`program 3` -> `[program 3 = "ui program"]`; the drivers differ on which calls name their object) and by the open debug groups. The counts per severity are
 `GlDevice.debugOutput()` (`highCount`, `mediumCount`, `lowCount`, `notificationCount`, `errorCount`, `problems()`, `summary()`) and a line `OpenGL debug output: N high, ...` is logged when
 the device closes. In debug the device links **no** critical call (the driver may call back during any call; `-Dgale.gl.critical=true` is then ignored), and a second device on a context that
-has a callback leaves it to the first. Without the property the context has no debug flag and no callback is set: the pixels and the calls are those of a release run.
+has a callback leaves it to the first (one callback per context: the second logs at INFO that the output belongs to the first, and loses it when the first closes; a critical table requested on such a context falls back to ordinary calls, with a WARN). The stub's memory is freed only when the callback was reset on the render thread; after an `abandon` or from another thread it is left allocated (a few bytes). Without the property the context has no debug flag and no callback is set: the pixels and the calls are those of a release run.
 
 There is no mode to set: the facade (`backend3d.FacadeMode`) is deleted with the rest of it (lot R4.6h of
 `doc/RENDER_R4_EDITORS.md`). A test that drives a `GaleContext` or a `WindowContext` by hand needs no guard.
