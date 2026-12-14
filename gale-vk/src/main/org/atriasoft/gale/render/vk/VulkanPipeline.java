@@ -77,8 +77,7 @@ final class VulkanPipeline extends VulkanObject implements Pipeline {
 				return this.specialisedHandles[i];
 			}
 			if (known.equals(pass)) {
-				// the same disposition in another pass: kept as this one, the next draws of the pass find it without comparing
-				this.specialisedFor[i] = pass;
+				// the same disposition in another pass: the first object stored stays (no churn)
 				return this.specialisedHandles[i];
 			}
 		}
