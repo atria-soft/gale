@@ -382,10 +382,16 @@ public final class GlBindgen {
 		out.append("\tstatic MethodHandle link(final GlProcAddress provider, final String name, final FunctionDescriptor descriptor, final boolean critical,\n");
 		out.append("\t\t\tfinal List<String> absent) {\n");
 		out.append("\t\tfinal MemorySegment address = provider.procAddress(name);\n");
-		out.append("\t\tif (address == null || address.address() == 0) {\n");
+		out.append("\t\tif (address == null || Gl.isAbsent(address.address())) {\n");
 		out.append("\t\t\tabsent.add(name);\n\t\t\treturn null;\n\t\t}\n");
 		out.append("\t\tif (critical) {\n\t\t\treturn Gl.LINKER.downcallHandle(address, descriptor, Linker.Option.critical(false));\n\t\t}\n");
 		out.append("\t\treturn Gl.LINKER.downcallHandle(address, descriptor);\n\t}\n\n");
+		out.append("\t/**\n\t * Whether an address a loader returned stands for a function it does not know. Null is the answer of every loader, but\n");
+		out.append("\t * wglGetProcAddress (Windows, behind SDL_GL_GetProcAddress) may return 1, 2, 3 or -1 for an unknown function, and a downcall\n");
+		out.append("\t * to such an address crashes the process: they are absent too, on every platform.\n");
+		out.append("\t * @param address the address the loader returned\n\t * @return true when there is no such function\n\t */\n");
+		out.append("\tstatic boolean isAbsent(final long address) {\n");
+		out.append("\t\treturn address == 0L || address == 1L || address == 2L || address == 3L || address == -1L;\n\t}\n\n");
 		out.append("\t/**\n\t * The error of a call to a function that was not linked.\n\t * @param name the function\n\t * @return the error to throw\n\t */\n");
 		out.append("\tstatic RenderException missing(final String name) {\n");
 		out.append("\t\treturn new RenderException(\"gl\", name + \" is not available (its OpenGL version or its extension is not supported by the context)\", \"\");\n");

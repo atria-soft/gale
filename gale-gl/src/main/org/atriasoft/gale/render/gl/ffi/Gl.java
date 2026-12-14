@@ -15,9 +15,9 @@ import org.atriasoft.gale.render.RenderException;
  */
 public final class Gl {
 	/** Fingerprint of tools/gl-subset.txt and of the sources of the generator (GlBindingsFreshTest). */
-	public static final String BINDINGS_FINGERPRINT = "59bdb745306124dc";
+	public static final String BINDINGS_FINGERPRINT = "bccf2d5af5e2982a";
 	/** Hash of the content of the generated files, without this line (GlBindingsFreshTest). */
-	public static final String BINDINGS_CONTENT_HASH = "f588ae08b254a1b8";
+	public static final String BINDINGS_CONTENT_HASH = "d1e99f218dad0bad";
 	/** Digest of the glcorearb.h these bindings come from (the header has no version number). */
 	public static final String HEADER_DIGEST = "20d5168d6ab35fc3";
 	/** The functions of OpenGL up to this version (major * 10 + minor) are required, the others are linked on request. */
@@ -272,7 +272,7 @@ public final class Gl {
 	static MethodHandle link(final GlProcAddress provider, final String name, final FunctionDescriptor descriptor, final boolean critical,
 			final List<String> absent) {
 		final MemorySegment address = provider.procAddress(name);
-		if (address == null || address.address() == 0) {
+		if (address == null || Gl.isAbsent(address.address())) {
 			absent.add(name);
 			return null;
 		}
@@ -280,6 +280,17 @@ public final class Gl {
 			return Gl.LINKER.downcallHandle(address, descriptor, Linker.Option.critical(false));
 		}
 		return Gl.LINKER.downcallHandle(address, descriptor);
+	}
+
+	/**
+	 * Whether an address a loader returned stands for a function it does not know. Null is the answer of every loader, but
+	 * wglGetProcAddress (Windows, behind SDL_GL_GetProcAddress) may return 1, 2, 3 or -1 for an unknown function, and a downcall
+	 * to such an address crashes the process: they are absent too, on every platform.
+	 * @param address the address the loader returned
+	 * @return true when there is no such function
+	 */
+	static boolean isAbsent(final long address) {
+		return address == 0L || address == 1L || address == 2L || address == 3L || address == -1L;
 	}
 
 	/**

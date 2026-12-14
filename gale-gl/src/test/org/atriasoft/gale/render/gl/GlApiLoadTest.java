@@ -149,6 +149,43 @@ class GlApiLoadTest {
 		assertThrows(RenderException.class, () -> old.glPolygonOffsetClamp(1f, 1f, 0f));
 	}
 
+	/** A loader that answers with the given address for the given names, the fake context for the others. */
+	private static GlProcAddress loaderAnswering(final long address, final String... names) {
+		final Set<String> odd = Set.of(names);
+		final GlProcAddress base = loader();
+		return name -> odd.contains(name) ? MemorySegment.ofAddress(address) : base.procAddress(name);
+	}
+
+	@Test
+	void theSentinelAddressesOfWglGetProcAddressAreAbsentLikeNull() {
+		// Windows drivers answer 1, 2, 3 or -1 for an unknown function: a downcall to it would crash the process
+		for (final long sentinel : new long[] { 0L, 1L, 2L, 3L, -1L }) {
+			final GlFunctions functions = new GlFunctions(loaderAnswering(sentinel, "glPolygonOffsetClamp"), false);
+			assertEquals(List.of("glPolygonOffsetClamp"), functions.linkOptional(46, Set.of()), "address " + sentinel);
+			assertThrows(RenderException.class, () -> functions.glPolygonOffsetClamp(1f, 1f, 0f), "address " + sentinel);
+		}
+	}
+
+	@Test
+	void aRequiredFunctionAnsweredBySentinelIsNamedAsMissing() {
+		context("4.5 fake", 45);
+		for (final long sentinel : new long[] { 1L, 2L, 3L, -1L }) {
+			final RenderException error = assertThrows(RenderException.class, () -> GlApi.load(loaderAnswering(sentinel, "glCreateTextures"), false));
+			assertTrue(error.getMessage().contains("glCreateTextures"), "address " + sentinel + ": " + error.getMessage());
+		}
+	}
+
+	@Test
+	void anAddressNextToTheSentinelsIsAFunction() {
+		context("4.6 fake", 46);
+		try {
+			final GlFunctions functions = new GlFunctions(loaderAnswering(4L, "glPolygonOffsetClamp"), false);
+			assertEquals(List.of(), functions.linkOptional(46, Set.of()));
+		} finally {
+			context("4.5 fake", 45);
+		}
+	}
+
 	@Test
 	void aCompleteLoaderGivesATable() {
 		context("4.5 fake", 45);
