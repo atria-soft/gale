@@ -106,6 +106,9 @@ final class VkPipelineChecks {
 				() -> VkPipelineChecks.onDevice(instance, gpu, null, VkPipelineChecks::legacyRefused));
 		VkDeviceSmoke.check("R6.4 the five programs in two pass layouts (window, off-screen target): 10 VkPipelines, shared by dynamic-only variants",
 				() -> VkPipelineChecks.onDevice(instance, gpu, null, VkPipelineChecks::twoPassLayouts));
+		VkDeviceSmoke.check("a pipeline in six pass layouts: six VkPipelines, each found again from a new equal layout (the last four remembered by the "
+				+ "pipeline, the older ones by the key of the program), none made twice",
+				() -> VkPipelineChecks.onDevice(instance, gpu, null, VkPipelineChecks::sixPassLayouts));
 		VkDeviceSmoke.check("R6.4 destroyLater of a program: its pipelines destroyed with it, its VkPipelines two frames later",
 				() -> VkPipelineChecks.onDevice(instance, gpu, null, VkPipelineChecks::destroyedWithProgram));
 		VkDeviceSmoke.check("R6.4 the disk cache: written at the close, read back by a second device, another device's file ignored then rewritten",
@@ -253,6 +256,34 @@ final class VkPipelineChecks {
 		VkDeviceSmoke.require(render.pipelines().compiled() == VkPipelineChecks.PER_RUN + 1, "made for a refused layout");
 		System.out.println("  " + render.pipelines().compiled() + " VkPipelines for " + render.pipelines().pipelineCount() + " pipelines of the API in "
 				+ VkPipelineChecks.window(render) + " and " + VkPipelineChecks.offScreen() + "; creation feedback on " + render.pipelines().feedbacks());
+	}
+
+	private static void sixPassLayouts(final VkRenderDevice render) {
+		final Programs programs = VkPipelineChecks.load(render);
+		final VulkanPipeline lit = (VulkanPipeline) render.pipeline(programs.states().get(0), "lit");
+		final List<TextureFormat> colors = List.of(TextureFormat.RGBA8, TextureFormat.BGRA8, TextureFormat.RGBA16F);
+		final List<TextureFormat> depths = List.of(TextureFormat.DEPTH32F, TextureFormat.DEPTH16);
+		final List<Long> handles = new ArrayList<>();
+		for (final TextureFormat depth : depths) {
+			for (final TextureFormat color : colors) {
+				handles.add(render.pipelines().specialise(lit, new PassLayout(List.of(color), depth, 1)));
+			}
+		}
+		VkDeviceSmoke.require(new HashSet<>(handles).size() == 6 && !handles.contains(0L) && render.pipelines().compiled() == 6,
+				"handles " + handles + ", " + render.pipelines().compiled() + " made");
+		// the first two left the memory of the pipeline (four places): the program finds them by their key
+		for (int round = 0; round < 2; round++) {
+			int index = 0;
+			for (final TextureFormat depth : depths) {
+				for (final TextureFormat color : colors) {
+					final long again = render.pipelines().specialise(lit, new PassLayout(List.of(color), depth, 1));
+					VkDeviceSmoke.require(again == handles.get(index), color + " + " + depth + ": " + again + " instead of " + handles.get(index));
+					index++;
+				}
+			}
+		}
+		VkDeviceSmoke.require(render.pipelines().compiled() == 6 && ((VulkanProgram) lit.program()).pipelineCount() == 6,
+				"made again: " + render.pipelines().compiled());
 	}
 
 	private static void destroyedWithProgram(final VkRenderDevice render) {

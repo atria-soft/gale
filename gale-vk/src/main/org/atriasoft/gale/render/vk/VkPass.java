@@ -3,9 +3,7 @@ package org.atriasoft.gale.render.vk;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.gale.render.GpuBuffer;
@@ -88,7 +86,9 @@ final class VkPass implements RenderPassEncoder {
 	private final PassLayout layout;
 	private final boolean wideLines;
 	private final boolean biasClamp;
-	private final Map<VulkanPipeline, Long> specialised = new IdentityHashMap<>();
+	/** The pipeline of the last draw and its VkPipeline in this pass: the draws of a run share them. */
+	private VulkanPipeline lastPipeline;
+	private long lastHandle;
 	private boolean ended;
 	// what the pass asked
 	private PixelRect viewport;
@@ -315,11 +315,11 @@ final class VkPass implements RenderPassEncoder {
 	/** Record, by difference with what this pass recorded, everything a draw needs. */
 	private void applyDraw(final boolean indexed) {
 		final VulkanPipeline pipeline = (VulkanPipeline) this.rules.pipeline();
-		Long handle = this.specialised.get(pipeline);
-		if (handle == null) {
-			handle = this.device.pipelines().specialise(pipeline, this.layout);
-			this.specialised.put(pipeline, handle);
+		if (pipeline != this.lastPipeline) {
+			this.lastHandle = this.device.pipelines().specialise(pipeline, this.layout);
+			this.lastPipeline = pipeline;
 		}
+		final long handle = this.lastHandle;
 		if (handle != this.boundPipeline) {
 			this.vk.vkCmdBindPipeline(this.commands, Vk.VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
 			this.boundPipeline = handle;

@@ -237,7 +237,8 @@ final class VkPipelines {
 
 	/**
 	 * The VkPipeline of a pipeline in a disposition of pass, made on first use (the program keeps it for every pipeline of the
-	 * same {@link VkPipelineKey}). What a draw binds (lot R6.5). Render thread; inside a frame or outside.
+	 * same {@link VkPipelineKey}; the pipeline remembers the last dispositions it was drawn in, so that a pass finds its VkPipeline
+	 * without hashing the key). What a draw binds (lot R6.5). Render thread; inside a frame or outside.
 	 * @param pipeline the pipeline, of this device and alive
 	 * @param pass the disposition of the pass
 	 * @return the VkPipeline
@@ -250,14 +251,21 @@ final class VkPipelines {
 		RenderRules.requireAlive(pipeline, "pipeline");
 		final VulkanProgram program = pipeline.program();
 		RenderRules.requireAlive(program, "pipeline program");
+		final long remembered = pipeline.specialised(pass);
+		if (remembered != 0L) {
+			return remembered;
+		}
 		final VkPipelineKey key = VkPipelineKey.of(pipeline.state(), pass);
 		final Long known = program.pipeline(key);
+		final long handle;
 		if (known != null) {
-			return known;
+			handle = known;
+		} else {
+			pass.check(this.caps, key.blend(), pipeline.label());
+			handle = this.create(program, key, pipeline.label());
+			program.addPipeline(key, handle);
 		}
-		pass.check(this.caps, key.blend(), pipeline.label());
-		final long handle = this.create(program, key, pipeline.label());
-		program.addPipeline(key, handle);
+		pipeline.keepSpecialised(pass, handle);
 		return handle;
 	}
 
