@@ -45,8 +45,6 @@ class KeyboardLayoutsTest {
 		assertEquals(4 + 'w' - 'a', SdlKeys.SC_W);
 		assertEquals(4 + 'y' - 'a', SdlKeys.SC_Y);
 		assertEquals(4 + 'z' - 'a', SdlKeys.SC_Z);
-		assertEquals(4 + 'm' - 'a', SdlKeys.SC_M);
-		assertEquals(4, SdlKeys.SC_A);
 	}
 
 	@Test

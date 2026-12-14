@@ -47,11 +47,7 @@ public final class SdlKeys {
 	/** {@code SDLK_EXTENDED_MASK}: a key code of an extended key, without a character in gale. */
 	public static final int KEYCODE_EXTENDED_MASK = 0x20000000;
 
-	/** {@code SDL_SCANCODE_A}: the keys of the letters are the scancodes 4 (A) to 29 (Z), in the order of the alphabet of a QWERTY keyboard. */
-	public static final int SC_A = 4;
-	/** {@code SDL_SCANCODE_M}. */
-	public static final int SC_M = 16;
-	/** {@code SDL_SCANCODE_Q}. */
+	/** {@code SDL_SCANCODE_Q}: the keys of the letters are the scancodes 4 (A) to 29 (Z), in the order of the alphabet of a QWERTY keyboard. */
 	public static final int SC_Q = 20;
 	/** {@code SDL_SCANCODE_W}. */
 	public static final int SC_W = 26;
