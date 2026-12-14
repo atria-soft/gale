@@ -402,7 +402,10 @@ Multi-échantillonnage = celui de la passe ; pas de stencil ; un même `BlendSta
 d'`independentBlend`).
 
 **Spécialisation et cache disque** (V4). Le `VkPipeline` naît au premier dessin dans une disposition de passe (formats connus au
-`beginPass`) : un à-coup la première fois. Le cache `VkPipelineCache` est relu à la création (en-tête vérifié : fabricant,
+`beginPass`) : un à-coup la première fois. Le pipeline retient les quatre dernières dispositions où il a servi, avec leur
+`VkPipeline` (`VulkanPipeline.specialised`), et la passe le pipeline de son dernier dessin : la clé du programme (`VkPipelineKey`,
+un hachage de tout l'état) n'est faite qu'à la première rencontre d'une disposition (2026-12-14, « Coût CPU d'une frame » au §9.1).
+Le cache `VkPipelineCache` est relu à la création (en-tête vérifié : fabricant,
 périphérique, `pipelineCacheUUID` ; sinon ignoré) depuis `<dossier de cache>/<pipelineCacheUUID>.bin`. Le dossier de cache suit la
 plateforme : Linux `$XDG_CACHE_HOME/atriasoft/gale/vulkan/` (`~/.cache` par défaut), Windows
 `%LOCALAPPDATA%\atriasoft\gale\vulkan\`, macOS `~/Library/Caches/atriasoft/gale/vulkan/` ; **l'application peut le fixer au
@@ -587,6 +590,74 @@ Le mode d'emploi est dans `RUNTIME.md` (propriétés, environnement, choix, repl
   macOS n'est pas essayé (SDL doit tourner sur le fil principal : `-XstartOnFirstThread`).
   Le cache de pipelines n'est vérifié qu'avec un dossier temporaire. `SdlWindow.setFullScreen` et le choix du moniteur ne font que
   journaliser (le jeu n'a pas de touche de plein écran).
+
+**Coût CPU d'une frame, Vulkan contre OpenGL (2026-12-14).** Le constat : sur le GPU de l'utilisatrice (Radeon 780M, RADV,
+165 Hz, une partie, même carte), OpenGL 148–163 i/s et un « draw » de FramePerf de 2,9–4,5 ms par image, Vulkan 140–154 i/s et
+4,5–5,3 ms ; l'attente du GPU est faible des deux côtés. Ce qui a été mesuré ici, sans GPU (lavapipe et llvmpipe seuls) :
+
+- **Le banc** : `dementia/tools/frame-cost.sh` (`FrameCost`, sources de test de dementia) dessine les scènes du banc 3D (`SceneFrame`,
+  sans ewol) et mesure, sur le fil de rendu, une fois la scène et le JIT chauds, le temps CPU, les octets alloués et les
+  **instructions en espace utilisateur** (`perf_event_open`) du dessin et du tour entier, par image. lavapipe enregistre sur le fil
+  de rendu et exécute sur ses fils : le temps CPU du fil compte notre Java et l'enregistrement du pilote, pas la rastérisation.
+  Les seuils du JIT sont réduits (`-XX:CompileThresholdScaling=0.05`) : à 2–4 i/s, le code d'une passe resterait interprété ou en C1,
+  quand un jeu à 150 i/s l'a en C2 en quelques secondes. Le temps CPU varie d'un quart avec la charge du poste (cœur partagé,
+  caches) ; les instructions non : deux versions se comparent par elles. `GALE_TREE=DIR` met les classes d'une copie de gale à la
+  place des jars installés. OpenGL sur llvmpipe dessine dans les appels du fil de rendu : ses chiffres ne valent pas ceux d'un
+  pilote matériel (voir plus bas pour `mesa_glthread`).
+- **Le profil** (JFR, échantillonnage du temps CPU à 1 ms, images mesurées de `range`, C2) : le backend Vulkan propre
+  (`render.vk`, appels FFM et enregistrement de lavapipe compris) pèse **≈ 7 à 10 %** du fil de rendu, dont les appels natifs ≈ 2 % ;
+  les **règles communes** qu'il appelle (`PassRules`, `RenderRules`, `FrameRules`/`UploadTracker`), les mêmes sous OpenGL, **≈ 15 %** ;
+  le reste est l'application (préparation de la scène, uniformes, lumières). Allocations : ≈ 1,57 Mo par image, dont ≈ 25 % par les
+  règles communes et moins de 2 % par `render.vk`. Les postes de `render.vk` en C2 : `vkCmdPushConstants` (natif), la clé de
+  pipeline (`VkPipelineKey.hashCode`, un hachage profond par pipeline et par passe), `VkDescriptors.drawSet` (un `DrawKey` et une
+  recherche par dessin), les listes de la réflexion relues à chaque dessin ; le début et la fin des passes (barrières,
+  `vkCmdBeginRendering`) et la soumission pèsent peu.
+- **Trois changements** (commits de gale, pixels inchangés) : (1) un pipeline retient les quatre dernières dispositions de passe
+  où il a été spécialisé avec leur `VkPipeline`, et la passe garde le pipeline de son dernier dessin au lieu d'une
+  `IdentityHashMap` à valeur `Long` : la clé du programme n'est plus faite qu'à la première rencontre d'une disposition ; (2) la
+  passe garde le dernier set de l'appareil pris pour `setDrawUniforms` (même disposition de set, même tampon de l'anneau : il vit
+  autant que le tampon, que l'anneau détruit deux images après l'avoir quitté) ; (3) les dispositions de set d'un programme et la
+  présence d'un bloc d'anneau sont lues dans des tableaux de `VulkanProgram`, et la fonction de tranche de l'anneau est faite une
+  fois pour la frame et non à chaque bloc.
+- **Mesures** (`range`, 200 images mesurées après 200 de chauffe, médiane par image du dessin, passages alternés avant / après) :
+  instructions **11,97 M → 11,88 M par image (−0,7 %)**, moyennes de 8 et 7 passages, chacun à ± 0,7 % ; allocations
+  **1,562 → 1,544 Mo par image (−1,1 %)** ; temps CPU du dessin 1,77–1,88 ms avant, 1,72–1,85 ms après, poste au repos
+  (dans le bruit ; 3 à 6 ms quand le poste est chargé, d'où les instructions). Chaque changement seul reste sous le bruit d'un
+  passage (11,92 M après le premier, 11,90 M après le deuxième, en moyenne de deux) ; au profil, le premier retire la clé de
+  pipeline et la `IdentityHashMap` (≈ 1 % du fil de rendu), le deuxième les `DrawKey` (≈ 0,5 % des allocations), le troisième les
+  itérateurs de la réflexion lus par la passe (≈ 1–2 % des allocations). `village_day` (dix passages de chaque) :
+  les allocations baissent de même (3,585 → 3,561 Mo, −0,7 %) ; les instructions ne tranchent pas, le contenu de la scène
+  changeant d'un passage à l'autre (bots, lueurs du combat) : 21,3 à 24,6 M des deux côtés, médianes 21,58 avant et 21,91 après,
+  et le profil d'un passage haut met l'excès dans l'overlay de dementia (`CombatRenderer.renderOverlay`, `drawGlow`), pas dans
+  `render.vk`.
+- **Ce que cela dit de l'écart sur RADV.** Le Java de `render.vk` était déjà sobre, et les trois changements en retirent environ
+  un dixième : ils ne rattrapent pas 1 à 1,5 ms. Rapporté au temps de l'application (le même code des deux côtés), le backend
+  Vulkan coûte ≈ 0,10 (enregistrement de lavapipe compris : les appels FFM sont comptés à leur feuille Java) et le Java du backend
+  OpenGL ≈ 0,10 aussi (profil du même banc sur llvmpipe, le pilote mis à part ; peu d'échantillons) ; les règles communes ≈ 0,4 des
+  deux côtés. L'écart n'est donc pas dans le Java de gale. Hypothèse, invérifiable ici sans le GPU : le travail natif du pilote sur
+  le fil de rendu. RADV écrit les paquets du GPU dans chaque `vkCmd*` (états, descripteurs, constantes) et fait l'ioctl de
+  soumission dans `vkQueueSubmit2`, sur le fil appelant ; radeonsi confie ce travail à son propre fil (*threaded context* de
+  Gallium, et glthread quand Mesa l'active), et le fil de rendu de GL n'en paie que la mise en file. Autre candidat : les tranches de
+  l'anneau sont écrites dans la mémoire `DEVICE_LOCAL | HOST_VISIBLE` de l'APU, *write-combined*, quand lavapipe n'a que de la RAM
+  ordinaire. Le banc headless sur OpenGL n'aide pas : llvmpipe fait son travail dans les appels du fil de rendu (494 M
+  instructions par image contre 12 sous lavapipe, `mesa_glthread=true` ou non).
+- **À mesurer sur le GPU (l'utilisatrice)** : une partie sous Vulkan avec
+  `JAVA_TOOL_OPTIONS="-XX:StartFlightRecording:filename=/tmp/vk.jfr,settings=profile,jdk.CPUTimeSample#enabled=true,jdk.CPUTimeSample#throttle=1ms"`,
+  puis la part des échantillons du fil de rendu dont la feuille est `VkDeviceFunctions.vk*` (le pilote ; ≈ 2 % sous lavapipe) :
+  elle dit ce que RADV coûte, et `vkQueueSubmit2` à part ce que coûte la soumission. Si c'est le pilote, les remèdes sont hors du
+  Java : moins de changements d'état par dessin, ou la soumission sur un fil à elle (≈ 0,1 ms attendu).
+- **Reste, hors de `render.vk`** (le même coût sous GL) : les règles communes, ≈ 15 % du fil de rendu et ≈ 25 % de ses allocations
+  au profil : `RenderRules.requireMembersAlive` construit `what + " binding " + n` pour chaque texture d'un set à chaque dessin
+  (≈ 12 % de toutes les allocations), `PassRules.checkDrawState` deux fois `"draw set " + set` par set et par dessin,
+  `PassRules.setPipeline` compare en profondeur les `SetLayout` et `BlockLayout` (records) à chaque pipeline (≈ 4 % du CPU),
+  `UploadTracker.onSample` / `onDraw` remplissent des ensembles d'identité à chaque dessin (≈ 1,5 %), `ProgramReflection.set` et
+  `SetLayout.binding` parcourent des listes ; dans ege, `DrawWriter.refusal` les parcourt à chaque dessin (≈ 7 % des
+  allocations). Des messages construits à l'échec seulement et une comparaison d'identité d'abord les réduiraient pour les deux
+  backends (estimé 0,2 à 0,4 ms par image d'une partie) ; non fait ici (hors du lot).
+- **Non retenu** : les poignées `static final` du §1.4 (les appels FFM pèsent ≈ 2 % du fil de rendu) ; la mémoire d'état d'une
+  passe à l'autre (une centaine d'appels par image). Le coût d'un dessin de `vk-device-check.sh` (R6.5) se lit mal sur un poste
+  chargé : 526 ns critique contre 280 normal le 2026-12-14, l'appel `vkCmdDraw` seul 58 contre 35, à l'inverse de R6.5 ; à refaire
+  au repos avant d'en tirer quoi que ce soit.
 
 **R6.0, faits (2026-12-04).** GL n'a pas changé (`render-api-check.sh` : 0 px, deux passages) ; deux commits dans gale (le déménagement, puis le reste).
 
