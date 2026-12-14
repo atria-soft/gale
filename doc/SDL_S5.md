@@ -681,3 +681,32 @@ Faits et choix (interprétation du design, à relire) :
   la racine porte `_NET_SUPPORTING_WM_CHECK` (un gestionnaire de fenêtres : ce n'est pas un Xvfb nu). Rejoué : eMapFactory, eMapFactoryZeroK et les labos d'eFlora,
   eArchi, eFauna, au défaut, en `-Dgale.backend=gl` et en `-Dgale.backend=vulkan -Dgale.vk.device=cpu` : 15 / 15, code 0.
 - `WindowContextFallbackTest` couvre le cas de S5.4 où le repli est le même fournisseur SDL (Vulkan qui ne s'ouvre pas, OpenGL dans une nouvelle fenêtre SDL).
+
+### S5.6 : suppression de la fenêtre AWT (2026-12-14, branche `s5.6-awt-removal`, hors develop)
+
+Faite sur la branche `s5.6-awt-removal` de chaque dépôt touché (gale, dementia, ewol, ege, eMapFactory, eMapFactoryZeroK), **pas sur develop** : l'essai à la
+main de S5.5 n'est pas fait ; fusion en avance rapide quand l'utilisatrice l'aura fait.
+
+- **Supprimé (gale)** : `window/awt` (14 fichiers) et ses 8 tests, `GlAwtSurface`, `GlAwtSurfaceFactory`, `GlSwapInterval` (+ test), la ligne `awt` des services
+  (`WindowBackendProvider`, `AwtSurfaceFactory`), `lwjgl3-awt` et `lwjgl-jawt` des poms de `gale-gl`. `-Dgale.window=awt` : `GaleStartException` dont le message
+  nomme SDL3 et `-Dgale.backend=gl` (`Backends.AWT_REMOVED`) ; `setPreferredWindow("awt")` donne le `WARN` des noms inconnus. Le repli de fenêtre de S1.7
+  (`Pick.fallback`) est supprimé ; `fallbackBackend` (OpenGL dans une nouvelle fenêtre SDL3 quand celle de Vulkan ne s'ouvre pas) reste. Les tests de
+  `Backends` utilisent une fenêtre factice `glonly` à la place d'`AwtWindowProvider`. `SystemProbe` ne regarde plus `XToolkit`.
+- **Cliquet** `AwtWindowRatchetTest` (gale) : aucun source de `src/main` des quatre modules (`gale`, `gale-null`, `gale-vk`, `gale-gl`) ne nomme `javax.swing`,
+  `java.awt.{event,dnd,datatransfer,im}`, ni `java.awt.{Frame, Window, Dialog, Component, Container, Canvas, Robot, Toolkit, EventQueue, KeyboardFocusManager,
+  GraphicsEnvironment, GraphicsDevice, MouseInfo, Cursor}` ; l'imagerie (`java.awt.image`, `geom`, `Graphics2D`, `Color`, `RenderingHints`, `BasicStroke`,
+  `Rectangle`) reste permise. Il vérifie aussi que `window/awt`, son fichier de services et `GlAwtSurface` restent absents.
+- **dementia** : `--window=awt` et `-Dgale.window=awt` refusés (sortie 2, même message) ; `--window=sdl` seul reste ; `releaseFocusTraversalKeys`, `DementiaTest`
+  (AWT seul), la source « AWT input locale » de `KeyboardLayoutDetector`, `--add-opens java.desktop/sun.awt.X11` (lanceur, `play.sh`, `smoke.sh`,
+  `reference-images.sh`, `scene-bench.sh`, `launcher-test.sh`) et `lwjgl3-awt` de `licenses.txt` supprimés ; `CrashReport.windowHint` conseille SDL3 et
+  `--backend=gl`. Scripts : `smoke.sh` (`awt` refusé), `smoke-inputs.sh` (`sdl` seul ; `awt` et `both` refusés), `dist-smoke.sh` (plus de passe `awt`),
+  `reference-images.sh` (`REF_WINDOW=awt` refusé). eMapFactory et ZeroK : `editor-reference.sh` refuse `REF_WINDOW=awt` / `--window awt`. ewol : plus d'`--add-opens`
+  dans `showcase.sh`, docs.
+- **Reste pour S5.8** : LWJGL (`GlContextLoader`, `GlContextLoaderTest`, les liaisons `org.lwjgl.*`) est toujours là ; `ModuleBoundary.LWJGL` ne liste plus que
+  `org.lwjgl.system.Library` et `org.lwjgl.opengl.GL`. L'éprouvette de couleur n'a plus que le portail (plus de `Robot`). Plus aucune `--add-opens` n'est utile.
+- **Vérifié sur la branche** (dépôts construits contre le gale de la branche, dépôt Maven privé, `lourd`, lavapipe et llvmpipe seuls) : suites complètes gale
+  (526 + 218 + 167 + 139 tests), ewol 2094, ege 360, eMapRender 100, loader3d 57, eMapFactory 69, eMapFactoryZeroK 60, eFlora 636, eArchi 517, eFauna 22,
+  dementia 3683, 0 échec ; filets de pixels à 0 pixel : ewol `ui-reference` 24/24, ege `scene-check` (6 scènes), éditeurs 16/16 et 18/18, dementia
+  `reference-images` 9/9 et `scene-bench` ; gale `render-api-check`, `gl-device-check`, `sdl-input-check`, `sdl-x11-input-check`, `vk-fallback-check` ;
+  `exit-check.sh` des deux éditeurs et des trois labos, au défaut, en `gl` et en `vulkan` (cpu) : 15/15, code 0 ; `lab-smoke.sh` des trois labos : code 0 ;
+  dementia `--window=awt` : sortie 2 avec le message.
