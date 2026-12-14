@@ -22,7 +22,7 @@ class WindowsDiagnosticsTest {
 
 	@Test
 	void theDllsOfTheWindowsDriversAreGraphicsDrivers() {
-		for (final String library : List.of("nvoglv64.dll", "nvwgf2umx.dll", "nvapi64.dll", "atio6axx.dll", "atig6pxx.dll", "aticfx64.dll", "amdvlk64.dll",
+		for (final String library : List.of("nvoglv64.dll", "nvwgf2umx.dll", "nvapi64.dll", "atio6axx.dll", "atig6pxx.dll", "aticfx64.dll", "amdvlk64.dll", "amdxc64.dll",
 				"ig9icd64.dll", "ig75icd64.dll", "igvk64.dll", "igd10iumd64.dll", "vulkan-1.dll", "opengl32.dll", "libgallium_wgl.dll")) {
 			final HsErrSummary crash = WindowsDiagnosticsTest.crashIn(library);
 			assertEquals(library, crash.library());
@@ -44,6 +44,11 @@ class WindowsDiagnosticsTest {
 					crash.advice("", "--backend=gl"));
 		}
 		assertFalse(WindowsDiagnosticsTest.crashIn("opengl32.dll").inVulkanDriver());
+		// amdxc64.dll, the shader compiler of the AMD driver, is a graphics driver but not Vulkan's: it also serves OpenGL and Direct3D
+		final HsErrSummary amdxc = WindowsDiagnosticsTest.crashIn("amdxc64.dll");
+		assertTrue(amdxc.inGraphicsDriver());
+		assertFalse(amdxc.inVulkanDriver());
+		assertFalse(amdxc.advice("", "--backend=gl").contains("play with the OpenGL backend"), amdxc.advice("", "--backend=gl"));
 		assertFalse(WindowsDiagnosticsTest.crashIn("nvoglv64.dll").advice("gl", "--backend=gl").contains("play with"));
 	}
 

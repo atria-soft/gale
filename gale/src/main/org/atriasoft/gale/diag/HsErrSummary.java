@@ -39,7 +39,7 @@ public record HsErrSummary(String signal, String problematicFrame, String librar
 			"vulkan-1", "opengl32", "nvoglv", "nvwgf", "nvapi", "nvcuda", "atio6", "atig6", "aticfx", "amdvlk", "amdxc", "icd64", "igvk", "igd10", "igd11",
 			"igd12", "libgallium_wgl", "vulkan_lvp", "vulkan_radeon", "vulkan_intel");
 	/** The pieces of the name of a library of a Vulkan loader or driver (lower case). */
-	private static final List<String> VULKAN_LIBRARIES = List.of("libvulkan", "libvk_", "vulkan-1", "amdvlk", "amdxc", "igvk", "vulkan_");
+	private static final List<String> VULKAN_LIBRARIES = List.of("libvulkan", "libvk_", "vulkan-1", "amdvlk", "igvk", "vulkan_");
 
 	public HsErrSummary {
 		javaFrames = List.copyOf(javaFrames);
@@ -138,7 +138,7 @@ public record HsErrSummary(String signal, String problematicFrame, String librar
 	}
 
 	/**
-	 * Whether the crash is in the Vulkan loader or in an ICD ({@code libvulkan*}, {@code libvk_*}, {@code vulkan-1.dll}, {@code amdvlk64.dll}): the probe of the default choice
+	 * Whether the crash is in the Vulkan loader or in an ICD ({@code libvulkan*}, {@code libvk_*}, {@code vulkan-1.dll}, {@code amdvlk64.dll}; {@code amdxc64.dll}, the shader compiler of the AMD driver, serves OpenGL and Direct3D as well and is not one): the probe of the default choice
 	 * (R6bis) loads them before the session knows its backend, so a crash there leaves a marker without backend and is Vulkan's all the same.
 	 * @return true for a Vulkan library
 	 */
