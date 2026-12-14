@@ -23,13 +23,8 @@ import org.atriasoft.gale.render.TextureUsage;
 import org.atriasoft.gale.render.Topology;
 import org.atriasoft.gale.render.UniformType;
 import org.atriasoft.gale.render.VertexFormat;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL14;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL21;
-import org.lwjgl.opengl.GL30;
 
 /** The tables between the API and OpenGL, which need no context. */
 class GlFormatsTest {
@@ -50,17 +45,17 @@ class GlFormatsTest {
 
 	@Test
 	void theFormatsTheDesignNames() {
-		assertEquals(GL30.GL_R32F, GlFormats.pixelFormat(TextureFormat.R32F).internalFormat());
-		assertEquals(GL11.GL_FLOAT, GlFormats.pixelFormat(TextureFormat.R32F).type());
-		assertEquals(GL14.GL_DEPTH_COMPONENT24, GlFormats.pixelFormat(TextureFormat.DEPTH24).internalFormat());
-		assertEquals(GL14.GL_DEPTH_COMPONENT16, GlFormats.pixelFormat(TextureFormat.DEPTH16).internalFormat());
-		assertEquals(TextureFormat.DEPTH16, GlFormats.fromInternalFormat(GL14.GL_DEPTH_COMPONENT16));
-		assertEquals(GL30.GL_DEPTH_COMPONENT32F, GlFormats.pixelFormat(TextureFormat.DEPTH32F).internalFormat());
-		assertEquals(GL21.GL_SRGB8_ALPHA8, GlFormats.pixelFormat(TextureFormat.RGBA8_SRGB).internalFormat());
+		assertEquals(Gl.GL_R32F, GlFormats.pixelFormat(TextureFormat.R32F).internalFormat());
+		assertEquals(Gl.GL_FLOAT, GlFormats.pixelFormat(TextureFormat.R32F).type());
+		assertEquals(Gl.GL_DEPTH_COMPONENT24, GlFormats.pixelFormat(TextureFormat.DEPTH24).internalFormat());
+		assertEquals(Gl.GL_DEPTH_COMPONENT16, GlFormats.pixelFormat(TextureFormat.DEPTH16).internalFormat());
+		assertEquals(TextureFormat.DEPTH16, GlFormats.fromInternalFormat(Gl.GL_DEPTH_COMPONENT16));
+		assertEquals(Gl.GL_DEPTH_COMPONENT32F, GlFormats.pixelFormat(TextureFormat.DEPTH32F).internalFormat());
+		assertEquals(Gl.GL_SRGB8_ALPHA8, GlFormats.pixelFormat(TextureFormat.RGBA8_SRGB).internalFormat());
 		// BGRA8 is stored as RGBA8 and sent as BGRA
-		assertEquals(GL11.GL_RGBA8, GlFormats.pixelFormat(TextureFormat.BGRA8).internalFormat());
-		assertEquals(GL12.GL_BGRA, GlFormats.pixelFormat(TextureFormat.BGRA8).format());
-		assertEquals(GL30.GL_HALF_FLOAT, GlFormats.pixelFormat(TextureFormat.RGBA16F).type());
+		assertEquals(Gl.GL_RGBA8, GlFormats.pixelFormat(TextureFormat.BGRA8).internalFormat());
+		assertEquals(Gl.GL_BGRA, GlFormats.pixelFormat(TextureFormat.BGRA8).format());
+		assertEquals(Gl.GL_HALF_FLOAT, GlFormats.pixelFormat(TextureFormat.RGBA16F).type());
 	}
 
 	@Test
@@ -77,34 +72,34 @@ class GlFormatsTest {
 
 	@Test
 	void targetsAndTopologies() {
-		assertEquals(GL11.GL_TEXTURE_2D, GlFormats.target(TextureKind.TEXTURE_2D));
-		assertEquals(GL30.GL_TEXTURE_2D_ARRAY, GlFormats.target(TextureKind.TEXTURE_2D_ARRAY));
-		assertEquals(org.lwjgl.opengl.GL13.GL_TEXTURE_CUBE_MAP, GlFormats.target(TextureKind.CUBE));
+		assertEquals(Gl.GL_TEXTURE_2D, GlFormats.target(TextureKind.TEXTURE_2D));
+		assertEquals(Gl.GL_TEXTURE_2D_ARRAY, GlFormats.target(TextureKind.TEXTURE_2D_ARRAY));
+		assertEquals(Gl.GL_TEXTURE_CUBE_MAP, GlFormats.target(TextureKind.CUBE));
 		for (final Topology topology : Topology.values()) {
-			assertTrue(GlFormats.primitive(topology) >= GL11.GL_POINTS && GlFormats.primitive(topology) <= GL11.GL_TRIANGLE_FAN, topology.toString());
+			assertTrue(GlFormats.primitive(topology) >= Gl.GL_POINTS && GlFormats.primitive(topology) <= Gl.GL_TRIANGLE_FAN, topology.toString());
 		}
-		assertEquals(GL11.GL_TRIANGLE_FAN, GlFormats.primitive(Topology.TRIANGLE_FAN));
+		assertEquals(Gl.GL_TRIANGLE_FAN, GlFormats.primitive(Topology.TRIANGLE_FAN));
 	}
 
 	@Test
 	void samplerFilters() {
-		assertEquals(GL11.GL_LINEAR, GlFormats.minFilter(Filter.LINEAR, MipFilter.NONE));
-		assertEquals(GL11.GL_NEAREST, GlFormats.minFilter(Filter.NEAREST, MipFilter.NONE));
-		assertEquals(GL11.GL_LINEAR_MIPMAP_LINEAR, GlFormats.minFilter(Filter.LINEAR, MipFilter.LINEAR));
-		assertEquals(GL11.GL_LINEAR_MIPMAP_NEAREST, GlFormats.minFilter(Filter.LINEAR, MipFilter.NEAREST));
-		assertEquals(GL11.GL_NEAREST_MIPMAP_LINEAR, GlFormats.minFilter(Filter.NEAREST, MipFilter.LINEAR));
+		assertEquals(Gl.GL_LINEAR, GlFormats.minFilter(Filter.LINEAR, MipFilter.NONE));
+		assertEquals(Gl.GL_NEAREST, GlFormats.minFilter(Filter.NEAREST, MipFilter.NONE));
+		assertEquals(Gl.GL_LINEAR_MIPMAP_LINEAR, GlFormats.minFilter(Filter.LINEAR, MipFilter.LINEAR));
+		assertEquals(Gl.GL_LINEAR_MIPMAP_NEAREST, GlFormats.minFilter(Filter.LINEAR, MipFilter.NEAREST));
+		assertEquals(Gl.GL_NEAREST_MIPMAP_LINEAR, GlFormats.minFilter(Filter.NEAREST, MipFilter.LINEAR));
 		assertArrayEquals(new float[] { 1f, 1f, 1f, 1f }, GlFormats.borderColor(BorderColor.OPAQUE_WHITE));
-		assertEquals(GL11.GL_LEQUAL, GlFormats.compare(org.atriasoft.gale.render.CompareFunc.LEQUAL));
+		assertEquals(Gl.GL_LEQUAL, GlFormats.compare(org.atriasoft.gale.render.CompareFunc.LEQUAL));
 	}
 
 	@Test
 	void blendCullAndVertexFormats() {
-		assertEquals(GL14.GL_MAX, GlFormats.blendOp(BlendOp.MAX));
-		assertEquals(GL11.GL_FRONT, GlFormats.cullFace(CullMode.FRONT));
+		assertEquals(Gl.GL_MAX, GlFormats.blendOp(BlendOp.MAX));
+		assertEquals(Gl.GL_FRONT, GlFormats.cullFace(CullMode.FRONT));
 		assertThrows(IllegalArgumentException.class, () -> GlFormats.cullFace(CullMode.NONE));
 		final GlFormats.AttributeFormat colour = GlFormats.attribute(VertexFormat.UNORM8X4);
 		assertEquals(4, colour.size());
-		assertEquals(GL11.GL_UNSIGNED_BYTE, colour.type());
+		assertEquals(Gl.GL_UNSIGNED_BYTE, colour.type());
 		assertTrue(colour.normalized());
 		assertFalse(colour.integer());
 		for (final VertexFormat format : VertexFormat.values()) {
@@ -116,14 +111,14 @@ class GlFormatsTest {
 
 	@Test
 	void glTypesOfALegacyProgram() {
-		assertEquals(UniformType.MAT4, GlFormats.uniformType(GL20.GL_FLOAT_MAT4));
-		assertEquals(UniformType.VEC3, GlFormats.uniformType(GL20.GL_FLOAT_VEC3));
-		assertEquals(UniformType.BOOL, GlFormats.uniformType(GL20.GL_BOOL));
-		assertNull(GlFormats.uniformType(GL20.GL_SAMPLER_2D));
-		assertEquals(TextureKind.TEXTURE_2D, GlFormats.samplerKind(GL20.GL_SAMPLER_2D_SHADOW));
-		assertTrue(GlFormats.isShadowSampler(GL20.GL_SAMPLER_2D_SHADOW));
-		assertEquals(TextureKind.CUBE, GlFormats.samplerKind(GL20.GL_SAMPLER_CUBE));
-		assertNull(GlFormats.samplerKind(GL20.GL_FLOAT_VEC2));
+		assertEquals(UniformType.MAT4, GlFormats.uniformType(Gl.GL_FLOAT_MAT4));
+		assertEquals(UniformType.VEC3, GlFormats.uniformType(Gl.GL_FLOAT_VEC3));
+		assertEquals(UniformType.BOOL, GlFormats.uniformType(Gl.GL_BOOL));
+		assertNull(GlFormats.uniformType(Gl.GL_SAMPLER_2D));
+		assertEquals(TextureKind.TEXTURE_2D, GlFormats.samplerKind(Gl.GL_SAMPLER_2D_SHADOW));
+		assertTrue(GlFormats.isShadowSampler(Gl.GL_SAMPLER_2D_SHADOW));
+		assertEquals(TextureKind.CUBE, GlFormats.samplerKind(Gl.GL_SAMPLER_CUBE));
+		assertNull(GlFormats.samplerKind(Gl.GL_FLOAT_VEC2));
 	}
 
 	@Test

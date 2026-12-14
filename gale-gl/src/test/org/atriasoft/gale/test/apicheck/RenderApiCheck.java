@@ -70,7 +70,8 @@ import org.atriasoft.gale.render.VertexLayout;
 import org.atriasoft.gale.render.WindowTarget;
 import org.atriasoft.gale.render.gl.GlDevice;
 import org.atriasoft.gale.render.gl.SdlGlHarness;
-import org.lwjgl.opengl.GL11;
+import org.atriasoft.gale.render.gl.ffi.Gl;
+import org.atriasoft.gale.render.gl.ffi.GlFunctions;
 
 /**
  * Not a unit test: draws a grid of features through the render API on the OpenGL device, in one window, and requires the
@@ -148,6 +149,11 @@ public final class RenderApiCheck {
 		Runtime.getRuntime().halt(passed ? 0 : 1);
 	}
 
+	/** glGetError of the context current, through a table of its own (the device keeps its own). */
+	private static int glError() {
+		return new GlFunctions(SdlGlHarness.loader(), false).glGetError();
+	}
+
 	private static void check(final String name, final boolean passed, final String detail) {
 		if (passed) {
 			System.out.println("PASS " + name);
@@ -186,7 +192,7 @@ public final class RenderApiCheck {
 					ringBefore + " then " + ringAfter + " then " + api.ringBuffer);
 			check("no more than two frames in flight", device.framesInFlight() <= 2, "framesInFlight " + device.framesInFlight());
 			check("the readback of the resolved colour is cell 5 of the window", api.readbackMatches, api.readbackDetail);
-			check("no OpenGL error", GL11.glGetError() == GL11.GL_NO_ERROR, "glGetError");
+			check("no OpenGL error", glError() == Gl.GL_NO_ERROR, "glGetError");
 			for (int cell = 0; cell < 10; cell++) {
 				check("cell " + cell + " is not empty", RenderApiCheck.drawn(apiFirst, cell), "only the clear colour");
 			}

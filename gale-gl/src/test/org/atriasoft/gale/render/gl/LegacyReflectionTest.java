@@ -16,18 +16,16 @@ import org.atriasoft.gale.render.TextureKind;
 import org.atriasoft.gale.render.UniformRef;
 import org.atriasoft.gale.render.UniformType;
 import org.atriasoft.gale.render.gl.LegacyReflection.Active;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL20;
-import org.lwjgl.opengl.GL30;
 
 /** The reflection of a legacy program from what OpenGL says of it. */
 class LegacyReflectionTest {
 	@Test
 	void looseUniformsAreTheMembersOfTheDrawBlockOfSet2() {
-		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("in_colors", GL20.GL_FLOAT_VEC4, 1, 0),
-				new Active("in_matrixView", GL20.GL_FLOAT_MAT4, 1, 1), new Active("in_weights[0]", GL11.GL_FLOAT, 3, 2),
-				new Active("in_time", GL11.GL_FLOAT, 1, 3)), List.of(new Active("in_position", GL20.GL_FLOAT_VEC3, 1, 0)));
+		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("in_colors", Gl.GL_FLOAT_VEC4, 1, 0),
+				new Active("in_matrixView", Gl.GL_FLOAT_MAT4, 1, 1), new Active("in_weights[0]", Gl.GL_FLOAT, 3, 2),
+				new Active("in_time", Gl.GL_FLOAT, 1, 3)), List.of(new Active("in_position", Gl.GL_FLOAT_VEC3, 1, 0)));
 		final ProgramReflection reflection = result.reflection();
 		assertEquals(ShaderDialect.LEGACY, reflection.dialect());
 		assertEquals(1, reflection.inputs().size());
@@ -49,8 +47,8 @@ class LegacyReflectionTest {
 
 	@Test
 	void membersOfAUniformBlockHaveNoLocationAndAreLeftOut() {
-		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("in_colors", GL20.GL_FLOAT_VEC4, 1, 0),
-				new Active("in_blockMember", GL20.GL_FLOAT_VEC4, 1, -1)), List.of());
+		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("in_colors", Gl.GL_FLOAT_VEC4, 1, 0),
+				new Active("in_blockMember", Gl.GL_FLOAT_VEC4, 1, -1)), List.of());
 		assertTrue(result.reflection().uniform("in_blockMember").isAbsent());
 		assertFalse(result.reflection().uniform("in_colors").isAbsent());
 		assertTrue(result.skipped().contains("in_blockMember"));
@@ -58,10 +56,10 @@ class LegacyReflectionTest {
 
 	@Test
 	void structArraysBecomeAStructArrayMember() {
-		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("in_lights[0].color", GL20.GL_FLOAT_VEC3, 1, 0),
-				new Active("in_lights[0].range", GL11.GL_FLOAT, 1, 1), new Active("in_lights[1].color", GL20.GL_FLOAT_VEC3, 1, 2),
-				new Active("in_lights[1].range", GL11.GL_FLOAT, 1, 3), new Active("in_lights[2].color", GL20.GL_FLOAT_VEC3, 1, 4),
-				new Active("in_count", GL11.GL_INT, 1, 5)), List.of());
+		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("in_lights[0].color", Gl.GL_FLOAT_VEC3, 1, 0),
+				new Active("in_lights[0].range", Gl.GL_FLOAT, 1, 1), new Active("in_lights[1].color", Gl.GL_FLOAT_VEC3, 1, 2),
+				new Active("in_lights[1].range", Gl.GL_FLOAT, 1, 3), new Active("in_lights[2].color", Gl.GL_FLOAT_VEC3, 1, 4),
+				new Active("in_count", Gl.GL_INT, 1, 5)), List.of());
 		final BlockLayout draw = result.reflection().set(2).binding(0).block();
 		assertEquals(3, draw.member("in_lights").arrayLength());
 		assertEquals(16, draw.member("in_lights").arrayStride());
@@ -78,9 +76,9 @@ class LegacyReflectionTest {
 	@Test
 	void samplersAreTheTexturesOfSet1InTheOrderOfDeclaration() {
 		final LegacyReflection.Result result = LegacyReflection.build(
-				List.of(new Active("in_textureBase", GL20.GL_SAMPLER_2D, 1, 7), new Active("in_shadowMap[0]", GL20.GL_SAMPLER_2D_SHADOW, 12, 8),
-						new Active("in_environment", GL20.GL_SAMPLER_CUBE, 1, 9), new Active("in_atlas", GL30.GL_SAMPLER_2D_ARRAY, 1, 10),
-						new Active("in_volume", GL30.GL_SAMPLER_3D, 1, 11)),
+				List.of(new Active("in_textureBase", Gl.GL_SAMPLER_2D, 1, 7), new Active("in_shadowMap[0]", Gl.GL_SAMPLER_2D_SHADOW, 12, 8),
+						new Active("in_environment", Gl.GL_SAMPLER_CUBE, 1, 9), new Active("in_atlas", Gl.GL_SAMPLER_2D_ARRAY, 1, 10),
+						new Active("in_volume", Gl.GL_SAMPLER_3D, 1, 11)),
 				List.of());
 		final List<BindingLayout> textures = result.reflection().set(1).bindings();
 		assertEquals(4, textures.size());
@@ -102,9 +100,9 @@ class LegacyReflectionTest {
 
 	@Test
 	void builtInsAndMatrixAttributesAreLeftOut() {
-		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("gl_InstanceID", GL11.GL_INT, 1, -1)),
-				List.of(new Active("gl_VertexID", GL11.GL_INT, 1, -1), new Active("in_position", GL20.GL_FLOAT_VEC3, 1, 0),
-						new Active("in_extureCoords", GL20.GL_FLOAT_VEC2, 1, 1), new Active("in_model", GL20.GL_FLOAT_MAT4, 1, 4)));
+		final LegacyReflection.Result result = LegacyReflection.build(List.of(new Active("gl_InstanceID", Gl.GL_INT, 1, -1)),
+				List.of(new Active("gl_VertexID", Gl.GL_INT, 1, -1), new Active("in_position", Gl.GL_FLOAT_VEC3, 1, 0),
+						new Active("in_extureCoords", Gl.GL_FLOAT_VEC2, 1, 1), new Active("in_model", Gl.GL_FLOAT_MAT4, 1, 4)));
 		assertEquals(List.of("in_position", "in_extureCoords"), result.reflection().inputs().stream().map(input -> input.name()).toList());
 		assertEquals(null, result.reflection().set(2));
 	}

@@ -21,7 +21,7 @@ import org.atriasoft.gale.window.sdl.SdlWindow;
 /**
  * Not a unit test: the SDL3 window with its OpenGL context for the checks that make a {@link GlDevice} themselves (lot S5.2,
  * doc/SDL_S5.md), in place of the frame and canvas they used before. The window opens (the video driver is the one of SDL, the script
- * gives {@code x11} on its own Xvfb), the functions of its context are loaded as the backend loads them, the work runs on the
+ * gives {@code x11} on its own Xvfb), the loader of the functions of its context is given to the work (the device loads its own table, as the backend does), the work runs on the
  * thread of the loop with the context current, then the window closes. The device the work makes must be closed by the work.
  */
 public final class SdlGlHarness {
@@ -173,7 +173,6 @@ public final class SdlGlHarness {
 		final SdlWindow window = new SdlWindow();
 		window.open(new WindowConfig(title, new Vector2f(width, height), null, -1), RenderApi.OPENGL, new Deaf());
 		final OneShot driver = new OneShot(() -> {
-			GlContextLoader.load((GlContextSurface) window.surface());
 			SdlGlHarness.loader = GlDevice.loaderOf((GlContextSurface) window.surface());
 			try {
 				work.run();

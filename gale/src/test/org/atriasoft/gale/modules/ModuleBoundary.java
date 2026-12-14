@@ -11,12 +11,14 @@ import org.atriasoft.gale.render.RenderBackendProvider;
 
 /**
  * The boundaries of the modules of gale (doc/RENDER_R5.md), checked on the test class path of each module, which Maven builds
- * from its pom, the transitive dependencies included: LWJGL only in gale-gl, each render backend only where it is declared.
+ * from its pom, the transitive dependencies included: no LWJGL in any module (lot S5.8: OpenGL is called through FFM), each render backend only where it is declared.
  * Shared by the tests of the four modules through the test-jar of gale.
  */
 public final class ModuleBoundary {
-	/** A class of each jar of LWJGL that gale-gl takes: the core and OpenGL. */
+	/** A class of each jar of LWJGL that gale-gl used to take, the core and OpenGL: none is on the class path of any module any more. */
 	public static final List<String> LWJGL = List.of("org.lwjgl.system.Library", "org.lwjgl.opengl.GL");
+	/** The native libraries of LWJGL, no more on a class path. */
+	public static final List<String> LWJGL_NATIVES = List.of("linux/x64/org/lwjgl/liblwjgl.so", "linux/x64/org/lwjgl/opengl/liblwjgl_opengl.so");
 	/** The OpenGL backend, module gale-gl. */
 	public static final String GL = "org.atriasoft.gale.render.gl.GlDevice";
 	/** The Vulkan backend, module gale-vk. */

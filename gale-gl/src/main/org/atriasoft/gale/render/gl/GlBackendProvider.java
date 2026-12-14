@@ -42,8 +42,6 @@ public final class GlBackendProvider implements RenderBackendProvider {
 		if (!(window.surface() instanceof final GlContextSurface context)) {
 			throw new RenderException("OpenGL device", "the window '" + window.name() + "' makes no OpenGL context of its own: the OpenGL backend takes the SDL3 window's", "");
 		}
-		// LWJGL still makes the calls of the classes not migrated yet: it takes the context too (removed with the last of them)
-		GlContextLoader.load(context);
 		try {
 			return new GlDevice(GlDevice.loaderOf(context));
 		} catch (final RenderException ex) {
