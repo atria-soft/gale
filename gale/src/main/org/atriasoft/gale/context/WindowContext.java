@@ -101,11 +101,13 @@ public final class WindowContext extends GaleContext {
 	}
 
 	/**
-	 * Open the window of the choice. A window that was only preferred or taken by default (nothing pinned it) and that fails to open, after its probe said
-	 * nothing, is closed and replaced by the default window of the API with one {@code WARN} that gives the reason: the window opens
-	 * before any render device or resource exists, so nothing but the window itself is to give back ({@code SdlWindow.open} quits SDL's
-	 * video and, for the last window, SDL itself when it fails). A window that was asked for ({@code -Dgale.window}, no fallback in the
-	 * choice) is never replaced: its failure goes up, with the window that would open instead named in the log.
+	 * Open the window of the choice. When the choice carries a fallback ({@link Backends.Selection#fallback()}), a window that was only preferred
+	 * or taken by default (nothing pinned it, and the backend was not named) and that fails to open, after its probe said nothing, is closed and
+	 * replaced by a new SDL3 window for the next render backend that can run, in practice OpenGL in place of Vulkan ({@link Backends.Selection#fallbackBackend()}),
+	 * with one {@code WARN} that gives the reason: the window opens before any render device or resource exists, so nothing but the window itself
+	 * is to give back ({@code SdlWindow.open} quits SDL's video and, for the last window, SDL itself when it fails). There is no replacement when
+	 * no other backend can run, nor for a window that was asked for ({@code -Dgale.window}) or a backend named ({@code -Dgale.backend}): their failure
+	 * goes up, with the window that would open instead named in the log.
 	 */
 	private static WindowContext open(final GaleApplication application, final String[] args, final Backends.Selection selection) {
 		try {
