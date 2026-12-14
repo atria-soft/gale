@@ -3,9 +3,7 @@ package org.atriasoft.gale.render.vk;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.gale.render.GpuBuffer;
@@ -13,7 +11,6 @@ import org.atriasoft.gale.render.IndexType;
 import org.atriasoft.gale.render.PassRules;
 import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.PixelRect;
-import org.atriasoft.gale.render.ProgramReflection;
 import org.atriasoft.gale.render.RenderPassEncoder;
 import org.atriasoft.gale.render.ResourceSet;
 import org.atriasoft.gale.render.SetLayout;
@@ -88,7 +85,9 @@ final class VkPass implements RenderPassEncoder {
 	private final PassLayout layout;
 	private final boolean wideLines;
 	private final boolean biasClamp;
-	private final Map<VulkanPipeline, Long> specialised = new IdentityHashMap<>();
+	/** The pipeline of the last draw and its VkPipeline in this pass: the draws of a run share them. */
+	private VulkanPipeline lastPipeline;
+	private long lastHandle;
 	private boolean ended;
 	// what the pass asked
 	private PixelRect viewport;
@@ -111,6 +110,12 @@ final class VkPass implements RenderPassEncoder {
 	private final long[] setHandles = new long[SetLayout.SET_COUNT];
 	private final int[] setOffsets = new int[SetLayout.SET_COUNT];
 	private final VkLayouts.ProgramLayout[] setBoundWith = new VkLayouts.ProgramLayout[SetLayout.SET_COUNT];
+	// the set of the device of the last Draw block given alone (setDrawUniforms), and what it was made for: the VkDescriptorSetLayout
+	// and the layout of set 2 of the program, the ring buffer
+	private long drawSetVkLayout;
+	private SetLayout drawSetLayout;
+	private VulkanBuffer drawSetRing;
+	private long drawSetHandle;
 	// what the next draw binds (filled by bindSets)
 	private final long[] wantedHandles = new long[SetLayout.SET_COUNT];
 	private final int[] wantedOffsets = new int[SetLayout.SET_COUNT];
@@ -315,11 +320,11 @@ final class VkPass implements RenderPassEncoder {
 	/** Record, by difference with what this pass recorded, everything a draw needs. */
 	private void applyDraw(final boolean indexed) {
 		final VulkanPipeline pipeline = (VulkanPipeline) this.rules.pipeline();
-		Long handle = this.specialised.get(pipeline);
-		if (handle == null) {
-			handle = this.device.pipelines().specialise(pipeline, this.layout);
-			this.specialised.put(pipeline, handle);
+		if (pipeline != this.lastPipeline) {
+			this.lastHandle = this.device.pipelines().specialise(pipeline, this.layout);
+			this.lastPipeline = pipeline;
 		}
+		final long handle = this.lastHandle;
 		if (handle != this.boundPipeline) {
 			this.vk.vkCmdBindPipeline(this.commands, Vk.VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
 			this.boundPipeline = handle;
@@ -330,8 +335,9 @@ final class VkPass implements RenderPassEncoder {
 		if (indexed) {
 			this.applyIndices();
 		}
-		final VkLayouts.ProgramLayout programLayout = pipeline.program().layout();
-		this.applySets(pipeline.program().reflection(), programLayout);
+		final VulkanProgram program = pipeline.program();
+		final VkLayouts.ProgramLayout programLayout = program.layout();
+		this.applySets(program, programLayout);
 		final UniformData push = this.rules.takePendingPushConstants();
 		if (push != null) {
 			final int size = push.layout().size() + 3 & ~3;
@@ -455,14 +461,14 @@ final class VkPass implements RenderPassEncoder {
 	 * to, and the offset of that copy), then, from the lowest set that changed or that is no longer compatible (bound with a
 	 * pipeline layout whose set layouts up to it differ), every set the program uses again, a call per run of consecutive sets.
 	 */
-	private void applySets(final ProgramReflection reflection, final VkLayouts.ProgramLayout programLayout) {
+	private void applySets(final VulkanProgram program, final VkLayouts.ProgramLayout programLayout) {
 		for (int set = 0; set < SetLayout.SET_COUNT; set++) {
-			final SetLayout setLayout = reflection.set(set);
+			final SetLayout setLayout = program.set(set);
 			if (setLayout == null) {
 				this.wantedHandles[set] = VkPass.NO_SET;
 				continue;
 			}
-			this.want(set, setLayout, programLayout);
+			this.want(set, setLayout, program.hasRingBlock(set), programLayout);
 		}
 		final int from = VkPass.firstToBind(this.wantedHandles, this.wantedOffsets, this.setHandles, this.setOffsets, this.setBoundWith, programLayout);
 		if (from == SetLayout.SET_COUNT) {
@@ -550,9 +556,9 @@ final class VkPass implements RenderPassEncoder {
 	}
 
 	/** What set {@code set} of the draw binds: its VkDescriptorSet and the offset of its ring block in the frame ring (-1 without). */
-	private void want(final int set, final SetLayout setLayout, final VkLayouts.ProgramLayout programLayout) {
+	private void want(final int set, final SetLayout setLayout, final boolean ringBlock, final VkLayouts.ProgramLayout programLayout) {
 		final ResourceSet bound = this.rules.boundSet(set);
-		if (!setLayout.hasRingBlock()) {
+		if (!ringBlock) {
 			this.wantedHandles[set] = ((VulkanResourceSet) bound).handle(null);
 			this.wantedOffsets[set] = -1;
 			return;
@@ -562,8 +568,16 @@ final class VkPass implements RenderPassEncoder {
 		if (bound != null) {
 			this.wantedHandles[set] = ((VulkanResourceSet) bound).handle(ring);
 		} else {
-			// the Draw block given alone (setDrawUniforms): a set of the device
-			this.wantedHandles[set] = this.device.descriptors().drawSet(programLayout.set(set), setLayout, ring);
+			// the Draw block given alone (setDrawUniforms): a set of the device, the same for the draws of a set layout in a ring buffer; it
+			// lives as long as the buffer, which the ring destroys two frames after leaving it, never during the pass
+			final long vkLayout = programLayout.set(set);
+			if (vkLayout != this.drawSetVkLayout || setLayout != this.drawSetLayout || ring != this.drawSetRing) {
+				this.drawSetHandle = this.device.descriptors().drawSet(vkLayout, setLayout, ring);
+				this.drawSetVkLayout = vkLayout;
+				this.drawSetLayout = setLayout;
+				this.drawSetRing = ring;
+			}
+			this.wantedHandles[set] = this.drawSetHandle;
 		}
 		this.wantedOffsets[set] = Math.toIntExact(slice.offset());
 	}

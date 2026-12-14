@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.LongFunction;
 
 import org.atriasoft.etk.Color;
 import org.atriasoft.gale.render.ColorAttachment;
@@ -65,6 +66,8 @@ final class VkFrame implements Frame {
 	private final List<HostBuffer> inlineStaging = new ArrayList<>();
 	private final Encoder encoder = new Encoder();
 	private final RingBlockCache ringBlocks = new RingBlockCache();
+	/** What takes a slice of the ring for a block, made once (a method reference made per draw is an allocation). */
+	private final LongFunction<TransientSlice> uniformSlices = this::transientUniforms;
 	private VkPass pass;
 
 	/**
@@ -247,7 +250,7 @@ final class VkFrame implements Frame {
 	 * @return the slice
 	 */
 	TransientSlice ringSlice(final UniformData data) {
-		return this.ringBlocks.slice(data, this::transientUniforms);
+		return this.ringBlocks.slice(data, this.uniformSlices);
 	}
 
 	/**
