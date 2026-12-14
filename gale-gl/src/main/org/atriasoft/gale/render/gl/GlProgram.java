@@ -1,6 +1,8 @@
 package org.atriasoft.gale.render.gl;
 
-import java.nio.IntBuffer;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -16,12 +18,9 @@ import org.atriasoft.gale.render.UniformData;
 import org.atriasoft.gale.render.UniformRef;
 import org.atriasoft.gale.render.UniformType;
 import org.atriasoft.gale.render.gl.BlockLeaves.Leaf;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 import org.atriasoft.gale.render.shader.NativeOutputs;
 import org.atriasoft.gale.render.shader.ShaderIncludes;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.GL20C;
-import org.lwjgl.opengl.GL41C;
 
 /**
  * A linked program of the OpenGL device. <b>Native</b>: the GLSL 4.50 made by the shader build ({@code X.vert.gl}),
@@ -43,26 +42,38 @@ final class GlProgram extends GlObject implements ShaderProgram {
 	private final UniformBlockWriter.Sink sink = new UniformBlockWriter.Sink() {
 		@Override
 		public void floats(final int location, final UniformType type, final int count, final float[] values) {
-			switch (type) {
-			case FLOAT -> GL41C.glProgramUniform1fv(GlProgram.this.name, location, values);
-			case VEC2 -> GL41C.glProgramUniform2fv(GlProgram.this.name, location, values);
-			case VEC3 -> GL41C.glProgramUniform3fv(GlProgram.this.name, location, values);
-			case VEC4 -> GL41C.glProgramUniform4fv(GlProgram.this.name, location, values);
-			case MAT3 -> GL41C.glProgramUniformMatrix3fv(GlProgram.this.name, location, false, values);
-			case MAT4 -> GL41C.glProgramUniformMatrix4fv(GlProgram.this.name, location, false, values);
-			default -> throw new IllegalStateException("not a float uniform: " + type);
+			final GlApi api = GlProgram.this.owner().api();
+			try (GlScratch.Mark mark = api.scratch.mark()) {
+				final MemorySegment data = api.scratch.allocate(4L * values.length, 4L);
+				MemorySegment.copy(values, 0, data, ValueLayout.JAVA_FLOAT, 0L, values.length);
+				final int program = GlProgram.this.name;
+				switch (type) {
+				case FLOAT -> api.gl.glProgramUniform1fv(program, location, count, data);
+				case VEC2 -> api.gl.glProgramUniform2fv(program, location, count, data);
+				case VEC3 -> api.gl.glProgramUniform3fv(program, location, count, data);
+				case VEC4 -> api.gl.glProgramUniform4fv(program, location, count, data);
+				case MAT3 -> api.gl.glProgramUniformMatrix3fv(program, location, count, (byte) Gl.GL_FALSE, data);
+				case MAT4 -> api.gl.glProgramUniformMatrix4fv(program, location, count, (byte) Gl.GL_FALSE, data);
+				default -> throw new IllegalStateException("not a float uniform: " + type);
+				}
 			}
 		}
 
 		@Override
 		public void ints(final int location, final UniformType type, final int count, final int[] values) {
-			switch (type) {
-			case INT, BOOL -> GL41C.glProgramUniform1iv(GlProgram.this.name, location, values);
-			case IVEC2 -> GL41C.glProgramUniform2iv(GlProgram.this.name, location, values);
-			case IVEC3 -> GL41C.glProgramUniform3iv(GlProgram.this.name, location, values);
-			case IVEC4 -> GL41C.glProgramUniform4iv(GlProgram.this.name, location, values);
-			case UINT -> GL41C.glProgramUniform1uiv(GlProgram.this.name, location, values);
-			default -> throw new IllegalStateException("not an integer uniform: " + type);
+			final GlApi api = GlProgram.this.owner().api();
+			try (GlScratch.Mark mark = api.scratch.mark()) {
+				final MemorySegment data = api.scratch.allocate(4L * values.length, 4L);
+				MemorySegment.copy(values, 0, data, ValueLayout.JAVA_INT, 0L, values.length);
+				final int program = GlProgram.this.name;
+				switch (type) {
+				case INT, BOOL -> api.gl.glProgramUniform1iv(program, location, count, data);
+				case IVEC2 -> api.gl.glProgramUniform2iv(program, location, count, data);
+				case IVEC3 -> api.gl.glProgramUniform3iv(program, location, count, data);
+				case IVEC4 -> api.gl.glProgramUniform4iv(program, location, count, data);
+				case UINT -> api.gl.glProgramUniform1uiv(program, location, count, data);
+				default -> throw new IllegalStateException("not an integer uniform: " + type);
+				}
 			}
 		}
 	};
@@ -123,7 +134,7 @@ final class GlProgram extends GlObject implements ShaderProgram {
 	@Override
 	void release() {
 		owner().programReleased(this);
-		GL20C.glDeleteProgram(this.name);
+		owner().api().gl.glDeleteProgram(this.name);
 	}
 
 	// ---- loading ----
@@ -143,20 +154,22 @@ final class GlProgram extends GlObject implements ShaderProgram {
 	private static GlProgram loadNative(final GlDevice owner, final Uri vertex, final Uri fragment) {
 		final String label = vertex + " + " + fragment;
 		final ProgramReflection reflection = NativeOutputs.program(vertex, fragment);
-		final int vertexShader = compile(label + " (vertex)", GL20C.GL_VERTEX_SHADER, NativeOutputs.read(vertex, ".gl", "the GL source"));
+		// the build outputs are checked before the first OpenGL call
+		final GlApi api = owner.api();
+		final int vertexShader = compile(api, label + " (vertex)", Gl.GL_VERTEX_SHADER, NativeOutputs.read(vertex, ".gl", "the GL source"));
 		final int fragmentShader;
 		try {
-			fragmentShader = compile(label + " (fragment)", GL20C.GL_FRAGMENT_SHADER, NativeOutputs.read(fragment, ".gl", "the GL source"));
+			fragmentShader = compile(api, label + " (fragment)", Gl.GL_FRAGMENT_SHADER, NativeOutputs.read(fragment, ".gl", "the GL source"));
 		} catch (final RuntimeException e) {
-			GL20C.glDeleteShader(vertexShader);
+			api.gl.glDeleteShader(vertexShader);
 			throw e;
 		}
-		final int program = link(label, vertexShader, fragmentShader, false);
+		final int program = link(api, label, vertexShader, fragmentShader, false);
 		UniformBlockWriter push = null;
 		final BlockLayout pushLayout = reflection.pushConstants();
 		if (pushLayout != null) {
 			final List<Leaf> leaves = BlockLeaves.flatten(pushLayout, PUSH_INSTANCE);
-			push = new UniformBlockWriter(leaves, locations(program, leaves), pushLayout.size());
+			push = new UniformBlockWriter(leaves, locations(api, program, leaves), pushLayout.size());
 		}
 		return new GlProgram(owner, label, program, reflection, push, null);
 	}
@@ -166,20 +179,21 @@ final class GlProgram extends GlObject implements ShaderProgram {
 		final String vertexSource = ShaderIncludes.assemble(vertex);
 		final String fragmentSource = ShaderIncludes.assemble(fragment);
 		NativeOutputs.rejectUnbuilt(label, vertexSource, fragmentSource);
-		final int vertexShader = compile(label + " (vertex)", GL20C.GL_VERTEX_SHADER, vertexSource);
+		final GlApi api = owner.api();
+		final int vertexShader = compile(api, label + " (vertex)", Gl.GL_VERTEX_SHADER, vertexSource);
 		final int fragmentShader;
 		try {
-			fragmentShader = compile(label + " (fragment)", GL20C.GL_FRAGMENT_SHADER, fragmentSource);
+			fragmentShader = compile(api, label + " (fragment)", Gl.GL_FRAGMENT_SHADER, fragmentSource);
 		} catch (final RuntimeException e) {
-			GL20C.glDeleteShader(vertexShader);
+			api.gl.glDeleteShader(vertexShader);
 			throw e;
 		}
-		final int program = link(label, vertexShader, fragmentShader, true);
+		final int program = link(api, label, vertexShader, fragmentShader, true);
 		final LegacyReflection.Result result;
 		try {
-			result = introspect(program);
+			result = introspect(api, program);
 		} catch (final IllegalArgumentException e) {
-			GL20C.glDeleteProgram(program);
+			api.gl.glDeleteProgram(program);
 			throw new RenderException(label, "the program cannot be described: " + e.getMessage(), "");
 		}
 		// the samplers get the texture units of their slots once and for all: the set 1 convention of the native programs
@@ -187,63 +201,65 @@ final class GlProgram extends GlObject implements ShaderProgram {
 			if (slot.location() < 0) {
 				continue;
 			}
-			final int[] units = new int[slot.count()];
-			for (int i = 0; i < units.length; i++) {
-				units[i] = slot.firstUnit() + i;
+			try (GlScratch.Mark mark = api.scratch.mark()) {
+				final MemorySegment units = api.scratch.allocate(4L * slot.count(), 4L);
+				for (int i = 0; i < slot.count(); i++) {
+					units.setAtIndex(ValueLayout.JAVA_INT, i, slot.firstUnit() + i);
+				}
+				api.gl.glProgramUniform1iv(program, slot.location(), slot.count(), units);
 			}
-			GL41C.glProgramUniform1iv(program, slot.location(), units);
 		}
 		UniformBlockWriter draw = null;
 		if (result.reflection().set(2) != null) {
 			final BlockLayout block = result.reflection().set(2).binding(0).block();
 			final List<Leaf> leaves = BlockLeaves.flatten(block, "");
-			draw = new UniformBlockWriter(leaves, locations(program, leaves), block.size());
+			draw = new UniformBlockWriter(leaves, locations(api, program, leaves), block.size());
 		}
 		return new GlProgram(owner, label, program, result.reflection(), null, draw);
 	}
 
-	private static int[] locations(final int program, final List<Leaf> leaves) {
+	private static int[] locations(final GlApi api, final int program, final List<Leaf> leaves) {
 		final int[] locations = new int[leaves.size()];
 		for (int i = 0; i < locations.length; i++) {
-			locations[i] = GL20C.glGetUniformLocation(program, leaves.get(i).name());
+			locations[i] = api.uniformLocation(program, leaves.get(i).name());
 		}
 		return locations;
 	}
 
-	private static int compile(final String label, final int type, final CharSequence source) {
-		final int shader = GL20C.glCreateShader(type);
-		GL20C.glShaderSource(shader, source);
-		GL20C.glCompileShader(shader);
-		if (GL20C.glGetShaderi(shader, GL20C.GL_COMPILE_STATUS) == GL11C.GL_FALSE) {
-			final String log = GL20C.glGetShaderInfoLog(shader);
-			GL20C.glDeleteShader(shader);
+	private static int compile(final GlApi api, final String label, final int type, final CharSequence source) {
+		final int shader = api.gl.glCreateShader(type);
+		api.shaderSource(shader, source);
+		api.gl.glCompileShader(shader);
+		if (api.shaderi(shader, Gl.GL_COMPILE_STATUS) == Gl.GL_FALSE) {
+			final String log = api.shaderInfoLog(shader);
+			api.gl.glDeleteShader(shader);
 			throw new RenderException(label, "the shader does not compile", log);
 		}
 		return shader;
 	}
 
-	private static int link(final String label, final int vertexShader, final int fragmentShader, final boolean legacyAttributes) {
-		final int program = GL20C.glCreateProgram();
-		GL20C.glAttachShader(program, vertexShader);
-		GL20C.glAttachShader(program, fragmentShader);
+	private static int link(final GlApi api, final String label, final int vertexShader, final int fragmentShader, final boolean legacyAttributes) {
+		final int program = api.gl.glCreateProgram();
+		api.gl.glAttachShader(program, vertexShader);
+		api.gl.glAttachShader(program, fragmentShader);
 		if (legacyAttributes) {
 			for (int location = 0; location < LEGACY_ATTRIBUTES.length; location++) {
-				GL20C.glBindAttribLocation(program, location, LEGACY_ATTRIBUTES[location]);
+				api.bindAttribLocation(program, location, LEGACY_ATTRIBUTES[location]);
 			}
 		}
-		GL20C.glLinkProgram(program);
-		final boolean linked = GL20C.glGetProgrami(program, GL20C.GL_LINK_STATUS) != GL11C.GL_FALSE;
-		final String log = GL20C.glGetProgramInfoLog(program);
-		GL20C.glDetachShader(program, vertexShader);
-		GL20C.glDetachShader(program, fragmentShader);
-		GL20C.glDeleteShader(vertexShader);
-		GL20C.glDeleteShader(fragmentShader);
+		api.gl.glLinkProgram(program);
+		final boolean linked = api.programi(program, Gl.GL_LINK_STATUS) != Gl.GL_FALSE;
+		final String log = api.programInfoLog(program);
+		api.gl.glDetachShader(program, vertexShader);
+		api.gl.glDetachShader(program, fragmentShader);
+		api.gl.glDeleteShader(vertexShader);
+		api.gl.glDeleteShader(fragmentShader);
 		if (!linked) {
-			GL20C.glDeleteProgram(program);
+			api.gl.glDeleteProgram(program);
 			throw new RenderException(label, "the program does not link", log);
 		}
 		if (legacyAttributes) {
-			GL20C.glValidateProgram(program);
+			api.gl.glValidateProgram(program);
 		}
 		return program;
 	}
@@ -252,23 +268,35 @@ final class GlProgram extends GlObject implements ShaderProgram {
 	 * The reflection of a linked program, from its active uniforms and attributes.
 	 * @throws IllegalArgumentException when the reflection cannot describe it
 	 */
-	private static LegacyReflection.Result introspect(final int program) {
+	private static LegacyReflection.Result introspect(final GlApi api, final int program) {
 		final List<LegacyReflection.Active> uniforms = new ArrayList<>();
 		final List<LegacyReflection.Active> attributes = new ArrayList<>();
-		try (MemoryStack stack = MemoryStack.stackPush()) {
-			final IntBuffer size = stack.mallocInt(1);
-			final IntBuffer type = stack.mallocInt(1);
-			final int uniformCount = GL20C.glGetProgrami(program, GL20C.GL_ACTIVE_UNIFORMS);
-			final int uniformLength = Math.max(GL20C.glGetProgrami(program, GL20C.GL_ACTIVE_UNIFORM_MAX_LENGTH), 2);
-			for (int i = 0; i < uniformCount; i++) {
-				final String name = GL20C.glGetActiveUniform(program, i, uniformLength, size, type);
-				uniforms.add(new LegacyReflection.Active(name, type.get(0), size.get(0), GL20C.glGetUniformLocation(program, name)));
+		final int uniformCount = api.programi(program, Gl.GL_ACTIVE_UNIFORMS);
+		final int uniformLength = Math.max(api.programi(program, Gl.GL_ACTIVE_UNIFORM_MAX_LENGTH), 2);
+		for (int i = 0; i < uniformCount; i++) {
+			try (GlScratch.Mark mark = api.scratch.mark()) {
+				final MemorySegment length = api.scratch.allocate(4L, 4L);
+				final MemorySegment size = api.scratch.allocate(4L, 4L);
+				final MemorySegment type = api.scratch.allocate(4L, 4L);
+				final MemorySegment text = api.scratch.allocate(uniformLength, 1L);
+				api.gl.glGetActiveUniform(program, i, uniformLength, length, size, type, text);
+				final String name = text.getString(0L, StandardCharsets.UTF_8);
+				uniforms.add(new LegacyReflection.Active(name, type.get(ValueLayout.JAVA_INT, 0L), size.get(ValueLayout.JAVA_INT, 0L),
+						api.uniformLocation(program, name)));
 			}
-			final int attributeCount = GL20C.glGetProgrami(program, GL20C.GL_ACTIVE_ATTRIBUTES);
-			final int attributeLength = Math.max(GL20C.glGetProgrami(program, GL20C.GL_ACTIVE_ATTRIBUTE_MAX_LENGTH), 2);
-			for (int i = 0; i < attributeCount; i++) {
-				final String name = GL20C.glGetActiveAttrib(program, i, attributeLength, size, type);
-				attributes.add(new LegacyReflection.Active(name, type.get(0), size.get(0), GL20C.glGetAttribLocation(program, name)));
+		}
+		final int attributeCount = api.programi(program, Gl.GL_ACTIVE_ATTRIBUTES);
+		final int attributeLength = Math.max(api.programi(program, Gl.GL_ACTIVE_ATTRIBUTE_MAX_LENGTH), 2);
+		for (int i = 0; i < attributeCount; i++) {
+			try (GlScratch.Mark mark = api.scratch.mark()) {
+				final MemorySegment length = api.scratch.allocate(4L, 4L);
+				final MemorySegment size = api.scratch.allocate(4L, 4L);
+				final MemorySegment type = api.scratch.allocate(4L, 4L);
+				final MemorySegment text = api.scratch.allocate(attributeLength, 1L);
+				api.gl.glGetActiveAttrib(program, i, attributeLength, length, size, type, text);
+				final String name = text.getString(0L, StandardCharsets.UTF_8);
+				attributes.add(new LegacyReflection.Active(name, type.get(ValueLayout.JAVA_INT, 0L), size.get(ValueLayout.JAVA_INT, 0L),
+						api.attribLocation(program, name)));
 			}
 		}
 		return LegacyReflection.build(uniforms, attributes);

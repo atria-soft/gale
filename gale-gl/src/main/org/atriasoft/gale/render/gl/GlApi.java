@@ -1,5 +1,6 @@
 package org.atriasoft.gale.render.gl;
 
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
@@ -291,6 +292,126 @@ final class GlApi {
 	void deleteVertexArray(final int name) {
 		try (GlScratch.Mark mark = this.scratch.mark()) {
 			this.gl.glDeleteVertexArrays(1, one(name));
+		}
+	}
+
+	// ---- shaders and programs ----
+
+	/**
+	 * glGetProgramiv.
+	 * @param program the program
+	 * @param pname the parameter
+	 * @return its value
+	 */
+	int programi(final int program, final int pname) {
+		try (GlScratch.Mark mark = this.scratch.mark()) {
+			final MemorySegment out = this.scratch.allocate(4L, 4L);
+			out.set(ValueLayout.JAVA_INT, 0L, 0);
+			this.gl.glGetProgramiv(program, pname, out);
+			return out.get(ValueLayout.JAVA_INT, 0L);
+		}
+	}
+
+	/**
+	 * glGetShaderiv.
+	 * @param shader the shader
+	 * @param pname the parameter
+	 * @return its value
+	 */
+	int shaderi(final int shader, final int pname) {
+		try (GlScratch.Mark mark = this.scratch.mark()) {
+			final MemorySegment out = this.scratch.allocate(4L, 4L);
+			out.set(ValueLayout.JAVA_INT, 0L, 0);
+			this.gl.glGetShaderiv(shader, pname, out);
+			return out.get(ValueLayout.JAVA_INT, 0L);
+		}
+	}
+
+	/**
+	 * The log of the last compilation of a shader.
+	 * @param shader the shader
+	 * @return the log, empty when there is none
+	 */
+	String shaderInfoLog(final int shader) {
+		final int length = shaderi(shader, Gl.GL_INFO_LOG_LENGTH);
+		if (length <= 1) {
+			return "";
+		}
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment log = arena.allocate(length);
+			final MemorySegment written = arena.allocate(ValueLayout.JAVA_INT);
+			this.gl.glGetShaderInfoLog(shader, length, written, log);
+			return log.getString(0L, StandardCharsets.UTF_8);
+		}
+	}
+
+	/**
+	 * The log of the last link of a program.
+	 * @param program the program
+	 * @return the log, empty when there is none
+	 */
+	String programInfoLog(final int program) {
+		final int length = programi(program, Gl.GL_INFO_LOG_LENGTH);
+		if (length <= 1) {
+			return "";
+		}
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment log = arena.allocate(length);
+			final MemorySegment written = arena.allocate(ValueLayout.JAVA_INT);
+			this.gl.glGetProgramInfoLog(program, length, written, log);
+			return log.getString(0L, StandardCharsets.UTF_8);
+		}
+	}
+
+	/**
+	 * glShaderSource of one string, by its length in bytes (UTF-8).
+	 * @param shader the shader
+	 * @param source its source, which can be large: it does not go through the scratch memory
+	 */
+	void shaderSource(final int shader, final CharSequence source) {
+		try (Arena arena = Arena.ofConfined()) {
+			final MemorySegment text = arena.allocateFrom(source.toString());
+			final MemorySegment strings = arena.allocate(ValueLayout.ADDRESS);
+			strings.set(ValueLayout.ADDRESS, 0L, text);
+			final MemorySegment lengths = arena.allocate(ValueLayout.JAVA_INT);
+			lengths.set(ValueLayout.JAVA_INT, 0L, (int) (text.byteSize() - 1L));
+			this.gl.glShaderSource(shader, 1, strings, lengths);
+		}
+	}
+
+	/**
+	 * glGetUniformLocation.
+	 * @param program the program
+	 * @param name the name of the uniform
+	 * @return its location, -1 when the program has none
+	 */
+	int uniformLocation(final int program, final String name) {
+		try (GlScratch.Mark mark = this.scratch.mark()) {
+			return this.gl.glGetUniformLocation(program, this.scratch.allocateFrom(name));
+		}
+	}
+
+	/**
+	 * glGetAttribLocation.
+	 * @param program the program
+	 * @param name the name of the attribute
+	 * @return its location, -1 when the program has none
+	 */
+	int attribLocation(final int program, final String name) {
+		try (GlScratch.Mark mark = this.scratch.mark()) {
+			return this.gl.glGetAttribLocation(program, this.scratch.allocateFrom(name));
+		}
+	}
+
+	/**
+	 * glBindAttribLocation.
+	 * @param program the program
+	 * @param index the location
+	 * @param name the name of the attribute
+	 */
+	void bindAttribLocation(final int program, final int index, final String name) {
+		try (GlScratch.Mark mark = this.scratch.mark()) {
+			this.gl.glBindAttribLocation(program, index, this.scratch.allocateFrom(name));
 		}
 	}
 

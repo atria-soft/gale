@@ -152,7 +152,7 @@ function glGetStringi
 function glDebugMessageCallback
 function glDebugMessageControl
 
-# Constants of render.gl (176)
+# Constants of render.gl (177)
 constant GL_ACTIVE_ATTRIBUTES
 constant GL_ACTIVE_ATTRIBUTE_MAX_LENGTH
 constant GL_ACTIVE_UNIFORMS
@@ -220,6 +220,7 @@ constant GL_FUNC_SUBTRACT
 constant GL_GEQUAL
 constant GL_GREATER
 constant GL_HALF_FLOAT
+constant GL_INFO_LOG_LENGTH
 constant GL_INT
 constant GL_INT_VEC2
 constant GL_INT_VEC3

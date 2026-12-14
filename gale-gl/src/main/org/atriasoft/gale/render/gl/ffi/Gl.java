@@ -15,9 +15,9 @@ import org.atriasoft.gale.render.RenderException;
  */
 public final class Gl {
 	/** Fingerprint of tools/gl-subset.txt and of the sources of the generator (GlBindingsFreshTest). */
-	public static final String BINDINGS_FINGERPRINT = "6eac7ba448037c7d";
+	public static final String BINDINGS_FINGERPRINT = "036eda0ec1798de2";
 	/** Hash of the content of the generated files, without this line (GlBindingsFreshTest). */
-	public static final String BINDINGS_CONTENT_HASH = "5ef28a48f7fb1305";
+	public static final String BINDINGS_CONTENT_HASH = "d4311ac99fee8c71";
 	/** Digest of the glcorearb.h these bindings come from (the header has no version number). */
 	public static final String HEADER_DIGEST = "20d5168d6ab35fc3";
 	/** The functions of OpenGL up to this version (major * 10 + minor) are required, the others are linked on request. */
@@ -118,6 +118,7 @@ public final class Gl {
 	public static final int GL_GEQUAL = 0x0206;
 	public static final int GL_GREATER = 0x0204;
 	public static final int GL_HALF_FLOAT = 0x140B;
+	public static final int GL_INFO_LOG_LENGTH = 0x8B84;
 	public static final int GL_INT = 0x1404;
 	public static final int GL_INT_VEC2 = 0x8B53;
 	public static final int GL_INT_VEC3 = 0x8B54;
