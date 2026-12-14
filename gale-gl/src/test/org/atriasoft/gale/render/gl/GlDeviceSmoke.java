@@ -211,21 +211,21 @@ public final class GlDeviceSmoke {
 			require(wire != pipeline && wire.id() != pipeline.id(), "same pipeline");
 			// the cache writes the pipeline for real, and the context says so
 			final GlStateCache cache = device.stateCache();
-			cache.apply(((GlPipeline) pipeline).glState(), GlWriter.INSTANCE);
+			cache.apply(((GlPipeline) pipeline).glState(), device.writer());
 			require(GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM) == ((GlProgram) program).name(), "program not in use");
 			require(GL11C.glIsEnabled(GL11C.GL_BLEND) && GL11C.glIsEnabled(GL11C.GL_CULL_FACE) && GL11C.glIsEnabled(GL11C.GL_DEPTH_TEST), "flags");
 			require(GL11C.glGetInteger(GL14C.GL_BLEND_SRC_RGB) == GL11C.GL_SRC_ALPHA && GL11C.glGetInteger(GL14C.GL_BLEND_DST_ALPHA) == GL11C.GL_ONE_MINUS_SRC_ALPHA,
 					"blend func");
-			cache.apply(((GlPipeline) wire).glState(), GlWriter.INSTANCE);
+			cache.apply(((GlPipeline) wire).glState(), device.writer());
 			require(!GL11C.glIsEnabled(GL11C.GL_BLEND) && !GL11C.glIsEnabled(GL11C.GL_CULL_FACE) && !GL11C.glIsEnabled(GL11C.GL_DEPTH_TEST), "flags off");
 			require(GL11C.glIsEnabled(GL11C.GL_POLYGON_OFFSET_LINE), "polygon offset line");
 			require(GL11C.glGetInteger(GL11C.GL_POLYGON_MODE) == GL11C.GL_LINE, "polygon mode");
 			require(GL11C.glGetFloat(GL11C.GL_LINE_WIDTH) == 2f, "line width");
-			cache.clipControl(true, GlWriter.INSTANCE);
+			cache.clipControl(true, device.writer());
 			require(GL11C.glGetInteger(GL45C.GL_CLIP_DEPTH_MODE) == GL45C.GL_ZERO_TO_ONE, "clip control");
 			// back to a neutral state for the checks that follow
 			cache.apply(GlPipelineState.of(0, new PipelineState(program, positions, Topology.TRIANGLES,
-					new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.OFF, BlendState.OPAQUE)), GlWriter.INSTANCE);
+					new RasterState(CullMode.NONE, FrontFace.CCW, PolygonMode.FILL, DepthBias.NONE, 1f), DepthState.OFF, BlendState.OPAQUE)), device.writer());
 			final int before = device.liveObjectCount();
 			device.destroyLater(program);
 			require(device.pendingDestroyCount() >= 3, "the program and its two pipelines must be retired");
@@ -509,7 +509,7 @@ public final class GlDeviceSmoke {
 					} else {
 						GL11C.glDisable(GL11C.GL_SCISSOR_TEST);
 					}
-					cache.flag(GlFlag.flag_scissorTest, scissorTest, GlWriter.INSTANCE);
+					cache.flag(GlFlag.flag_scissorTest, scissorTest, fresh.writer());
 					try (Frame frame = fresh.beginFrame()) {
 						try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("resolve",
 								List.of(new ColorAttachment(TextureView.of(msaa), LoadOp.CLEAR, StoreOp.DONT_CARE, Color.BLUE, TextureView.of(color))),

@@ -161,17 +161,17 @@ final class GlFrame implements Frame {
 		final long size = (long) rowBytes * rect.height();
 		final byte[] data = new byte[(int) size];
 		final GlStateCache cache = this.device.cache();
-		cache.packAlignment(1, GlWriter.INSTANCE);
+		cache.packAlignment(1, this.device.writer());
 		try (Arena arena = Arena.ofConfined()) {
 			final MemorySegment read = arena.allocate(Math.max(1L, size));
 			if (texture.isRenderbuffer()) {
 				final int framebuffer = this.device.framebuffers().get(GlRenderPass.key(view), "readback");
 				final int previous = cache.tracker().getReadFramebuffer();
-				cache.bindReadFramebuffer(framebuffer, GlWriter.INSTANCE);
+				cache.bindReadFramebuffer(framebuffer, this.device.writer());
 				try {
 					GL11C.nglReadPixels(rect.x(), rect.y(), rect.width(), rect.height(), pixel.format(), pixel.type(), read.address());
 				} finally {
-					cache.bindReadFramebuffer(previous, GlWriter.INSTANCE);
+					cache.bindReadFramebuffer(previous, this.device.writer());
 				}
 			} else {
 				GL45C.nglGetTextureSubImage(texture.name(), view.mipLevel(), rect.x(), rect.y(), view.layer(), rect.width(), rect.height(), 1,
@@ -263,18 +263,18 @@ final class GlFrame implements Frame {
 			final GlTexture targetTexture = (GlTexture) target.texture();
 			final int to = targetTexture.isWindow() ? 0 : device.framebuffers().get(GlRenderPass.key(target), "blit target");
 			// a blit is clipped by the scissor test
-			device.cache().flag(GlFlag.flag_scissorTest, false, GlWriter.INSTANCE);
+			device.cache().flag(GlFlag.flag_scissorTest, false, device.writer());
 			final int mask = source.texture().desc().format().isDepth() ? GL11C.GL_DEPTH_BUFFER_BIT : GL11C.GL_COLOR_BUFFER_BIT;
 			final boolean srgb = source.texture().desc().format() == TextureFormat.RGBA8_SRGB || target.texture().desc().format() == TextureFormat.RGBA8_SRGB;
 			final boolean srgbBefore = device.cache().isFlagApplied(GlFlag.flag_framebufferSRGB);
 			if (srgb) {
-				device.cache().flag(GlFlag.flag_framebufferSRGB, true, GlWriter.INSTANCE);
+				device.cache().flag(GlFlag.flag_framebufferSRGB, true, device.writer());
 			}
 			GL45C.glBlitNamedFramebuffer(from, to, sourceRect.x(), sourceRect.y(), sourceRect.x() + sourceRect.width(),
 					sourceRect.y() + sourceRect.height(), targetRect.x(), targetRect.y(), targetRect.x() + targetRect.width(),
 					targetRect.y() + targetRect.height(), mask, filter == Filter.LINEAR ? GL11C.GL_LINEAR : GL11C.GL_NEAREST);
 			if (srgb) {
-				device.cache().flag(GlFlag.flag_framebufferSRGB, srgbBefore, GlWriter.INSTANCE);
+				device.cache().flag(GlFlag.flag_framebufferSRGB, srgbBefore, device.writer());
 			}
 		}
 

@@ -104,6 +104,8 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	private final GlStateCache cache;
 	/** The functions of the context of this device and what it says it is. */
 	private final GlApi api;
+	/** What the state cache writes through: the calls of the functions of this device. */
+	private final GlWriter writer;
 	private final DeviceCapabilities caps;
 	private final boolean anisotropy;
 	private final Thread renderThread = Thread.currentThread();
@@ -181,6 +183,7 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	GlDevice(final GlProcAddress provider, final GlStateCache cache) {
 		this.cache = Objects.requireNonNull(cache, "cache");
 		this.api = GlApi.load(provider, true);
+		this.writer = new GlWriter(this.api.gl);
 		this.framebuffers = new GlFramebuffers(cache);
 		this.textureGone = name -> this.framebuffers.attachmentDeleted(name, false);
 		final int combinedUnits = GL11C.glGetInteger(GL20C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS);
@@ -272,6 +275,14 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	 */
 	GlApi api() {
 		return this.api;
+	}
+
+	/**
+	 * The writer of the state cache of this device.
+	 * @return the writer
+	 */
+	GlWriter writer() {
+		return this.writer;
 	}
 
 	/**
@@ -725,7 +736,7 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 		final TextureDesc desc = texture.desc();
 		final GlFormats.PixelFormat format = GlFormats.pixelFormat(desc.format());
 		// the pixel storage state is global: the cache writes 1 only when it differs
-		this.cache.unpackAlignment(1, GlWriter.INSTANCE);
+		this.cache.unpackAlignment(1, this.writer);
 		final int name = texture.name();
 		withAddress(pixels, address -> {
 			switch (desc.kind()) {
@@ -871,8 +882,8 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 		final int width = target.width();
 		final int height = target.height();
 		final int previous = this.cache.tracker().getReadFramebuffer();
-		this.cache.bindReadFramebuffer(0, GlWriter.INSTANCE);
-		this.cache.packAlignment(1, GlWriter.INSTANCE);
+		this.cache.bindReadFramebuffer(0, this.writer);
+		this.cache.packAlignment(1, this.writer);
 		final int rowBytes = width * 4;
 		final byte[] pixels = new byte[rowBytes * height];
 		try (Arena arena = Arena.ofConfined()) {
@@ -883,7 +894,7 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 				MemorySegment.copy(read, ValueLayout.JAVA_BYTE, (long) (height - 1 - row) * rowBytes, pixels, row * rowBytes, rowBytes);
 			}
 		} finally {
-			this.cache.bindReadFramebuffer(previous, GlWriter.INSTANCE);
+			this.cache.bindReadFramebuffer(previous, this.writer);
 		}
 		return new PixelData(width, height, TextureFormat.RGBA8, pixels);
 	}

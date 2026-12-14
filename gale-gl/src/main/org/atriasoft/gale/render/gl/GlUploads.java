@@ -47,7 +47,7 @@ public final class GlUploads {
 		}
 		final GlFormats.PixelFormat format = GlFormats.pixelFormat(desc.format());
 		// the rows are tightly packed: the alignment is 1, written only when the cache does not know it already
-		own.owner().cache().unpackAlignment(1, GlWriter.INSTANCE);
+		own.owner().cache().unpackAlignment(1, own.owner().writer());
 		final int name = own.name();
 		GlDevice.withAddress(pixels, address -> {
 			switch (desc.kind()) {

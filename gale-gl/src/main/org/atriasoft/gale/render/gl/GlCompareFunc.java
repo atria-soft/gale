@@ -1,17 +1,17 @@
 package org.atriasoft.gale.render.gl;
 
-import org.lwjgl.opengl.GL11;
+import org.atriasoft.gale.render.gl.ffi.Gl;
 
 /** A comparison function (depth test, shadow comparison). */
 enum GlCompareFunc {
-	NEVER(GL11.GL_NEVER),
-	LESS(GL11.GL_LESS),
-	EQUAL(GL11.GL_EQUAL),
-	LEQUAL(GL11.GL_LEQUAL),
-	GREATER(GL11.GL_GREATER),
-	NOTEQUAL(GL11.GL_NOTEQUAL),
-	GEQUAL(GL11.GL_GEQUAL),
-	ALWAYS(GL11.GL_ALWAYS);
+	NEVER(Gl.GL_NEVER),
+	LESS(Gl.GL_LESS),
+	EQUAL(Gl.GL_EQUAL),
+	LEQUAL(Gl.GL_LEQUAL),
+	GREATER(Gl.GL_GREATER),
+	NOTEQUAL(Gl.GL_NOTEQUAL),
+	GEQUAL(Gl.GL_GEQUAL),
+	ALWAYS(Gl.GL_ALWAYS);
 
 	private final int glValue;
 

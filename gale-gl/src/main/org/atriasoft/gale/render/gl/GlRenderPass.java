@@ -43,6 +43,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	private final GlFrame frame;
 	private final GlDevice device;
 	private final GlStateCache cache;
+	private final GlWriter writer;
 	private final PassRules rules;
 	private final RenderPassDesc desc;
 	private final int framebuffer;
@@ -60,11 +61,12 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.frame = frame;
 		this.device = device;
 		this.cache = device.cache();
+		this.writer = device.writer();
 		this.rules = rules;
 		this.desc = rules.desc();
 		this.area = this.desc.area() != null ? this.desc.area() : new PixelRect(0, 0, rules.width(), rules.height());
 		this.framebuffer = isWindow(this.desc) ? 0 : device.framebuffers().get(GlRenderPass.key(this.desc), this.desc.label());
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		this.cache.bindDrawFramebuffer(this.framebuffer, writer);
 		this.cache.bindReadFramebuffer(this.framebuffer, writer);
 		this.viewport = this.area;
@@ -162,7 +164,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	 * test and the colour mask are set back to their value right after the clear (the box is the pass's).
 	 */
 	private void clearColorAttachment(final PixelRect rect, final int index, final Color color) {
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		final boolean scissorTest = this.cache.isFlagApplied(GlFlag.flag_scissorTest);
 		final int colorMask = this.cache.colorMaskBits();
 		this.cache.flag(GlFlag.flag_scissorTest, true, writer);
@@ -179,7 +181,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	}
 
 	private void clearDepthAttachment(final PixelRect rect, final float depth) {
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		final boolean scissorTest = this.cache.isFlagApplied(GlFlag.flag_scissorTest);
 		final boolean depthMask = this.cache.tracker().isDepthMask();
 		this.cache.flag(GlFlag.flag_scissorTest, true, writer);
@@ -248,7 +250,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	public void setViewport(final PixelRect rect) {
 		this.rules.setViewport(rect);
 		this.viewport = rect;
-		this.cache.viewport(rect.x(), rect.y(), rect.width(), rect.height(), GlWriter.INSTANCE);
+		this.cache.viewport(rect.x(), rect.y(), rect.width(), rect.height(), this.writer);
 	}
 
 	@Override
@@ -265,7 +267,7 @@ final class GlRenderPass implements RenderPassEncoder {
 		this.blendG = g;
 		this.blendB = b;
 		this.blendA = a;
-		this.cache.blendColor(r, g, b, a, GlWriter.INSTANCE);
+		this.cache.blendColor(r, g, b, a, this.writer);
 	}
 
 	@Override
@@ -284,7 +286,7 @@ final class GlRenderPass implements RenderPassEncoder {
 
 	/** The scissor box of the pass again, after a clear of a rectangle. */
 	private void restoreScissor() {
-		this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), GlWriter.INSTANCE);
+		this.cache.scissor(this.scissor.x(), this.scissor.y(), this.scissor.width(), this.scissor.height(), this.writer);
 	}
 
 	@Override
@@ -309,7 +311,7 @@ final class GlRenderPass implements RenderPassEncoder {
 
 	/** Write, by difference with the cache, everything a draw needs. */
 	private GlPipeline applyDraw(final boolean indexed) {
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		final GlPipeline pipeline = (GlPipeline) this.rules.pipeline();
 		this.cache.apply(pipeline.glState(), writer);
 		this.cache.clipControl(true, writer);
@@ -397,7 +399,7 @@ final class GlRenderPass implements RenderPassEncoder {
 	 * back to its value right after, as the clears do.
 	 */
 	private void resolveAndStore() {
-		final GlWriter writer = GlWriter.INSTANCE;
+		final GlWriter writer = this.writer;
 		final List<Integer> discarded = new ArrayList<>();
 		final boolean scissorTest = this.cache.isFlagApplied(GlFlag.flag_scissorTest);
 		for (int i = 0; i < this.desc.colors().size(); i++) {

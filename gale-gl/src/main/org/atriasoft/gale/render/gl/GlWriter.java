@@ -3,24 +3,25 @@ package org.atriasoft.gale.render.gl;
 import org.atriasoft.gale.render.BlendOp;
 import org.atriasoft.gale.render.CullMode;
 import org.atriasoft.gale.render.FrontFace;
-import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.GL13C;
-import org.lwjgl.opengl.GL14C;
-import org.lwjgl.opengl.GL20C;
-import org.lwjgl.opengl.GL30C;
-import org.lwjgl.opengl.GL31C;
-import org.lwjgl.opengl.GL32C;
-import org.lwjgl.opengl.GL33C;
-import org.lwjgl.opengl.GL43C;
-import org.lwjgl.opengl.GL45C;
-import org.lwjgl.opengl.GL46C;
+import org.atriasoft.gale.render.gl.ffi.Gl;
+import org.atriasoft.gale.render.gl.ffi.GlFunctions;
 
-/** The OpenGL calls behind {@link GlStateCache.Writer}: what the cache says must be written is written here, nowhere else. Render thread only. */
+/**
+ * The OpenGL calls behind {@link GlStateCache.Writer}: what the cache says must be written is written here, nowhere else. One per device
+ * (it holds the functions of the context of the device), no other state. Render thread only.
+ */
 final class GlWriter implements GlStateCache.Writer {
-	/** The one instance: it has no state. */
-	static final GlWriter INSTANCE = new GlWriter();
+	private final GlFunctions gl;
 
-	private GlWriter() {
+	/**
+	 * @param gl the functions of the context the cache writes to
+	 */
+	GlWriter(final GlFunctions gl) {
+		this.gl = gl;
+	}
+
+	private static byte bool(final boolean value) {
+		return (byte) (value ? Gl.GL_TRUE : Gl.GL_FALSE);
 	}
 
 	/**
@@ -31,21 +32,21 @@ final class GlWriter implements GlStateCache.Writer {
 	 */
 	static int capability(final GlFlag flag) {
 		return switch (flag) {
-			case flag_blend -> GL11C.GL_BLEND;
-			case flag_cullFace -> GL11C.GL_CULL_FACE;
-			case flag_depthTest -> GL11C.GL_DEPTH_TEST;
-			case flag_polygonOffsetFill -> GL11C.GL_POLYGON_OFFSET_FILL;
-			case flag_polygonOffsetLine -> GL11C.GL_POLYGON_OFFSET_LINE;
-			case flag_polygonOffsetPoint -> GL11C.GL_POLYGON_OFFSET_POINT;
-			case flag_scissorTest -> GL11C.GL_SCISSOR_TEST;
-			case flag_stencilTest -> GL11C.GL_STENCIL_TEST;
-			case flag_framebufferSRGB -> GL30C.GL_FRAMEBUFFER_SRGB;
-			case flag_sampleAlphaToCoverage -> GL13C.GL_SAMPLE_ALPHA_TO_COVERAGE;
-			case flag_sampleCoverage -> GL13C.GL_SAMPLE_COVERAGE;
-			case flag_depthClamp -> GL32C.GL_DEPTH_CLAMP;
-			case flag_primitiveRestart -> GL31C.GL_PRIMITIVE_RESTART;
-			case flag_primitiveRestartFixedIndex -> GL43C.GL_PRIMITIVE_RESTART_FIXED_INDEX;
-			case flag_colorLogigOP -> GL11C.GL_COLOR_LOGIC_OP;
+			case flag_blend -> Gl.GL_BLEND;
+			case flag_cullFace -> Gl.GL_CULL_FACE;
+			case flag_depthTest -> Gl.GL_DEPTH_TEST;
+			case flag_polygonOffsetFill -> Gl.GL_POLYGON_OFFSET_FILL;
+			case flag_polygonOffsetLine -> Gl.GL_POLYGON_OFFSET_LINE;
+			case flag_polygonOffsetPoint -> Gl.GL_POLYGON_OFFSET_POINT;
+			case flag_scissorTest -> Gl.GL_SCISSOR_TEST;
+			case flag_stencilTest -> Gl.GL_STENCIL_TEST;
+			case flag_framebufferSRGB -> Gl.GL_FRAMEBUFFER_SRGB;
+			case flag_sampleAlphaToCoverage -> Gl.GL_SAMPLE_ALPHA_TO_COVERAGE;
+			case flag_sampleCoverage -> Gl.GL_SAMPLE_COVERAGE;
+			case flag_depthClamp -> Gl.GL_DEPTH_CLAMP;
+			case flag_primitiveRestart -> Gl.GL_PRIMITIVE_RESTART;
+			case flag_primitiveRestartFixedIndex -> Gl.GL_PRIMITIVE_RESTART_FIXED_INDEX;
+			case flag_colorLogigOP -> Gl.GL_COLOR_LOGIC_OP;
 			default -> throw new IllegalArgumentException("the render API does not set the flag " + flag);
 		};
 	}
@@ -56,156 +57,156 @@ final class GlWriter implements GlStateCache.Writer {
 			// the one flag stands for the eight user clip distances
 			for (int i = 0; i < 8; i++) {
 				if (enabled) {
-					GL11C.glEnable(GL30C.GL_CLIP_DISTANCE0 + i);
+					this.gl.glEnable(Gl.GL_CLIP_DISTANCE0 + i);
 				} else {
-					GL11C.glDisable(GL30C.GL_CLIP_DISTANCE0 + i);
+					this.gl.glDisable(Gl.GL_CLIP_DISTANCE0 + i);
 				}
 			}
 			return;
 		}
 		if (enabled) {
-			GL11C.glEnable(capability(flag));
+			this.gl.glEnable(capability(flag));
 		} else {
-			GL11C.glDisable(capability(flag));
+			this.gl.glDisable(capability(flag));
 		}
 	}
 
 	@Override
 	public void blendFunc(final GlBlendFactor source, final GlBlendFactor destination, final GlBlendFactor sourceAlpha,
 			final GlBlendFactor destinationAlpha) {
-		GL14C.glBlendFuncSeparate(source.glValue(), destination.glValue(), sourceAlpha.glValue(), destinationAlpha.glValue());
+		this.gl.glBlendFuncSeparate(source.glValue(), destination.glValue(), sourceAlpha.glValue(), destinationAlpha.glValue());
 	}
 
 	@Override
 	public void blendEquation(final BlendOp color, final BlendOp alpha) {
-		GL20C.glBlendEquationSeparate(GlFormats.blendOp(color), GlFormats.blendOp(alpha));
+		this.gl.glBlendEquationSeparate(GlFormats.blendOp(color), GlFormats.blendOp(alpha));
 	}
 
 	@Override
 	public void depthFunc(final GlCompareFunc func) {
-		GL11C.glDepthFunc(func.glValue());
+		this.gl.glDepthFunc(func.glValue());
 	}
 
 	@Override
 	public void depthMask(final boolean mask) {
-		GL11C.glDepthMask(mask);
+		this.gl.glDepthMask(GlWriter.bool(mask));
 	}
 
 	@Override
 	public void polygonOffset(final float factor, final float units, final float clamp) {
 		if (clamp == 0f) {
-			GL11C.glPolygonOffset(factor, units);
+			this.gl.glPolygonOffset(factor, units);
 		} else {
-			GL46C.glPolygonOffsetClamp(factor, units, clamp);
+			this.gl.glPolygonOffsetClamp(factor, units, clamp);
 		}
 	}
 
 	@Override
 	public void polygonMode(final GlPolygonMode mode) {
-		GL11C.glPolygonMode(GL11C.GL_FRONT_AND_BACK, mode.glValue());
+		this.gl.glPolygonMode(Gl.GL_FRONT_AND_BACK, mode.glValue());
 	}
 
 	@Override
 	public void cullFace(final CullMode mode) {
-		GL11C.glCullFace(GlFormats.cullFace(mode));
+		this.gl.glCullFace(GlFormats.cullFace(mode));
 	}
 
 	@Override
 	public void frontFace(final FrontFace frontFace) {
-		GL11C.glFrontFace(GlFormats.frontFace(frontFace));
+		this.gl.glFrontFace(GlFormats.frontFace(frontFace));
 	}
 
 	@Override
 	public void lineWidth(final float width) {
-		GL11C.glLineWidth(width);
+		this.gl.glLineWidth(width);
 	}
 
 	@Override
 	public void colorMask(final boolean red, final boolean green, final boolean blue, final boolean alpha) {
-		GL11C.glColorMask(red, green, blue, alpha);
+		this.gl.glColorMask(GlWriter.bool(red), GlWriter.bool(green), GlWriter.bool(blue), GlWriter.bool(alpha));
 	}
 
 	@Override
 	public void clipControl(final boolean zeroToOne) {
-		GL45C.glClipControl(GL45C.GL_LOWER_LEFT, zeroToOne ? GL45C.GL_ZERO_TO_ONE : GL45C.GL_NEGATIVE_ONE_TO_ONE);
+		this.gl.glClipControl(Gl.GL_LOWER_LEFT, zeroToOne ? Gl.GL_ZERO_TO_ONE : Gl.GL_NEGATIVE_ONE_TO_ONE);
 	}
 
 	@Override
 	public void useProgram(final int program) {
-		GL20C.glUseProgram(Math.max(program, 0));
+		this.gl.glUseProgram(Math.max(program, 0));
 	}
 
 	@Override
 	public void bindVertexArray(final int vertexArray) {
-		GL30C.glBindVertexArray(vertexArray);
+		this.gl.glBindVertexArray(vertexArray);
 	}
 
 	@Override
 	public void bindSampler(final int unit, final int sampler) {
-		GL33C.glBindSampler(unit, sampler);
+		this.gl.glBindSampler(unit, sampler);
 	}
 
 	@Override
 	public void bindUniformRange(final int point, final int buffer, final long offset, final long size) {
 		if (buffer == 0) {
-			GL30C.glBindBufferBase(GL31C.GL_UNIFORM_BUFFER, point, 0);
+			this.gl.glBindBufferBase(Gl.GL_UNIFORM_BUFFER, point, 0);
 		} else {
-			GL30C.glBindBufferRange(GL31C.GL_UNIFORM_BUFFER, point, buffer, offset, size);
+			this.gl.glBindBufferRange(Gl.GL_UNIFORM_BUFFER, point, buffer, offset, size);
 		}
 	}
 
 	@Override
 	public void viewport(final int x, final int y, final int width, final int height) {
-		GL11C.glViewport(x, y, width, height);
+		this.gl.glViewport(x, y, width, height);
 	}
 
 	@Override
 	public void scissor(final int x, final int y, final int width, final int height) {
-		GL11C.glScissor(x, y, width, height);
+		this.gl.glScissor(x, y, width, height);
 	}
 
 	@Override
 	public void blendColor(final float r, final float g, final float b, final float a) {
-		GL14C.glBlendColor(r, g, b, a);
+		this.gl.glBlendColor(r, g, b, a);
 	}
 
 	@Override
 	public void bindTextureUnit(final int unit, final int texture) {
-		GL45C.glBindTextureUnit(unit, texture);
+		this.gl.glBindTextureUnit(unit, texture);
 	}
 
 	@Override
 	public void bindDrawFramebuffer(final int framebuffer) {
-		GL30C.glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, framebuffer);
+		this.gl.glBindFramebuffer(Gl.GL_DRAW_FRAMEBUFFER, framebuffer);
 	}
 
 	@Override
 	public void bindReadFramebuffer(final int framebuffer) {
-		GL30C.glBindFramebuffer(GL30C.GL_READ_FRAMEBUFFER, framebuffer);
+		this.gl.glBindFramebuffer(Gl.GL_READ_FRAMEBUFFER, framebuffer);
 	}
 
 	@Override
 	public void unpackAlignment(final int alignment) {
-		GL11C.glPixelStorei(GL11C.GL_UNPACK_ALIGNMENT, alignment);
+		this.gl.glPixelStorei(Gl.GL_UNPACK_ALIGNMENT, alignment);
 	}
 
 	@Override
 	public void packAlignment(final int alignment) {
-		GL11C.glPixelStorei(GL11C.GL_PACK_ALIGNMENT, alignment);
+		this.gl.glPixelStorei(Gl.GL_PACK_ALIGNMENT, alignment);
 	}
 
 	@Override
 	public void stencilFunc(final int func, final int reference, final int mask) {
-		GL11C.glStencilFunc(func, reference, mask);
+		this.gl.glStencilFunc(func, reference, mask);
 	}
 
 	@Override
 	public void stencilOp(final int stencilFail, final int depthFail, final int depthPass) {
-		GL11C.glStencilOp(stencilFail, depthFail, depthPass);
+		this.gl.glStencilOp(stencilFail, depthFail, depthPass);
 	}
 
 	@Override
 	public void stencilMask(final int mask) {
-		GL11C.glStencilMask(mask);
+		this.gl.glStencilMask(mask);
 	}
 }
