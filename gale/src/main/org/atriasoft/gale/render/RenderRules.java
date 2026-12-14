@@ -31,6 +31,27 @@ public final class RenderRules {
 	}
 
 	/**
+	 * Refuse a destroyed object, the message of which is built only when it is refused (a draw checks many objects: no string is made
+	 * for the ones that are alive). The message is the same as {@link #requireAlive(GpuObject, String)} given {@code what + number}.
+	 * @param object the object
+	 * @param what the start of what it is used for, for the message
+	 * @param number the end of it
+	 * @throws IllegalStateException when destroyLater was already called on it
+	 */
+	public static void requireAlive(final GpuObject object, final String what, final int number) {
+		if (object == null || object.isDestroyed()) {
+			requireAlive(object, what + number);
+		}
+	}
+
+	/** The same, for the object of a binding of a set: the message is {@code describe(layout, slot)}. */
+	private static void requireAlive(final GpuObject object, final SetLayout layout, final BindingLayout slot) {
+		if (object == null || object.isDestroyed()) {
+			requireAlive(object, describe(layout, slot));
+		}
+	}
+
+	/**
 	 * Check a buffer description and its initial data.
 	 * @param caps limits of the device
 	 * @param desc the description
@@ -259,7 +280,7 @@ public final class RenderRules {
 					: " is a plain sampler: a comparing sampler gives undefined results"));
 		}
 		for (final GpuTexture texture : textures.textures()) {
-			requireAlive(texture, describe(layout, slot));
+			requireAlive(texture, layout, slot);
 			final TextureDesc desc = texture.desc();
 			if (!desc.usage().contains(TextureUsage.SAMPLED)) {
 				throw new IllegalArgumentException(describe(layout, slot) + ": texture '" + desc.label() + "' is not SAMPLED");
@@ -280,7 +301,7 @@ public final class RenderRules {
 		if (!(binding instanceof final ResourceBinding.Block block)) {
 			throw new IllegalArgumentException(describe(layout, slot) + " is a BUFFER_BLOCK: give ResourceBinding.Block");
 		}
-		requireAlive(block.buffer(), describe(layout, slot));
+		requireAlive(block.buffer(), layout, slot);
 		if (slot.block().size() > caps.maxUniformBlockBytes()) {
 			throw new RenderException(slot.name(), "a uniform block of " + slot.block().size() + " bytes, the device binds at most "
 					+ caps.maxUniformBlockBytes(), "");
@@ -332,18 +353,44 @@ public final class RenderRules {
 	 * @throws IllegalStateException when a texture or buffer the set holds was sent to destroyLater
 	 */
 	public static void requireMembersAlive(final ResourceSet resources, final String what) {
+		checkMembersAlive(resources, what, -1);
+	}
+
+	/**
+	 * The same, the {@code what} of the message being {@code what + set} (a draw tells which set), made only when something is refused.
+	 * @param resources the set
+	 * @param what the start of what it is used for, for the message
+	 * @param set the end of it, not negative
+	 * @throws IllegalStateException when a texture or buffer the set holds was sent to destroyLater
+	 */
+	public static void requireMembersAlive(final ResourceSet resources, final String what, final int set) {
+		checkMembersAlive(resources, what, set);
+	}
+
+	/** {@code set} is the end of {@code what} in the message, or negative for none. */
+	private static void checkMembersAlive(final ResourceSet resources, final String what, final int set) {
 		for (final ResourceBinding binding : resources.bindings()) {
 			switch (binding) {
 			case final ResourceBinding.Textures textures -> {
 				for (final GpuTexture texture : textures.textures()) {
-					requireAlive(texture, what + " binding " + binding.binding());
+					if (texture == null || texture.isDestroyed()) {
+						requireAlive(texture, memberWhat(what, set, binding));
+					}
 				}
 			}
-			case final ResourceBinding.Block block -> requireAlive(block.buffer(), what + " binding " + binding.binding());
+			case final ResourceBinding.Block block -> {
+				if (block.buffer() == null || block.buffer().isDestroyed()) {
+					requireAlive(block.buffer(), memberWhat(what, set, binding));
+				}
+			}
 			case final ResourceBinding.Ring ring -> {
 			}
 			}
 		}
+	}
+
+	private static String memberWhat(final String what, final int set, final ResourceBinding binding) {
+		return (set < 0 ? what : what + set) + " binding " + binding.binding();
 	}
 
 	/**
