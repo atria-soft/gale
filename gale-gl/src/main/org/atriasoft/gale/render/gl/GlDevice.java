@@ -195,7 +195,15 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	 */
 	GlDevice(final GlProcAddress provider, final GlStateCache cache, final boolean criticalCalls) {
 		this.cache = Objects.requireNonNull(cache, "cache");
-		this.api = GlApi.load(provider, criticalCalls);
+		GlApi loaded = GlApi.load(provider, criticalCalls);
+		boolean critical = criticalCalls;
+		if (critical && GlDevice.callbackSet(loaded)) {
+			// a critical table never lives with a callback on its context: the driver may call back during a critical call (JVM crash)
+			LOGGER.warn("the context has a debug callback already: this device falls back to calls that are not critical");
+			loaded = GlApi.load(provider, false);
+			critical = false;
+		}
+		this.api = loaded;
 		this.writer = new GlWriter(this.api.gl);
 		this.framebuffers = new GlFramebuffers(cache, this.api);
 		this.fences = new FrameFences(new GlFences(this.api.gl), GlDevice.FRAMES_IN_FLIGHT);
@@ -212,7 +220,8 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 		this.caps = queryCapabilities(this.api, this.anisotropy, context);
 		this.maxLabelLength = this.api.integer(Gl.GL_MAX_LABEL_LENGTH);
 		this.checks = GlDevice.wantsChecks(DebugSetting.enabled(), this.api.integer(Gl.GL_CONTEXT_FLAGS));
-		if (DebugSetting.enabled() && !criticalCalls && this.api.pointer(Gl.GL_DEBUG_CALLBACK_FUNCTION) == 0L) {
+		final long foreign = DebugSetting.enabled() ? this.api.pointer(Gl.GL_DEBUG_CALLBACK_FUNCTION) : 0L;
+		if (DebugSetting.enabled() && !critical && foreign == 0L) {
 			this.debugArena = Arena.ofShared();
 			this.debugOutput = new GlDebugOutput(this.debugArena);
 			this.debugOutput.install(this.api.gl);
@@ -221,9 +230,9 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 			this.debugArena = null;
 			this.debugOutput = null;
 			if (DebugSetting.enabled()) {
-				// one callback per context: a second device on a context leaves the first one's, which gets the messages of both
-				final String why = criticalCalls ? "its short calls are critical, which a debug callback forbids" : "the context has a callback already";
-				LOGGER.info("OpenGL debug output is not set by this device: {}", why);
+				// one callback per context: the output of a second device belongs to the device that set it (it stops with that device)
+				LOGGER.info("OpenGL debug output is not set by this device: {}", critical ? "its short calls are critical, which a debug callback forbids"
+						: "the context has a callback already (one per context: the messages go to the device that set it)");
 			}
 		}
 		final String vendorName = this.api.string(Gl.GL_VENDOR);
@@ -293,6 +302,23 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 	 * for the measure of S5.11 on a real GPU; a debug callback, which the drivers may call during a call, always rules it out.
 	 * @return true only when the property says true
 	 */
+	/** @return whether the context has a debug callback (a debug context, or any call to glDebugMessageCallback), whoever set it */
+	private static boolean callbackSet(final GlApi api) {
+		final boolean debugContext = (api.integer(Gl.GL_CONTEXT_FLAGS) & Gl.GL_CONTEXT_FLAG_DEBUG_BIT) != 0;
+		return (DebugSetting.enabled() || debugContext) && api.pointer(Gl.GL_DEBUG_CALLBACK_FUNCTION) != 0L;
+	}
+
+	/**
+	 * Whether the arena of the debug stub may close: only when the callback was taken away on the render thread with the context current.
+	 * Never after an abandon (the context may live on, with the callback set, until its window closes) nor from another thread.
+	 * @param contextAlive false for an abandon
+	 * @param onRenderThread whether the closing thread is the render thread
+	 * @return true when the driver can no longer call the stub
+	 */
+	static boolean mayFreeDebugStub(final boolean contextAlive, final boolean onRenderThread) {
+		return contextAlive && onRenderThread;
+	}
+
 	static boolean criticalCallsAllowed() {
 		return "true".equalsIgnoreCase(System.getProperty(GlDevice.CRITICAL_PROPERTY));
 	}
@@ -1139,21 +1165,22 @@ public final class GlDevice implements RenderDevice, ImmediateUploads {
 
 	/**
 	 * Take the debug callback away and free its stub, after everything the device called (the deletions may produce messages). The stub is
-	 * freed only when the driver can no longer call it: the callback removed on the render thread, or the context lost. A context still
-	 * alive that this thread cannot touch keeps its callback, so the stub stays (a few bytes) rather than leave the driver a dangling one.
+	 * freed only when the callback was removed on the render thread with the context current; otherwise (abandon, which leaves a context
+	 * that lives on until its window closes; another thread) it leaks, a few bytes, rather than leave the driver a dangling callback.
 	 */
 	private void closeDebugOutput(final boolean contextAlive) {
 		if (this.debugOutput == null) {
 			return;
 		}
-		boolean safeToFree = !contextAlive;
-		if (contextAlive && Thread.currentThread() == this.renderThread) {
-			this.debugOutput.remove(this.api.gl);
-			safeToFree = true;
+		final boolean safeToFree = GlDevice.mayFreeDebugStub(contextAlive, Thread.currentThread() == this.renderThread);
+		if (safeToFree) {
+			this.debugOutput.remove(this.api.gl, this.api.pointer(Gl.GL_DEBUG_CALLBACK_FUNCTION));
 		}
 		LOGGER.info(this.debugOutput.summary());
 		if (safeToFree) {
 			this.debugArena.close();
+		} else {
+			LOGGER.debug("the debug callback stub is left allocated (a few bytes): the context may still call it");
 		}
 	}
 }

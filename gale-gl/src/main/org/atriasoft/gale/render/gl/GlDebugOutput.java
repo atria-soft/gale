@@ -65,7 +65,7 @@ public final class GlDebugOutput {
 	/** The messages of type error, whatever their severity. */
 	private final AtomicInteger errors = new AtomicInteger();
 	private final Map<Long, String> labels = new ConcurrentHashMap<>();
-	private final Map<Long, Integer> followed = new HashMap<>();
+	private final Map<MessageKey, Integer> followed = new HashMap<>();
 	private final List<String> problems = new ArrayList<>();
 	private final List<String> notes = new ArrayList<>();
 	/** The debug groups open, outermost first: where in the frame a message comes from (the driver's text names the call, not the pass). */
@@ -103,12 +103,17 @@ public final class GlDebugOutput {
 	/**
 	 * Take the callback away before the stub is freed. On the render thread, with the context current; nothing when it was never installed.
 	 * @param gl the functions of the context
+	 * @param current the callback the context has now ({@code GL_DEBUG_CALLBACK_FUNCTION}): only ours is taken away
 	 */
-	void remove(final GlFunctions gl) {
+	void remove(final GlFunctions gl, final long current) {
 		if (!this.installed) {
 			return;
 		}
 		this.installed = false;
+		if (current != this.stub.address()) {
+			// the callback is not ours any more: it is not taken away
+			return;
+		}
 		gl.glDebugMessageCallback(MemorySegment.NULL, MemorySegment.NULL);
 		gl.glDisable(Gl.GL_DEBUG_OUTPUT);
 	}
@@ -152,6 +157,11 @@ public final class GlDebugOutput {
 		}
 	}
 
+	/** @return the address of the upcall stub, what {@code GL_DEBUG_CALLBACK_FUNCTION} answers while it is set */
+	long stubAddress() {
+		return this.stub.address();
+	}
+
 	private static long key(final int identifier, final int name) {
 		return ((long) identifier << 32) | (name & 0xFFFFFFFFL);
 	}
@@ -169,20 +179,29 @@ public final class GlDebugOutput {
 			final AtomicInteger counter = severity == Gl.GL_DEBUG_SEVERITY_HIGH ? this.high
 					: severity == Gl.GL_DEBUG_SEVERITY_MEDIUM ? this.medium : severity == Gl.GL_DEBUG_SEVERITY_LOW ? this.low : this.notifications;
 			counter.incrementAndGet();
+			final boolean wanted = severity == Gl.GL_DEBUG_SEVERITY_HIGH ? GlDebugOutput.LOGGER.isErrorEnabled()
+					: severity == Gl.GL_DEBUG_SEVERITY_MEDIUM ? GlDebugOutput.LOGGER.isWarnEnabled()
+							: severity == Gl.GL_DEBUG_SEVERITY_LOW ? GlDebugOutput.LOGGER.isDebugEnabled() : GlDebugOutput.LOGGER.isTraceEnabled();
+			final int seen = this.countCopy(new MessageKey(source, type, id & 0xFFFFFFFFL));
+			if (seen > GlDebugOutput.LOGGED_PER_MESSAGE || !wanted) {
+				// only counted: no text read, no regex, nothing kept
+				return;
+			}
 			final String named = this.nameObjects(GlDebugOutput.read(message, length));
 			final String line = "[" + GlDebugOutput.sourceName(source) + " " + GlDebugOutput.typeName(type) + " " + id + "] " + named + this.groupText();
+			final String suffix = seen == GlDebugOutput.LOGGED_PER_MESSAGE ? " (further copies of this message are only counted)" : "";
 			if (severity == Gl.GL_DEBUG_SEVERITY_HIGH) {
 				this.keep(this.problems, GlDebugOutput.KEPT_PROBLEMS, "HIGH " + line);
-				this.log(source, type, id, suffix -> GlDebugOutput.LOGGER.error("OpenGL: {}{}", line, suffix, new Throwable("Java stack of the call")));
+				GlDebugOutput.LOGGER.error("OpenGL: {}{}", line, suffix, new Throwable("Java stack of the call"));
 			} else if (severity == Gl.GL_DEBUG_SEVERITY_MEDIUM) {
 				this.keep(this.problems, GlDebugOutput.KEPT_PROBLEMS, "MEDIUM " + line);
-				this.log(source, type, id, suffix -> GlDebugOutput.LOGGER.warn("OpenGL: {}{}", line, suffix, new Throwable("Java stack of the call")));
+				GlDebugOutput.LOGGER.warn("OpenGL: {}{}", line, suffix, new Throwable("Java stack of the call"));
 			} else if (severity == Gl.GL_DEBUG_SEVERITY_LOW) {
 				this.keep(this.problems, GlDebugOutput.KEPT_PROBLEMS, "LOW " + line);
-				this.log(source, type, id, suffix -> GlDebugOutput.LOGGER.debug("OpenGL: {}{}", line, suffix));
+				GlDebugOutput.LOGGER.debug("OpenGL: {}{}", line, suffix);
 			} else {
 				this.keep(this.notes, GlDebugOutput.KEPT_NOTES, line);
-				this.log(source, type, id, suffix -> GlDebugOutput.LOGGER.trace("OpenGL: {}{}", line, suffix));
+				GlDebugOutput.LOGGER.trace("OpenGL: {}{}", line, suffix);
 			}
 		} catch (final Throwable error) {
 			try {
@@ -193,24 +212,20 @@ public final class GlDebugOutput {
 		}
 	}
 
-	/** How a message is logged: given the suffix to add (the note that further copies are only counted, empty before). */
-	interface Logging {
-		void log(String suffix);
+	/** What makes two messages the same: the id is taken unsigned, so no bit of one field reaches another. */
+	record MessageKey(int source, int type, long id) {
 	}
 
-	/** Log the first copies of a message, then only count them: a faulty call made every frame must not flood the journal. */
-	private void log(final int source, final int type, final int id, final Logging logging) {
-		final long key = ((long) source << 40) ^ ((long) type << 20) ^ id;
-		final int seen;
+	/**
+	 * Count a copy of a message, to log only the first ones: a faulty call made every frame must not flood the journal.
+	 * @return the number of this copy (1 for the first); 1 for every new message once {@value #MAX_FOLLOWED} are followed
+	 */
+	private int countCopy(final MessageKey key) {
 		synchronized (this.followed) {
 			if (this.followed.size() >= GlDebugOutput.MAX_FOLLOWED && !this.followed.containsKey(key)) {
-				seen = 1;
-			} else {
-				seen = this.followed.merge(key, 1, Integer::sum);
+				return 1;
 			}
-		}
-		if (seen <= GlDebugOutput.LOGGED_PER_MESSAGE) {
-			logging.log(seen == GlDebugOutput.LOGGED_PER_MESSAGE ? " (further copies of this message are only counted)" : "");
+			return this.followed.merge(key, 1, Integer::sum);
 		}
 	}
 
@@ -268,8 +283,13 @@ public final class GlDebugOutput {
 		final long bytes;
 		final MemorySegment all;
 		if (length >= 0) {
-			bytes = Math.min(length, GlDebugOutput.MAX_MESSAGE_BYTES);
-			all = message.reinterpret(bytes);
+			long size = Math.min(length, GlDebugOutput.MAX_MESSAGE_BYTES);
+			all = message.reinterpret(size);
+			// the length may include the terminator (some drivers): it is not text
+			while (size > 0 && all.get(ValueLayout.JAVA_BYTE, size - 1) == 0) {
+				size--;
+			}
+			bytes = size;
 		} else {
 			all = message.reinterpret(Long.MAX_VALUE);
 			long end = 0;
