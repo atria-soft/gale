@@ -44,6 +44,8 @@ public final class PassRules {
 	 * holds (what can change between two draws, such as an object destroyed, is checked again).
 	 */
 	private boolean drawStateKnown;
+	/** True once the index buffer of the bound index was noted for the once-per-frame rule since the last bind (a draw without index does not note it). */
+	private boolean indexNoted;
 	private BoundIndex index;
 	private UniformData drawBlock;
 	private UniformData pushData;
@@ -344,6 +346,7 @@ public final class PassRules {
 		}
 		this.pushSentVersion = -1;
 		this.drawStateKnown = false;
+		this.indexNoted = false;
 		if (state.blend().enabled()) {
 			checkBlendTargets(newPipeline);
 		}
@@ -445,6 +448,7 @@ public final class PassRules {
 		this.vertexBuffers[binding] = buffer;
 		this.vertexOffsets[binding] = offset;
 		this.drawStateKnown = false;
+		this.indexNoted = false;
 	}
 
 	/**
@@ -481,6 +485,7 @@ public final class PassRules {
 		}
 		this.index = new BoundIndex(buffer, offset, type);
 		this.drawStateKnown = false;
+		this.indexNoted = false;
 	}
 
 	/**
@@ -534,6 +539,7 @@ public final class PassRules {
 		this.sets[set] = resources;
 		this.ringData[set] = ringBlock;
 		this.drawStateKnown = false;
+		this.indexNoted = false;
 		if (set == 2) {
 			this.drawBlock = null;
 		}
@@ -553,6 +559,7 @@ public final class PassRules {
 		checkDrawBlock(block);
 		this.drawBlock = block;
 		this.drawStateKnown = false;
+		this.indexNoted = false;
 		this.sets[2] = null;
 		this.ringData[2] = block;
 	}
@@ -835,7 +842,11 @@ public final class PassRules {
 
 	private void markDrawn(final boolean indexed) {
 		if (this.drawStateKnown) {
-			// the buffers and textures of this draw were noted by a draw of the pass already
+			// the buffers and textures of this draw were noted by a draw of the pass already, but maybe not the index buffer
+			if (indexed && !this.indexNoted) {
+				this.frame.drawn(this.index.buffer());
+				this.indexNoted = true;
+			}
 			return;
 		}
 		for (final VertexBinding slot : this.pipeline.state().vertexLayout().bindings()) {
@@ -843,6 +854,7 @@ public final class PassRules {
 		}
 		if (indexed) {
 			this.frame.drawn(this.index.buffer());
+			this.indexNoted = true;
 		}
 		for (final SetLayout layout : this.pipeline.state().program().reflection().sets()) {
 			final ResourceSet bound = this.sets[layout.set()];

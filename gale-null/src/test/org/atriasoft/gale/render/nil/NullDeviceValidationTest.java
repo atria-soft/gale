@@ -214,6 +214,47 @@ class NullDeviceValidationTest {
 	}
 
 	@Test
+	void anIndexBufferIsNotedByADrawIndexedThatFollowsADrawWithNothingBoundBetween() {
+		final GpuBuffer index = this.fx.buffer("dyn index", 36, BufferUpdate.DYNAMIC, BufferUsage.INDEX);
+		final MemorySegment data = MemorySegment.ofArray(new byte[12]);
+		try (Frame frame = this.device.beginFrame()) {
+			try (RenderPassEncoder pass = this.fx.mainPass(frame)) {
+				this.fx.bindAll(pass);
+				pass.setIndexBuffer(index, 0, IndexType.UINT16);
+				pass.draw(3, 0);
+				pass.drawIndexed(6, 0, 0);
+			}
+			assertThrows(IllegalStateException.class, () -> this.device.upload(index, 0, data), "the index buffer was drawn");
+		}
+	}
+
+	@Test
+	void aSetMemberDestroyedBetweenTwoIdenticalDrawsRefusesTheThird() {
+		try (Frame frame = this.device.beginFrame(); RenderPassEncoder pass = this.fx.mainPass(frame)) {
+			this.fx.bindAll(pass);
+			pass.draw(3, 0);
+			pass.draw(3, 0);
+			this.device.destroyLater(this.fx.materialBuffer);
+			assertThrows(IllegalStateException.class, () -> pass.draw(3, 0), "a member of set 1 is destroyed");
+		}
+	}
+
+	@Test
+	void aVertexBufferIsNotedByADrawThatFollowsADrawIndexed() {
+		final GpuBuffer dynamic = this.fx.buffer("dyn vertex", 36, BufferUpdate.DYNAMIC, BufferUsage.VERTEX);
+		final MemorySegment data = MemorySegment.ofArray(new byte[36]);
+		try (Frame frame = this.device.beginFrame()) {
+			try (RenderPassEncoder pass = this.fx.mainPass(frame)) {
+				this.fx.bindAll(pass);
+				pass.setVertexBuffer(0, dynamic, 0);
+				pass.drawIndexed(6, 0, 0);
+				pass.draw(3, 0);
+			}
+			assertThrows(IllegalStateException.class, () -> this.device.upload(dynamic, 0, data), "the vertex buffer was drawn");
+		}
+	}
+
+	@Test
 	void passAttachmentsMustAgree() {
 		final GpuTexture small = this.fx.texture("small", TextureFormat.RGBA8, 32, 32, TextureUsage.COLOR_TARGET);
 		final GpuTexture sampledOnly = this.fx.texture("sampledOnly", TextureFormat.RGBA8, 64, 64, TextureUsage.SAMPLED);

@@ -23,17 +23,17 @@ import java.util.Set;
  * inside any other.
  */
 public final class UploadTracker {
+	/**
+	 * The last few textures and buffers noted by {@link #onSample} and {@link #onDraw}: consecutive draws use the same ones, which are in
+	 * the sets already, so the hash of the identity set is not paid again for them. The sets stay the truth ({@link #onUpload} reads them).
+	 */
+	private static final int RECENT = 4;
 	private final Map<GpuBuffer, List<long[]>> uploadedRanges = new IdentityHashMap<>();
 	private final Set<GpuBuffer> drawn = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final Map<GpuTexture, List<TextureRegion>> uploadedRegions = new IdentityHashMap<>();
 	private final Set<GpuTexture> sampled = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final Map<GpuBuffer, List<long[]>> copiedBufferRanges = new IdentityHashMap<>();
 	private final Map<GpuTexture, List<TextureRegion>> copiedRegions = new IdentityHashMap<>();
-	/**
-	 * The last few textures and buffers noted by {@link #onSample} and {@link #onDraw}: consecutive draws use the same ones, which are in
-	 * the sets already, so the hash of the identity set is not paid again for them. The sets stay the truth ({@link #onUpload} reads them).
-	 */
-	private static final int RECENT = 4;
 	private final GpuTexture[] recentSampled = new GpuTexture[UploadTracker.RECENT];
 	private final GpuBuffer[] recentDrawn = new GpuBuffer[UploadTracker.RECENT];
 	private int nextSampled;
