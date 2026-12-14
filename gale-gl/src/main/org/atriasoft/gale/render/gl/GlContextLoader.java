@@ -15,17 +15,16 @@ import org.slf4j.LoggerFactory;
  * loads the library of the platform by itself unless told not to; here the functions come from the window system
  * ({@link GlContextSurface#procAddress}, {@code SDL_GL_GetProcAddress}), which on Wayland is EGL where LWJGL would load GLX.
  * <ul>
- * <li>{@code -Dorg.lwjgl.opengl.explicitInit=true} is set here, and only here (nothing passes it on the command line: with the AWT
- * window it breaks LWJGL's own load), before any use of {@code GL} (its static initialiser would otherwise load the library and
+ * <li>{@code -Dorg.lwjgl.opengl.explicitInit=true} is set here, and only here (nothing passes it on the command line: it would break
+ * LWJGL's own load for any other user of {@code GL}), before any use of {@code GL} (its static initialiser would otherwise load the library and
  * {@code GL.create(FunctionProvider)} refuse with "already loaded"), then {@code GL.create(FunctionProvider)} once per window;</li>
  * <li>{@code GL.createCapabilities()} on the thread of the context, each time a device is made;</li>
  * <li>when the window closes ({@link GlContextSurface#onClose}): the capabilities of that thread are dropped (a stray OpenGL call
  * then throws instead of jumping into a library SDL unloaded), the provider is destroyed, the property is put back as it was and
- * the library of the platform is loaded again, so that an AWT window opened later in the same JVM finds LWJGL as it would have
- * found it without the SDL window.</li>
+ * the library of the platform is loaded again, so that LWJGL is as it was found, as if no window had used it (a later window of this
+ * JVM, a test).</li>
  * </ul>
- * The AWT window needs none of this: its canvas loads the library and makes the capabilities itself. The state machine is tested
- * through {@link Lwjgl}, a seam, without a display.
+ * The state machine is tested through {@link Lwjgl}, a seam, without a display.
  */
 final class GlContextLoader {
 	private static final Logger LOGGER = LoggerFactory.getLogger(GlContextLoader.class);
@@ -158,7 +157,7 @@ final class GlContextLoader {
 				this.explicitInitBefore = this.lwjgl.explicitInit();
 				this.lwjgl.explicitInit(Boolean.TRUE);
 				if (this.lwjgl.hasProvider()) {
-					// something loaded the library of the platform before (a test, an AWT window): LWJGL takes the window system's functions instead
+					// something loaded the library of the platform before (a test, an earlier window): LWJGL takes the window system's functions instead
 					this.lwjgl.destroy();
 				}
 				this.lwjgl.create(new Provider());
@@ -189,7 +188,7 @@ final class GlContextLoader {
 			this.explicitInitBefore = null;
 			GlContextLoader.LOGGER.debug("OpenGL functions of LWJGL given back");
 			if (!Boolean.TRUE.equals(before)) {
-				// as LWJGL's own initialisation would have left them: an AWT window made later in this JVM makes its capabilities from the library
+				// as LWJGL's own initialisation would have left them: whatever uses LWJGL's OpenGL later in this JVM finds the library of the platform loaded
 				try {
 					this.lwjgl.createPlatform();
 				} catch (final RuntimeException | UnsatisfiedLinkError ex) {

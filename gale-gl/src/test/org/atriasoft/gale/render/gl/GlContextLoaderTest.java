@@ -15,7 +15,7 @@ import org.lwjgl.system.FunctionProvider;
 /**
  * What the loader does to LWJGL's bindings around the life of a window that makes its OpenGL context itself (lot S1.4 and its review,
  * doc/SDL_S1.md section 2.9), on a fake of LWJGL: no display, no library of OpenGL. The property of the explicit initialisation is
- * set only for such a window and given back when it closes; the bindings do not keep its functions after it, so that an AWT window
+ * set only for such a window and given back when it closes; the bindings do not keep its functions after it, so that another user of LWJGL
  * later in the same JVM does not get them and a stray call does not jump into a library that was unloaded.
  */
 class GlContextLoaderTest {
@@ -132,7 +132,7 @@ class GlContextLoaderTest {
 	void nothingIsTouchedUntilAWindowThatMakesItsContextItselfLoads() {
 		final FakeLwjgl lwjgl = new FakeLwjgl();
 		GlContextLoaderTest.loader(lwjgl);
-		assertTrue(lwjgl.journal.isEmpty(), "building the loader does not touch LWJGL: the AWT window never sets the property");
+		assertTrue(lwjgl.journal.isEmpty(), "building the loader does not touch LWJGL: it never sets the property by itself");
 		assertNull(lwjgl.explicitInit);
 	}
 
@@ -177,7 +177,7 @@ class GlContextLoaderTest {
 		window.close();
 		assertEquals(List.of("clear capabilities", "destroy", "explicitInit null", "create platform"), lwjgl.journal);
 		assertTrue(!lwjgl.capabilities, "a stray OpenGL call has no function to jump to");
-		assertNull(lwjgl.explicitInit, "the property is unset again: it is not left behind for an AWT window");
+		assertNull(lwjgl.explicitInit, "the property is unset again: it is not left behind for another user of LWJGL");
 		assertEquals(-1L, lwjgl.provider.getFunctionAddress("glClear"), "the provider is the platform's, not the window's");
 		assertEquals(0L, ofTheWindow.getFunctionAddress("glClear"), "what still holds the provider of the closed window gets nothing, not an address into an unloaded library");
 	}
