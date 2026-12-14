@@ -35,6 +35,17 @@ public final class PassRules {
 	/** The set layouts last found compatible, per set: the program's and the bound one (compared by identity first). */
 	private final SetLayout[] verifiedExpected = new SetLayout[SetLayout.SET_COUNT];
 	private final SetLayout[] verifiedBound = new SetLayout[SetLayout.SET_COUNT];
+	/** The Draw block layouts last found to match, as the set layouts above: the program's block and the given one. */
+	private BlockLayout verifiedDrawExpected;
+	private BlockLayout verifiedDrawBlock;
+	/**
+	 * True while nothing a draw reads was bound since a draw of the pass was accepted: the pipeline, the vertex and index buffers, the sets
+	 * and the Draw block are what they were, so what that draw found compatible, not attached and noted for the once-per-frame rule still
+	 * holds (what can change between two draws, such as an object destroyed, is checked again).
+	 */
+	private boolean drawStateKnown;
+	/** True once the index buffer of the bound index was noted for the once-per-frame rule since the last bind (a draw without index does not note it). */
+	private boolean indexNoted;
 	private BoundIndex index;
 	private UniformData drawBlock;
 	private UniformData pushData;
@@ -326,36 +337,79 @@ public final class PassRules {
 	public void setPipeline(final Pipeline newPipeline) {
 		requireOpen("setPipeline");
 		RenderRules.requireAlive(newPipeline, "setPipeline");
-		RenderRules.requireAlive(newPipeline.state().program(), "setPipeline program");
-		if (this.pipeline != newPipeline) {
-			this.pushSentVersion = -1;
+		final PipelineState state = newPipeline.state();
+		RenderRules.requireAlive(state.program(), "setPipeline program");
+		if (this.pipeline == newPipeline) {
+			// the same pipeline again (a draw loop sets it for each object): what is bound was found compatible with it when it was
+			// bound, or by the first setPipeline, and the blending against the targets of the pass was checked by that one
+			return;
 		}
-		if (newPipeline.state().blend().enabled()) {
-			final List<TextureFormat> colors = new ArrayList<>();
-			for (final ColorAttachment color : this.desc.colors()) {
-				colors.add(color.view().texture().desc().format());
-			}
-			RenderRules.checkBlendTarget(this.frame.caps(), newPipeline.state().blend(), colors, "pipeline '" + newPipeline.label() + "'");
+		this.pushSentVersion = -1;
+		this.drawStateKnown = false;
+		this.indexNoted = false;
+		if (state.blend().enabled()) {
+			checkBlendTargets(newPipeline);
 		}
 		this.pipeline = newPipeline;
-		final ProgramReflection reflection = newPipeline.state().program().reflection();
+		final ProgramReflection reflection = state.program().reflection();
 		for (int set = 0; set < this.sets.length; set++) {
 			final SetLayout expected = reflection.set(set);
-			if (this.sets[set] != null && expected != null && !expected.equals(this.sets[set].layout())) {
+			if (this.sets[set] != null && expected != null && !compatible(set, expected, this.sets[set].layout())) {
 				this.sets[set] = null;
 				this.ringData[set] = null;
 			}
 		}
 		if (this.drawBlock != null) {
 			final SetLayout expected = reflection.set(2);
-			if (expected != null && (!expected.hasRingBlock() || !expected.binding(0).block().equals(this.drawBlock.layout()))) {
+			if (expected != null && (!expected.hasRingBlock() || !drawBlockMatches(expected.binding(0).block(), this.drawBlock.layout()))) {
 				this.drawBlock = null;
 				this.ringData[2] = null;
 			}
 		}
-		if (this.pushData != null && !this.pushData.layout().equals(reflection.pushConstants())) {
+		if (this.pushData != null && this.pushData.layout() != reflection.pushConstants()
+				&& !this.pushData.layout().equals(reflection.pushConstants())) {
 			this.pushData = null;
 		}
+	}
+
+	/** The blending of a pipeline against the colour attachments of the pass; the list of formats is made only for the refusal. */
+	private void checkBlendTargets(final Pipeline newPipeline) {
+		final DeviceCapabilities caps = this.frame.caps();
+		for (final ColorAttachment color : this.desc.colors()) {
+			if (!caps.supportsBlend(color.view().texture().desc().format())) {
+				final List<TextureFormat> colors = new ArrayList<>();
+				for (final ColorAttachment other : this.desc.colors()) {
+					colors.add(other.view().texture().desc().format());
+				}
+				RenderRules.checkBlendTarget(caps, newPipeline.state().blend(), colors, "pipeline '" + newPipeline.label() + "'");
+			}
+		}
+	}
+
+	/** Whether the layout bound to a set is the program's, the pair compared deep once. */
+	private boolean compatible(final int set, final SetLayout expected, final SetLayout bound) {
+		if (expected == bound || this.verifiedExpected[set] == expected && this.verifiedBound[set] == bound) {
+			return true;
+		}
+		if (!expected.equals(bound)) {
+			return false;
+		}
+		this.verifiedExpected[set] = expected;
+		this.verifiedBound[set] = bound;
+		return true;
+	}
+
+	/** Whether the block given for the Draw block is the program's, the pair compared deep once. */
+	private boolean drawBlockMatches(final BlockLayout expected, final BlockLayout given) {
+		if (expected == given || this.verifiedDrawExpected == expected && this.verifiedDrawBlock == given) {
+			return true;
+		}
+		if (!expected.equals(given)) {
+			return false;
+		}
+		this.verifiedDrawExpected = expected;
+		this.verifiedDrawBlock = given;
+		return true;
 	}
 
 	/**
@@ -393,6 +447,8 @@ public final class PassRules {
 		}
 		this.vertexBuffers[binding] = buffer;
 		this.vertexOffsets[binding] = offset;
+		this.drawStateKnown = false;
+		this.indexNoted = false;
 	}
 
 	/**
@@ -428,6 +484,8 @@ public final class PassRules {
 					+ "' and a multiple of " + type.size());
 		}
 		this.index = new BoundIndex(buffer, offset, type);
+		this.drawStateKnown = false;
+		this.indexNoted = false;
 	}
 
 	/**
@@ -480,6 +538,8 @@ public final class PassRules {
 		checkCompatible(set, layout);
 		this.sets[set] = resources;
 		this.ringData[set] = ringBlock;
+		this.drawStateKnown = false;
+		this.indexNoted = false;
 		if (set == 2) {
 			this.drawBlock = null;
 		}
@@ -498,6 +558,8 @@ public final class PassRules {
 		}
 		checkDrawBlock(block);
 		this.drawBlock = block;
+		this.drawStateKnown = false;
+		this.indexNoted = false;
 		this.sets[2] = null;
 		this.ringData[2] = block;
 	}
@@ -531,16 +593,11 @@ public final class PassRules {
 			return;
 		}
 		final SetLayout expected = this.pipeline.state().program().reflection().set(set);
-		if (expected == null || this.verifiedExpected[set] == expected && this.verifiedBound[set] == bound) {
-			// the pair was compared already: a draw does not compare deep records again (decision for R2.4)
-			return;
-		}
-		if (expected != bound && !expected.equals(bound)) {
+		// a pair compared already is not compared deep again (decision for R2.4)
+		if (expected != null && !compatible(set, expected, bound)) {
 			throw new IllegalArgumentException("set " + set + " has a layout that does not match program '"
 					+ this.pipeline.state().program().label() + "'");
 		}
-		this.verifiedExpected[set] = expected;
-		this.verifiedBound[set] = bound;
 	}
 
 	private void checkNotAttached(final ResourceSet resources) {
@@ -759,10 +816,12 @@ public final class PassRules {
 			if (bound == null) {
 				throw new IllegalStateException("draw: set " + set + " is not bound (program '" + this.pipeline.state().program().label() + "')");
 			}
-			RenderRules.requireAlive(bound, "draw set " + set);
-			RenderRules.requireMembersAlive(bound, "draw set " + set);
-			checkCompatible(set, bound.layout());
-			checkNotAttached(bound);
+			RenderRules.requireAlive(bound, "draw set ", set);
+			RenderRules.requireMembersAlive(bound, "draw set ", set);
+			if (!this.drawStateKnown) {
+				checkCompatible(set, bound.layout());
+				checkNotAttached(bound);
+			}
 			if (layout.hasRingBlock() && this.ringData[set] == null) {
 				throw new IllegalStateException("draw: set " + set + " needs its ring block data");
 			}
@@ -777,16 +836,25 @@ public final class PassRules {
 			if (bound == null) {
 				throw new IllegalStateException("draw: vertex slot " + slot.binding() + " has no buffer");
 			}
-			RenderRules.requireAlive(bound, "draw vertex slot " + slot.binding());
+			RenderRules.requireAlive(bound, "draw vertex slot ", slot.binding());
 		}
 	}
 
 	private void markDrawn(final boolean indexed) {
+		if (this.drawStateKnown) {
+			// the buffers and textures of this draw were noted by a draw of the pass already, but maybe not the index buffer
+			if (indexed && !this.indexNoted) {
+				this.frame.drawn(this.index.buffer());
+				this.indexNoted = true;
+			}
+			return;
+		}
 		for (final VertexBinding slot : this.pipeline.state().vertexLayout().bindings()) {
 			this.frame.drawn(this.vertexBuffers[slot.binding()]);
 		}
 		if (indexed) {
 			this.frame.drawn(this.index.buffer());
+			this.indexNoted = true;
 		}
 		for (final SetLayout layout : this.pipeline.state().program().reflection().sets()) {
 			final ResourceSet bound = this.sets[layout.set()];
@@ -803,6 +871,7 @@ public final class PassRules {
 				}
 			}
 		}
+		this.drawStateKnown = true;
 	}
 
 	// ---- what is bound, for the backend that makes the draw (read after draw or drawIndexed accepted it) ----

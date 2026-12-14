@@ -1,6 +1,7 @@
 package org.atriasoft.gale.render;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -22,12 +23,21 @@ import java.util.Set;
  * inside any other.
  */
 public final class UploadTracker {
+	/**
+	 * The last few textures and buffers noted by {@link #onSample} and {@link #onDraw}: consecutive draws use the same ones, which are in
+	 * the sets already, so the hash of the identity set is not paid again for them. The sets stay the truth ({@link #onUpload} reads them).
+	 */
+	private static final int RECENT = 4;
 	private final Map<GpuBuffer, List<long[]>> uploadedRanges = new IdentityHashMap<>();
 	private final Set<GpuBuffer> drawn = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final Map<GpuTexture, List<TextureRegion>> uploadedRegions = new IdentityHashMap<>();
 	private final Set<GpuTexture> sampled = Collections.newSetFromMap(new IdentityHashMap<>());
 	private final Map<GpuBuffer, List<long[]>> copiedBufferRanges = new IdentityHashMap<>();
 	private final Map<GpuTexture, List<TextureRegion>> copiedRegions = new IdentityHashMap<>();
+	private final GpuTexture[] recentSampled = new GpuTexture[UploadTracker.RECENT];
+	private final GpuBuffer[] recentDrawn = new GpuBuffer[UploadTracker.RECENT];
+	private int nextSampled;
+	private int nextDrawn;
 	private PassRules pass;
 
 	/**
@@ -161,7 +171,14 @@ public final class UploadTracker {
 	 * @param texture the texture
 	 */
 	public void onSample(final GpuTexture texture) {
+		for (final GpuTexture recent : this.recentSampled) {
+			if (recent == texture) {
+				return;
+			}
+		}
 		this.sampled.add(texture);
+		this.recentSampled[this.nextSampled] = texture;
+		this.nextSampled = (this.nextSampled + 1) % UploadTracker.RECENT;
 	}
 
 	/**
@@ -169,7 +186,14 @@ public final class UploadTracker {
 	 * @param buffer the buffer
 	 */
 	public void onDraw(final GpuBuffer buffer) {
+		for (final GpuBuffer recent : this.recentDrawn) {
+			if (recent == buffer) {
+				return;
+			}
+		}
 		this.drawn.add(buffer);
+		this.recentDrawn[this.nextDrawn] = buffer;
+		this.nextDrawn = (this.nextDrawn + 1) % UploadTracker.RECENT;
 	}
 
 	/** The frame is over: the next uploads and draws start from scratch. */
@@ -178,6 +202,8 @@ public final class UploadTracker {
 		this.drawn.clear();
 		this.uploadedRegions.clear();
 		this.sampled.clear();
+		Arrays.fill(this.recentSampled, null);
+		Arrays.fill(this.recentDrawn, null);
 		this.copiedBufferRanges.clear();
 		this.copiedRegions.clear();
 		this.pass = null;

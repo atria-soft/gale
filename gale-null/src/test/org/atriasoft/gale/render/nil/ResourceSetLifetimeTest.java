@@ -1,6 +1,7 @@
 package org.atriasoft.gale.render.nil;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.util.List;
@@ -47,6 +48,24 @@ class ResourceSetLifetimeTest {
 			pass.draw(3, 0);
 			this.device.destroyLater(texture);
 			assertThrows(IllegalStateException.class, () -> pass.bindSet(1, onTexture), "a texture sent to destroyLater");
+		}
+	}
+
+	@Test
+	void theMessagesNameTheSetAndTheBindingOfTheDeadObject() {
+		final GpuBuffer block = this.fx.buffer("block", 256, BufferUpdate.STATIC, BufferUsage.UNIFORM);
+		final ResourceSet onBuffer = this.device.createResourceSet(TestLayouts.set1(), List.of(
+				new ResourceBinding.Textures(0, List.of(this.fx.albedo), this.device.sampler(SamplerDesc.LINEAR_CLAMP)),
+				new ResourceBinding.Block(1, block, 0)));
+		try (Frame frame = this.device.beginFrame(); RenderPassEncoder pass = this.fx.mainPass(frame)) {
+			this.fx.bindAll(pass);
+			pass.bindSet(1, onBuffer);
+			pass.draw(3, 0);
+			this.device.destroyLater(block);
+			final IllegalStateException drawn = assertThrows(IllegalStateException.class, () -> pass.draw(3, 0));
+			assertEquals("draw set 1 binding 1: 'block' is destroyed", drawn.getMessage());
+			final IllegalStateException bound = assertThrows(IllegalStateException.class, () -> pass.bindSet(1, onBuffer));
+			assertEquals("bindSet binding 1: 'block' is destroyed", bound.getMessage());
 		}
 	}
 }
