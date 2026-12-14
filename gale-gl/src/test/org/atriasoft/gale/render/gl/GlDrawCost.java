@@ -141,6 +141,8 @@ public final class GlDrawCost {
 	private static final class RawCalls {
 		private final MethodHandle drawArrays;
 		private final MethodHandle useProgram;
+		private final MethodHandle enable;
+		private final MethodHandle disable;
 		private final int first;
 		private final int second;
 
@@ -150,6 +152,9 @@ public final class GlDrawCost {
 			this.drawArrays = linker.downcallHandle(loader.procAddress("glDrawArrays"),
 					FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT), options);
 			this.useProgram = linker.downcallHandle(loader.procAddress("glUseProgram"), FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT), options);
+			// the state calls of the device (glEnable, glDisable): what glthread may queue behind draws, the reason they are not critical by default
+			this.enable = linker.downcallHandle(loader.procAddress("glEnable"), FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT), options);
+			this.disable = linker.downcallHandle(loader.procAddress("glDisable"), FunctionDescriptor.ofVoid(ValueLayout.JAVA_INT), options);
 			this.first = first;
 			this.second = second;
 		}
@@ -157,6 +162,18 @@ public final class GlDrawCost {
 		void draw() {
 			try {
 				this.drawArrays.invokeExact(Gl.GL_TRIANGLES, 0, 3);
+			} catch (final Throwable t) {
+				throw new IllegalStateException(t);
+			}
+		}
+
+		void state(final boolean on) {
+			try {
+				if (on) {
+					this.enable.invokeExact(Gl.GL_SCISSOR_TEST);
+				} else {
+					this.disable.invokeExact(Gl.GL_SCISSOR_TEST);
+				}
 			} catch (final Throwable t) {
 				throw new IllegalStateException(t);
 			}
@@ -178,6 +195,8 @@ public final class GlDrawCost {
 	}
 
 	private static void ns(final int draws, final int rounds) {
+		// the two devices share the one context of the window, each with its own state cache: fine for timing (each begin() forgets what the
+		// cache knew), wrong for anything that would read the state back
 		try (Scene normal = new Scene(false); Scene critical = new Scene(true)) {
 			final double[] passNormal = new double[rounds];
 			final double[] passCritical = new double[rounds];
@@ -205,6 +224,8 @@ public final class GlDrawCost {
 			final double[] drawCritical = new double[rounds];
 			final double[] useNormal = new double[rounds];
 			final double[] useCritical = new double[rounds];
+			final double[] stateNormal = new double[rounds];
+			final double[] stateCritical = new double[rounds];
 			normal.begin();
 			try (Frame frame = normal.device.beginFrame(); RenderPassEncoder pass = normal.open(frame)) {
 				// the state of the draw is applied by the first draw of the pass: after it the raw draws repeat it
@@ -214,6 +235,8 @@ public final class GlDrawCost {
 					rawLoop(rawCritical, draws);
 					useLoop(rawNormal, draws);
 					useLoop(rawCritical, draws);
+					stateLoop(rawNormal, draws);
+					stateLoop(rawCritical, draws);
 				}
 				for (int round = 0; round < rounds; round++) {
 					final boolean swap = round % 2 == 1;
@@ -227,6 +250,11 @@ public final class GlDrawCost {
 					if (swap) {
 						useNormal[round] = useLoop(rawNormal, draws);
 					}
+					stateNormal[round] = swap ? Double.NaN : stateLoop(rawNormal, draws);
+					stateCritical[round] = stateLoop(rawCritical, draws);
+					if (swap) {
+						stateNormal[round] = stateLoop(rawNormal, draws);
+					}
 				}
 				// the program in use is the first one again, as the pass left it
 				rawNormal.use(true);
@@ -235,6 +263,8 @@ public final class GlDrawCost {
 					median(drawNormal), median(drawCritical), rounds);
 			System.out.printf("raw glUseProgram, %d switches: normal %.1f ns, critical %.1f ns per call (median of %d rounds)%n", draws,
 					median(useNormal), median(useCritical), rounds);
+			System.out.printf("raw glEnable/glDisable, %d switches: normal %.1f ns, critical %.1f ns per call (median of %d rounds)%n", draws,
+					median(stateNormal), median(stateCritical), rounds);
 		}
 	}
 
@@ -252,6 +282,17 @@ public final class GlDrawCost {
 			calls.draw();
 		}
 		return (double) (System.nanoTime() - start) / draws;
+	}
+
+	/** glEnable and glDisable alternated, the scissor test left disabled (the raw draws of the measure do not need it). */
+	private static double stateLoop(final RawCalls calls, final int switches) {
+		final long start = System.nanoTime();
+		for (int i = 0; i < switches; i++) {
+			calls.state((i & 1) == 0);
+		}
+		final double result = (double) (System.nanoTime() - start) / switches;
+		calls.state(false);
+		return result;
 	}
 
 	private static double useLoop(final RawCalls calls, final int switches) {
