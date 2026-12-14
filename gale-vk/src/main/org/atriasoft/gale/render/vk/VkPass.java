@@ -111,6 +111,12 @@ final class VkPass implements RenderPassEncoder {
 	private final long[] setHandles = new long[SetLayout.SET_COUNT];
 	private final int[] setOffsets = new int[SetLayout.SET_COUNT];
 	private final VkLayouts.ProgramLayout[] setBoundWith = new VkLayouts.ProgramLayout[SetLayout.SET_COUNT];
+	// the set of the device of the last Draw block given alone (setDrawUniforms), and what it was made for: the VkDescriptorSetLayout
+	// and the layout of set 2 of the program, the ring buffer
+	private long drawSetVkLayout;
+	private SetLayout drawSetLayout;
+	private VulkanBuffer drawSetRing;
+	private long drawSetHandle;
 	// what the next draw binds (filled by bindSets)
 	private final long[] wantedHandles = new long[SetLayout.SET_COUNT];
 	private final int[] wantedOffsets = new int[SetLayout.SET_COUNT];
@@ -562,8 +568,16 @@ final class VkPass implements RenderPassEncoder {
 		if (bound != null) {
 			this.wantedHandles[set] = ((VulkanResourceSet) bound).handle(ring);
 		} else {
-			// the Draw block given alone (setDrawUniforms): a set of the device
-			this.wantedHandles[set] = this.device.descriptors().drawSet(programLayout.set(set), setLayout, ring);
+			// the Draw block given alone (setDrawUniforms): a set of the device, the same for the draws of a set layout in a ring buffer; it
+			// lives as long as the buffer, which the ring destroys two frames after leaving it, never during the pass
+			final long vkLayout = programLayout.set(set);
+			if (vkLayout != this.drawSetVkLayout || setLayout != this.drawSetLayout || ring != this.drawSetRing) {
+				this.drawSetHandle = this.device.descriptors().drawSet(vkLayout, setLayout, ring);
+				this.drawSetVkLayout = vkLayout;
+				this.drawSetLayout = setLayout;
+				this.drawSetRing = ring;
+			}
+			this.wantedHandles[set] = this.drawSetHandle;
 		}
 		this.wantedOffsets[set] = Math.toIntExact(slice.offset());
 	}
