@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import org.atriasoft.gale.render.RenderException;
 import org.atriasoft.gale.render.vk.ffi.VkGlobalFunctions;
@@ -17,6 +18,8 @@ import org.atriasoft.gale.render.vk.ffi.VkGlobalFunctions;
  */
 public final class VulkanLoader {
 	private static VkGlobalFunctions loaded;
+	/** The libraries to try instead of those of the system, set by {@link #withLibraryNames} (tests only); null otherwise. */
+	private static List<String> names;
 
 	private VulkanLoader() {
 	}
@@ -47,9 +50,31 @@ public final class VulkanLoader {
 	 */
 	public static synchronized VkGlobalFunctions load() {
 		if (VulkanLoader.loaded == null) {
-			VulkanLoader.loaded = VulkanLoader.open(Arena.global(), VulkanLoader.libraryNames(System.getProperty("os.name", "")));
+			VulkanLoader.loaded = VulkanLoader.open(Arena.global(), VulkanLoader.names != null ? VulkanLoader.names : VulkanLoader.libraryNames(System.getProperty("os.name", "")));
 		}
 		return VulkanLoader.loaded;
+	}
+
+	/**
+	 * Run {@code action} with the loader looked for under other names and not yet opened, then put things back (the loader opened before is
+	 * kept). It lets a test follow the real path of a machine without Vulkan, from the probe of the backend down to the library that is not
+	 * found. The loader is global to the process, so the action holds its lock: no other thread opens it meanwhile.
+	 * @param libraryNames the names to try
+	 * @param action what to run
+	 * @param <T> what it returns
+	 * @return what {@code action} returns
+	 */
+	static synchronized <T> T withLibraryNames(final List<String> libraryNames, final Supplier<T> action) {
+		final VkGlobalFunctions savedLoaded = VulkanLoader.loaded;
+		final List<String> savedNames = VulkanLoader.names;
+		VulkanLoader.loaded = null;
+		VulkanLoader.names = libraryNames;
+		try {
+			return action.get();
+		} finally {
+			VulkanLoader.loaded = savedLoaded;
+			VulkanLoader.names = savedNames;
+		}
 	}
 
 	/**
