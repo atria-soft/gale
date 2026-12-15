@@ -3,10 +3,17 @@ package org.atriasoft.gale.window;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+
+import javax.imageio.ImageIO;
 
 import org.atriasoft.gale.window.CursorImages.Glyph;
 import org.junit.jupiter.api.Test;
@@ -41,6 +48,40 @@ class CursorImagesTest {
 			distinct.add(Arrays.hashCode(image.getRGB(0, 0, 32, 32, null, 0, 32)));
 		}
 		assertEquals(Glyph.values().length - 1, distinct.size(), "each shape looks different");
+	}
+
+	@Test
+	void theArrowsPointFromTheirTip() {
+		for (final Glyph glyph : new Glyph[] {Glyph.LEFT_ARROW, Glyph.INFO, Glyph.HELP}) {
+			final BufferedImage image = CursorImages.draw(glyph, 32);
+			final int x = CursorImages.hotspotX(glyph, 32);
+			final int y = CursorImages.hotspotY(glyph, 32);
+			assertTrue((image.getRGB(x, y) >>> 24) != 0, glyph + " has a pixel at its hotspot " + x + "," + y);
+			assertTrue(x < 8, glyph + " hotspot is at the left: " + x);
+		}
+		assertEquals(16, CursorImages.hotspotX(Glyph.GRAB, 32));
+		assertEquals(16, CursorImages.hotspotY(Glyph.GRABBING, 32));
+		assertEquals(16, CursorImages.hotspotY(Glyph.LEFT_ARROW, 32));
+	}
+
+	/** Writes the new shapes (and a hand) scaled 4 times to target/cursors, to look at them. */
+	@Test
+	void theShapesCanBeLookedAt() throws IOException {
+		final Path dir = Path.of("target", "cursors");
+		Files.createDirectories(dir);
+		for (final Glyph glyph : new Glyph[] {Glyph.LEFT_ARROW, Glyph.INFO, Glyph.HELP, Glyph.GRAB}) {
+			final BufferedImage small = CursorImages.draw(glyph, 32);
+			final BufferedImage big = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+			final Graphics2D g = big.createGraphics();
+			try {
+				g.setColor(new Color(200, 200, 200));
+				g.fillRect(0, 0, 128, 128);
+				g.drawImage(small, 0, 0, 128, 128, null);
+			} finally {
+				g.dispose();
+			}
+			ImageIO.write(big, "png", dir.resolve(glyph.name().toLowerCase() + ".png").toFile());
+		}
 	}
 
 	@Test

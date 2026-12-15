@@ -1006,7 +1006,7 @@ public final class SdlWindow implements WindowBackend {
 
 	/**
 	 * Show a shape of the cursor over the window (lot S5.1, doc/SDL_S5.md section 2.1): a cursor of SDL's theme, made at the first
-	 * request and kept, the hidden cursor ({@link Cursor#none}), or one of the two hands drawn by {@link CursorImages}. A grabbed
+	 * request and kept, the hidden cursor ({@link Cursor#none}), or one of the shapes drawn by {@link CursorImages}. A grabbed
 	 * pointer stays hidden (SDL's relative mode): the shape asked is shown at the release. A shape SDL cannot make shows the
 	 * default cursor, with one {@code DEBUG} line. The loop thread (the GUI thread of this window).
 	 */
@@ -1055,9 +1055,10 @@ public final class SdlWindow implements WindowBackend {
 		if (system >= 0) {
 			return sdl.createSystemCursor(system);
 		}
-		// the hands: SDL has none, they point from their middle
-		return sdl.createColorCursor(CursorImages.draw(SdlCursors.glyph(cursor), SdlCursors.DRAWN_SIZE), SdlCursors.DRAWN_SIZE / 2,
-				SdlCursors.DRAWN_SIZE / 2);
+		// the drawn shapes: SDL has none; the hands point from their middle, the arrows from their tip
+		final CursorImages.Glyph glyph = SdlCursors.glyph(cursor);
+		return sdl.createColorCursor(CursorImages.draw(glyph, SdlCursors.DRAWN_SIZE), CursorImages.hotspotX(glyph, SdlCursors.DRAWN_SIZE),
+				CursorImages.hotspotY(glyph, SdlCursors.DRAWN_SIZE));
 	}
 
 	/** The present mode of the swapchain, made again at the next frame close (decision V11). */

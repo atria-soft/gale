@@ -58,3 +58,5 @@ outside X11 a press of a held key is a repeat; on X11 the paired release is held
 its same-`when` press comes, sent on any other key event, at frame start (sendDueReleases) or on focus loss (all held keys released).
 SDL: a repeat is down + repeat=true only. Checked on Xvfb (scratch check.sh, AWT and SDL gl): hold 1 s = 1 down, 34 downRepeat, 1 up;
 a quick tap and two taps 30 ms apart give down/up each.
+
+2026-12-15 F1: leftArrow, info and help are drawn by CursorImages (Glyph LEFT_ARROW, INFO, HELP) and mapped to DRAWN in SdlCursors, hotspot at the tip (CursorImages.hotspotX/Y); destroy, spray and cycle stay system cursors.

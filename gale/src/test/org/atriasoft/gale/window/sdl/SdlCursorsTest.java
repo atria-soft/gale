@@ -27,7 +27,7 @@ class SdlCursorsTest {
 	}
 
 	@Test
-	void onlyTheTwoHandsAreDrawnAndNoneIsHidden() {
+	void onlyTheHandsAndTheThreeArrowsAreDrawnAndNoneIsHidden() {
 		final Set<Cursor> drawn = EnumSet.noneOf(Cursor.class);
 		final Set<Cursor> hidden = EnumSet.noneOf(Cursor.class);
 		for (final Cursor cursor : Cursor.values()) {
@@ -38,8 +38,14 @@ class SdlCursorsTest {
 				hidden.add(cursor);
 			}
 		}
-		assertEquals(EnumSet.of(Cursor.grab, Cursor.grabbing), drawn);
+		assertEquals(EnumSet.of(Cursor.grab, Cursor.grabbing, Cursor.leftArrow, Cursor.info, Cursor.help), drawn);
 		assertEquals(EnumSet.of(Cursor.none), hidden);
+		assertEquals(Glyph.LEFT_ARROW, SdlCursors.glyph(Cursor.leftArrow));
+		assertEquals(Glyph.INFO, SdlCursors.glyph(Cursor.info));
+		assertEquals(Glyph.HELP, SdlCursors.glyph(Cursor.help));
+		assertEquals(Sdl.SYSTEM_CURSOR_CROSSHAIR, SdlCursors.system(Cursor.destroy));
+		assertEquals(Sdl.SYSTEM_CURSOR_CROSSHAIR, SdlCursors.system(Cursor.spray));
+		assertEquals(Sdl.SYSTEM_CURSOR_PROGRESS, SdlCursors.system(Cursor.cycle));
 		assertEquals(Glyph.GRAB, SdlCursors.glyph(Cursor.grab));
 		assertEquals(Glyph.GRABBING, SdlCursors.glyph(Cursor.grabbing));
 		assertNull(SdlCursors.glyph(Cursor.arrow));

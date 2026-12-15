@@ -6,16 +6,20 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Arc2D;
 import java.awt.geom.Area;
 import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
+import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 
 /**
  * The shapes of mouse cursor that no window system has by name, drawn here (the hands that grab, the double arrows, the circle with a
- * bar, the hidden cursor) on an image: Java2D on a {@link BufferedImage}, which needs no screen. The SDL window (lot S5.1) makes
- * the two hands of them. Pure: tested without a window ({@code CursorImagesTest}).
+ * bar, the hidden cursor, the arrow that points left, the arrow with an "i" and the arrow with a "?") on an image: Java2D on a
+ * {@link BufferedImage}, which needs no screen. The SDL window (lot S5.1) makes the two hands and the three arrows of them.
+ * Pure: tested without a window ({@code CursorImagesTest}).
  */
 public final class CursorImages {
 	/** A shape drawn here, for the cursors a window system has not. */
@@ -35,7 +39,13 @@ public final class CursorImages {
 		/** The double arrow from the top left to the bottom right. */
 		NW_SE,
 		/** The double arrow from the top right to the bottom left. */
-		NE_SW
+		NE_SW,
+		/** The arrow whose tip points left (the hotspot is the tip). */
+		LEFT_ARROW,
+		/** The usual arrow with a small "i" in a disc beside it (the hotspot is the tip). */
+		INFO,
+		/** The usual arrow with a "?" in a disc beside it (the hotspot is the tip). */
+		HELP
 	}
 
 	/** The side of the grid the shapes are drawn on, in pixels. */
@@ -71,6 +81,9 @@ public final class CursorImages {
 				case ROW -> paintDoubleArrow(g, Math.PI / 2.0);
 				case NW_SE -> paintDoubleArrow(g, Math.PI / 4.0);
 				case NE_SW -> paintDoubleArrow(g, -Math.PI / 4.0);
+				case LEFT_ARROW -> paintLeftArrow(g);
+				case INFO -> paintArrowWithDisc(g, false);
+				case HELP -> paintArrowWithDisc(g, true);
 				case TRANSPARENT -> {
 				}
 			}
@@ -78,6 +91,77 @@ public final class CursorImages {
 			g.dispose();
 		}
 		return image;
+	}
+
+	/** The tip of the arrows, on the grid. */
+	private static final float TIP_X = 4;
+	private static final float TIP_Y = 3;
+
+	/**
+	 * The pointing spot of a shape: the tip for the arrows, the middle of the image for the others.
+	 * @param glyph the shape
+	 * @param size the side of the image, in pixels
+	 * @return the column of the spot
+	 */
+	public static int hotspotX(final Glyph glyph, final int size) {
+		return switch (glyph) {
+			case LEFT_ARROW -> Math.round(4.0f * size / GRID);
+			case INFO, HELP -> Math.round(TIP_X * size / GRID);
+			default -> size / 2;
+		};
+	}
+
+	/**
+	 * The pointing spot of a shape: the tip for the arrows, the middle of the image for the others.
+	 * @param glyph the shape
+	 * @param size the side of the image, in pixels
+	 * @return the row of the spot
+	 */
+	public static int hotspotY(final Glyph glyph, final int size) {
+		return switch (glyph) {
+			case LEFT_ARROW -> size / 2;
+			case INFO, HELP -> Math.round(TIP_Y * size / GRID);
+			default -> size / 2;
+		};
+	}
+
+	/** The arrow that points left: a head, a shaft. */
+	private static void paintLeftArrow(final Graphics2D g) {
+		final Path2D.Float arrow = new Path2D.Float();
+		arrow.moveTo(4, 16);
+		arrow.lineTo(14, 6);
+		arrow.lineTo(14, 12);
+		arrow.lineTo(28, 12);
+		arrow.lineTo(28, 20);
+		arrow.lineTo(14, 20);
+		arrow.lineTo(14, 26);
+		arrow.closePath();
+		paintShape(g, arrow);
+	}
+
+	/** The usual arrow, its tip at the top left, and a disc at the bottom right with an "i" or a "?" in white. */
+	private static void paintArrowWithDisc(final Graphics2D g, final boolean question) {
+		final Path2D.Float arrow = new Path2D.Float();
+		arrow.moveTo(TIP_X, TIP_Y);
+		arrow.lineTo(TIP_X, 21);
+		arrow.lineTo(8.5f, 17);
+		arrow.lineTo(11.5f, 23.5f);
+		arrow.lineTo(14.5f, 22);
+		arrow.lineTo(11.5f, 15.5f);
+		arrow.lineTo(17, 15.5f);
+		arrow.closePath();
+		paintShape(g, arrow);
+		paintShape(g, new Ellipse2D.Float(16.5f, 16.5f, 13, 13));
+		g.setColor(OUTLINE);
+		if (question) {
+			g.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND));
+			g.draw(new Arc2D.Float(20.5f, 18.1f, 5, 5, 160, -250, Arc2D.OPEN));
+			g.draw(new Line2D.Float(23, 23.1f, 23, 24.6f));
+			g.fill(new Ellipse2D.Float(22.1f, 25.4f, 1.8f, 1.8f));
+		} else {
+			g.fill(new Ellipse2D.Float(22, 18.4f, 2, 2));
+			g.fill(new Rectangle2D.Float(22, 21.4f, 2, 5.4f));
+		}
 	}
 
 	/** A shape filled in black with a white outline around it. */
