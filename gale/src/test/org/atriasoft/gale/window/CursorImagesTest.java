@@ -80,7 +80,20 @@ class CursorImagesTest {
 			} finally {
 				g.dispose();
 			}
-			ImageIO.write(big, "png", dir.resolve(glyph.name().toLowerCase() + ".png").toFile());
+			final Path file = dir.resolve(glyph.name().toLowerCase() + ".png");
+			assertTrue(ImageIO.write(big, "png", file.toFile()), glyph + " has a PNG writer");
+			final BufferedImage back = ImageIO.read(file.toFile());
+			assertEquals(128, back.getWidth(), glyph + " is written at 4 times its size");
+			final int grey = new Color(200, 200, 200).getRGB();
+			int drawn = 0;
+			for (int y = 0; y < back.getHeight(); y++) {
+				for (int x = 0; x < back.getWidth(); x++) {
+					if (back.getRGB(x, y) != grey) {
+						drawn++;
+					}
+				}
+			}
+			assertTrue(drawn > 40 * 16, glyph + " is drawn on the grey: " + drawn);
 		}
 	}
 

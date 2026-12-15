@@ -50,6 +50,12 @@ public final class CursorImages {
 
 	/** The side of the grid the shapes are drawn on, in pixels. */
 	private static final int GRID = 32;
+	/** The tip of the usual arrow (info, help), on the grid. */
+	private static final float TIP_X = 4;
+	private static final float TIP_Y = 3;
+	/** The tip of the arrow that points left, on the grid: at the left, half way down. */
+	private static final float LEFT_TIP_X = 4;
+	private static final float LEFT_TIP_Y = GRID / 2;
 	private static final Color OUTLINE = Color.WHITE;
 	private static final Color FILL = Color.BLACK;
 
@@ -93,10 +99,6 @@ public final class CursorImages {
 		return image;
 	}
 
-	/** The tip of the arrows, on the grid. */
-	private static final float TIP_X = 4;
-	private static final float TIP_Y = 3;
-
 	/**
 	 * The pointing spot of a shape: the tip for the arrows, the middle of the image for the others.
 	 * @param glyph the shape
@@ -105,7 +107,7 @@ public final class CursorImages {
 	 */
 	public static int hotspotX(final Glyph glyph, final int size) {
 		return switch (glyph) {
-			case LEFT_ARROW -> Math.round(4.0f * size / GRID);
+			case LEFT_ARROW -> Math.round(LEFT_TIP_X * size / GRID);
 			case INFO, HELP -> Math.round(TIP_X * size / GRID);
 			default -> size / 2;
 		};
@@ -119,7 +121,7 @@ public final class CursorImages {
 	 */
 	public static int hotspotY(final Glyph glyph, final int size) {
 		return switch (glyph) {
-			case LEFT_ARROW -> size / 2;
+			case LEFT_ARROW -> Math.round(LEFT_TIP_Y * size / GRID);
 			case INFO, HELP -> Math.round(TIP_Y * size / GRID);
 			default -> size / 2;
 		};
@@ -128,7 +130,7 @@ public final class CursorImages {
 	/** The arrow that points left: a head, a shaft. */
 	private static void paintLeftArrow(final Graphics2D g) {
 		final Path2D.Float arrow = new Path2D.Float();
-		arrow.moveTo(4, 16);
+		arrow.moveTo(LEFT_TIP_X, LEFT_TIP_Y);
 		arrow.lineTo(14, 6);
 		arrow.lineTo(14, 12);
 		arrow.lineTo(28, 12);
