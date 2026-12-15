@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -181,6 +182,22 @@ public final class LastSession {
 	 * @return the text
 	 */
 	static String tilde(final Path path, final String home) {
+		return LastSession.tilde(path, home, HostOs.isWindows(), System.getenv());
+	}
+
+	/**
+	 * {@link #tilde(Path, String)} for a given system: on Windows the path is written as the player knows the folders, one separator
+	 * all through ({@link #windowsLabel}).
+	 * @param path the path
+	 * @param home the home folder
+	 * @param windows whether the path is a path of Windows
+	 * @param environment the environment ({@code APPDATA}, {@code LOCALAPPDATA}), read on Windows only
+	 * @return the text
+	 */
+	static String tilde(final Path path, final String home, final boolean windows, final Map<String, String> environment) {
+		if (windows) {
+			return LastSession.windowsLabel(path.toAbsolutePath().normalize().toString(), home, environment);
+		}
 		final Path absolute = path.toAbsolutePath().normalize();
 		if (!home.isEmpty()) {
 			final Path root = Path.of(home).toAbsolutePath().normalize();
@@ -195,6 +212,43 @@ public final class LastSession {
 		}
 		final Path name = absolute.getFileName();
 		return name == null ? "(a path outside the home folder)" : name.toString();
+	}
+
+	/**
+	 * A path of Windows for the journal: {@code %LOCALAPPDATA%\...} or {@code %APPDATA%\...} under those folders (the name of the user
+	 * never shows), {@code ~\...} under the profile, only the file name anywhere else; every separator is a backslash, the case of the
+	 * folders is ignored. A string, not a {@link Path}: the folders are compared as the text Windows gives them.
+	 * @param path the absolute path
+	 * @param home the profile folder ({@code user.home})
+	 * @param environment the environment
+	 * @return the text
+	 */
+	static String windowsLabel(final String path, final String home, final Map<String, String> environment) {
+		final String[][] roots = { { "%LOCALAPPDATA%", environment.get("LOCALAPPDATA") }, { "%APPDATA%", environment.get("APPDATA") }, { "~", home } };
+		for (final String[] root : roots) {
+			final String rest = LastSession.windowsRest(path, root[1]);
+			if (rest != null) {
+				return root[0] + rest;
+			}
+		}
+		final int cut = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+		return cut < 0 || cut == path.length() - 1 ? "(a path outside the home folder)" : path.substring(cut + 1);
+	}
+
+	/** What {@code path} adds to {@code root} with backslashes ({@code ""} for the folder itself), null when it is not under it or {@code root} is no folder (a bare drive). */
+	private static String windowsRest(final String path, final String root) {
+		if (root == null) {
+			return null;
+		}
+		final String folder = root.strip();
+		int end = folder.length();
+		while (end > 0 && (folder.charAt(end - 1) == '\\' || folder.charAt(end - 1) == '/')) {
+			end--;
+		}
+		if (end < 3 || !path.regionMatches(true, 0, folder, 0, end) || path.length() > end && path.charAt(end) != '\\' && path.charAt(end) != '/') {
+			return null;
+		}
+		return path.substring(end).replace('/', '\\');
 	}
 
 	/** {@code ~} followed by what {@code path} adds to {@code root}, null when it is not under it. */

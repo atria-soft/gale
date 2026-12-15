@@ -257,4 +257,23 @@ class LastSessionTest {
 				"a file that does not exist yet is resolved by its folder");
 		assertEquals("hs_err_pid1.log", LastSession.tilde(file, base.resolve("elsewhere").toString()));
 	}
+
+	@Test
+	void aPathOfWindowsIsWrittenWithTheVariablesOfTheFoldersAndOneSeparator() {
+		final Map<String, String> environment = Map.of("LOCALAPPDATA", "C:\\Users\\Anna\\AppData\\Local", "APPDATA", "C:\\Users\\Anna\\AppData\\Roaming");
+		final String home = "C:\\Users\\Anna";
+		assertEquals("%LOCALAPPDATA%\\Dementia\\logs\\hs_err_pid276.log",
+				LastSession.windowsLabel("C:\\Users\\Anna\\AppData\\Local\\Dementia\\logs\\hs_err_pid276.log", home, environment));
+		assertEquals("%APPDATA%\\Dementia", LastSession.windowsLabel("c:\\users\\anna\\appdata\\roaming\\Dementia", home, environment), "the case is ignored");
+		assertEquals("~\\Games\\Dementia\\hs_err_pid1.log", LastSession.windowsLabel("C:\\Users\\Anna\\Games\\Dementia/hs_err_pid1.log", home, environment), "a slash becomes a backslash");
+		assertEquals("hs_err_pid1.log", LastSession.windowsLabel("D:\\Jeux\\Dementia\\hs_err_pid1.log", home, environment), "outside the profile: the file name only");
+		assertEquals("x", LastSession.windowsLabel("C:\\Users\\Annabel\\x", home, environment), "another user is not under this profile");
+		assertEquals("~\\AppData\\Local\\Dementia", LastSession.windowsLabel("C:\\Users\\Anna\\AppData\\Local\\Dementia", home, Map.of()), "no variable: the profile");
+		assertEquals("a.log", LastSession.windowsLabel("C:\\a.log", "C:\\", Map.of("LOCALAPPDATA", "C:")), "a bare drive is no folder");
+	}
+
+	@Test
+	void theWindowsLabelIsChosenBySystemNotBySeparator() {
+		assertEquals("~/x/y.log", LastSession.tilde(Path.of("/home/anna/x/y.log"), "/home/anna", false, Map.of("LOCALAPPDATA", "/home/anna/x")), "Linux ignores the variables of Windows");
+	}
 }
