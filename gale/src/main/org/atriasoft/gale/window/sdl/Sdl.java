@@ -42,6 +42,8 @@ final class Sdl {
 	private static final Logger LOGGER = LoggerFactory.getLogger(Sdl.class);
 	/** {@code SDL_INIT_VIDEO}. */
 	static final int INIT_VIDEO = 0x00000020;
+	/** {@code SDL_WINDOW_FULLSCREEN}. */
+	static final long WINDOW_FULLSCREEN = 0x0000000000000001L;
 	/** {@code SDL_WINDOW_RESIZABLE}. */
 	static final long WINDOW_RESIZABLE = 0x0000000000000020L;
 	/** {@code SDL_WINDOW_HIDDEN}: the window is made, placed, then shown (no jump from the place of the window manager). */
@@ -310,6 +312,9 @@ final class Sdl {
 	private final MethodHandle getDisplays;
 	private final MethodHandle getDisplayName;
 	private final MethodHandle getDisplayBounds;
+	private final MethodHandle getDisplayUsableBounds;
+	private final MethodHandle getWindowBordersSize;
+	private final MethodHandle getWindowSize;
 	private final MethodHandle getPrimaryDisplay;
 	private final MethodHandle showWindow;
 	private final MethodHandle createSystemCursor;
@@ -385,6 +390,9 @@ final class Sdl {
 		this.getDisplays = Sdl.link(library, "SDL_GetDisplays", FunctionDescriptor.of(pointer, pointer));
 		this.getDisplayName = Sdl.link(library, "SDL_GetDisplayName", FunctionDescriptor.of(pointer, int32));
 		this.getDisplayBounds = Sdl.link(library, "SDL_GetDisplayBounds", FunctionDescriptor.of(bool, int32, pointer));
+		this.getDisplayUsableBounds = Sdl.link(library, "SDL_GetDisplayUsableBounds", FunctionDescriptor.of(bool, int32, pointer));
+		this.getWindowSize = Sdl.link(library, "SDL_GetWindowSize", FunctionDescriptor.of(bool, pointer, pointer, pointer));
+		this.getWindowBordersSize = Sdl.link(library, "SDL_GetWindowBordersSize", FunctionDescriptor.of(bool, pointer, pointer, pointer, pointer, pointer));
 		this.getPrimaryDisplay = Sdl.link(library, "SDL_GetPrimaryDisplay", FunctionDescriptor.of(int32));
 		this.showWindow = Sdl.link(library, "SDL_ShowWindow", FunctionDescriptor.of(bool, pointer));
 		this.createSystemCursor = Sdl.link(library, "SDL_CreateSystemCursor", FunctionDescriptor.of(pointer, int32));
@@ -1197,6 +1205,62 @@ final class Sdl {
 			}
 			return new int[] { rect.get(ValueLayout.JAVA_INT, Sdl.RECT_X), rect.get(ValueLayout.JAVA_INT, Sdl.RECT_Y), rect.get(ValueLayout.JAVA_INT, Sdl.RECT_W),
 					rect.get(ValueLayout.JAVA_INT, Sdl.RECT_H) };
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetDisplayUsableBounds}: the bounds of a display without the taskbar, the dock or the panels.
+	 * @param display the identifier of the display
+	 * @return x, y, width, height in the desktop space, null when SDL fails
+	 */
+	int[] displayUsableBounds(final int display) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment rect = call.allocate(Sdl.RECT_SIZE, Integer.BYTES);
+			if (!(boolean) this.getDisplayUsableBounds.invokeExact(display, rect)) {
+				return null;
+			}
+			return new int[] { rect.get(ValueLayout.JAVA_INT, Sdl.RECT_X), rect.get(ValueLayout.JAVA_INT, Sdl.RECT_Y), rect.get(ValueLayout.JAVA_INT, Sdl.RECT_W),
+					rect.get(ValueLayout.JAVA_INT, Sdl.RECT_H) };
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetWindowSize}: the size in window coordinates (the unit of {@code SDL_SetWindowSize} and of the position).
+	 * @param window the window
+	 * @return width and height, null when SDL fails
+	 */
+	int[] windowSize(final MemorySegment window) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment width = call.allocate(ValueLayout.JAVA_INT);
+			final MemorySegment height = call.allocate(ValueLayout.JAVA_INT);
+			if (!(boolean) this.getWindowSize.invokeExact(window, width, height)) {
+				return null;
+			}
+			return new int[] { width.get(ValueLayout.JAVA_INT, 0), height.get(ValueLayout.JAVA_INT, 0) };
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetWindowBordersSize}: the decorations around the window (the title bar is the top).
+	 * @param window the window
+	 * @return top, left, bottom, right, null when SDL cannot say (no decorations known: a window system without borders)
+	 */
+	int[] windowBordersSize(final MemorySegment window) {
+		try (Arena call = Arena.ofConfined()) {
+			final MemorySegment top = call.allocate(ValueLayout.JAVA_INT);
+			final MemorySegment left = call.allocate(ValueLayout.JAVA_INT);
+			final MemorySegment bottom = call.allocate(ValueLayout.JAVA_INT);
+			final MemorySegment right = call.allocate(ValueLayout.JAVA_INT);
+			if (!(boolean) this.getWindowBordersSize.invokeExact(window, top, left, bottom, right)) {
+				return null;
+			}
+			return new int[] { top.get(ValueLayout.JAVA_INT, 0), left.get(ValueLayout.JAVA_INT, 0), bottom.get(ValueLayout.JAVA_INT, 0), right.get(ValueLayout.JAVA_INT, 0) };
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

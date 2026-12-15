@@ -946,8 +946,60 @@ public final class SdlWindow implements WindowBackend {
 			LOGGER.error("Invalid size requested: {}", size);
 			return;
 		}
-		if (this.window != null && !this.sdl().setWindowSize(this.window, (int) size.x(), (int) size.y())) {
+		if (this.window == null) {
+			return;
+		}
+		final boolean centred = this.isCentred();
+		if (this.sdl().setWindowSize(this.window, (int) size.x(), (int) size.y())) {
+			this.fitOnDisplay((int) size.x(), (int) size.y(), centred);
+		} else {
 			LOGGER.warn("SDL_SetWindowSize({}x{}) failed: {}", (int) size.x(), (int) size.y(), this.sdl().error());
+		}
+	}
+
+	/** Whether the window sits at the centre of its display for its current size (before a resize): then it stays centred. */
+	private boolean isCentred() {
+		final Sdl sdl = this.sdl();
+		final int display = sdl.displayForWindow(this.window);
+		final int[] size = sdl.windowSize(this.window);
+		final int[] position = sdl.windowPosition(this.window);
+		final int[] bounds = display == 0 ? null : sdl.displayBounds(display);
+		final int[] usable = display == 0 ? null : sdl.displayUsableBounds(display);
+		if (size == null || position == null || bounds == null || usable == null) {
+			return false;
+		}
+		return SdlPlacement.isCentred(position[0], position[1], size[0], size[1], sdl.windowBordersSize(this.window), bounds, usable);
+	}
+
+	/**
+	 * After a new size: a window that was centred is centred again in the usable bounds of its display (it was centred at its first size,
+	 * the application sets the size of the player's settings right after); any other window is only kept inside those bounds (without the
+	 * taskbar), decorations included. A full screen window stays where it is; where the window system lets no client place a window SDL
+	 * refuses and nothing moves.
+	 */
+	private void fitOnDisplay(final int width, final int height, final boolean wasCentred) {
+		final Sdl sdl = this.sdl();
+		if ((sdl.windowFlags(this.window) & Sdl.WINDOW_FULLSCREEN) != 0) {
+			return;
+		}
+		final int display = sdl.displayForWindow(this.window);
+		final int[] usable = display == 0 ? null : sdl.displayUsableBounds(display);
+		if (usable == null) {
+			return;
+		}
+		final int[] borders = sdl.windowBordersSize(this.window);
+		final int[] position;
+		if (wasCentred) {
+			position = SdlPlacement.centred(width, height, borders, usable);
+		} else {
+			final int[] current = sdl.windowPosition(this.window);
+			if (current == null) {
+				return;
+			}
+			position = SdlPlacement.clamped(current[0], current[1], width, height, borders, usable);
+		}
+		if (!sdl.setWindowPosition(this.window, position[0], position[1])) {
+			LOGGER.debug("SDL cannot place the window at {},{} after its new size ({}): it stays where the window system put it", position[0], position[1], sdl.error());
 		}
 	}
 
