@@ -762,6 +762,10 @@ passes et transferts ; suppression de LWJGL ; `GlDrawCost` ; documentation (2). 
   (`glEnable`, `glBindTextureUnit`) en poignée ordinaire et critique.
   **Tâche de S5.11** : lancer `GlDrawCost` (`ns`, `ttsp-normal`, `ttsp-critical`) sur la Radeon, les appels d'état critiques contre ordinaires avec le temps d'arrivée au point de
   sûreté, puis décider du défaut.
+  **Mesure S5.11 sur la Radeon (2026-12-15)** : Radeon 780M, `radeonsi, phoenix, ACO`, Mesa 26.3.1, session X11 (XWayland), `glthread` au défaut de Mesa (aucune variable posée), charge 2,7, deux passes de 6 lancers.
+  Passe de l'API (20 000 dessins) : états ordinaires 61,4 / 60,5 / 64,4 / 65,7 ns, critiques 61,8 / 63,1 / 63,7 / 62,8 ns par dessin (aucun gain). `glDrawArrays` brut 31 à 35 ns contre 29 à 36 ns ; `glUseProgram` 43 à 44 ns contre 47 ns ;
+  `glEnable`/`glDisable` brut 21 à 24 ns contre 10 à 18 ns (seul gain, 4 à 11 ns par appel, sous le bruit d'un dessin). Temps d'arrivée au point de sûreté, ordinaire contre critique : moyenne 34 à 47 µs contre 53 à 67 µs, maximum 1,7 à 2,4 ms des deux côtés ;
+  durée d'appel de `glDrawArrays` p99,9 510 à 550 ns, maximum 0,1 ms (une fois 0,67 ms) dans tous les cas : aucun blocage ni dérive du point de sûreté avec `glthread`. **Décision : `-Dgale.gl.critical` reste `false`** (le gain ne dépasse pas le bruit).
 - **Mesure avant/après de l'image** (`render-api-check`, `gl-device-check`) : mêmes pixels qu'avant, md5 de `api.rgba` et `api-mode.rgba` `8db4872b1b4b0e3dbbf1c94e066adfb6`
   à chaque commit.
 - **Vérifié sur la branche fusionnée avec develop et `s5.6-awt-removal`** (lourd, dépôt Maven privé, llvmpipe et lavapipe seuls ; les autres dépôts à leur branche `s5.6-awt-removal`
