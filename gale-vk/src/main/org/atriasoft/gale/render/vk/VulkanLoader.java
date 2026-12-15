@@ -47,14 +47,23 @@ public final class VulkanLoader {
 	 */
 	public static synchronized VkGlobalFunctions load() {
 		if (VulkanLoader.loaded == null) {
-			VulkanLoader.loaded = VulkanLoader.open(Arena.global());
+			VulkanLoader.loaded = VulkanLoader.open(Arena.global(), VulkanLoader.libraryNames(System.getProperty("os.name", "")));
 		}
 		return VulkanLoader.loaded;
 	}
 
-	private static VkGlobalFunctions open(final Arena arena) {
+	/**
+	 * Open the first of the libraries that is there. A library that is not found (no {@code vulkan-1.dll} on a Windows without a Vulkan
+	 * driver, which brings it into {@code System32}) is no crash: the failure names every library tried, and the probe of the Vulkan
+	 * backend turns it into the reason for which the default choice takes OpenGL.
+	 * @param arena the arena that owns the library
+	 * @param names the names to try, in order
+	 * @return the global functions
+	 * @throws RenderException when none is found
+	 */
+	static VkGlobalFunctions open(final Arena arena, final List<String> names) {
 		final List<String> tried = new ArrayList<>();
-		for (final String name : VulkanLoader.libraryNames(System.getProperty("os.name", ""))) {
+		for (final String name : names) {
 			final SymbolLookup library;
 			try {
 				library = SymbolLookup.libraryLookup(name, arena);

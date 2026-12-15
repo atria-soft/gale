@@ -86,6 +86,17 @@ class VkSupportTest {
 	}
 
 	@Test
+	void aMissingLoaderIsARenderExceptionThatNamesTheLibrariesTried() {
+		// a Windows without a Vulkan driver has no vulkan-1.dll: the probe says why, and the default choice takes OpenGL (BackendsTest)
+		try (Arena arena = Arena.ofConfined()) {
+			final RenderException error = assertThrows(RenderException.class,
+					() -> VulkanLoader.open(arena, List.of("vulkan-1-gale-test-missing.dll", "libvulkan-gale-test-missing.so.1")));
+			assertTrue(error.getMessage().contains("no Vulkan loader: vulkan-1-gale-test-missing.dll (") && error.getMessage().contains("libvulkan-gale-test-missing.so.1"),
+					error.getMessage());
+		}
+	}
+
+	@Test
 	void aFailedCallNamesItsResultAndALostDeviceIsADeviceLostException() {
 		final RenderException error = VkErrors.error(Vk.VK_ERROR_FORMAT_NOT_SUPPORTED, "shadow map", "vkCreateImage");
 		assertEquals("shadow map: vkCreateImage: VK_ERROR_FORMAT_NOT_SUPPORTED", error.getMessage());

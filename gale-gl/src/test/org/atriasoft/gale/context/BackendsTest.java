@@ -629,6 +629,22 @@ class BackendsTest {
 		assertEquals(1, gl.probes);
 	}
 
+	/** A Windows without a Vulkan driver has no vulkan-1.dll: without {@code --backend} the game opens in OpenGL (said once), with {@code --backend=vulkan} it is refused. */
+	@Test
+	void aWindowsWithoutVulkan1DllTakesOpenGlByDefaultAndRefusesVulkanAskedFor() {
+		final String reason = "vulkan: no Vulkan loader: vulkan-1.dll (Cannot open library: vulkan-1.dll)";
+		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> reason);
+		final FakeBackend gl = new FakeBackend("gl", 100, RenderApi.OPENGL, () -> null);
+		final List<String> announced = new ArrayList<>();
+		final Backends.Selection selection = BackendsTest.choose(null, BackendsTest.preferred(vulkan, gl), announced);
+		assertEquals("gl", selection.backend().name());
+		assertEquals("sdl", selection.window().name());
+		assertEquals(1, announced.size(), announced.toString());
+		assertTrue(announced.get(0).contains("vulkan-1.dll") && announced.get(0).contains("'gl' (OPENGL) is used instead"), announced.get(0));
+		final String message = assertThrows(IllegalArgumentException.class, () -> BackendsTest.choose("vulkan", BackendsTest.preferred(vulkan, gl), new ArrayList<>())).getMessage();
+		assertTrue(message.contains("vulkan-1.dll") && message.contains("no other is taken in its place"), message);
+	}
+
 	@Test
 	void theLogCarriesTheAnnouncementWhenNoConsumerIsGiven() {
 		final FakeBackend vulkan = new FakeBackend("vulkan", 200, RenderApi.VULKAN, () -> "no loader");
