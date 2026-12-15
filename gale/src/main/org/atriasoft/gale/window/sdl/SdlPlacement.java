@@ -10,6 +10,16 @@ final class SdlPlacement {
 	private SdlPlacement() {}
 
 	/**
+	 * Whether a window with these {@code SDL_WindowFlags} may be placed after a resize: a full screen, a maximized or a minimized window
+	 * has its place from the window system, and moving it would fight that.
+	 * @param flags the flags of the window ({@code SDL_GetWindowFlags})
+	 * @return false for a full screen, maximized or minimized window
+	 */
+	static boolean mayPlace(final long flags) {
+		return (flags & (Sdl.WINDOW_FULLSCREEN | Sdl.WINDOW_MAXIMIZED | Sdl.WINDOW_MINIMIZED)) == 0;
+	}
+
+	/**
 	 * The position (of the client area, as {@code SDL_SetWindowPosition} takes it) that centres the window, decorations included, in the
 	 * usable bounds, then keeps it inside: a window larger than the bounds has its top left decorations on the top left corner.
 	 * @param width the width of the client area

@@ -1,6 +1,7 @@
 package org.atriasoft.gale.window.sdl;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -58,5 +59,22 @@ class SdlPlacementTest {
 		assertTrue(SdlPlacement.isCentred(285, 82, 800, 600, null, display, SMALL));
 		assertFalse(SdlPlacement.isCentred(303, 84, 800, 600, null, display, SMALL), "a window the player dragged");
 		assertFalse(SdlPlacement.isCentred(5, 7, 800, 600, null, display, SMALL));
+	}
+
+	@Test
+	void aFullScreenMaximizedOrMinimizedWindowIsNeverPlaced() {
+		assertTrue(SdlPlacement.mayPlace(0L));
+		assertTrue(SdlPlacement.mayPlace(Sdl.WINDOW_RESIZABLE | Sdl.WINDOW_INPUT_FOCUS | Sdl.WINDOW_OPENGL), "a plain window, with the flags it usually has");
+		assertFalse(SdlPlacement.mayPlace(Sdl.WINDOW_FULLSCREEN));
+		assertFalse(SdlPlacement.mayPlace(Sdl.WINDOW_RESIZABLE | Sdl.WINDOW_MAXIMIZED));
+		assertFalse(SdlPlacement.mayPlace(Sdl.WINDOW_MINIMIZED | Sdl.WINDOW_INPUT_FOCUS));
+	}
+
+	/** The values are SDL's ({@code SDL_video.h}); {@code SdlConstantsCheck} compares them with the header. */
+	@Test
+	void theFlagsAreTheOnesOfSdl3() {
+		assertEquals(0x1L, Sdl.WINDOW_FULLSCREEN);
+		assertEquals(0x40L, Sdl.WINDOW_MINIMIZED);
+		assertEquals(0x80L, Sdl.WINDOW_MAXIMIZED);
 	}
 }

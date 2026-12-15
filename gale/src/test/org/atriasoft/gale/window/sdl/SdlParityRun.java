@@ -429,14 +429,18 @@ public final class SdlParityRun {
 		}
 
 		/** Where the window must be to be centred on the first monitor, in the desktop space. */
-		private int[] centred() {
+		private int[] centred(final int width, final int height) {
 			final MonitorInfo first = this.window.monitors().get(0);
-			return new int[] { (int) first.origin().x() + ((int) first.size().x() - SdlParityRun.WIDTH) / 2,
-					(int) first.origin().y() + ((int) first.size().y() - SdlParityRun.HEIGHT) / 2 };
+			return new int[] { (int) first.origin().x() + ((int) first.size().x() - width) / 2, (int) first.origin().y() + ((int) first.size().y() - height) / 2 };
 		}
 
 		private String notCentred() {
-			final int[] want = this.centred();
+			return this.notCentred(SdlParityRun.WIDTH, SdlParityRun.HEIGHT);
+		}
+
+		/** The window is not centred on the first monitor for a client area of this size, as a text; null when it is. */
+		private String notCentred(final int width, final int height) {
+			final int[] want = this.centred(width, height);
 			final int[] got = this.window.windowPosition();
 			if (got == null || Math.abs(got[0] - want[0]) > 1 || Math.abs(got[1] - want[1]) > 1) {
 				return "the window is at " + (got == null ? "?" : got[0] + "," + got[1]) + ", centred is " + want[0] + "," + want[1];
@@ -490,6 +494,48 @@ public final class SdlParityRun {
 			this.settle();
 			this.add("setMonitor(-1) is the primary monitor", () -> {
 			}, () -> real ? this.notCentred() : null);
+			this.resizeSteps(real);
+		}
+
+		/**
+		 * Where a window goes when it is resized (the size of the player's settings is set once the window is open). Xvfb has no window
+		 * manager, so a maximized window cannot be made here: that rule (a full screen, maximized or minimized window is never placed)
+		 * is checked on its flags by SdlPlacementTest, and the position of a full screen window by the window manager steps of
+		 * tools/smoke.sh. The window is centred on entry, as the steps before leave it.
+		 */
+		private void resizeSteps(final boolean real) {
+			final int wide = SdlParityRun.WIDTH + 80;
+			final int high = SdlParityRun.HEIGHT + 60;
+			// a window the application moved is not centred any more: a resize keeps its place (it is inside the screen)
+			this.add("", () -> this.window.setPosition(new Vector2f(100, 120)), null);
+			this.settle();
+			this.add("", () -> this.window.setSize(new Vector2f(wide, high)), null);
+			this.settle();
+			this.add("a window moved by hand and then resized stays where it is", () -> {
+			}, () -> {
+				final int[] got = this.window.windowPosition();
+				return !real || got != null && Math.abs(got[0] - 100) <= 1 && Math.abs(got[1] - 120) <= 1 ? null
+						: "the window is at " + (got == null ? "?" : got[0] + "," + got[1]) + ", it was moved to 100,120";
+			});
+			// a centred window is centred for its new size, and again for the next one, also when the second comes before the events
+			this.add("", () -> this.window.setMonitor(0), null);
+			this.settle();
+			this.add("", () -> this.window.setSize(new Vector2f(wide, high)), null);
+			this.settle();
+			this.add("a centred window that is resized is centred for its new size", () -> {
+			}, () -> real ? this.notCentred(wide, high) : null);
+			this.add("", () -> {
+				this.window.setSize(new Vector2f(SdlParityRun.WIDTH + 20, SdlParityRun.HEIGHT + 20));
+				this.window.setSize(new Vector2f(SdlParityRun.WIDTH + 40, SdlParityRun.HEIGHT + 30));
+			}, null);
+			this.settle();
+			this.add("two resizes in a row (before the events of the first) leave the window centred for the last size", () -> {
+			}, () -> real ? this.notCentred(SdlParityRun.WIDTH + 40, SdlParityRun.HEIGHT + 30) : null);
+			// the window as the steps after expect it
+			this.add("", () -> this.window.setSize(new Vector2f(SdlParityRun.WIDTH, SdlParityRun.HEIGHT)), null);
+			this.settle();
+			this.add("", () -> this.window.setMonitor(-1), null);
+			this.settle();
 		}
 
 		/**

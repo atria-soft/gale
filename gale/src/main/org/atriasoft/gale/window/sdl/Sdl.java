@@ -44,6 +44,8 @@ final class Sdl {
 	static final int INIT_VIDEO = 0x00000020;
 	/** {@code SDL_WINDOW_FULLSCREEN}. */
 	static final long WINDOW_FULLSCREEN = 0x0000000000000001L;
+	/** {@code SDL_WINDOW_MAXIMIZED}. */
+	static final long WINDOW_MAXIMIZED = 0x0000000000000080L;
 	/** {@code SDL_WINDOW_RESIZABLE}. */
 	static final long WINDOW_RESIZABLE = 0x0000000000000020L;
 	/** {@code SDL_WINDOW_HIDDEN}: the window is made, placed, then shown (no jump from the place of the window manager). */
