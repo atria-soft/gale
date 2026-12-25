@@ -168,7 +168,9 @@ caractère **modifié** (§1.2), et dementia lie ses actions à ces caractères.
 5. **Répétition** : `repeat = true` d'une touche qui a envoyé un appui → **un appui marqué répétition** (`downRepeat`), avec le même
    caractère, jamais de relâchement (SDL filtre déjà les faux relâchements de X11) ; le seul `up` vient au vrai relâchement. Même
    suite qu'AWT depuis le 2026-12-06 (avant : haut puis bas marqués, drapeau perdu dans `GaleContext`).
-6. **`KeySpecial` lu dans `mod`** à chaque événement de clavier (et `SDL_GetModState` pour le pointeur), plutôt que tenu à la main :
+6. **`KeySpecial` lu dans `mod`** à chaque événement de clavier, plutôt que tenu à la main (un événement du pointeur porte ce qu'a
+   laissé le dernier événement de clavier lu avant lui, jamais `SDL_GetModState`, qui est l'état de la fin de la file : SDL pompe tout
+   avant la première lecture ; il ne sert qu'à l'ouverture de la fenêtre et à la prise du focus, correction du 2026-12-25) :
    Maj, Ctrl, Alt, Méta gauche et droite, AltGr = `RALT` ou `MODE` → `altRight`. Écart voulu : le verrou Maj et le verrou numérique
    deviennent **l'état du verrou** (AWT : la touche tenue) ; aucun appelant ne lit `getCapsLock` pour taper (les caractères arrivent
    déjà en capitales), à vérifier par une recherche en S1.1. `insert` reste basculé par la fenêtre.

@@ -13,6 +13,8 @@ import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.etk.math.Vector2i;
@@ -168,6 +170,10 @@ public final class SdlWindow implements WindowBackend {
 	private Arena arena;
 	private MemorySegment event;
 	private SdlInput input;
+	/** {@code SDL_GetModState}, replaced by the tests, which load no SDL ({@link #attach}). */
+	private IntSupplier modState = () -> this.sdl().modState();
+	/** {@code SDL_GetTicksNS}, replaced by the tests. */
+	private LongSupplier ticks = () -> this.sdl().ticksNs();
 	/** The drops of other programs (lot S5.1): its sequence of events is told to the listener as drags. */
 	private SdlDrop drop;
 	/** What the loop drives: the actions of the application run through it ({@link #giveMouseFocusBack}), null before {@link #run}. */
@@ -216,6 +222,21 @@ public final class SdlWindow implements WindowBackend {
 	 */
 	SdlWindow(final ScreenPicker screenPicker) {
 		this.screenPicker = Objects.requireNonNull(screenPicker, "screenPicker");
+	}
+
+	/**
+	 * What {@link #open} sets and {@link #handle} reads, without SDL: for the tests of the events.
+	 * @param id the identifier the events of the window name
+	 * @param windowListener receives the events of gale
+	 * @param translator the translator of the inputs
+	 * @param modifiers stands for {@code SDL_GetModState}
+	 */
+	void attach(final int id, final WindowListener windowListener, final SdlInput translator, final IntSupplier modifiers) {
+		this.windowId = id;
+		this.listener = windowListener;
+		this.input = translator;
+		this.modState = modifiers;
+		this.ticks = System::nanoTime;
 	}
 
 	@Override
@@ -396,6 +417,8 @@ public final class SdlWindow implements WindowBackend {
 		this.drop = new SdlDrop(this.listener);
 		this.surfaceChanged();
 		this.input.focus((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
+		// the locks, and what is held before the first key event of the window
+		this.input.modifiers(sdl.modState());
 		this.listener.focusChanged((flags & Sdl.WINDOW_INPUT_FOCUS) != 0);
 		this.wakeType = sdl.registerEvents(1);
 		if (this.wakeType == 0) {
@@ -751,7 +774,7 @@ public final class SdlWindow implements WindowBackend {
 	}
 
 	/** One event of SDL: the quit, the inputs, the window's own. */
-	private void handle(final MemorySegment current) {
+	void handle(final MemorySegment current) {
 		final int type = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_TYPE);
 		if (type == this.wakeType && type != 0) {
 			// ours, pushed by wakeUp: the wait is over, the actions are run by the loop right after
@@ -821,6 +844,9 @@ public final class SdlWindow implements WindowBackend {
 				// the return of the keyboard focus gives SDL its mouse focus back too (doc/SDL_S1.md section 7, fact 4)
 				this.mouseFocus.regained();
 				this.input.focus(true);
+				// what no key event tells: the locks changed elsewhere, a modifier held that the video driver sends no press for (under
+				// x11 it sends one, read after this event)
+				this.input.modifiers(this.modState.getAsInt());
 				this.listener.focusChanged(true);
 			}
 			case Sdl.EVENT_WINDOW_FOCUS_LOST -> {
@@ -889,6 +915,11 @@ public final class SdlWindow implements WindowBackend {
 		final int target = current.get(ValueLayout.JAVA_INT, Sdl.EVENT_WINDOW_ID);
 		if (target != this.windowId) {
 			if (!SdlWindow.isWindowlessMouseOfGrab(type, target, this.input.isGrabbed())) {
+				if (type == Sdl.EVENT_KEY_DOWN || type == Sdl.EVENT_KEY_UP) {
+					// the key is not ours, the state of the keyboard it tells is everyone's: a release dropped would leave it held
+					this.input.keyState(current.get(ValueLayout.JAVA_INT, Sdl.KEY_SCANCODE), current.get(ValueLayout.JAVA_SHORT, Sdl.KEY_MOD) & 0xFFFF,
+							type == Sdl.EVENT_KEY_DOWN);
+				}
 				this.foreignInput(type, target);
 				return;
 			}
@@ -897,24 +928,21 @@ public final class SdlWindow implements WindowBackend {
 			}
 		}
 		// the stamp of SDL, unless it is off SDL's clock (the raw motions of x11): then the reading (doc/SDL_S1.md, S1.6 fact 8)
-		this.latency.stamped(current.get(ValueLayout.JAVA_LONG, Sdl.EVENT_TIMESTAMP), this.sdl().ticksNs());
+		this.latency.stamped(current.get(ValueLayout.JAVA_LONG, Sdl.EVENT_TIMESTAMP), this.ticks.getAsLong());
 		switch (type) {
 			case Sdl.EVENT_KEY_DOWN, Sdl.EVENT_KEY_UP -> this.input.key(current.get(ValueLayout.JAVA_INT, Sdl.KEY_SCANCODE),
 					current.get(ValueLayout.JAVA_SHORT, Sdl.KEY_MOD) & 0xFFFF, type == Sdl.EVENT_KEY_DOWN,
 					current.get(ValueLayout.JAVA_BYTE, Sdl.KEY_REPEAT) != 0);
 			case Sdl.EVENT_TEXT_INPUT -> this.input.text(Sdl.utf8(current.get(ValueLayout.ADDRESS, Sdl.TEXT_TEXT)));
 			case Sdl.EVENT_MOUSE_MOTION -> {
-				this.input.modifiers(this.sdl().modState());
 				this.input.motion(current.get(ValueLayout.JAVA_FLOAT, Sdl.MOTION_X), current.get(ValueLayout.JAVA_FLOAT, Sdl.MOTION_Y),
 						current.get(ValueLayout.JAVA_FLOAT, Sdl.MOTION_XREL), current.get(ValueLayout.JAVA_FLOAT, Sdl.MOTION_YREL));
 			}
 			case Sdl.EVENT_MOUSE_BUTTON_DOWN, Sdl.EVENT_MOUSE_BUTTON_UP -> {
-				this.input.modifiers(this.sdl().modState());
 				this.input.button(current.get(ValueLayout.JAVA_BYTE, Sdl.BUTTON_BUTTON) & 0xFF, type == Sdl.EVENT_MOUSE_BUTTON_DOWN,
 						current.get(ValueLayout.JAVA_FLOAT, Sdl.BUTTON_X), current.get(ValueLayout.JAVA_FLOAT, Sdl.BUTTON_Y));
 			}
 			case Sdl.EVENT_MOUSE_WHEEL -> {
-				this.input.modifiers(this.sdl().modState());
 				this.input.wheel(current.get(ValueLayout.JAVA_FLOAT, Sdl.WHEEL_Y), current.get(ValueLayout.JAVA_FLOAT, Sdl.WHEEL_MOUSE_X),
 						current.get(ValueLayout.JAVA_FLOAT, Sdl.WHEEL_MOUSE_Y));
 			}

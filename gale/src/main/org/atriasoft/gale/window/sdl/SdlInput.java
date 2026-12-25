@@ -33,6 +33,9 @@ import org.slf4j.LoggerFactory;
  * Meta (and without AltGr) so the shortcuts keep their letter; the text SDL sends for such a key (it does for Meta under x11) is
  * not typed again while the key is held.</li>
  * <li>The keys that arrive while the window has no focus are ignored; losing the focus releases what is held.</li>
+ * <li>A pointer event carries the modifiers left by the last key event read before it ({@link #key}, {@link #keyState}), never
+ * {@code SDL_GetModState}: SDL pumps every waiting event before the first is read, so that state is the one at the end of the
+ * queue. {@link #modifiers} is for what no key event tells.</li>
  * </ul>
  */
 public final class SdlInput {
@@ -162,7 +165,8 @@ public final class SdlInput {
 	}
 
 	/**
-	 * The keys held, as SDL says it ({@code SDL_GetModState}), for the pointer events that come between two keys.
+	 * The keys held and the locks, all at once. From {@code SDL_GetModState} only where no key event tells (the opening of the
+	 * window, the focus gained): never for a pointer event.
 	 * @param mod the {@code SDL_Keymod}
 	 */
 	public void modifiers(final int mod) {
@@ -189,12 +193,7 @@ public final class SdlInput {
 		if (!this.focused) {
 			return;
 		}
-		modifiers(mod);
-		final KeyKeyboard named = SdlKeys.special(scancode, (mod & SdlKeys.KMOD_NUM) != 0);
-		if (named != null && SdlInput.isModifier(named)) {
-			// The key itself: SDL may not have it in the modifiers of its own event yet (or still has it at the release).
-			this.special.update(named, down);
-		}
+		final KeyKeyboard named = track(scancode, mod, down);
 		final Held pressed = this.held.get(scancode);
 		if (!down) {
 			if (pressed == null) {
@@ -222,6 +221,30 @@ public final class SdlInput {
 		}
 		this.held.put(scancode, now);
 		this.listener.keyboard(this.special, now.key(), KeyStatus.down, false, now.character());
+	}
+
+	/**
+	 * The keyboard as a key event leaves it, without sending the key: for the key events that are not the window's own (they name
+	 * another window, or none). Ignored without the focus, as the keys are.
+	 * @param scancode the physical key
+	 * @param mod the modifiers at the event ({@code SDL_Keymod})
+	 * @param down true for a press
+	 */
+	public void keyState(final int scancode, final int mod, final boolean down) {
+		if (this.focused) {
+			track(scancode, mod, down);
+		}
+	}
+
+	/** Takes the modifiers of a key event; returns the key without character of this scancode, null when it types one. */
+	private KeyKeyboard track(final int scancode, final int mod, final boolean down) {
+		modifiers(mod);
+		final KeyKeyboard named = SdlKeys.special(scancode, (mod & SdlKeys.KMOD_NUM) != 0);
+		if (named != null && SdlInput.isModifier(named)) {
+			// The key itself: SDL may not have it in the modifiers of its own event yet (or still has it at the release).
+			this.special.update(named, down);
+		}
+		return named;
 	}
 
 	/** What a key pressed sends, null for nothing. */

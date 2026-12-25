@@ -60,6 +60,7 @@ public final class SdlInputRun {
 	private static final int CTRL = SdlKeys.KMOD_LCTRL;
 	private static final int SC_A = 4;
 	private static final int SC_B = 5;
+	private static final int SC_LCTRL = 224;
 	private static final int SC_C = 6;
 	private static final int SC_1 = 30;
 	private static final int SC_F1 = SdlKeys.SC_F1;
@@ -473,6 +474,13 @@ public final class SdlInputRun {
 				this.pusher.button(4, false, 6, 7);
 			}, "P down 1 " + at(5, 5) + " -", "P move 1 " + at(6, 7) + " -", "P up 1 " + at(6, 7) + " -", "P down 2 " + at(6, 7) + " -", "P up 2 " + at(6, 7) + " -",
 					"P down 3 " + at(6, 7) + " -", "P up 3 " + at(6, 7) + " -", "P down 6 " + at(6, 7) + " -", "P up 6 " + at(6, 7) + " -");
+			// one read: SDL_GetModState says nothing of these keys, the click must take them from their place in the queue
+			add("Ctrl down, a click, Ctrl up read together: the click has Ctrl", () -> {
+				this.pusher.key(SdlInputRun.SC_LCTRL, CTRL, true, false);
+				this.pusher.button(1, true, 6, 7);
+				this.pusher.button(1, false, 6, 7);
+				this.pusher.key(SdlInputRun.SC_LCTRL, NONE, false, false);
+			}, "K down CTRL_LEFT - C", "P down 1 " + at(6, 7) + " C", "P up 1 " + at(6, 7) + " C", "K up CTRL_LEFT - -");
 			add("the wheel: 5 away from the user, 4 toward, a fraction waits", () -> {
 				this.pusher.wheel(1, 30, 40);
 				this.pusher.wheel(-2, 30, 40);
