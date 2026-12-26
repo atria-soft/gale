@@ -1,13 +1,15 @@
 package org.atriasoft.gale;
 
+import java.util.Locale;
+
 public class Fps {
 	private long startTime = 0;
 	private long nbCallTime = 0;
 	private long nbDisplayTime = 0;
-	private float min = (float) 99999999999999.0;
+	private float min = Float.MAX_VALUE;
 	private float avg = 0;
 	private float max = 0;
-	private float minIdle = (float) 9999999999999.0;
+	private float minIdle = Float.MAX_VALUE;
 	private float avgIdle = 0;
 	private float maxIdle = 0;
 	private long ticTime = 0;
@@ -37,7 +39,7 @@ public class Fps {
 		long currentTime = System.nanoTime();
 		long processTimeLocal = (currentTime - this.ticTime);
 		if (displayTime) {
-			System.out.println(this.displayName + ": processTime: " + processTimeLocal);
+			System.out.println(String.format(Locale.ROOT, "%s: processTime: %.3f ms", this.displayName, processTimeLocal * 1e-6));
 		}
 		if (this.drawingDone) {
 			this.min = Math.min(this.min, processTimeLocal);
@@ -59,33 +61,33 @@ public class Fps {
 	public void draw() {
 		if (this.display) {
 			if (this.nbDisplayTime > 0) {
-				System.out.println(this.displayName + " : Active : "
-				                         + this.min + " "
-				                         + this.avg / this.nbDisplayTime + "ms "
-				                         + this.max + " ");
+				printTimes("Active", this.min, this.avg / this.nbDisplayTime, this.max);
 			}
-			if (this.nbCallTime-this.nbDisplayTime>0) {
-				System.out.println(this.displayName + " : idle   : "
-				                         + this.minIdle + " "
-				                         + this.avgIdle / (this.nbCallTime-this.nbDisplayTime) + "ms "
-				                         + this.maxIdle + " ");
+			if (this.nbCallTime - this.nbDisplayTime > 0) {
+				printTimes("idle  ", this.minIdle, this.avgIdle / (this.nbCallTime - this.nbDisplayTime), this.maxIdle);
 			}
 			if (this.displayFPS) {
 				// Counted over the seconds since the first tic (about ten), told by the second.
 				final double seconds = Math.max(1e-3, (System.nanoTime() - this.startTime) * 1e-9);
-				System.out.println(String.format(java.util.Locale.ROOT, "FPS : %.1f drawn / %.1f loops per second",
+				System.out.println(String.format(Locale.ROOT, "FPS : %.1f drawn / %.1f loops per second",
 						this.nbDisplayTime / seconds, this.nbCallTime / seconds));
 			}
 			this.max = 0;
-			this.min = 99999999;
+			this.min = Float.MAX_VALUE;
 			this.avg = 0;
 			this.maxIdle = 0;
-			this.minIdle = 99999999;
+			this.minIdle = Float.MAX_VALUE;
 			this.avgIdle = 0;
 			this.nbCallTime = 0;
 			this.nbDisplayTime = 0;
 			this.startTime = 0;
 			this.display = false;
 		}
+	}
+
+	/** One line of times: the shortest, the mean and the longest, given in nanoseconds and printed in milliseconds. */
+	private void printTimes(final String kind, final float minNs, final float averageNs, final float maxNs) {
+		System.out.println(String.format(Locale.ROOT, "%s : %s : min %.3f ms / avg %.3f ms / max %.3f ms", this.displayName, kind, minNs * 1e-6, averageNs * 1e-6,
+				maxNs * 1e-6));
 	}
 }
