@@ -76,7 +76,10 @@ public abstract class GaleContext {
 	private final ResourceManager resourceManager = new ResourceManager(); //!< global resources Manager
 	// simulation area:
 	private long previousDisplayTime; // this is to limit framerate ... in case...
-	private final boolean displayFps = true;
+	/** What the application asks of the periodic statistics ({@link #setStatsEnabled(boolean)}). */
+	private volatile boolean statsAsked = false;
+	/** The statistics were measured at the last turn of the loop. Render thread. */
+	private boolean statsRunning = false;
 	/** The frame limit and the state of the device it follows (the vertical sync, the display), as one value: the loop reads it every frame. */
 	private final Object pacingLock = new Object();
 	private volatile FramePacing framePacing = FramePacing.of(FrameLimit.display(), false, 0.0);
@@ -86,10 +89,10 @@ public abstract class GaleContext {
 	private final Lock msgSystemAsyncLock = new ReentrantLock();
 	private final MessageSystem msgSystemAsync = new MessageSystem();
 	private final MessageSystem msgSystemGui = new MessageSystem();
-	private final Fps fpsSystemEvent = new Fps("SystemEvent", this.displayFps);
-	private final Fps fpsSystemContext = new Fps("SystemContext", this.displayFps);
-	private final Fps fpsSystem = new Fps("System", this.displayFps);
-	private final Fps fpsFlush = new Fps("Flush", this.displayFps);
+	private final Fps fpsSystemEvent = new Fps("SystemEvent", true);
+	private final Fps fpsSystemContext = new Fps("SystemContext", true);
+	private final Fps fpsSystem = new Fps("System", true);
+	private final Fps fpsFlush = new Fps("Flush", true);
 	protected Vector2f windowsSize = Vector2f.ZERO; //!< current size of the system
 	protected volatile boolean fullscreen = false;
 	/** Whether the window has the keyboard focus, as of the last turn of the loop (true until the window says otherwise). */
@@ -142,6 +145,10 @@ public abstract class GaleContext {
 			throw new RuntimeException("Can not start context with no Application ==> rtfm ...");
 		}
 		this.commandLine.parse(args);
+		final String stats = System.getProperty(Fps.PROPERTY);
+		if (stats != null && !stats.isBlank() && Fps.enabled(stats, false) != Fps.enabled(stats, true)) {
+			LOGGER.warn("-D{}={} is neither true nor false: ignored", Fps.PROPERTY, stats);
+		}
 		LOGGER.info(" == > Gale system init (BEGIN)");
 		// create thread to manage real periodic event
 		this.periodicThread = new PeriodicThread(this);
@@ -651,8 +658,17 @@ public abstract class GaleContext {
 		// the time of each frame and where it goes: the Perf: and Hitch: lines (doc/RUNTIME.md, "Diagnostics")
 		final FramePerf perf = Diagnostics.perf();
 		perf.turnBegin(frameBudgetNanos());
+		// the periodic statistics, off by default: read once, so that a turn is measured as a whole
+		final boolean stats = isStatsEnabled();
+		if (stats && !this.statsRunning) {
+			this.fpsSystemEvent.reset();
+			this.fpsSystemContext.reset();
+			this.fpsSystem.reset();
+			this.fpsFlush.reset();
+		}
+		this.statsRunning = stats;
 		// process the events
-		if (this.displayFps) {
+		if (stats) {
 			this.fpsSystemEvent.tic();
 		}
 		boolean needRedraw = false;
@@ -686,7 +702,7 @@ public abstract class GaleContext {
 						needRedraw = true;
 					}
 				}
-				if (this.displayFps) {
+				if (stats) {
 					this.fpsSystemEvent.incrementCounter();
 					this.fpsSystemEvent.toc();
 				}
@@ -695,7 +711,7 @@ public abstract class GaleContext {
 		boolean hasDisplayDone = false;
 		//! drawing section:
 		{
-			if (this.displayFps) {
+			if (stats) {
 				this.fpsSystemContext.tic();
 			}
 			final boolean draw = needRedraw || displayEveryTime;
@@ -714,11 +730,11 @@ public abstract class GaleContext {
 					try (AutoUnLock autoUnlock = AutoUnLock.lock(this.msgSystemAsyncLock)) {
 						this.resourceManager.updateContext();
 					}
-					if (this.displayFps) {
+					if (stats) {
 						this.fpsSystemContext.incrementCounter();
 					}
 				}
-				if (this.displayFps) {
+				if (stats) {
 					this.fpsSystemContext.toc();
 					this.fpsSystem.tic();
 				}
@@ -734,19 +750,19 @@ public abstract class GaleContext {
 						hasDisplayDone = true;
 					}
 				}
-				if (this.displayFps) {
+				if (stats) {
 					this.fpsSystem.toc();
 					this.fpsFlush.tic();
 				}
 				if (hasDisplayDone) {
 					//LOGGER.info("lklklklklk " << displayEveryTime);
-					if (this.displayFps) {
+					if (stats) {
 						this.fpsFlush.incrementCounter();
 					}
 					// A capture asked for the next frame (reference images): read before the buffers are swapped.
 					captureWindow(frame);
 				}
-				if (this.displayFps) {
+				if (stats) {
 					this.fpsFlush.toc();
 				}
 			} finally {
@@ -755,7 +771,7 @@ public abstract class GaleContext {
 			// the frame is closed: submitted, and presented under Vulkan (OpenGL swaps after this turn)
 			perf.drawEnd(hasDisplayDone);
 		}
-		if (this.displayFps) {
+		if (stats) {
 			this.fpsSystemEvent.draw();
 			this.fpsSystemContext.draw();
 			this.fpsSystem.draw();
@@ -1378,6 +1394,24 @@ public abstract class GaleContext {
 	 */
 	long frameBudgetNanos() {
 		return this.framePacing.budgetNanos();
+	}
+
+	/**
+	 * Print the periodic statistics of the loop (the times of its parts and its rate, about every ten seconds, on the standard
+	 * output). Off by default. The system property {@code -Dgale.stats=true|false} wins over this call. Any thread.
+	 * @param enabled true to print them
+	 */
+	public void setStatsEnabled(final boolean enabled) {
+		this.statsAsked = enabled;
+	}
+
+	/**
+	 * Whether the periodic statistics of the loop are printed: the property {@code gale.stats} when it is set, else what
+	 * {@link #setStatsEnabled(boolean)} asked.
+	 * @return true when they are
+	 */
+	public boolean isStatsEnabled() {
+		return Fps.enabled(System.getProperty(Fps.PROPERTY), this.statsAsked);
 	}
 
 	/**

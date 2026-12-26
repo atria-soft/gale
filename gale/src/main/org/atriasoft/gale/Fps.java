@@ -2,7 +2,13 @@ package org.atriasoft.gale;
 
 import java.util.Locale;
 
+/**
+ * The statistics of one part of the loop: the times of its turns and the rate, printed about every ten seconds. Off by default
+ * ({@link #enabled(String, boolean)}).
+ */
 public class Fps {
+	/** The system property that turns the statistics on ({@code true}) or off ({@code false}), whatever the application asks. */
+	public static final String PROPERTY = "gale.stats";
 	private long startTime = 0;
 	private long nbCallTime = 0;
 	private long nbDisplayTime = 0;
@@ -17,12 +23,33 @@ public class Fps {
 	private boolean drawingDone = false;
 	private String displayName = null;
 	private final boolean displayFPS;
+
 	public Fps(final String displayName, final boolean displayFPS) {
 		this.displayName = displayName;
 		this.displayFPS = displayFPS;
 	}
+
+	/**
+	 * Whether the statistics are measured and printed.
+	 * @param property the value of {@link #PROPERTY}, may be null
+	 * @param asked what the application asks
+	 * @return the property when it is {@code true} or {@code false}, else what the application asks
+	 */
+	public static boolean enabled(final String property, final boolean asked) {
+		if (property != null) {
+			final String value = property.strip().toLowerCase(Locale.ROOT);
+			if (value.equals("true")) {
+				return true;
+			}
+			if (value.equals("false")) {
+				return false;
+			}
+		}
+		return asked;
+	}
+
 	public void tic() {
-		long currentTime = System.nanoTime();
+		final long currentTime = System.nanoTime();
 		this.ticTime = currentTime;
 		this.nbCallTime++;
 		if (this.startTime == 0) {
@@ -36,8 +63,8 @@ public class Fps {
 		toc(false);
 	}
 	public void toc(final boolean displayTime) {
-		long currentTime = System.nanoTime();
-		long processTimeLocal = (currentTime - this.ticTime);
+		final long currentTime = System.nanoTime();
+		final long processTimeLocal = (currentTime - this.ticTime);
 		if (displayTime) {
 			System.out.println(String.format(Locale.ROOT, "%s: processTime: %.3f ms", this.displayName, processTimeLocal * 1e-6));
 		}
@@ -72,17 +99,23 @@ public class Fps {
 				System.out.println(String.format(Locale.ROOT, "FPS : %.1f drawn / %.1f loops per second",
 						this.nbDisplayTime / seconds, this.nbCallTime / seconds));
 			}
-			this.max = 0;
-			this.min = Float.MAX_VALUE;
-			this.avg = 0;
-			this.maxIdle = 0;
-			this.minIdle = Float.MAX_VALUE;
-			this.avgIdle = 0;
-			this.nbCallTime = 0;
-			this.nbDisplayTime = 0;
-			this.startTime = 0;
-			this.display = false;
+			reset();
 		}
+	}
+
+	/** Forget what was counted, so that statistics turned on again do not count the time they were off. */
+	public void reset() {
+		this.max = 0;
+		this.min = Float.MAX_VALUE;
+		this.avg = 0;
+		this.maxIdle = 0;
+		this.minIdle = Float.MAX_VALUE;
+		this.avgIdle = 0;
+		this.nbCallTime = 0;
+		this.nbDisplayTime = 0;
+		this.startTime = 0;
+		this.display = false;
+		this.drawingDone = false;
 	}
 
 	/** One line of times: the shortest, the mean and the longest, given in nanoseconds and printed in milliseconds. */
