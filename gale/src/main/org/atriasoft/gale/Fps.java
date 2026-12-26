@@ -1,6 +1,7 @@
 package org.atriasoft.gale;
 
 import java.util.Locale;
+import java.util.function.LongSupplier;
 
 /**
  * The statistics of one part of the loop: the times of its turns and the rate, printed about every ten seconds. Off by default
@@ -23,10 +24,17 @@ public class Fps {
 	private boolean drawingDone = false;
 	private String displayName = null;
 	private final boolean displayFPS;
+	private final LongSupplier clock;
 
 	public Fps(final String displayName, final boolean displayFPS) {
+		this(displayName, displayFPS, System::nanoTime);
+	}
+
+	/** With the clock of a test, in nanoseconds. */
+	Fps(final String displayName, final boolean displayFPS, final LongSupplier clock) {
 		this.displayName = displayName;
 		this.displayFPS = displayFPS;
+		this.clock = clock;
 	}
 
 	/**
@@ -49,7 +57,7 @@ public class Fps {
 	}
 
 	public void tic() {
-		final long currentTime = System.nanoTime();
+		final long currentTime = this.clock.getAsLong();
 		this.ticTime = currentTime;
 		this.nbCallTime++;
 		if (this.startTime == 0) {
@@ -63,7 +71,7 @@ public class Fps {
 		toc(false);
 	}
 	public void toc(final boolean displayTime) {
-		final long currentTime = System.nanoTime();
+		final long currentTime = this.clock.getAsLong();
 		final long processTimeLocal = (currentTime - this.ticTime);
 		if (displayTime) {
 			System.out.println(String.format(Locale.ROOT, "%s: processTime: %.3f ms", this.displayName, processTimeLocal * 1e-6));
@@ -95,7 +103,7 @@ public class Fps {
 			}
 			if (this.displayFPS) {
 				// Counted over the seconds since the first tic (about ten), told by the second.
-				final double seconds = Math.max(1e-3, (System.nanoTime() - this.startTime) * 1e-9);
+				final double seconds = Math.max(1e-3, (this.clock.getAsLong() - this.startTime) * 1e-9);
 				System.out.println(String.format(Locale.ROOT, "FPS : %.1f drawn / %.1f loops per second",
 						this.nbDisplayTime / seconds, this.nbCallTime / seconds));
 			}
