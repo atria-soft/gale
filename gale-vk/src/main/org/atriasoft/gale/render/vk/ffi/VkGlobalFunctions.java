@@ -6,6 +6,7 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.util.List;
 
 /**
  * The global Vulkan functions: vkGetInstanceProcAddr, linked from the address the loader exports, and the functions it
@@ -28,6 +29,18 @@ public final class VkGlobalFunctions {
 		this.vkEnumerateInstanceExtensionProperties = Vk.link(this.procAddr(MemorySegment.NULL, "vkEnumerateInstanceExtensionProperties"), "vkEnumerateInstanceExtensionProperties", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS), true, false);
 		this.vkEnumerateInstanceLayerProperties = Vk.link(this.procAddr(MemorySegment.NULL, "vkEnumerateInstanceLayerProperties"), "vkEnumerateInstanceLayerProperties", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS), true, false);
 		this.vkEnumerateInstanceVersion = Vk.link(this.procAddr(MemorySegment.NULL, "vkEnumerateInstanceVersion"), "vkEnumerateInstanceVersion", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS), true, false);
+	}
+
+	/**
+	 * The C signatures of these functions, each once: what {@link Vk#linkAhead} can make before the functions are known.
+	 * @return them
+	 */
+	public static List<FunctionDescriptor> signatures() {
+		return List.of(
+				FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
 	}
 
 	/**

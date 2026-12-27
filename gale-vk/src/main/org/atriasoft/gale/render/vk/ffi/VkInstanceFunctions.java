@@ -6,6 +6,7 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.util.List;
 
 /** The Vulkan functions of an instance and of its physical devices, loaded by vkGetInstanceProcAddr(instance). */
 public final class VkInstanceFunctions {
@@ -50,6 +51,24 @@ public final class VkInstanceFunctions {
 		this.vkGetPhysicalDeviceSurfaceFormatsKHR = Vk.link(global.procAddr(instance, "vkGetPhysicalDeviceSurfaceFormatsKHR"), "vkGetPhysicalDeviceSurfaceFormatsKHR", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS), false, false);
 		this.vkGetPhysicalDeviceSurfacePresentModesKHR = Vk.link(global.procAddr(instance, "vkGetPhysicalDeviceSurfacePresentModesKHR"), "vkGetPhysicalDeviceSurfacePresentModesKHR", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS), false, false);
 		this.vkGetPhysicalDeviceSurfaceSupportKHR = Vk.link(global.procAddr(instance, "vkGetPhysicalDeviceSurfaceSupportKHR"), "vkGetPhysicalDeviceSurfaceSupportKHR", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS), false, false);
+	}
+
+	/**
+	 * The C signatures of these functions, each once: what {@link Vk#linkAhead} can make before the functions are known.
+	 * @return them
+	 */
+	public static List<FunctionDescriptor> signatures() {
+		return List.of(
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+				FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+				FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS),
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+				FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
 	}
 
 	/**
