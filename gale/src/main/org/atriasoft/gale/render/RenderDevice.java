@@ -64,6 +64,19 @@ public interface RenderDevice extends AutoCloseable {
 	Pipeline pipeline(final PipelineState state, final String label);
 
 	/**
+	 * Have a pipeline compiled for passes of some formats before its first draw in one: a driver takes from some milliseconds
+	 * to some tenths of a second for it, that the first frame that draws with it waits for otherwise. A hint: it changes nothing
+	 * that is drawn, and a pair not told is compiled at its first draw. A program tells the ones it will need as soon as it has
+	 * made its pipelines, while it loads the rest. Render thread, inside a frame or outside; it does not wait. The Vulkan
+	 * backend compiles on other threads; the others, which have nothing to compile per pass, do nothing.
+	 * @param pipeline the pipeline, of this device
+	 * @param formats what the passes draw into
+	 * @throws IllegalArgumentException for formats the device cannot draw into (Vulkan)
+	 */
+	default void prepare(final Pipeline pipeline, final PassFormats formats) {
+	}
+
+	/**
 	 * The resources of one set of a program layout (textures + samplers, static blocks, ring blocks).
 	 * @param layout the layout of the set
 	 * @param bindings one binding per binding of the layout

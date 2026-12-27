@@ -1,12 +1,11 @@
 package org.atriasoft.gale.render.vk;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
 import org.atriasoft.gale.render.BlendState;
-import org.atriasoft.gale.render.ColorAttachment;
 import org.atriasoft.gale.render.DeviceCapabilities;
+import org.atriasoft.gale.render.PassFormats;
 import org.atriasoft.gale.render.RenderPassDesc;
 import org.atriasoft.gale.render.RenderRules;
 import org.atriasoft.gale.render.TextureFormat;
@@ -50,18 +49,16 @@ record PassLayout(List<TextureFormat> colors, TextureFormat depth, int samples) 
 	 * @return its disposition
 	 */
 	static PassLayout of(final RenderPassDesc desc) {
-		final List<TextureFormat> colors = new ArrayList<>();
-		int samples = 0;
-		for (final ColorAttachment color : desc.colors()) {
-			colors.add(color.view().texture().desc().format());
-			samples = color.view().texture().desc().samples();
-		}
-		TextureFormat depth = null;
-		if (desc.depth() != null) {
-			depth = desc.depth().view().texture().desc().format();
-			samples = desc.depth().view().texture().desc().samples();
-		}
-		return new PassLayout(colors, depth, samples);
+		return PassLayout.of(PassFormats.of(desc));
+	}
+
+	/**
+	 * The disposition of the passes that draw into some formats.
+	 * @param formats the formats
+	 * @return the disposition
+	 */
+	static PassLayout of(final PassFormats formats) {
+		return new PassLayout(formats.colors(), formats.depth(), formats.samples());
 	}
 
 	/**

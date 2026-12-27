@@ -25,6 +25,8 @@ import org.atriasoft.gale.render.LoadOp;
 import org.atriasoft.gale.render.PixelData;
 import org.atriasoft.gale.render.PixelRect;
 import org.atriasoft.gale.render.Pipeline;
+import org.atriasoft.gale.render.PassFormats;
+import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.PipelineState;
 import org.atriasoft.gale.render.PolygonMode;
 import org.atriasoft.gale.render.RasterState;
@@ -130,7 +132,9 @@ final class VkPassChecks {
 		final boolean critical = messenger == null;
 		final int from = messenger == null ? 0 : VkDeviceSmoke.problemCount(messenger);
 		VkDeviceSmoke.check("R6.5 the same draws in an off-screen target and in the window (MSAA): Y, winding, viewport, scissor, clear, UINT16 and UINT32 indices",
-				() -> VkPassChecks.onDevice(instance, gpu, critical, VkPassChecks::drawsReadBack));
+				() -> VkPassChecks.onDevice(instance, gpu, critical, render -> VkPassChecks.drawsReadBack(render, false)));
+		VkDeviceSmoke.check("the same draws with their pipelines compiled ahead by other threads: every pixel the same, no pipeline made by a draw",
+				() -> VkPassChecks.onDevice(instance, gpu, critical, render -> VkPassChecks.drawsReadBack(render, true)));
 		VkDeviceSmoke.check("R6.5 the sets: ring-block variants that follow the ring grown in the frame, the Draw block alone, a durable set, set 2 bound again",
 				() -> VkPassChecks.onDevice(instance, gpu, critical, VkPassChecks::sets));
 		VkDeviceSmoke.check("R4.2f a textured draw, a draw of another layout, the textured draw again: its set 1 is bound again (without the fix the validation layer reports VUID-vkCmdDrawIndexed-None-08600, counted by the last check)",
@@ -294,8 +298,16 @@ final class VkPassChecks {
 		VkDeviceSmoke.require(wrong == 0, what + ": " + wrong + " pixels differ, first " + first);
 	}
 
-	private static void drawsReadBack(final VkRenderDevice render) {
+	private static void drawsReadBack(final VkRenderDevice render, final boolean ahead) {
 		final Programs programs = VkPassChecks.programs(render);
+		final PassFormats onWindow = new PassFormats(List.of(VkRenderDevice.WINDOW_FORMAT), TextureFormat.DEPTH24,
+				render.capabilities().closestSupportedSamples(VkRenderDevice.WINDOW_SAMPLES));
+		if (ahead) {
+			for (final Pipeline pipeline : List.of(programs.colorPipeline(), programs.texturedPipeline())) {
+				render.prepare(pipeline, new PassFormats(List.of(TextureFormat.RGBA8), null, 1));
+				render.prepare(pipeline, onWindow);
+			}
+		}
 		final GpuTexture target = render.createTexture(new TextureDesc("draws", TextureKind.TEXTURE_2D, TextureFormat.RGBA8, 64, 64, 1, 1, 1,
 				EnumSet.of(TextureUsage.COLOR_TARGET, TextureUsage.SAMPLED, TextureUsage.TRANSFER_SRC)));
 		final AtomicReference<PixelData> captured = new AtomicReference<>();
@@ -306,8 +318,11 @@ final class VkPassChecks {
 		}
 		final ReadbackTicket ticket = frame.encoder().readback(TextureView.of(target), new PixelRect(0, 0, 64, 64));
 		final WindowTarget window = frame.window();
-		try (RenderPassEncoder pass = frame.encoder().beginPass(new RenderPassDesc("window", List.of(new ColorAttachment(window.color(), LoadOp.CLEAR,
-				StoreOp.STORE, new Color(0f, 0f, 0f, 1f), null)), new DepthAttachment(window.depth(), LoadOp.CLEAR, StoreOp.DONT_CARE, 1f, null, null), null))) {
+		final RenderPassDesc windowPass = new RenderPassDesc("window", List.of(new ColorAttachment(window.color(), LoadOp.CLEAR, StoreOp.STORE,
+				new Color(0f, 0f, 0f, 1f), null)), new DepthAttachment(window.depth(), LoadOp.CLEAR, StoreOp.DONT_CARE, 1f, null, null), null);
+		VkDeviceSmoke.require(onWindow.equals(PassFormats.of(window)) && onWindow.equals(PassFormats.of(windowPass)),
+				"the formats of the window: " + PassFormats.of(window) + ", of a pass on it: " + PassFormats.of(windowPass));
+		try (RenderPassEncoder pass = frame.encoder().beginPass(windowPass)) {
 			VkPassChecks.drawScene(frame, pass, programs, VkPassChecks.WIDTH, VkPassChecks.HEIGHT);
 		}
 		frame.captureWindow(captured::set);
@@ -318,6 +333,9 @@ final class VkPassChecks {
 				(x, y) -> VkPassChecks.expectedScene(x, y, VkPassChecks.WIDTH, VkPassChecks.HEIGHT));
 		System.out.println("  off-screen 64x64 and window " + VkPassChecks.WIDTH + "x" + VkPassChecks.HEIGHT + " x" + window.samples()
 				+ ": every pixel; " + ((VkFrame) frame).ringBlocks().copies() + " block copies to the ring, " + ((VkFrame) frame).ringBlocks().reuses() + " reuses");
+		// the scene draws with one pipeline, in two layouts
+		VkDeviceSmoke.require(render.pipelines().compiled() == 2 && render.pipelines().ahead() == (ahead ? 2 : 0),
+				render.pipelines().compiled() + " pipelines, " + render.pipelines().ahead() + " of them made ahead");
 		render.destroyLater(target);
 		render.destroyLater(programs.colorPipeline());
 		render.destroyLater(programs.texturedPipeline());
