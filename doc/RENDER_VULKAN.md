@@ -413,6 +413,18 @@ démarrage** par l'API (`Gale` / options de lancement : un jeu sous Steam y met 
 plateforme. Il est écrit à la fermeture et, à la fin d'une image, quand 64 créations se sont faites depuis la dernière écriture
 (copie des données sur le fil de rendu, écriture par un fil de fond ; fichier temporaire puis renommage atomique, 64 Mo au plus). `-Dgale.vk.pipelineCache=off|CHEMIN` ; les vérifications tournent en `off`.
 
+**Pipelines faits d'avance** (2026-12-28, `RenderDevice.prepare(Pipeline, PassFormats)`). `VkPipelineJob` porte une compilation :
+`vkCreateGraphicsPipelines` seul tourne sur un fil `gale-vk-pipelines` (la spécification le permet : `VkPipelineCache` est
+synchronisé par l'implantation, les modules et la disposition ne sont que lus) ; noms, compteurs, erreurs et mise en table du programme restent au fil
+de rendu, au premier dessin (`VkPipelines.adopt`). Un travail que personne n'a commencé est fait par le dessin lui-même ; un travail
+en cours est attendu. À la libération du programme, ses travaux sont abandonnés **avant** la destruction des modules (un travail en
+cours est attendu, son pipeline détruit). `VkPipelines.ahead()` compte ceux qui ont servi. Vérifié par `VkPassChecks` : les
+mêmes dessins, relus au pixel, avec et sans.
+
+**Liaisons faites d'avance** (2026-12-28, `VkLinking`). Le coût de `Linker.downcallHandle` est par signature et par options, gardé
+ensuite par le JDK : `VkBindgen` écrit les signatures de chaque table (`signatures()`, `commandSignatures()`), et des fils les
+demandent (`Vk.linkAhead`) pendant que le chargeur et le pilote s'ouvrent. Aucun code natif n'est appelé.
+
 **Transitions d'images** (*synchronization2*). Chaque texture a un **layout de repos** : `READ_ONLY_OPTIMAL` si elle est `SAMPLED`
 (layout générique de *synchronization2*, couleur et profondeur), sinon `ATTACHMENT_OPTIMAL`. **Invariant** : entre deux
 opérations, une texture est à son repos. Transitions seulement au `beginPass` (attachements → `ATTACHMENT_OPTIMAL`, depuis
