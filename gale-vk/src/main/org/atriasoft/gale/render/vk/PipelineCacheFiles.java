@@ -11,10 +11,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.HexFormat;
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
+import org.atriasoft.gale.platform.CacheDirectory;
 import org.atriasoft.gale.render.RenderSettings;
 import org.atriasoft.gale.render.vk.ffi.Vk;
 import org.slf4j.Logger;
@@ -109,38 +109,7 @@ final class PipelineCacheFiles {
 	 * @return the folder, null when there is no base for it (no home, and on Windows no {@code LOCALAPPDATA})
 	 */
 	static String platformDirectory(final String osName, final Function<String, String> env, final String userHome) {
-		final String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
-		final boolean home = userHome != null && !userHome.isBlank();
-		if (os.startsWith("windows")) {
-			final String local = env.apply("LOCALAPPDATA");
-			if (local != null && !local.isBlank()) {
-				return PipelineCacheFiles.join(local, "\\");
-			}
-			return home ? PipelineCacheFiles.join(userHome + "\\AppData\\Local", "\\") : null;
-		}
-		if (!home) {
-			return null;
-		}
-		if (os.startsWith("mac") || os.startsWith("darwin")) {
-			return PipelineCacheFiles.join(userHome + "/Library/Caches", "/");
-		}
-		// the XDG base directory specification: a relative XDG_CACHE_HOME is invalid and ignored
-		final String xdg = env.apply("XDG_CACHE_HOME");
-		if (xdg != null && xdg.startsWith("/")) {
-			return PipelineCacheFiles.join(xdg, "/");
-		}
-		return PipelineCacheFiles.join(userHome + "/.cache", "/");
-	}
-
-	private static String join(final String base, final String separator) {
-		final StringBuilder out = new StringBuilder(base);
-		if (base.endsWith(separator)) {
-			out.setLength(out.length() - 1);
-		}
-		for (final String one : PipelineCacheFiles.UNDER) {
-			out.append(separator).append(one);
-		}
-		return out.toString();
+		return CacheDirectory.of(osName, env, userHome, PipelineCacheFiles.UNDER);
 	}
 
 	/**
