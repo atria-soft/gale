@@ -488,6 +488,17 @@ public final class VkBindgen {
 		return new Output(files, program, expected);
 	}
 
+	/** A method that lists the signatures of some functions, each once, in their first order. */
+	private void signatures(final StringBuilder out, final String method, final String what, final List<Command> commands) throws IOException {
+		final Set<String> each = new LinkedHashSet<>();
+		for (final Command command : commands) {
+			each.add(this.descriptor(command));
+		}
+		out.append("\n\t/**\n\t * ").append(what).append(", each once: what {@link Vk#linkAhead} can make before the functions are known.\n\t * @return them\n\t */\n");
+		out.append("\tpublic static List<FunctionDescriptor> ").append(method).append("() {\n\t\treturn List.of(\n\t\t\t\t")
+				.append(String.join(",\n\t\t\t\t", each)).append(");\n\t}\n");
+	}
+
 	/** Functions of a table: 0 global, 1 instance, 2 device. */
 	private List<Command> tableFunctions(final int table) throws IOException {
 		final List<Command> out = new ArrayList<>();
@@ -651,6 +662,20 @@ public final class VkBindgen {
 				\t}
 
 				\t/**
+				\t * Make what the functions of a signature share, that Java keeps: {@link #link} then takes some microseconds instead
+				\t * of the milliseconds of the first function of a signature. No native code is called. Any thread.
+				\t * @param descriptor the C signature
+				\t * @param critical whether the functions are linked as critical
+				\t */
+				\tpublic static void linkAhead(final FunctionDescriptor descriptor, final boolean critical) {
+				\t\tif (critical) {
+				\t\t\tVk.LINKER.downcallHandle(descriptor, Linker.Option.critical(false));
+				\t\t} else {
+				\t\t\tVk.LINKER.downcallHandle(descriptor);
+				\t\t}
+				\t}
+
+				\t/**
 				\t * The error of a call to a function that was not found.
 				\t * @param name the function
 				\t * @return the error to throw
@@ -725,7 +750,8 @@ public final class VkBindgen {
 		out.append("import java.lang.foreign.FunctionDescriptor;\n");
 		out.append("import java.lang.foreign.MemorySegment;\n");
 		out.append("import java.lang.foreign.ValueLayout;\n");
-		out.append("import java.lang.invoke.MethodHandle;\n\n");
+		out.append("import java.lang.invoke.MethodHandle;\n");
+		out.append("import java.util.List;\n\n");
 		switch (className) {
 			case "VkGlobalFunctions" -> out.append("""
 					/**
@@ -798,6 +824,11 @@ public final class VkBindgen {
 					.append(required).append(", ").append(critical).append(");\n");
 		}
 		out.append("\t}\n");
+		this.signatures(out, "signatures", "The C signatures of these functions" + (className.equals("VkDeviceFunctions") ? " but the vkCmd* ones" : ""),
+				commands.stream().filter(command -> !className.equals("VkDeviceFunctions") || !command.name().startsWith("vkCmd")).toList());
+		if (className.equals("VkDeviceFunctions")) {
+			this.signatures(out, "commandSignatures", "The C signatures of the vkCmd* functions", commands.stream().filter(command -> command.name().startsWith("vkCmd")).toList());
+		}
 		if (className.equals("VkGlobalFunctions")) {
 			out.append("""
 

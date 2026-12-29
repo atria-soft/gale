@@ -52,6 +52,14 @@ public interface RenderBackendProvider {
 	}
 
 	/**
+	 * Begin on other threads what the start of this backend needs and that depends on nothing (classes, links to the native
+	 * functions), while the application does something else ({@link org.atriasoft.gale.Gale#prepare}). It opens no driver, does not
+	 * wait and never throws; called again, it does nothing more. By default there is nothing.
+	 */
+	default void prepare() {
+	}
+
+	/**
 	 * Make the device on the surface of the window: on the render thread, with the context of the surface current (OpenGL),
 	 * each time the surface gets a new context (the old device is abandoned first).
 	 * @param window the open window

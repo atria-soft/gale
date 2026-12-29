@@ -15,9 +15,9 @@ import org.atriasoft.gale.render.RenderException;
  */
 public final class Vk {
 	/** Fingerprint of tools/vk-subset.txt and of the sources of the generator (VkBindingsFreshTest). */
-	public static final String BINDINGS_FINGERPRINT = "7788392560d1d468";
+	public static final String BINDINGS_FINGERPRINT = "260c256676eebbe9";
 	/** Hash of the content of the generated files, without this line (VkBindingsFreshTest). */
-	public static final String BINDINGS_CONTENT_HASH = "13c995a4fbfd133b";
+	public static final String BINDINGS_CONTENT_HASH = "d25bbab4776636cf";
 	/** VK_HEADER_VERSION of the vk.xml these bindings come from. */
 	public static final int HEADER_VERSION = 363;
 	/** Version of the vk.xml these bindings come from. */
@@ -1162,6 +1162,20 @@ public final class Vk {
 			return Vk.LINKER.downcallHandle(address, descriptor, Linker.Option.critical(false));
 		}
 		return Vk.LINKER.downcallHandle(address, descriptor);
+	}
+
+	/**
+	 * Make what the functions of a signature share, that Java keeps: {@link #link} then takes some microseconds instead
+	 * of the milliseconds of the first function of a signature. No native code is called. Any thread.
+	 * @param descriptor the C signature
+	 * @param critical whether the functions are linked as critical
+	 */
+	public static void linkAhead(final FunctionDescriptor descriptor, final boolean critical) {
+		if (critical) {
+			Vk.LINKER.downcallHandle(descriptor, Linker.Option.critical(false));
+		} else {
+			Vk.LINKER.downcallHandle(descriptor);
+		}
 	}
 
 	/**

@@ -256,6 +256,11 @@ Vulkan backend needed.
 | | `blitSourceFormats()`, `blitTargetFormats()`, `linearFilterFormats()`, `boolean supportsBlit(from, to, Filter)`, `boolean supportsMipmaps(TextureFormat)` | what a blit reads, writes and reads with `LINEAR`; a mip chain is made of linear blits of a format that blits to itself (never a depth format). GL and null say yes to every format |
 | `render.RenderDevice` | `default void flushCaptures()` | delivers the window captures still pending (`Frame.captureWindow`): Vulkan delivers late, once the GPU ran the frame; gale calls it before `onDestroy`. Render thread, outside a frame; nothing to do on GL and null |
 | `render.RenderBackendProvider` | `default String unavailable()` | why the backend cannot run here (a probe made before any window; null: it can). Vulkan: no loader, no 1.3 device, a missing feature |
+| `render.RenderDevice` | `default void prepare(Pipeline, render.PassFormats)` | asks for what the first draw of the pipeline in a pass of these formats would make (Vulkan: its `VkPipeline`, compiled by another thread; GL and null: nothing). A hint: never needed, the draw is the same without it. Render thread, in or out of a frame; `doc/RUNTIME.md` "Pipelines made ahead" |
+| `render.PassFormats` | `record PassFormats(List<TextureFormat> colors, TextureFormat depth, int samples)`, `of(RenderPassDesc)`, `of(RenderTargetDesc)`, `of(WindowTarget)` | what of a pass a pipeline is made for |
+| `Gale` | `static void prepare()` | begins on other threads what `Gale.run` needs and depends on nothing (the native functions of the backend); as early as possible in the `main`, optional |
+| `render.RenderBackendProvider` | `default void prepare()` | the same for one backend; does nothing by default |
+| `platform.CacheDirectory` | `static Path of(String... under)`, `static String of(String os, Function<String, String> environment, String home, String... under)` | a folder under the cache folder of the system (null: none), for the caches of the libraries |
 | `window.WindowBackendProvider` | `default String unavailable(RenderApi)` | why the window cannot open for that API (the `sdl` window probes SDL3 and its video); null by default |
 
 Rules the backends share and check (`FrameRules`, the same messages on GL, null and Vulkan): a blit refuses a format that does not

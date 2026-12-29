@@ -77,6 +77,7 @@ final class VkPipelines {
 	private final AtomicInteger ids = new AtomicInteger();
 	private final int[] dynamicStates;
 	private int compiled;
+	private int ahead;
 	private int cacheHits;
 	private int feedbacks;
 
@@ -262,21 +263,75 @@ final class VkPipelines {
 			handle = known;
 		} else {
 			pass.check(this.caps, key.blend(), pipeline.label());
-			handle = this.create(program, key, pipeline.label());
+			final VkPipelineJob job = program.takeJob(key);
+			handle = job == null ? this.create(program, key, pipeline.label()) : this.finish(job, key, pipeline.label());
 			program.addPipeline(key, handle);
 		}
 		pipeline.keepSpecialised(pass, handle);
 		return handle;
 	}
 
-	/** Make a VkPipeline: every state of the key, the dynamic ones left to the draw, through the cache, with its feedback. */
-	private long create(final VulkanProgram program, final VkPipelineKey key, final String label) {
-		final VkDeviceFunctions vk = this.device.functions();
-		final String name = label + " [" + key.pass() + "]";
+	/**
+	 * Have the VkPipeline of a pipeline in a disposition of pass compiled by another thread, for {@link #specialise} to find it at
+	 * the first draw. Nothing when it is there or being compiled. What the compilation reads is not changed by anyone: the key,
+	 * the modules and the layout of the program, which waits for it before it goes; the VkPipelineCache locks itself. Render thread.
+	 * @param pipeline the pipeline, of this device and alive
+	 * @param pass the disposition of the passes
+	 * @throws IllegalArgumentException for a disposition the device cannot draw into
+	 * @throws IllegalStateException when the pipeline or its program is destroyed, or the device closed
+	 */
+	void prepare(final VulkanPipeline pipeline, final PassLayout pass) {
+		this.owner.requireFrameLive("pipeline");
+		Objects.requireNonNull(pass, "pass");
+		RenderRules.requireAlive(pipeline, "pipeline");
+		final VulkanProgram program = pipeline.program();
+		RenderRules.requireAlive(program, "pipeline program");
+		final VkPipelineKey key = VkPipelineKey.of(pipeline.state(), pass);
+		if (program.isPrepared(key)) {
+			return;
+		}
+		pass.check(this.caps, key.blend(), pipeline.label());
+		// opened here: only the render thread opens it
 		final long cacheHandle = this.cache.handle();
-		final long handle;
-		final int feedbackFlags;
-		final long duration;
+		final String name = VkPipelines.name(pipeline.label(), key);
+		final VkPipelineJob job = new VkPipelineJob(() -> this.compile(program, key, name, cacheHandle));
+		program.addJob(key, job);
+		job.start();
+	}
+
+	private static String name(final String label, final VkPipelineKey key) {
+		return label + " [" + key.pass() + "]";
+	}
+
+	/** Make a VkPipeline for the draw that waits for it. */
+	private long create(final VulkanProgram program, final VkPipelineKey key, final String label) {
+		final String name = VkPipelines.name(label, key);
+		final long start = System.nanoTime();
+		final VkPipelineJob.Made made = this.compile(program, key, name, this.cache.handle());
+		// a pipeline compiled while the game runs costs a frame (the Perf: and Hitch: lines)
+		Diagnostics.perf().compiled(System.nanoTime() - start);
+		return this.adopt(made, name, "");
+	}
+
+	/** Take a VkPipeline compiled ahead; the frame pays what is left of it. */
+	private long finish(final VkPipelineJob job, final VkPipelineKey key, final String label) {
+		final String name = VkPipelines.name(label, key);
+		this.ahead++;
+		if (job.isDone()) {
+			return this.adopt(job.take(), name, ", ahead");
+		}
+		final long start = System.nanoTime();
+		final VkPipelineJob.Made made = job.take();
+		Diagnostics.perf().compiled(System.nanoTime() - start);
+		return this.adopt(made, name, ", ahead but not in time");
+	}
+
+	/**
+	 * Compile a VkPipeline: every state of the key, the dynamic ones left to the draw, through the cache, with its feedback. Any
+	 * thread: it writes nothing of this object.
+	 */
+	private VkPipelineJob.Made compile(final VulkanProgram program, final VkPipelineKey key, final String name, final long cacheHandle) {
+		final VkDeviceFunctions vk = this.device.functions();
 		try (Arena call = Arena.ofConfined()) {
 			final MemorySegment entry = call.allocateFrom("main");
 			final MemorySegment stages = VkPipelineShaderStageCreateInfo.allocateArray(call, 2);
@@ -341,20 +396,22 @@ final class VkPipelines {
 			Vk.chain(info, rendering, feedbackInfo);
 
 			final MemorySegment out = call.allocate(ValueLayout.JAVA_LONG);
-			final long start = System.nanoTime();
-			final int created = vk.vkCreateGraphicsPipelines(this.device.handle(), cacheHandle, 1, info, MemorySegment.NULL, out);
-			// a pipeline compiled while the game runs costs a frame (the Perf: and Hitch: lines)
-			Diagnostics.perf().compiled(System.nanoTime() - start);
-			VkErrors.check(created, name, "vkCreateGraphicsPipelines");
-			handle = out.get(ValueLayout.JAVA_LONG, 0);
-			feedbackFlags = VkPipelineCreationFeedback.flags(feedback);
-			duration = VkPipelineCreationFeedback.duration(feedback);
+			VkErrors.check(vk.vkCreateGraphicsPipelines(this.device.handle(), cacheHandle, 1, info, MemorySegment.NULL, out), name,
+					"vkCreateGraphicsPipelines");
+			return new VkPipelineJob.Made(out.get(ValueLayout.JAVA_LONG, 0), VkPipelineCreationFeedback.flags(feedback),
+					VkPipelineCreationFeedback.duration(feedback));
 		}
+	}
+
+	/** What the render thread does with a VkPipeline just made: its name, the counts, the cache to write. */
+	private long adopt(final VkPipelineJob.Made made, final String name, final String how) {
+		final long handle = made.handle();
+		final int feedbackFlags = made.feedbackFlags();
 		try {
 			this.device.instance().raiseIfFatal("vkCreateGraphicsPipelines");
 			this.device.name(Vk.VK_OBJECT_TYPE_PIPELINE, handle, name);
 		} catch (final RuntimeException | Error e) {
-			vk.vkDestroyPipeline(this.device.handle(), handle, MemorySegment.NULL);
+			this.device.functions().vkDestroyPipeline(this.device.handle(), handle, MemorySegment.NULL);
 			throw e;
 		}
 		this.compiled++;
@@ -366,7 +423,8 @@ final class VkPipelines {
 		if (hit) {
 			this.cacheHits++;
 		}
-		LOGGER.debug("Vulkan pipeline {}: {}{}", name, valid ? String.format("%.2f ms", duration / 1e6) : "made", hit ? ", from the pipeline cache" : "");
+		LOGGER.debug("Vulkan pipeline {}: {}{}{}", name, valid ? String.format("%.2f ms", made.duration() / 1e6) : "made", hit ? ", from the pipeline cache" : "",
+				how);
 		// only counted: the file is written at the end of a frame, never inside a pass
 		this.cache.created();
 		return handle;
@@ -485,6 +543,11 @@ final class VkPipelines {
 	 */
 	int pipelineCount() {
 		return this.pipelines.size();
+	}
+
+	/** @return how many of them were asked for ahead of their first draw ({@link #prepare}) */
+	int ahead() {
+		return this.ahead;
 	}
 
 	/**

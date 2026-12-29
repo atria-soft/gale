@@ -26,6 +26,7 @@ import org.atriasoft.gale.render.CullMode;
 import org.atriasoft.gale.render.DepthBias;
 import org.atriasoft.gale.render.DepthState;
 import org.atriasoft.gale.render.FrontFace;
+import org.atriasoft.gale.render.PassFormats;
 import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.PipelineState;
 import org.atriasoft.gale.render.PolygonMode;
@@ -55,7 +56,7 @@ final class VkPipelineChecks {
 	private static final int PER_RUN = 10;
 
 	/** The five programs of the check, with a state each. */
-	private record Programs(List<ShaderProgram> programs, List<PipelineState> states) {
+	record Programs(List<ShaderProgram> programs, List<PipelineState> states) {
 	}
 
 	private VkPipelineChecks() {
@@ -109,6 +110,10 @@ final class VkPipelineChecks {
 		VkDeviceSmoke.check("a pipeline in six pass layouts: six VkPipelines, each found again from a new equal layout (the last four remembered by the "
 				+ "pipeline, the older ones by the key of the program), none made twice",
 				() -> VkPipelineChecks.onDevice(instance, gpu, null, VkPipelineChecks::sixPassLayouts));
+		VkDeviceSmoke.check("the pipelines compiled ahead (RenderDevice.prepare): each found by its first use, none made twice, a refused layout refused at once",
+				() -> VkPipelineChecks.onDevice(instance, gpu, null, VkPipelineChecks::preparedAhead));
+		VkDeviceSmoke.check("the pipelines compiled ahead that no draw asks for: they go with their program, and with the device",
+				() -> VkPipelineChecks.onDevice(instance, gpu, null, VkPipelineChecks::preparedForNothing));
 		VkDeviceSmoke.check("R6.4 destroyLater of a program: its pipelines destroyed with it, its VkPipelines two frames later",
 				() -> VkPipelineChecks.onDevice(instance, gpu, null, VkPipelineChecks::destroyedWithProgram));
 		VkDeviceSmoke.check("R6.4 the disk cache: written at the close, read back by a second device, another device's file ignored then rewritten",
@@ -146,7 +151,7 @@ final class VkPipelineChecks {
 			List.of(new VertexAttribute(0, 0, VertexFormat.FLOAT3, 0), new VertexAttribute(1, 0, VertexFormat.FLOAT2, 12)));
 
 	/** litShadow, color, textured, depth (textured.vert + depth.frag), shadow (textured.vert + shadow.frag), a state each. */
-	private static Programs load(final VkRenderDevice render) {
+	static Programs load(final VkRenderDevice render) {
 		final ShaderProgram lit = render.loadProgram(VkPipelineChecks.data("sample/litShadow.vert"), VkPipelineChecks.data("sample/litShadow.frag"));
 		final ShaderProgram color = render.loadProgram(VkPipelineChecks.data("apicheck/native/color.vert"), VkPipelineChecks.data("apicheck/native/color.frag"));
 		final ShaderProgram textured = render.loadProgram(VkPipelineChecks.data("apicheck/native/textured.vert"),
@@ -176,7 +181,7 @@ final class VkPipelineChecks {
 	}
 
 	/** The pipelines of the five states in both dispositions; their handles. */
-	private static List<Long> specialiseAll(final VkRenderDevice render, final Programs programs) {
+	static List<Long> specialiseAll(final VkRenderDevice render, final Programs programs) {
 		final List<Long> handles = new ArrayList<>();
 		for (final PipelineState state : programs.states()) {
 			final VulkanPipeline pipeline = (VulkanPipeline) render.pipeline(state, "check " + state.program().label());
@@ -256,6 +261,58 @@ final class VkPipelineChecks {
 		VkDeviceSmoke.require(render.pipelines().compiled() == VkPipelineChecks.PER_RUN + 1, "made for a refused layout");
 		System.out.println("  " + render.pipelines().compiled() + " VkPipelines for " + render.pipelines().pipelineCount() + " pipelines of the API in "
 				+ VkPipelineChecks.window(render) + " and " + VkPipelineChecks.offScreen() + "; creation feedback on " + render.pipelines().feedbacks());
+	}
+
+	/** Asks for the pipelines of the five states in both dispositions. */
+	static void prepareAll(final VkRenderDevice render, final Programs programs) {
+		for (final PipelineState state : programs.states()) {
+			final Pipeline pipeline = render.pipeline(state, "check " + state.program().label());
+			for (final PassLayout pass : List.of(VkPipelineChecks.window(render), VkPipelineChecks.offScreen())) {
+				render.prepare(pipeline, new PassFormats(pass.colors(), pass.depth(), pass.samples()));
+			}
+		}
+	}
+
+	private static void preparedAhead(final VkRenderDevice render) throws Exception {
+		final Programs programs = VkPipelineChecks.load(render);
+		final long start = System.nanoTime();
+		VkPipelineChecks.prepareAll(render, programs);
+		VkPipelineChecks.prepareAll(render, programs);
+		final long asked = System.nanoTime();
+		VkDeviceSmoke.require(render.pipelines().compiled() == 0, "counted before their use");
+		for (final ShaderProgram program : programs.programs()) {
+			VkDeviceSmoke.require(((VulkanProgram) program).pipelineCount() == 0, "given before their use");
+		}
+		Thread.sleep(200);
+		final long before = System.nanoTime();
+		final List<Long> handles = VkPipelineChecks.specialiseAll(render, programs);
+		final long used = System.nanoTime();
+		VkDeviceSmoke.require(new HashSet<>(handles).size() == VkPipelineChecks.PER_RUN && !handles.contains(0L), "handles " + handles);
+		VkDeviceSmoke.require(render.pipelines().compiled() == VkPipelineChecks.PER_RUN && render.pipelines().ahead() == VkPipelineChecks.PER_RUN,
+				render.pipelines().compiled() + " made, " + render.pipelines().ahead() + " ahead");
+		VkPipelineChecks.prepareAll(render, programs);
+		VkDeviceSmoke.require(VkPipelineChecks.specialiseAll(render, programs).equals(handles) && render.pipelines().compiled() == VkPipelineChecks.PER_RUN,
+				"made again");
+		try {
+			render.prepare(render.pipeline(programs.states().get(0), "lit"), new PassFormats(List.of(TextureFormat.RGBA8), null, 64));
+			throw new IllegalStateException("64 samples were accepted");
+		} catch (final IllegalArgumentException expected) {
+			// refused before Vulkan
+		}
+		System.out.printf("  10 VkPipelines asked for in %.2f ms, found at their first use in %.2f ms%n", (asked - start) / 1e6, (used - before) / 1e6);
+	}
+
+	private static void preparedForNothing(final VkRenderDevice render) {
+		final Programs programs = VkPipelineChecks.load(render);
+		VkPipelineChecks.prepareAll(render, programs);
+		render.beginFrame().close();
+		// some wait for a thread, some are being compiled: the program waits for these before its modules go
+		render.destroyLater(programs.programs().get(0));
+		for (int i = 0; i < 3; i++) {
+			render.beginFrame().close();
+		}
+		VkDeviceSmoke.require(render.pendingDestroyCount() == 0 && render.pipelines().compiled() == 0, render.pendingDestroyCount() + " pending");
+		// the others go with the device, closed after this check
 	}
 
 	private static void sixPassLayouts(final VkRenderDevice render) {

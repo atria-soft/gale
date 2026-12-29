@@ -6,7 +6,11 @@
 package org.atriasoft.gale.resource;
 
 import java.awt.image.BufferedImage;
+import java.awt.image.Raster;
 import java.lang.foreign.MemorySegment;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 import java.util.EnumSet;
 
 import org.atriasoft.etk.Tools;
@@ -101,19 +105,61 @@ public class ResourceTexture2 extends Resource {
 	 * <p>
 	 * Useful when all textures in a group must share the same OpenGL format
 	 * (e.g. cubemap faces). Images without alpha get alpha=255.
+	 * <p>
+	 * The images the libraries make and read (ARGB and RGB integers, the bytes of a PNG or a JPEG) are read by rows, some
+	 * thirty times faster than one {@code getRGB} per pixel; any other type goes through it.
 	 */
 	static byte[] extractRawBytesRGBA(final BufferedImage image) {
 		final int width = image.getWidth();
 		final int height = image.getHeight();
 		final byte[] raw = new byte[width * height * 4];
-		for (int yyy = 0; yyy < height; yyy++) {
-			for (int xxx = 0; xxx < width; xxx++) {
-				final int argb = image.getRGB(xxx, yyy);
-				final int offset = (yyy * width + xxx) * 4;
-				raw[offset] = (byte) ((argb >> 16) & 0xFF);
-				raw[offset + 1] = (byte) ((argb >> 8) & 0xFF);
-				raw[offset + 2] = (byte) (argb & 0xFF);
-				raw[offset + 3] = (byte) ((argb >> 24) & 0xFF);
+		final Raster raster = image.getRaster();
+		switch (image.getType()) {
+			case BufferedImage.TYPE_INT_ARGB, BufferedImage.TYPE_INT_RGB -> {
+				final int opaque = image.getType() == BufferedImage.TYPE_INT_RGB ? 0xFF000000 : 0;
+				final int[] row = new int[width];
+				// big-endian: the bytes of an int 0xRRGGBBAA are written in this order
+				final IntBuffer out = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN).asIntBuffer();
+				for (int yyy = 0; yyy < height; yyy++) {
+					raster.getDataElements(0, yyy, width, 1, row);
+					for (int xxx = 0; xxx < width; xxx++) {
+						row[xxx] = Integer.rotateLeft(row[xxx] | opaque, 8);
+					}
+					out.put(row);
+				}
+			}
+			case BufferedImage.TYPE_4BYTE_ABGR -> {
+				final byte[] row = new byte[width * 4];
+				for (int yyy = 0; yyy < height; yyy++) {
+					// the elements of a pixel come in the order of the bands: red, green, blue, alpha
+					raster.getDataElements(0, yyy, width, 1, row);
+					System.arraycopy(row, 0, raw, yyy * width * 4, row.length);
+				}
+			}
+			case BufferedImage.TYPE_3BYTE_BGR -> {
+				final byte[] row = new byte[width * 3];
+				for (int yyy = 0; yyy < height; yyy++) {
+					raster.getDataElements(0, yyy, width, 1, row);
+					int offset = yyy * width * 4;
+					for (int xxx = 0; xxx < row.length; xxx += 3) {
+						raw[offset++] = row[xxx];
+						raw[offset++] = row[xxx + 1];
+						raw[offset++] = row[xxx + 2];
+						raw[offset++] = (byte) 0xFF;
+					}
+				}
+			}
+			default -> {
+				for (int yyy = 0; yyy < height; yyy++) {
+					for (int xxx = 0; xxx < width; xxx++) {
+						final int argb = image.getRGB(xxx, yyy);
+						final int offset = (yyy * width + xxx) * 4;
+						raw[offset] = (byte) ((argb >> 16) & 0xFF);
+						raw[offset + 1] = (byte) ((argb >> 8) & 0xFF);
+						raw[offset + 2] = (byte) (argb & 0xFF);
+						raw[offset + 3] = (byte) ((argb >> 24) & 0xFF);
+					}
+				}
 			}
 		}
 		return raw;
@@ -131,9 +177,16 @@ public class ResourceTexture2 extends Resource {
 		final BufferedImage resized = new BufferedImage(newWidth, newHeight, source.getType());
 		final int copyW = Math.min(source.getWidth(), newWidth);
 		final int copyH = Math.min(source.getHeight(), newHeight);
-		for (int y = 0; y < copyH; y++) {
-			for (int x = 0; x < copyW; x++) {
-				resized.setRGB(x, y, source.getRGB(x, y));
+		switch (source.getType()) {
+			// both images hold their pixels the same way: the elements are copied as they are, no colour is computed
+			case BufferedImage.TYPE_INT_ARGB, BufferedImage.TYPE_INT_RGB, BufferedImage.TYPE_4BYTE_ABGR, BufferedImage.TYPE_3BYTE_BGR ->
+				resized.getRaster().setDataElements(0, 0, source.getRaster().createChild(0, 0, copyW, copyH, 0, 0, null));
+			default -> {
+				for (int y = 0; y < copyH; y++) {
+					for (int x = 0; x < copyW; x++) {
+						resized.setRGB(x, y, source.getRGB(x, y));
+					}
+				}
 			}
 		}
 		return resized;

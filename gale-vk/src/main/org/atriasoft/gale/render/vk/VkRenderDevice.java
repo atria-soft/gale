@@ -26,6 +26,7 @@ import org.atriasoft.gale.render.FrameFences;
 import org.atriasoft.gale.render.GpuBuffer;
 import org.atriasoft.gale.render.GpuObject;
 import org.atriasoft.gale.render.GpuTexture;
+import org.atriasoft.gale.render.PassFormats;
 import org.atriasoft.gale.render.PixelData;
 import org.atriasoft.gale.render.Pipeline;
 import org.atriasoft.gale.render.PipelineState;
@@ -578,6 +579,16 @@ public final class VkRenderDevice implements RenderDevice {
 			RenderRules.requireAlive(state.program(), "pipeline program");
 			return this.pipelines.pipeline(state, label);
 		}
+	}
+
+	/**
+	 * The VkPipeline of the pair is compiled by another thread ({@link VkPipelines#prepare}).
+	 */
+	@Override
+	public void prepare(final Pipeline pipeline, final PassFormats formats) {
+		this.requireUsable("pipeline");
+		this.owned(pipeline, "pipeline");
+		this.pipelines.prepare((VulkanPipeline) pipeline, PassLayout.of(formats));
 	}
 
 	/**

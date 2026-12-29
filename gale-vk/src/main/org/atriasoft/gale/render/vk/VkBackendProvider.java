@@ -62,6 +62,12 @@ public final class VkBackendProvider implements RenderBackendProvider {
 		return RenderApi.VULKAN;
 	}
 
+	/** Links the Vulkan functions ({@link VkLinking}): how the vkCmd* ones are depends on the debug mode, as in {@link #create}. */
+	@Override
+	public void prepare() {
+		VkLinking.start(!DebugSetting.enabled());
+	}
+
 	/**
 	 * The probe of the choice (RENDER_VULKAN.md section 2): an instance of its own without surface extension, the device chosen
 	 * with the requirements of section 3 outside any presentation (no surface exists yet), then the instance is destroyed. The
@@ -70,6 +76,8 @@ public final class VkBackendProvider implements RenderBackendProvider {
 	 */
 	@Override
 	public String unavailable() {
+		// linked by other threads while the loader and the driver open: the device then waits for less
+		this.prepare();
 		try (VulkanInstance instance = VulkanInstance.create("gale", List.of(), false)) {
 			final GpuInfo gpu = GpuChoice.choose(instance.describeDevices(), System.getProperty(GpuChoice.DEVICE_PROPERTY), false);
 			this.probed = gpu;

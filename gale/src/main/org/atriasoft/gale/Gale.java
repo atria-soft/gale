@@ -1,13 +1,18 @@
 package org.atriasoft.gale;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.ServiceConfigurationError;
+import java.util.function.Supplier;
 
 import org.atriasoft.etk.Uri;
+import org.atriasoft.gale.context.Backends;
 import org.atriasoft.gale.context.GaleContext;
 import org.atriasoft.gale.context.WindowContext;
 import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.platform.Platform;
 import org.atriasoft.gale.platform.Platforms;
+import org.atriasoft.gale.render.RenderBackendProvider;
 import org.atriasoft.gale.render.RenderSettings;
 import org.atriasoft.gale.window.WindowIdentity;
 import org.slf4j.Logger;
@@ -89,6 +94,47 @@ public class Gale {
 	 */
 	public static void setScreenSaverAllowed(final boolean allowed) {
 		WindowIdentity.screenSaverAllowed(allowed);
+	}
+
+	/**
+	 * Begin on other threads what {@link #run} will need and that depends on nothing: the render backend that
+	 * {@code -Dgale.backend} names, or each one without it, links its native functions. Call it as early as possible in the main,
+	 * before the application reads its own files; without it, the start does the same, later. It opens no window and no driver,
+	 * and returns once the log is ready.
+	 */
+	public static void prepare() {
+		// the log is set up here, by one thread: slf4j hands a stand-in to the others meanwhile
+		LoggerFactory.getILoggerFactory();
+		final String wanted = System.getProperty(Backends.BACKEND_PROPERTY, "").trim();
+		final Thread thread = new Thread(() -> Gale.prepare(Backends::renderBackends, wanted), "gale-prepare");
+		thread.setDaemon(true);
+		thread.start();
+	}
+
+	/**
+	 * Prepare the backends one after the other. What fails is logged and nothing more: the start meets the same failure and says it to
+	 * the application, or takes the next backend.
+	 * @param backends gives the backends of the class path; a provider badly declared makes it throw
+	 * @param wanted the name of the only one to prepare, empty for all
+	 */
+	static void prepare(final Supplier<List<RenderBackendProvider>> backends, final String wanted) {
+		final List<RenderBackendProvider> found;
+		try {
+			found = backends.get();
+		} catch (final ServiceConfigurationError | LinkageError | RuntimeException e) {
+			LOGGER.warn("No render backend prepared ahead, their declaration cannot be read: {}", e.toString());
+			return;
+		}
+		for (final RenderBackendProvider backend : found) {
+			if (!wanted.isEmpty() && !backend.name().equalsIgnoreCase(wanted)) {
+				continue;
+			}
+			try {
+				backend.prepare();
+			} catch (final LinkageError | RuntimeException e) {
+				LOGGER.warn("The render backend {} is not prepared ahead: {}", backend.name(), e.toString());
+			}
+		}
 	}
 
 	/**

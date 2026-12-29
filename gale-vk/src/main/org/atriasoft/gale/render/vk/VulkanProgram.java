@@ -26,6 +26,8 @@ final class VulkanProgram extends VulkanObject implements ShaderProgram {
 	private final boolean[] ringBlocks = new boolean[SetLayout.SET_COUNT];
 	/** Its VkPipelines (render thread). */
 	private final Map<VkPipelineKey, Long> pipelines = new HashMap<>();
+	/** Those compiled ahead that no draw has asked for yet (render thread). */
+	private final Map<VkPipelineKey, VkPipelineJob> jobs = new HashMap<>();
 
 	/**
 	 * @param owner the device
@@ -121,6 +123,25 @@ final class VulkanProgram extends VulkanObject implements ShaderProgram {
 		return this.pipelines.size();
 	}
 
+	/**
+	 * The pipeline being compiled ahead for a key, now the caller's.
+	 * @param key the key
+	 * @return the compilation, null when there is none
+	 */
+	VkPipelineJob takeJob(final VkPipelineKey key) {
+		return this.jobs.remove(key);
+	}
+
+	/** Whether the pipeline of a key is there or being compiled. */
+	boolean isPrepared(final VkPipelineKey key) {
+		return this.pipelines.containsKey(key) || this.jobs.containsKey(key);
+	}
+
+	/** Keep a compilation: a draw takes it, or it goes with this program. */
+	void addJob(final VkPipelineKey key, final VkPipelineJob job) {
+		this.jobs.put(key, job);
+	}
+
 	@Override
 	void release() {
 		final VkDeviceFunctions vk = owner().raw().functions();
@@ -129,6 +150,14 @@ final class VulkanProgram extends VulkanObject implements ShaderProgram {
 			vk.vkDestroyPipeline(dev, pipeline, MemorySegment.NULL);
 		}
 		this.pipelines.clear();
+		// a compilation reads the modules destroyed below: it is waited for
+		for (final VkPipelineJob job : this.jobs.values()) {
+			final long pipeline = job.abandon();
+			if (pipeline != 0) {
+				vk.vkDestroyPipeline(dev, pipeline, MemorySegment.NULL);
+			}
+		}
+		this.jobs.clear();
 		vk.vkDestroyShaderModule(dev, this.vertexModule, MemorySegment.NULL);
 		vk.vkDestroyShaderModule(dev, this.fragmentModule, MemorySegment.NULL);
 	}
