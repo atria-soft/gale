@@ -263,20 +263,33 @@ et la propriété la force dans les deux cas. Pas de succès locaux
   - la fenêtre SDL démarre le sous-système `SDL_INIT_GAMEPAD` avec elle (un échec : une ligne `INFO` par processus, pas de manette,
     la fenêtre s'ouvre comme avant), ouvre chaque manette à `SDL_EVENT_GAMEPAD_ADDED` (`SDL_OpenGamepad`), la ferme au retrait et
     toutes à la fermeture de la fenêtre ; `SdlGamepads` (pur, testé sans SDL) lit les événements ajout, retrait, bouton, axe ;
+    `-Dgale.gamepad=false` saute le sous-système entièrement (une ligne `INFO`, aucun appel à SDL pour les manettes) ;
+  - un axe dont la valeur égale la dernière envoyée pour cette manette est jeté par `SdlGamepads` avant d'être posté au fil de
+    l'application : un stick bruité ne réveille pas la boucle pour rien ;
   - chaque manette branchée est un `Gamepad(id, slot, name)` : `id` à partir de 1, jamais réutilisé (une manette rebranchée en reçoit
     un neuf), `slot` le plus petit libre à partir de 0, repris par la manette suivante (joueur 1, 2…) ;
   - les événements arrivent à l'application sur son fil GUI, par la même file que le clavier : `GaleApplication.onGamepadAdded`,
     `onGamepadRemoved`, `onGamepadButton` (les 15 boutons standard de SDL, `GamepadButton`), `onGamepadAxis` (`GamepadAxis` :
     sticks dans [-1, 1], -1 en haut et à gauche comme SDL, gâchettes dans [0, 1]) ; une valeur inchangée n'est pas renvoyée ; au
-    retrait, les boutons tenus sont relâchés et les axes ramenés à 0 avant `onGamepadRemoved` ;
+    retrait, les boutons tenus sont relâchés et les axes ramenés à 0 avant `onGamepadRemoved` (la manette est retirée de la liste
+    d'abord : une exception de l'application ne la laisse pas listée ; pendant ces relâchements, `getGamepadState(id)` rend
+    donc null) ;
+  - à la **perte du focus** de la fenêtre (SDL et `headless`), `GaleContext.operatingSystemFocus` relâche chaque bouton tenu et
+    ramène à 0 chaque axe non nul de chaque manette, par les événements ordinaires et dans l'ordre du retrait (manettes par slot,
+    boutons puis axes) ; les manettes restent branchées. Sans cela un bouton tenu pendant un Alt+Tab ne serait jamais relâché (SDL
+    n'envoie rien à une fenêtre sans focus) et un jeu continuerait d'accélérer. Au retour du focus, SDL ne renvoie pas l'état
+    courant : un bouton encore tenu n'est revu qu'à son prochain changement ;
   - l'état se lit aussi : `GaleContext.getGamepads()` (triées par slot), `getGamepadState(id)` (un instantané, lisible de tout fil) ;
   - aucune zone morte imposée : seulement `StickButtons.read(x, y, press, release, previous)`, qui lit un stick comme quatre
     directions avec un seuil et une hystérésis (pour les menus) ;
-  - la fenêtre `headless` simule des manettes (`plugGamepad`, `unplugGamepad`, `simulateGamepadButton`, `simulateGamepadAxis`) par
-    le même chemin que SDL, pour les tests.
+  - `StickButtons.read` exige 0 <= `release` < `press` <= 1 (des seuils égaux ne laissent pas d'hystérésis) ;
+  - la fenêtre `headless` simule des manettes (`plugGamepad`, `unplugGamepad`, `simulateGamepadButton`, `simulateGamepadAxis`) et
+    le focus (`simulateFocus`) par le même chemin que SDL, pour les tests.
   - Limites connues : SDL n'envoie les événements de manette que **quand la fenêtre a le focus** (réglage par défaut de
     `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`) ; le chemin SDL n'a pas encore été essayé avec une vraie manette (les décalages des
-    structures sont vérifiés par `SdlConstantsCheck` sur les en-têtes).
+    structures sont vérifiés par `SdlConstantsCheck` sur les en-têtes) ; une **seconde fenêtre SDL dans le même processus** ne voit
+    pas les manettes déjà branchées (SDL n'envoie `SDL_EVENT_GAMEPAD_ADDED` qu'une fois par manette, à la première initialisation du
+    sous-système ; non corrigé, une application gale n'a qu'une fenêtre).
   - **Hors du lot** : vibrations (rumble, gâchettes), capteurs (gyroscope, accéléromètre), pavés tactiles, palettes et boutons
     `MISC`, remappage (`SDL_EVENT_GAMEPAD_REMAPPED`, table de correspondances), type de manette pour les glyphes, manettes non
     reconnues comme gamepad (joysticks bruts). Les liaisons de `GameAction` restent à faire dans chaque jeu.

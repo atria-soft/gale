@@ -206,8 +206,11 @@ Tracks modifier keys state. Convenience methods: `getShift()`, `getCtrl()`, `get
 - `Gamepad(int id, int slot, String name)`: `id` from 1, never reused (a pad plugged back gets a new one); `slot` the smallest free one from 0, taken over by the next pad plugged (player 1, 2...).
 - Callbacks of `GaleApplication`, on the GUI thread and through the same queue as the keyboard: `onGamepadAdded(Gamepad)`, `onGamepadRemoved(Gamepad)`, `onGamepadButton(Gamepad, GamepadButton, boolean down)`, `onGamepadAxis(Gamepad, GamepadAxis, float value)`. `GamepadButton` holds SDL's 15 standard buttons (`SOUTH`, `EAST`, ..., `DPAD_RIGHT`); a stick axis is in [-1, 1] (-1 up and left, as SDL), a trigger in [0, 1]. An unchanged value is not sent again; an unplugged pad first releases its buttons and brings its axes back to 0.
 - Polling: `GaleContext.getGamepads()` (sorted by slot), `getGamepadState(id)` (an immutable snapshot, readable from any thread; `isDown(button)`, `axis(axis)`).
-- No dead zone is applied. `StickButtons.read(x, y, press, release, previous)` reads a stick as four directions with a threshold and a hysteresis (menus).
-- SDL sends the gamepad events only while the window has the focus. The headless window simulates pads for tests: `plugGamepad`, `unplugGamepad`, `simulateGamepadButton`, `simulateGamepadAxis`.
+- No dead zone is applied. `StickButtons.read(x, y, press, release, previous)` reads a stick as four directions with a threshold and a hysteresis (menus); it requires `0 <= release < press <= 1`.
+- SDL sends the gamepad events only while the window has the focus. So when the window loses the focus, the context releases every held button and brings every non-zero axis back to 0, through the ordinary events and in the order of an unplug (pads by slot, buttons then axes); the pads stay plugged. SDL does not resend the current state when the focus comes back.
+- `-Dgale.gamepad=false` skips the gamepad subsystem of the SDL window entirely (one `INFO` line, no pad). An axis value equal to the last one sent for that pad is dropped before it reaches the application thread.
+- The headless window simulates pads and focus for tests: `plugGamepad`, `unplugGamepad`, `simulateGamepadButton`, `simulateGamepadAxis`, `simulateFocus`.
+- Known limit: a second SDL window in the same process does not see the pads already plugged (doc/PLATFORM_S2.md section 2.9).
 - Not covered: rumble, sensors, touchpads, paddles, remapping, the pad type for glyphs (doc/PLATFORM_S2.md section 2.9).
 
 ## Render API

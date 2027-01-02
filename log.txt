@@ -67,3 +67,9 @@ GamepadRegistry in GaleContext: ids from 1 never reused, smallest free slot reus
 releases buttons and zeroes axes before onGamepadRemoved. Events go through postActionAsync like the keyboard. SDL: INIT_GAMEPAD
 with the window (failure = one INFO per process, no pads), SdlGamepads pure translator, offsets in SdlConstantsCheck; events only
 while focused (SDL default). Not tried with a real pad. Out of the lot: rumble, sensors, touchpads, paddles, remapping, glyph type.
+
+2027-01-02 G1 review: an unplug removes the pad before telling the application (a throwing callback no longer keeps it listed);
+a focus loss releases every held button and zeroes every axis (GaleContext.operatingSystemFocus -> GamepadRegistry.releaseAll,
+pads stay plugged; SdlGamepads.focusLost forgets its last values); -Dgale.gamepad=false skips the subsystem; SdlGamepads drops
+an axis value equal to the last sent before posting; StickButtons requires release < press. Known limit kept: a second SDL
+window in the same process does not see pads already plugged.
