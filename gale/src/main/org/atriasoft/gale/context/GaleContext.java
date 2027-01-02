@@ -21,6 +21,12 @@ import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.Orientation;
 import org.atriasoft.gale.diag.Diagnostics;
 import org.atriasoft.gale.diag.FramePerf;
+import org.atriasoft.gale.gamepad.Gamepad;
+import org.atriasoft.gale.gamepad.GamepadAxis;
+import org.atriasoft.gale.gamepad.GamepadButton;
+import org.atriasoft.gale.gamepad.GamepadListener;
+import org.atriasoft.gale.gamepad.GamepadRegistry;
+import org.atriasoft.gale.gamepad.GamepadState;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
@@ -98,6 +104,42 @@ public abstract class GaleContext {
 	/** Whether the window has the keyboard focus, as of the last turn of the loop (true until the window says otherwise). */
 	private volatile boolean focused = true;
 	private final List<Consumer<Boolean>> focusListeners = new CopyOnWriteArrayList<>();
+	/** The gamepads of the window, changed on the thread of the application, read from any thread. */
+	private final GamepadRegistry gamepads = new GamepadRegistry();
+	/** Hands the gamepads to the application (none yet: the state moves all the same). */
+	private final GamepadListener gamepadDispatch = new GamepadListener() {
+		@Override
+		public void gamepadAdded(final Gamepad pad) {
+			final GaleApplication appl = getApplication();
+			if (appl != null) {
+				appl.onGamepadAdded(pad);
+			}
+		}
+
+		@Override
+		public void gamepadRemoved(final Gamepad pad) {
+			final GaleApplication appl = getApplication();
+			if (appl != null) {
+				appl.onGamepadRemoved(pad);
+			}
+		}
+
+		@Override
+		public void gamepadButton(final Gamepad pad, final GamepadButton button, final boolean down) {
+			final GaleApplication appl = getApplication();
+			if (appl != null) {
+				appl.onGamepadButton(pad, button, down);
+			}
+		}
+
+		@Override
+		public void gamepadAxis(final Gamepad pad, final GamepadAxis axis, final float value) {
+			final GaleApplication appl = getApplication();
+			if (appl != null) {
+				appl.onGamepadAxis(pad, axis, value);
+			}
+		}
+	};
 	protected Vector2f windowsPos = Vector2f.ZERO; //!< current top-left position of the window (absolute screen coords)
 	protected int monitorIndex = -1; //!< current monitor index where the window is located, -1 if unknown
 	// note: in the current mode, the management is not able to synchronize it good..
@@ -1004,6 +1046,62 @@ public abstract class GaleContext {
 			}
 			appl.onKeyboard(held, type, charValue, state);
 		});
+	}
+
+	/**
+	 * The window says a gamepad was plugged. Handled on the thread of the application, like the keyboard: the list and the
+	 * states ({@link #getGamepads()}, {@link #getGamepadState(int)}) move there, just before the application hears it.
+	 * @param device the number the window gives the pad
+	 * @param name the name the system gives it
+	 */
+	public void operatingSystemGamepadAdded(final long device, final String name) {
+		postActionAsync(context -> context.gamepads.add(device, name, context.gamepadDispatch));
+	}
+
+	/**
+	 * The window says a gamepad was unplugged: what it held is released first ({@link GamepadRegistry#remove}).
+	 * @param device the number the window gave the pad
+	 */
+	public void operatingSystemGamepadRemoved(final long device) {
+		postActionAsync(context -> context.gamepads.remove(device, context.gamepadDispatch));
+	}
+
+	/**
+	 * The window says a button of a gamepad went down or up.
+	 * @param device the number the window gave the pad
+	 * @param button the button
+	 * @param down true when pressed
+	 */
+	public void operatingSystemGamepadButton(final long device, final GamepadButton button, final boolean down) {
+		postActionAsync(context -> context.gamepads.button(device, button, down, context.gamepadDispatch));
+	}
+
+	/**
+	 * The window says an axis of a gamepad moved.
+	 * @param device the number the window gave the pad
+	 * @param axis the axis
+	 * @param value its value, clamped to the range of the axis
+	 */
+	public void operatingSystemGamepadAxis(final long device, final GamepadAxis axis, final float value) {
+		postActionAsync(context -> context.gamepads.axis(device, axis, value, context.gamepadDispatch));
+	}
+
+	/**
+	 * The gamepads plugged now, as the application has heard of them (a pad whose plugging is still queued is not there yet).
+	 * Any thread.
+	 * @return a copy, by slot; empty without a pad or in a window that has none
+	 */
+	public List<Gamepad> getGamepads() {
+		return this.gamepads.list();
+	}
+
+	/**
+	 * What a gamepad holds now, as the application has heard of it. Any thread.
+	 * @param id the {@link Gamepad#id()} of the pad
+	 * @return a copy of its buttons and axes, null when no pad plugged has this id
+	 */
+	public GamepadState getGamepadState(final int id) {
+		return this.gamepads.state(id);
 	}
 
 	/**

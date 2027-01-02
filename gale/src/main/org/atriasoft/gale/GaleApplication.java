@@ -9,6 +9,10 @@ import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.DragStatus;
 import org.atriasoft.gale.context.DropData;
 import org.atriasoft.gale.context.GaleContext;
+import org.atriasoft.gale.gamepad.Gamepad;
+import org.atriasoft.gale.gamepad.GamepadAxis;
+import org.atriasoft.gale.gamepad.GamepadButton;
+import org.atriasoft.gale.gamepad.StickButtons;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
@@ -216,6 +220,38 @@ public class GaleApplication {
 			final KeyStatus state) {
 
 	}
+
+	/**
+	 * A gamepad was plugged, or was there when the window opened. Called on the GUI thread, in order with the keyboard and
+	 * the pointer. The pads plugged now: {@link GaleContext#getGamepads()}.
+	 * @param pad the new pad: its {@link Gamepad#id()} names it in the later events, its {@link Gamepad#slot()} is the
+	 *        smallest place free (the one of a pad unplugged before)
+	 */
+	public void onGamepadAdded(final Gamepad pad) {}
+
+	/**
+	 * A gamepad was unplugged. The buttons it held were released and its axes brought back to 0 just before, by ordinary
+	 * {@link #onGamepadButton} and {@link #onGamepadAxis} events.
+	 * @param pad the pad, no longer in {@link GaleContext#getGamepads()}
+	 */
+	public void onGamepadRemoved(final Gamepad pad) {}
+
+	/**
+	 * A button of a gamepad went down or up (never twice the same way in a row). GUI thread.
+	 * @param pad the pad
+	 * @param button the button
+	 * @param down true when pressed, false when released
+	 */
+	public void onGamepadButton(final Gamepad pad, final GamepadButton button, final boolean down) {}
+
+	/**
+	 * An axis of a gamepad moved. No dead zone is applied: a stick at rest may send small values
+	 * ({@link StickButtons} turns a stick into four buttons with a threshold). GUI thread.
+	 * @param pad the pad
+	 * @param axis the axis
+	 * @param value -1 to 1 for a stick axis (negative left and up), 0 to 1 for a trigger
+	 */
+	public void onGamepadAxis(final Gamepad pad, final GamepadAxis axis, final float value) {}
 
 	/**
 	 * The user asks to close the application (the window is closed). By default

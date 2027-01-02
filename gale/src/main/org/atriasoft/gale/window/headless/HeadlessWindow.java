@@ -3,6 +3,9 @@ package org.atriasoft.gale.window.headless;
 import java.lang.foreign.MemorySegment;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -15,6 +18,8 @@ import org.atriasoft.gale.context.Cursor;
 import org.atriasoft.gale.context.DragStatus;
 import org.atriasoft.gale.context.DropData;
 import org.atriasoft.gale.context.MonitorInfo;
+import org.atriasoft.gale.gamepad.GamepadAxis;
+import org.atriasoft.gale.gamepad.GamepadButton;
 import org.atriasoft.gale.render.RenderApi;
 import org.atriasoft.gale.window.FrameDriver;
 import org.atriasoft.gale.window.RenderSurface;
@@ -107,6 +112,10 @@ public final class HeadlessWindow implements WindowBackend {
 	private volatile boolean pickSupported = false;
 	/** The pick that waits for a test to answer it. */
 	private final AtomicReference<OneShot> pendingPick = new AtomicReference<>();
+	/** The last number given to a virtual gamepad ({@link #plugGamepad}). */
+	private final AtomicLong lastGamepad = new AtomicLong();
+	/** The virtual gamepads plugged now. */
+	private final Set<Long> gamepads = ConcurrentHashMap.newKeySet();
 
 	@Override
 	public String name() {
@@ -309,6 +318,77 @@ public final class HeadlessWindow implements WindowBackend {
 		}
 		this.listener.drag(Objects.requireNonNull(status, "status"), Objects.requireNonNull(position, "position"),
 				Objects.requireNonNull(data, "data"));
+	}
+
+	/**
+	 * Act as a system in which a gamepad is plugged: the application gets it as from the SDL window, through the queue of
+	 * its GUI thread ({@code GaleApplication.onGamepadAdded}).
+	 * @param name the name the system would give the pad
+	 * @return the number of the pad in this window, for the other {@code simulateGamepad} calls and {@link #unplugGamepad}
+	 * @throws IllegalStateException before the window is open
+	 */
+	public long plugGamepad(final String name) {
+		final WindowListener open = openListener();
+		final long device = this.lastGamepad.incrementAndGet();
+		this.gamepads.add(device);
+		open.gamepadAdded(device, name == null ? "" : name);
+		return device;
+	}
+
+	/**
+	 * Act as a system from which a gamepad is unplugged (the context releases what it held, as for SDL).
+	 * @param device the number {@link #plugGamepad} gave
+	 * @throws IllegalStateException before the window is open
+	 * @throws IllegalArgumentException for a pad that is not plugged
+	 */
+	public void unplugGamepad(final long device) {
+		final WindowListener open = openListener();
+		if (!this.gamepads.remove(device)) {
+			throw new IllegalArgumentException("no gamepad " + device + " is plugged in the headless window");
+		}
+		open.gamepadRemoved(device);
+	}
+
+	/**
+	 * Press or release a button of a plugged gamepad.
+	 * @param device the number {@link #plugGamepad} gave
+	 * @param button the button
+	 * @param down true to press, false to release
+	 * @throws IllegalStateException before the window is open
+	 * @throws IllegalArgumentException for a pad that is not plugged
+	 */
+	public void simulateGamepadButton(final long device, final GamepadButton button, final boolean down) {
+		final WindowListener open = openListener();
+		requirePlugged(device);
+		open.gamepadButton(device, Objects.requireNonNull(button, "button"), down);
+	}
+
+	/**
+	 * Move an axis of a plugged gamepad.
+	 * @param device the number {@link #plugGamepad} gave
+	 * @param axis the axis
+	 * @param value its value, -1 to 1 for a stick axis, 0 to 1 for a trigger (the context clamps it, as for SDL)
+	 * @throws IllegalStateException before the window is open
+	 * @throws IllegalArgumentException for a pad that is not plugged
+	 */
+	public void simulateGamepadAxis(final long device, final GamepadAxis axis, final float value) {
+		final WindowListener open = openListener();
+		requirePlugged(device);
+		open.gamepadAxis(device, Objects.requireNonNull(axis, "axis"), value);
+	}
+
+	private WindowListener openListener() {
+		final WindowListener open = this.listener;
+		if (open == null) {
+			throw new IllegalStateException("the headless window is not open");
+		}
+		return open;
+	}
+
+	private void requirePlugged(final long device) {
+		if (!this.gamepads.contains(device)) {
+			throw new IllegalArgumentException("no gamepad " + device + " is plugged in the headless window");
+		}
 	}
 
 	/** Whether a test made the window able to pick a color ({@link #simulatePickSupport}). */

@@ -3,6 +3,8 @@ package org.atriasoft.gale.window;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.context.DragStatus;
 import org.atriasoft.gale.context.DropData;
+import org.atriasoft.gale.gamepad.GamepadAxis;
+import org.atriasoft.gale.gamepad.GamepadButton;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
@@ -94,5 +96,38 @@ public interface WindowListener {
 	 * @param data what it carries (its content only at {@link DragStatus#DROP})
 	 */
 	default void drag(final DragStatus status, final Vector2f position, final DropData data) {
+	}
+
+	/**
+	 * A gamepad was plugged, or was there when the window opened. A window without gamepads never calls the gamepad methods.
+	 * @param device the number the window gives the pad (SDL's joystick instance id), the same in its later events
+	 * @param name the name the system gives it, "" for none
+	 */
+	default void gamepadAdded(final long device, final String name) {
+	}
+
+	/**
+	 * A gamepad was unplugged. The window need not release its buttons first: the context does it.
+	 * @param device the number the window gave the pad
+	 */
+	default void gamepadRemoved(final long device) {
+	}
+
+	/**
+	 * A button of a gamepad went down or up.
+	 * @param device the number the window gave the pad
+	 * @param button the button
+	 * @param down true when pressed
+	 */
+	default void gamepadButton(final long device, final GamepadButton button, final boolean down) {
+	}
+
+	/**
+	 * An axis of a gamepad moved.
+	 * @param device the number the window gave the pad
+	 * @param axis the axis
+	 * @param value its value, normalised: -1 to 1 for a stick axis, 0 to 1 for a trigger (the context clamps it)
+	 */
+	default void gamepadAxis(final long device, final GamepadAxis axis, final float value) {
 	}
 }

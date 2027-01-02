@@ -13,6 +13,8 @@ import org.atriasoft.etk.Uri;
 import org.atriasoft.etk.math.Vector2f;
 import org.atriasoft.gale.GaleApplication;
 import org.atriasoft.gale.diag.Diagnostics;
+import org.atriasoft.gale.gamepad.GamepadAxis;
+import org.atriasoft.gale.gamepad.GamepadButton;
 import org.atriasoft.gale.key.KeyKeyboard;
 import org.atriasoft.gale.key.KeySpecial;
 import org.atriasoft.gale.key.KeyStatus;
@@ -480,6 +482,26 @@ public final class WindowContext extends GaleContext {
 		@Override
 		public void drag(final DragStatus status, final Vector2f position, final DropData data) {
 			operatingSystemDrag(status, position, data);
+		}
+
+		@Override
+		public void gamepadAdded(final long device, final String name) {
+			operatingSystemGamepadAdded(device, name);
+		}
+
+		@Override
+		public void gamepadRemoved(final long device) {
+			operatingSystemGamepadRemoved(device);
+		}
+
+		@Override
+		public void gamepadButton(final long device, final GamepadButton button, final boolean down) {
+			operatingSystemGamepadButton(device, button, down);
+		}
+
+		@Override
+		public void gamepadAxis(final long device, final GamepadAxis axis, final float value) {
+			operatingSystemGamepadAxis(device, axis, value);
 		}
 	}
 
