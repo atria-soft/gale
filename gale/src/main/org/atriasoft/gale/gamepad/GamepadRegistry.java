@@ -1,6 +1,7 @@
 package org.atriasoft.gale.gamepad;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -76,39 +77,64 @@ public final class GamepadRegistry {
 	}
 
 	/**
-	 * A pad was unplugged: each button it held is released and each axis off 0 is brought back to 0 (ordinary events, so an
-	 * application that counts its presses never keeps one), then it is removed. An unknown device is ignored.
+	 * A pad was unplugged: it is removed first (its slot is free and it is out of {@link #list()} even when a listener
+	 * throws), then each button it held is told released and each axis off 0 told back to 0 (ordinary events, so an
+	 * application that counts its presses never keeps one), then the removal is told. An unknown device is ignored.
 	 * @param device the number the window gave the pad
 	 * @param listener who hears it
 	 * @return the removed pad, null when the device was unknown
 	 */
 	public Gamepad remove(final long device, final GamepadListener listener) {
 		final Entry entry;
-		final boolean[] held;
-		final float[] moved;
 		synchronized (this.lock) {
-			entry = this.byDevice.get(device);
+			entry = this.byDevice.remove(device);
 			if (entry == null) {
 				return null;
 			}
-			held = entry.buttons.clone();
-			moved = entry.axes.clone();
 		}
+		// the entry is out of the map: nobody else changes it any more
+		GamepadRegistry.tellReleased(entry.pad, entry.buttons, entry.axes, listener);
+		listener.gamepadRemoved(entry.pad);
+		return entry.pad;
+	}
+
+	/**
+	 * The window lost the focus (SDL sends no gamepad event to a window without it): each button held by any pad is released
+	 * and each axis off 0 brought back to 0, through the ordinary events and in the order of an unplug; the pads stay plugged.
+	 * @param listener who hears it
+	 */
+	public void releaseAll(final GamepadListener listener) {
+		final List<Entry> released = new ArrayList<>();
+		final List<boolean[]> held = new ArrayList<>();
+		final List<float[]> moved = new ArrayList<>();
+		synchronized (this.lock) {
+			final List<Entry> entries = new ArrayList<>(this.byDevice.values());
+			entries.sort(Comparator.comparingInt(entry -> entry.pad.slot()));
+			for (final Entry entry : entries) {
+				released.add(entry);
+				held.add(entry.buttons.clone());
+				moved.add(entry.axes.clone());
+				Arrays.fill(entry.buttons, false);
+				Arrays.fill(entry.axes, 0.0f);
+			}
+		}
+		for (int index = 0; index < released.size(); index++) {
+			GamepadRegistry.tellReleased(released.get(index).pad, held.get(index), moved.get(index), listener);
+		}
+	}
+
+	/** Tells the buttons of {@code held} up and the axes of {@code moved} off 0 back to 0. Outside the lock. */
+	private static void tellReleased(final Gamepad pad, final boolean[] held, final float[] moved, final GamepadListener listener) {
 		for (final GamepadButton button : GamepadButton.values()) {
 			if (held[button.ordinal()]) {
-				button(device, button, false, listener);
+				listener.gamepadButton(pad, button, false);
 			}
 		}
 		for (final GamepadAxis axis : GamepadAxis.values()) {
 			if (moved[axis.ordinal()] != 0.0f) {
-				axis(device, axis, 0.0f, listener);
+				listener.gamepadAxis(pad, axis, 0.0f);
 			}
 		}
-		synchronized (this.lock) {
-			this.byDevice.remove(device);
-		}
-		listener.gamepadRemoved(entry.pad);
-		return entry.pad;
 	}
 
 	/**

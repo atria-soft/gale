@@ -348,11 +348,20 @@ public abstract class GaleContext {
 
 	/**
 	 * The window system tells that the window gained or lost the keyboard focus. Queued for the loop: the listeners are called there,
-	 * and only when the state changed.
+	 * and only when the state changed. A loss first releases what the gamepads held ({@link GamepadRegistry#releaseAll}), pads
+	 * staying plugged.
 	 * @param status true when the window has the focus
 	 */
 	public void operatingSystemFocus(final boolean status) {
 		postActionAsync(context -> {
+			if (!status) {
+				// SDL sends no gamepad event to a window without the focus: a button held across the switch would never be released
+				try {
+					context.gamepads.releaseAll(context.gamepadDispatch);
+				} catch (final RuntimeException ex) {
+					LOGGER.warn("The application failed on the release of the gamepads at the loss of the focus", ex);
+				}
+			}
 			if (context.focused == status) {
 				return;
 			}

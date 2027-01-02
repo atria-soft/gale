@@ -231,7 +231,8 @@ public class GaleApplication {
 
 	/**
 	 * A gamepad was unplugged. The buttons it held were released and its axes brought back to 0 just before, by ordinary
-	 * {@link #onGamepadButton} and {@link #onGamepadAxis} events.
+	 * {@link #onGamepadButton} and {@link #onGamepadAxis} events, heard when the pad had already left the list (its
+	 * {@link GaleContext#getGamepadState(int)} is null during them).
 	 * @param pad the pad, no longer in {@link GaleContext#getGamepads()}
 	 */
 	public void onGamepadRemoved(final Gamepad pad) {}

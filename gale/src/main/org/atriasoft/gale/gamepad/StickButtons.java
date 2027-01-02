@@ -28,14 +28,15 @@ public record StickButtons(boolean up, boolean down, boolean left, boolean right
 	 * @param x the horizontal axis, -1 left to 1 right
 	 * @param y the vertical axis, -1 up to 1 down
 	 * @param press how far a direction must go to turn on, in ]0, 1]
-	 * @param release how far back it must come to turn off, in [0, press]
+	 * @param release how far back it must come to turn off, in [0, press[ (strictly under {@code press}: no hysteresis
+	 *        without a gap)
 	 * @param previous the previous reading, null for {@link #NONE}
 	 * @return the new reading
-	 * @throws IllegalArgumentException when the thresholds are not 0 &lt;= release &lt;= press &lt;= 1 with press &gt; 0
+	 * @throws IllegalArgumentException when the thresholds are not 0 &lt;= release &lt; press &lt;= 1
 	 */
 	public static StickButtons read(final float x, final float y, final float press, final float release, final StickButtons previous) {
-		if (!(press > 0.0f && press <= 1.0f && release >= 0.0f && release <= press)) {
-			throw new IllegalArgumentException("thresholds must be 0 <= release <= press <= 1 and press > 0: press=" + press + " release=" + release);
+		if (!(release >= 0.0f && release < press && press <= 1.0f)) {
+			throw new IllegalArgumentException("thresholds must be 0 <= release < press <= 1: press=" + press + " release=" + release);
 		}
 		final StickButtons last = previous == null ? StickButtons.NONE : previous;
 		final float px = Float.isNaN(x) ? 0.0f : x;

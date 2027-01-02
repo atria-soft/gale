@@ -377,6 +377,16 @@ public final class HeadlessWindow implements WindowBackend {
 		open.gamepadAxis(device, Objects.requireNonNull(axis, "axis"), value);
 	}
 
+	/**
+	 * Act as a system that gives the keyboard focus to the window or takes it away (a loss releases what the gamepads held,
+	 * as under SDL).
+	 * @param focused true when the window gets the focus
+	 * @throws IllegalStateException before the window is open
+	 */
+	public void simulateFocus(final boolean focused) {
+		openListener().focusChanged(focused);
+	}
+
 	private WindowListener openListener() {
 		final WindowListener open = this.listener;
 		if (open == null) {

@@ -70,6 +70,8 @@ public final class SdlWindow implements WindowBackend {
 	/** Its name for {@code -Dgale.window}. */
 	public static final String NAME = "sdl";
 	private static final Logger LOGGER = LoggerFactory.getLogger(SdlWindow.class);
+	/** {@code -Dgale.gamepad=false}: no gamepad subsystem at all (true by default). */
+	public static final String GAMEPAD_PROPERTY = "gale.gamepad";
 	/** The missing gamepad subsystem is told once per process, not at each window. */
 	private static final AtomicBoolean GAMEPADS_OFF_TOLD = new AtomicBoolean();
 
@@ -442,11 +444,17 @@ public final class SdlWindow implements WindowBackend {
 	/**
 	 * SDL's gamepad subsystem started after the video: the pads already plugged come as {@code SDL_EVENT_GAMEPAD_ADDED} at the
 	 * next turns of the loop. Without it (no joystick support in that SDL, no access to the devices) the window runs as
-	 * before, said once.
+	 * before, said once. {@code -Dgale.gamepad=false} skips the subsystem entirely.
 	 * @param sdl the library
-	 * @return the gamepads, null when the subsystem could not start
+	 * @return the gamepads, null when the subsystem is off or could not start
 	 */
 	private SdlGamepads startGamepads(final Sdl sdl) {
+		if ("false".equalsIgnoreCase(System.getProperty(SdlWindow.GAMEPAD_PROPERTY))) {
+			if (SdlWindow.GAMEPADS_OFF_TOLD.compareAndSet(false, true)) {
+				LOGGER.info("Gamepads off (-D{}=false)", SdlWindow.GAMEPAD_PROPERTY);
+			}
+			return null;
+		}
 		if (!sdl.init(Sdl.INIT_GAMEPAD)) {
 			if (SdlWindow.GAMEPADS_OFF_TOLD.compareAndSet(false, true)) {
 				LOGGER.info("SDL cannot start its gamepad subsystem ({}): no gamepad in this run", sdl.error());
@@ -901,6 +909,11 @@ public final class SdlWindow implements WindowBackend {
 			}
 			case Sdl.EVENT_WINDOW_FOCUS_LOST -> {
 				this.input.focus(false);
+				// the context releases what the pads held (GaleContext.operatingSystemFocus): the values sent are forgotten here
+				final SdlGamepads pads = this.gamepads;
+				if (pads != null) {
+					pads.focusLost();
+				}
 				this.listener.focusChanged(false);
 			}
 			case Sdl.EVENT_WINDOW_ENTER_FULLSCREEN, Sdl.EVENT_WINDOW_LEAVE_FULLSCREEN ->
