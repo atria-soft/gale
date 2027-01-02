@@ -83,6 +83,7 @@ class SdlGamepadsTest {
 	private static final class FakeNatives implements SdlGamepads.Natives {
 		final Set<Integer> refused = new HashSet<>();
 		final List<Long> closed = new ArrayList<>();
+		boolean closeFails = false;
 
 		@Override
 		public MemorySegment open(final int instanceId) {
@@ -100,6 +101,9 @@ class SdlGamepadsTest {
 		@Override
 		public void close(final MemorySegment pad) {
 			this.closed.add(pad.address() - 0x1000L);
+			if (this.closeFails) {
+				throw new IllegalStateException("SDL_CloseGamepad failed in the test");
+			}
 		}
 
 		@Override
@@ -160,10 +164,50 @@ class SdlGamepadsTest {
 		axis(3, 1, (short) -32768);
 		axis(3, 0, (short) 32767);
 		axis(3, 4, (short) 16384);
+		axis(3, 5, (short) 20000);
+		// a negative trigger reads 0
 		axis(3, 5, (short) -5);
 		assertEquals(List.of("added 3 Pad 3", "3 SOUTH down", "3 SOUTH up", "3 DPAD_RIGHT down", "3 LEFT_Y -1.0", "3 LEFT_X 1.0",
-				"3 LEFT_TRIGGER " + (16384 / 32767.0f), "3 RIGHT_TRIGGER 0.0"), this.recorder.seen);
+				"3 LEFT_TRIGGER " + (16384 / 32767.0f), "3 RIGHT_TRIGGER " + (20000 / 32767.0f), "3 RIGHT_TRIGGER 0.0"), this.recorder.seen);
 		assertEquals(1, this.gamepads.openCount());
+	}
+
+	@Test
+	void aValueAlreadySentIsDroppedBeforeTheApplication() {
+		device(Sdl.EVENT_GAMEPAD_ADDED, 2);
+		// 0 at the start, as in the context
+		axis(2, 0, (short) 0);
+		axis(2, 0, (short) 1000);
+		axis(2, 0, (short) 1000);
+		// another axis, another pad: their own last values
+		axis(2, 1, (short) 1000);
+		device(Sdl.EVENT_GAMEPAD_ADDED, 7);
+		axis(7, 0, (short) 1000);
+		// a negative trigger after 0 is still 0
+		axis(2, 4, (short) -3);
+		final float value = 1000 / 32767.0f;
+		assertEquals(List.of("added 2 Pad 2", "2 LEFT_X " + value, "2 LEFT_Y " + value, "added 7 Pad 7", "7 LEFT_X " + value), this.recorder.seen);
+	}
+
+	@Test
+	void aLostFocusForgetsTheValuesSent() {
+		device(Sdl.EVENT_GAMEPAD_ADDED, 2);
+		axis(2, 0, (short) 1000);
+		// the context brings the axes back to 0 at the loss of the focus: the same value after it is news again
+		this.gamepads.focusLost();
+		axis(2, 0, (short) 1000);
+		final float value = 1000 / 32767.0f;
+		assertEquals(List.of("added 2 Pad 2", "2 LEFT_X " + value, "2 LEFT_X " + value), this.recorder.seen);
+	}
+
+	@Test
+	void aRemovalIsToldEvenWhenSdlFailsToClose() {
+		this.natives.closeFails = true;
+		device(Sdl.EVENT_GAMEPAD_ADDED, 9);
+		device(Sdl.EVENT_GAMEPAD_REMOVED, 9);
+		assertEquals(List.of("added 9 Pad 9", "removed 9"), this.recorder.seen);
+		assertEquals(List.of(9L), this.natives.closed);
+		assertEquals(0, this.gamepads.openCount());
 	}
 
 	@Test

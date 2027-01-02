@@ -70,6 +70,12 @@ class StickButtonsTest {
 	void wrongThresholdsAreRefused() {
 		assertThrows(IllegalArgumentException.class, () -> StickButtons.read(0, 0, 0.3f, 0.5f, null));
 		assertThrows(IllegalArgumentException.class, () -> StickButtons.read(0, 0, 0.0f, 0.0f, null));
+		// equal thresholds leave no hysteresis
+		assertThrows(IllegalArgumentException.class, () -> StickButtons.read(0, 0, 0.5f, 0.5f, null));
+		assertThrows(IllegalArgumentException.class, () -> StickButtons.read(0, 0, 1.0f, 1.0f, null));
+		assertThrows(IllegalArgumentException.class, () -> StickButtons.read(0, 0, 0.5f, Float.NaN, null));
+		// the widest gap is accepted
+		assertEquals(StickButtons.NONE, StickButtons.read(0, 0, 1.0f, 0.0f, null));
 		assertThrows(IllegalArgumentException.class, () -> StickButtons.read(0, 0, 1.5f, 0.5f, null));
 		assertThrows(IllegalArgumentException.class, () -> StickButtons.read(0, 0, 0.5f, -0.1f, null));
 		assertThrows(IllegalArgumentException.class, () -> StickButtons.read(0, 0, Float.NaN, 0.1f, null));

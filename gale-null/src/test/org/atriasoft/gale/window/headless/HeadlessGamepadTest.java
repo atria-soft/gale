@@ -81,13 +81,14 @@ class HeadlessGamepadTest {
 		@Override
 		public void onGamepadButton(final Gamepad pad, final GamepadButton button, final boolean down) {
 			final GamepadState state = GaleContext.getContext().getGamepadState(pad.id());
-			heard(pad.id() + " " + button + (down ? " down" : " up") + " polled=" + state.isDown(button));
+			// the releases of an unplug come after the pad left the list
+			heard(pad.id() + " " + button + (down ? " down" : " up") + " polled=" + (state == null ? "gone" : String.valueOf(state.isDown(button))));
 		}
 
 		@Override
 		public void onGamepadAxis(final Gamepad pad, final GamepadAxis axis, final float value) {
 			final GamepadState state = GaleContext.getContext().getGamepadState(pad.id());
-			heard(pad.id() + " " + axis + " " + value + " polled=" + state.axis(axis));
+			heard(pad.id() + " " + axis + " " + value + " polled=" + (state == null ? "gone" : String.valueOf(state.axis(axis))));
 		}
 
 		@Override
@@ -145,13 +146,40 @@ class HeadlessGamepadTest {
 		assertEquals(List.of("added 1@0 Pad A", "added 2@1 Pad B", //
 				"1 SOUTH down polled=true", "2 LEFT_X -0.25 polled=-0.25", "key LEFT down", "2 RIGHT_TRIGGER 1.0 polled=1.0", //
 				"1 SOUTH up polled=false", "2 DPAD_UP down polled=true", //
-				"2 DPAD_UP up polled=false", "2 LEFT_X 0.0 polled=0.0", "2 RIGHT_TRIGGER 0.0 polled=0.0", "removed 2 listed=1", //
+				"2 DPAD_UP up polled=gone", "2 LEFT_X 0.0 polled=gone", "2 RIGHT_TRIGGER 0.0 polled=gone", "removed 2 listed=1", //
 				"added 3@1 Pad C"), application.seen);
 		assertEquals(List.of("1@0 | 2@1", "1@0 SOUTH | 2@1 LEFT_X=-0.25 RIGHT_TRIGGER=1.0", "1@0 | 2@1 DPAD_UP LEFT_X=-0.25 RIGHT_TRIGGER=1.0", "1@0", "1@0 | 3@1"),
 				application.polled);
 		for (final Thread thread : application.threads) {
 			assertEquals(gui, thread);
 		}
+	}
+
+	@Test
+	void aLostFocusReleasesWhatThePadsHeld() {
+		final HeadlessWindow window = new HeadlessWindow();
+		final long[] pads = new long[2];
+		final GamepadApplication application = new GamepadApplication(List.of(() -> {
+			pads[0] = window.plugGamepad("Pad A");
+			pads[1] = window.plugGamepad("Pad B");
+		}, () -> {
+			window.simulateGamepadButton(pads[0], GamepadButton.SOUTH, true);
+			window.simulateGamepadButton(pads[1], GamepadButton.DPAD_UP, true);
+			window.simulateGamepadAxis(pads[1], GamepadAxis.LEFT_Y, 0.5f);
+		}, () -> window.simulateFocus(false), () -> {
+			// nothing held any more: a second loss tells nothing
+			window.simulateFocus(false);
+		}, () -> {
+			window.simulateFocus(true);
+			window.simulateGamepadButton(pads[0], GamepadButton.SOUTH, true);
+		}));
+		assertEquals(0, new WindowContext(application, new String[0], new NullBackendProvider(), window).run());
+		assertEquals(List.of("added 1@0 Pad A", "added 2@1 Pad B", //
+				"1 SOUTH down polled=true", "2 DPAD_UP down polled=true", "2 LEFT_Y 0.5 polled=0.5", //
+				"1 SOUTH up polled=false", "2 DPAD_UP up polled=false", "2 LEFT_Y 0.0 polled=0.0", //
+				"1 SOUTH down polled=true"), application.seen);
+		// the pads stay plugged across the loss
+		assertEquals(List.of("1@0 | 2@1", "1@0 SOUTH | 2@1 DPAD_UP LEFT_Y=0.5", "1@0 | 2@1", "1@0 | 2@1", "1@0 SOUTH | 2@1"), application.polled);
 	}
 
 	@Test

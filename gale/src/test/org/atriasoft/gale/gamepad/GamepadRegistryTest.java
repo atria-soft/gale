@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -14,7 +15,7 @@ import org.junit.jupiter.api.Test;
 /** The registry of the context: ids, slots, state, the events that change nothing, what an unplugged pad held. */
 class GamepadRegistryTest {
 	/** Writes down what it hears. */
-	private static final class Recorder implements GamepadListener {
+	private static class Recorder implements GamepadListener {
 		final List<String> seen = new ArrayList<>();
 
 		@Override
@@ -117,6 +118,49 @@ class GamepadRegistryTest {
 		assertEquals(List.of("1 START up", "1 DPAD_LEFT up", "1 RIGHT_TRIGGER 0.0", "removed 1"), recorder.seen);
 		assertTrue(registry.list().isEmpty());
 		assertNull(registry.state(pad.id()));
+	}
+
+	@Test
+	void aPadIsRemovedEvenWhenTheApplicationThrows() {
+		final GamepadRegistry registry = new GamepadRegistry();
+		final Recorder recorder = new Recorder();
+		registry.add(5L, "p", recorder);
+		registry.button(5L, GamepadButton.SOUTH, true, recorder);
+		final GamepadListener throwing = new Recorder() {
+			@Override
+			public void gamepadButton(final Gamepad pad, final GamepadButton button, final boolean down) {
+				throw new IllegalStateException("the application failed");
+			}
+		};
+		assertThrows(IllegalStateException.class, () -> registry.remove(5L, throwing));
+		assertTrue(registry.list().isEmpty());
+		assertNull(registry.state(1));
+		// its slot is free again
+		assertEquals(0, registry.add(6L, "q", recorder).slot());
+	}
+
+	@Test
+	void aLostFocusReleasesEveryPadThatStaysPlugged() {
+		final GamepadRegistry registry = new GamepadRegistry();
+		final Recorder recorder = new Recorder();
+		final Gamepad first = registry.add(1L, "a", recorder);
+		final Gamepad second = registry.add(2L, "b", recorder);
+		registry.button(2L, GamepadButton.EAST, true, recorder);
+		registry.axis(2L, GamepadAxis.LEFT_Y, -1.0f, recorder);
+		registry.button(1L, GamepadButton.DPAD_UP, true, recorder);
+		registry.button(1L, GamepadButton.SOUTH, true, recorder);
+		registry.axis(1L, GamepadAxis.RIGHT_TRIGGER, 0.5f, recorder);
+		recorder.seen.clear();
+		registry.releaseAll(recorder);
+		assertEquals(List.of("1 SOUTH up", "1 DPAD_UP up", "1 RIGHT_TRIGGER 0.0", "2 EAST up", "2 LEFT_Y 0.0"), recorder.seen);
+		assertEquals(List.of(first, second), registry.list());
+		assertFalse(registry.state(first.id()).isDown(GamepadButton.SOUTH));
+		assertEquals(0.0f, registry.state(second.id()).axis(GamepadAxis.LEFT_Y));
+		// nothing held: nothing to tell; and the pads move again afterwards
+		recorder.seen.clear();
+		registry.releaseAll(recorder);
+		registry.axis(2L, GamepadAxis.LEFT_Y, -1.0f, recorder);
+		assertEquals(List.of("2 LEFT_Y -1.0"), recorder.seen);
 	}
 
 	@Test
