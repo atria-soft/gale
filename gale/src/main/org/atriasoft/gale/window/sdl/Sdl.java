@@ -258,6 +258,31 @@ final class Sdl {
 	static final long WHEEL_MOUSE_X = 36;
 	/** Offset of {@code mouse_y} in {@code SDL_MouseWheelEvent}. */
 	static final long WHEEL_MOUSE_Y = 40;
+	/** {@code SDL_INIT_GAMEPAD} (implies the joystick and events subsystems). */
+	static final int INIT_GAMEPAD = 0x00002000;
+	/** {@code SDL_EVENT_GAMEPAD_AXIS_MOTION}. */
+	static final int EVENT_GAMEPAD_AXIS_MOTION = 0x650;
+	/** {@code SDL_EVENT_GAMEPAD_BUTTON_DOWN}. */
+	static final int EVENT_GAMEPAD_BUTTON_DOWN = 0x651;
+	/** {@code SDL_EVENT_GAMEPAD_BUTTON_UP}. */
+	static final int EVENT_GAMEPAD_BUTTON_UP = 0x652;
+	/** {@code SDL_EVENT_GAMEPAD_ADDED}. */
+	static final int EVENT_GAMEPAD_ADDED = 0x653;
+	/** {@code SDL_EVENT_GAMEPAD_REMOVED}. */
+	static final int EVENT_GAMEPAD_REMOVED = 0x654;
+	/**
+	 * Offset of {@code which} (an {@code SDL_JoystickID}, a u32) in {@code SDL_GamepadDeviceEvent}, the same in
+	 * {@code SDL_GamepadButtonEvent} and {@code SDL_GamepadAxisEvent} (SDL_events.h, SDL 3.2: lines 624-677).
+	 */
+	static final long GAMEPAD_WHICH = 16;
+	/** Offset of {@code button} (a u8, an {@code SDL_GamepadButton}) in {@code SDL_GamepadButtonEvent}. */
+	static final long GAMEPAD_BUTTON = 20;
+	/** Offset of {@code down} (a bool) in {@code SDL_GamepadButtonEvent}. */
+	static final long GAMEPAD_BUTTON_DOWN = 21;
+	/** Offset of {@code axis} (a u8, an {@code SDL_GamepadAxis}) in {@code SDL_GamepadAxisEvent}. */
+	static final long GAMEPAD_AXIS = 20;
+	/** Offset of {@code value} (an s16, -32768 to 32767) in {@code SDL_GamepadAxisEvent}. */
+	static final long GAMEPAD_AXIS_VALUE = 24;
 
 	private static final Object LOCK = new Object();
 	private static Sdl loaded;
@@ -338,6 +363,9 @@ final class Sdl {
 	private final MethodHandle glSetSwapInterval;
 	private final MethodHandle glGetSwapInterval;
 	private final MethodHandle glGetProcAddress;
+	private final MethodHandle openGamepad;
+	private final MethodHandle closeGamepad;
+	private final MethodHandle getGamepadName;
 
 	private Sdl(final SymbolLookup library) {
 		final ValueLayout pointer = ValueLayout.ADDRESS;
@@ -416,6 +444,11 @@ final class Sdl {
 		this.glSetSwapInterval = Sdl.link(library, "SDL_GL_SetSwapInterval", FunctionDescriptor.of(bool, int32));
 		this.glGetSwapInterval = Sdl.link(library, "SDL_GL_GetSwapInterval", FunctionDescriptor.of(bool, pointer));
 		this.glGetProcAddress = Sdl.link(library, "SDL_GL_GetProcAddress", FunctionDescriptor.of(pointer, pointer));
+		// SDL_gamepad.h: SDL_Gamepad *SDL_OpenGamepad(SDL_JoystickID), void SDL_CloseGamepad(SDL_Gamepad *),
+		// const char *SDL_GetGamepadName(SDL_Gamepad *) (all of SDL 3.2.0)
+		this.openGamepad = Sdl.link(library, "SDL_OpenGamepad", FunctionDescriptor.of(pointer, int32));
+		this.closeGamepad = Sdl.link(library, "SDL_CloseGamepad", FunctionDescriptor.ofVoid(pointer));
+		this.getGamepadName = Sdl.link(library, "SDL_GetGamepadName", FunctionDescriptor.of(pointer, pointer));
 	}
 
 	/**
@@ -769,6 +802,44 @@ final class Sdl {
 	void quitSubSystem(final int flags) {
 		try {
 			this.quitSubSystem.invokeExact(flags);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_OpenGamepad}: a gamepad opened, so that SDL sends its button and axis events.
+	 * @param instanceId the {@code SDL_JoystickID} of an {@code SDL_EVENT_GAMEPAD_ADDED}
+	 * @return the {@code SDL_Gamepad *}, address 0 when SDL cannot open it ({@link #error()} says why)
+	 */
+	MemorySegment openGamepad(final int instanceId) {
+		try {
+			return (MemorySegment) this.openGamepad.invokeExact(instanceId);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_CloseGamepad}.
+	 * @param gamepad what {@link #openGamepad} gave
+	 */
+	void closeGamepad(final MemorySegment gamepad) {
+		try {
+			this.closeGamepad.invokeExact(gamepad);
+		} catch (final Throwable e) {
+			throw Sdl.rethrow(e);
+		}
+	}
+
+	/**
+	 * {@code SDL_GetGamepadName}, copied.
+	 * @param gamepad what {@link #openGamepad} gave
+	 * @return the name, "" when SDL has none
+	 */
+	String gamepadName(final MemorySegment gamepad) {
+		try {
+			return Sdl.string((MemorySegment) this.getGamepadName.invokeExact(gamepad));
 		} catch (final Throwable e) {
 			throw Sdl.rethrow(e);
 		}

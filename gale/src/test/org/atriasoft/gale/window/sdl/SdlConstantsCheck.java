@@ -85,6 +85,15 @@ public final class SdlConstantsCheck {
 		map.put("WHEEL_Y", "offsetof(SDL_MouseWheelEvent, y)");
 		map.put("WHEEL_MOUSE_X", "offsetof(SDL_MouseWheelEvent, mouse_x)");
 		map.put("WHEEL_MOUSE_Y", "offsetof(SDL_MouseWheelEvent, mouse_y)");
+		map.put("INIT_GAMEPAD", "SDL_INIT_GAMEPAD");
+		for (final String event : new String[] { "AXIS_MOTION", "BUTTON_DOWN", "BUTTON_UP", "ADDED", "REMOVED" }) {
+			map.put("EVENT_GAMEPAD_" + event, "SDL_EVENT_GAMEPAD_" + event);
+		}
+		map.put("GAMEPAD_WHICH", "offsetof(SDL_GamepadDeviceEvent, which)");
+		map.put("GAMEPAD_BUTTON", "offsetof(SDL_GamepadButtonEvent, button)");
+		map.put("GAMEPAD_BUTTON_DOWN", "offsetof(SDL_GamepadButtonEvent, down)");
+		map.put("GAMEPAD_AXIS", "offsetof(SDL_GamepadAxisEvent, axis)");
+		map.put("GAMEPAD_AXIS_VALUE", "offsetof(SDL_GamepadAxisEvent, value)");
 		return map;
 	}
 
@@ -139,6 +148,9 @@ public final class SdlConstantsCheck {
 		}
 		for (final String struct : SdlConstantsCheck.WINDOW_ID_STRUCTS) {
 			emit(c, "Sdl.EVENT_WINDOW_ID@" + struct, "offsetof(" + struct + ", windowID)", "%lld", true, javaValue(Sdl.class.getDeclaredField("EVENT_WINDOW_ID")));
+		}
+		for (final String struct : new String[] { "SDL_GamepadButtonEvent", "SDL_GamepadAxisEvent" }) {
+			emit(c, "Sdl.GAMEPAD_WHICH@" + struct, "offsetof(" + struct + ", which)", "%lld", true, javaValue(Sdl.class.getDeclaredField("GAMEPAD_WHICH")));
 		}
 		emit(c, "Sdl.HINT_NO_SIGNAL_HANDLERS", "SDL_HINT_NO_SIGNAL_HANDLERS", "%s", false, javaValue(Sdl.class.getDeclaredField("HINT_NO_SIGNAL_HANDLERS")));
 		for (final Field field : keyFields()) {

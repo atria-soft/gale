@@ -70,6 +70,8 @@ public final class SdlWindow implements WindowBackend {
 	/** Its name for {@code -Dgale.window}. */
 	public static final String NAME = "sdl";
 	private static final Logger LOGGER = LoggerFactory.getLogger(SdlWindow.class);
+	/** The missing gamepad subsystem is told once per process, not at each window. */
+	private static final AtomicBoolean GAMEPADS_OFF_TOLD = new AtomicBoolean();
 
 	private final VulkanSurface surface = new VulkanSurface() {
 		@Override
@@ -176,6 +178,8 @@ public final class SdlWindow implements WindowBackend {
 	private LongSupplier ticks = () -> this.sdl().ticksNs();
 	/** The drops of other programs (lot S5.1): its sequence of events is told to the listener as drags. */
 	private SdlDrop drop;
+	/** The gamepads, null when SDL's gamepad subsystem could not start (the window works without). Video thread. */
+	private SdlGamepads gamepads;
 	/** What the loop drives: the actions of the application run through it ({@link #giveMouseFocusBack}), null before {@link #run}. */
 	private FrameDriver frames;
 	/** SDL sent mouse events of the grab without a window (it lost its mouse focus): its focus is given back after the events of the turn. */
@@ -432,6 +436,44 @@ public final class SdlWindow implements WindowBackend {
 		final int[] position = sdl.windowPosition(made);
 		this.listener.placed(position == null ? Vector2f.ZERO : new Vector2f(position[0], position[1]), this.currentMonitorIndex());
 		this.listener.resized(new Vector2f(this.pixelWidth, this.pixelHeight));
+		this.gamepads = this.startGamepads(sdl);
+	}
+
+	/**
+	 * SDL's gamepad subsystem started after the video: the pads already plugged come as {@code SDL_EVENT_GAMEPAD_ADDED} at the
+	 * next turns of the loop. Without it (no joystick support in that SDL, no access to the devices) the window runs as
+	 * before, said once.
+	 * @param sdl the library
+	 * @return the gamepads, null when the subsystem could not start
+	 */
+	private SdlGamepads startGamepads(final Sdl sdl) {
+		if (!sdl.init(Sdl.INIT_GAMEPAD)) {
+			if (SdlWindow.GAMEPADS_OFF_TOLD.compareAndSet(false, true)) {
+				LOGGER.info("SDL cannot start its gamepad subsystem ({}): no gamepad in this run", sdl.error());
+			}
+			return null;
+		}
+		return new SdlGamepads(this.listener, new SdlGamepads.Natives() {
+			@Override
+			public MemorySegment open(final int instanceId) {
+				return sdl.openGamepad(instanceId);
+			}
+
+			@Override
+			public String name(final MemorySegment pad) {
+				return sdl.gamepadName(pad);
+			}
+
+			@Override
+			public void close(final MemorySegment pad) {
+				sdl.closeGamepad(pad);
+			}
+
+			@Override
+			public String error() {
+				return sdl.error();
+			}
+		});
 	}
 
 	private MemorySegment createVulkanWindow(final String title, final int width, final int height, final Sdl sdl) {
@@ -800,6 +842,14 @@ public final class SdlWindow implements WindowBackend {
 		}
 		if (type >= Sdl.EVENT_DROP_FILE && type <= Sdl.EVENT_DROP_POSITION) {
 			this.handleDrop(type, current);
+			return;
+		}
+		if (SdlGamepads.handles(type)) {
+			// no window in these events: the pads are the process's
+			final SdlGamepads pads = this.gamepads;
+			if (pads != null) {
+				pads.handle(current);
+			}
 			return;
 		}
 		if (type == Sdl.EVENT_CLIPBOARD_UPDATE) {
@@ -1376,6 +1426,12 @@ public final class SdlWindow implements WindowBackend {
 		if (this.window != null) {
 			this.library.destroyWindow(this.window);
 			this.window = null;
+		}
+		if (this.gamepads != null) {
+			// the pads opened by this window, then its share of the subsystem
+			this.gamepads.closeAll();
+			this.gamepads = null;
+			this.library.quitSubSystem(Sdl.INIT_GAMEPAD);
 		}
 		if (this.library != null) {
 			this.library.quitSubSystem(Sdl.INIT_VIDEO);
