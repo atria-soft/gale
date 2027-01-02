@@ -201,6 +201,15 @@ Values: `mouse`, `finger`, `stylet`
 
 Tracks modifier keys state. Convenience methods: `getShift()`, `getCtrl()`, `getAlt()`, `getMeta()`, `getAltGr()`, `getCapsLock()`, `getNumLock()`, `getInsert()`.
 
+### Gamepads (lot G1, `org.atriasoft.gale.gamepad`)
+
+- `Gamepad(int id, int slot, String name)`: `id` from 1, never reused (a pad plugged back gets a new one); `slot` the smallest free one from 0, taken over by the next pad plugged (player 1, 2...).
+- Callbacks of `GaleApplication`, on the GUI thread and through the same queue as the keyboard: `onGamepadAdded(Gamepad)`, `onGamepadRemoved(Gamepad)`, `onGamepadButton(Gamepad, GamepadButton, boolean down)`, `onGamepadAxis(Gamepad, GamepadAxis, float value)`. `GamepadButton` holds SDL's 15 standard buttons (`SOUTH`, `EAST`, ..., `DPAD_RIGHT`); a stick axis is in [-1, 1] (-1 up and left, as SDL), a trigger in [0, 1]. An unchanged value is not sent again; an unplugged pad first releases its buttons and brings its axes back to 0.
+- Polling: `GaleContext.getGamepads()` (sorted by slot), `getGamepadState(id)` (an immutable snapshot, readable from any thread; `isDown(button)`, `axis(axis)`).
+- No dead zone is applied. `StickButtons.read(x, y, press, release, previous)` reads a stick as four directions with a threshold and a hysteresis (menus).
+- SDL sends the gamepad events only while the window has the focus. The headless window simulates pads for tests: `plugGamepad`, `unplugGamepad`, `simulateGamepadButton`, `simulateGamepadAxis`.
+- Not covered: rumble, sensors, touchpads, paddles, remapping, the pad type for glyphs (doc/PLATFORM_S2.md section 2.9).
+
 ## Render API
 
 What new code draws with: `org.atriasoft.gale.render` (design, rules, status of each lot: `doc/RENDER_API.md`; R2 is done, the

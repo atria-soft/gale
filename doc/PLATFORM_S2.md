@@ -255,12 +255,31 @@ et la propriété la force dans les deux cas. Pas de succès locaux
 
 ### 2.9 Steam Input, manettes, Steam Deck
 
-- **Manettes** : gale n'en a pas. SDL3 voit les manettes que Steam Input présente (des manettes virtuelles) comme des manettes ordinaires
-  ; un jeu sans manettes reste jouable au Deck par un gabarit de Steam Input qui traduit en clavier et souris (à vérifier à l'essai de
-  S4). Recommandation : les manettes sont **un lot d'entrée de gale** (l'API de manettes de SDL3 : `SDL_OpenGamepad`,
-  `SDL_EVENT_GAMEPAD_*`, le type pour les glyphes, à vérifier) puis des liaisons de `GameAction` dans dementia ; **pas d'`ISteamInput`**
-  ni en S2 ni en S3 : il lierait les entrées à Steam, alors que SDL3 reçoit déjà la configuration de Steam Input. L'API de plateforme
-  ne dit rien des entrées.
+- **Manettes : lot d'entrée G1 fait (2027-01-02)**, dans le module de base, paquet `org.atriasoft.gale.gamepad`. SDL3 voit les
+  manettes que Steam Input présente (des manettes virtuelles) comme des manettes ordinaires ; un jeu sans manettes reste jouable au
+  Deck par un gabarit de Steam Input qui traduit en clavier et souris (à vérifier à l'essai de S4). **Pas d'`ISteamInput`** ni en S2
+  ni en S3 : il lierait les entrées à Steam, alors que SDL3 reçoit déjà la configuration de Steam Input. L'API de plateforme ne dit
+  rien des entrées. Ce que G1 couvre :
+  - la fenêtre SDL démarre le sous-système `SDL_INIT_GAMEPAD` avec elle (un échec : une ligne `INFO` par processus, pas de manette,
+    la fenêtre s'ouvre comme avant), ouvre chaque manette à `SDL_EVENT_GAMEPAD_ADDED` (`SDL_OpenGamepad`), la ferme au retrait et
+    toutes à la fermeture de la fenêtre ; `SdlGamepads` (pur, testé sans SDL) lit les événements ajout, retrait, bouton, axe ;
+  - chaque manette branchée est un `Gamepad(id, slot, name)` : `id` à partir de 1, jamais réutilisé (une manette rebranchée en reçoit
+    un neuf), `slot` le plus petit libre à partir de 0, repris par la manette suivante (joueur 1, 2…) ;
+  - les événements arrivent à l'application sur son fil GUI, par la même file que le clavier : `GaleApplication.onGamepadAdded`,
+    `onGamepadRemoved`, `onGamepadButton` (les 15 boutons standard de SDL, `GamepadButton`), `onGamepadAxis` (`GamepadAxis` :
+    sticks dans [-1, 1], -1 en haut et à gauche comme SDL, gâchettes dans [0, 1]) ; une valeur inchangée n'est pas renvoyée ; au
+    retrait, les boutons tenus sont relâchés et les axes ramenés à 0 avant `onGamepadRemoved` ;
+  - l'état se lit aussi : `GaleContext.getGamepads()` (triées par slot), `getGamepadState(id)` (un instantané, lisible de tout fil) ;
+  - aucune zone morte imposée : seulement `StickButtons.read(x, y, press, release, previous)`, qui lit un stick comme quatre
+    directions avec un seuil et une hystérésis (pour les menus) ;
+  - la fenêtre `headless` simule des manettes (`plugGamepad`, `unplugGamepad`, `simulateGamepadButton`, `simulateGamepadAxis`) par
+    le même chemin que SDL, pour les tests.
+  - Limites connues : SDL n'envoie les événements de manette que **quand la fenêtre a le focus** (réglage par défaut de
+    `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS`) ; le chemin SDL n'a pas encore été essayé avec une vraie manette (les décalages des
+    structures sont vérifiés par `SdlConstantsCheck` sur les en-têtes).
+  - **Hors du lot** : vibrations (rumble, gâchettes), capteurs (gyroscope, accéléromètre), pavés tactiles, palettes et boutons
+    `MISC`, remappage (`SDL_EVENT_GAMEPAD_REMAPPED`, table de correspondances), type de manette pour les glyphes, manettes non
+    reconnues comme gamepad (joysticks bruts). Les liaisons de `GameAction` restent à faire dans chaque jeu.
 - **Deck** : `formFactor()` ; dementia en tirera en S4 des **valeurs par défaut de présentation** seulement (plein écran sans bordure,
   `Ewol.setUiScale`, `hudScale` plus grand), jamais au-dessus d'un `settings.json` écrit par le joueur, jamais une règle de partie (§4).
 - **Clavier à l'écran** : `keyboardShow` (`GaleContext.java:497`) reste l'unique entrée. Si `SDL_StartTextInput` n'ouvre pas le clavier de

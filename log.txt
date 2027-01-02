@@ -60,3 +60,10 @@ SDL: a repeat is down + repeat=true only. Checked on Xvfb (scratch check.sh, AWT
 a quick tap and two taps 30 ms apart give down/up each.
 
 2026-12-15 F1: leftArrow, info and help are drawn by CursorImages (Glyph LEFT_ARROW, INFO, HELP) and mapped to DRAWN in SdlCursors, hotspot at the tip (CursorImages.hotspotX/Y); destroy, spray and cycle stay system cursors.
+
+2027-01-02 G1 gamepads (branch gamepad, not merged): package gamepad (Gamepad id/slot/name, GamepadButton = SDL's 15 standard
+buttons, GamepadAxis sticks [-1,1] triggers [0,1], GamepadState snapshot, StickButtons threshold + hysteresis, no dead zone).
+GamepadRegistry in GaleContext: ids from 1 never reused, smallest free slot reused; duplicates dropped, values clamped; an unplug
+releases buttons and zeroes axes before onGamepadRemoved. Events go through postActionAsync like the keyboard. SDL: INIT_GAMEPAD
+with the window (failure = one INFO per process, no pads), SdlGamepads pure translator, offsets in SdlConstantsCheck; events only
+while focused (SDL default). Not tried with a real pad. Out of the lot: rumble, sensors, touchpads, paddles, remapping, glyph type.
